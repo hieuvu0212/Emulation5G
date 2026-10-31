@@ -3,8 +3,5 @@ __pycache__/
 *.pyc
 traces/
 *.pcapng
-.git_admin/
-__pycache__/
-*.pyc
-trace.pcapng
 trace.jsonl
+.git_admin/
