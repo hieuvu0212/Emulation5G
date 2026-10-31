@@ -1,7 +1,8 @@
 .venv/
-__pycache__/
-*.pyc
+review/.venv/
+out/
 traces/
 *.pcapng
 trace.jsonl
-.git_admin/
+__pycache__/
+*.pyc

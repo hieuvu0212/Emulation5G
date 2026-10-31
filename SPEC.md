@@ -5,211 +5,219 @@
 ## 1. Mục tiêu và Tầm nhìn Sản phẩm
 
 ### 1.1 Vấn đề thực tế
-Học tập và nghiên cứu báo hiệu viễn thông thế hệ mới (5G SA và 4G LTE) thường gặp các rào cản lớn:
-- **Thiết bị thật đắt đỏ và phức tạp:** Cần phần cứng vô tuyến chuyên dụng (gNB/eNB, SDR, USRP, SIM card vật lý, phòng lab RF shielded).
-- **Hệ thống mã nguồn mở (Open5GS, srsRAN) nặng và khó cài đặt trên máy cá nhân:** Đòi hỏi nhân Linux đặc thù (SCTP kernel module, TUN/TAP, cấu hình IP mạng phức tạp), khó chạy trên máy tính Windows thông thường của sinh viên và kỹ sư.
-- **Hệ thống giả lập mô phỏng thuần túy (Simulator) thiếu tính chân thực:** Các công cụ mô phỏng mức luồng thường chỉ in log dạng text hoặc dùng chuỗi giả định (fake hex), không tuân thủ cấu trúc nhị phân ASN.1 PER hay TLV chuẩn 3GPP, không thể kiểm tra chéo bằng bộ mổ xẻ gói tin công nghiệp (Wireshark / tshark).
+Học tập và nghiên cứu báo hiệu viễn thông thế hệ mới (5G SA và 4G LTE) hiện nay gặp các rào cản lớn:
+- **Thiết bị thật đắt đỏ và phức tạp:** Đòi hỏi phần cứng vô tuyến chuyên dụng (gNB/eNB, SDR, USRP, SIM card vật lý, phòng lab RF shielded), vượt quá khả năng tiếp cận của sinh viên và kỹ sư cá nhân.
+- **Hệ thống mã nguồn mở nặng và khó triển khai trên máy tính cá nhân:** Các giải pháp nguồn mở hoàn chỉnh đòi hỏi môi trường Linux chuyên biệt với nhân hỗ trợ SCTP và giao diện mạng ảo TUN/TAP, cấu hình phức tạp.
+- **Hệ thống mô phỏng thuần túy (Simulator) thiếu tính chân thực:** Các công cụ mô phỏng mức luồng thường chỉ in văn bản log tượng trưng hoặc sử dụng chuỗi dữ liệu giả định, không tuân thủ cấu trúc nhị phân ASN.1 PER hay TLV chuẩn hóa của 3GPP, không thể kiểm tra chéo bằng bộ mổ xẻ gói tin công nghiệp chuẩn như Wireshark.
 
 ### 1.2 Tầm nhìn Emu5G
-**Emu5G** là hệ thống emulator báo hiệu 5G SA (kèm 4G LTE đối chiếu) viết bằng Python 3.12, chạy trên hệ điều hành Windows với nguyên tắc:
-1. **Emulation thực tế (không simulation):** Mỗi thực thể mạng (UE, gNB, AMF, AUSF, UDM, SMF, UPF, eNB, MME, SGW, HSS) là **một tiến trình độc lập**, giao tiếp qua socket mạng thực tế.
-2. **Mã hóa và Bảo mật chuẩn 3GPP 100%:** Bản tin được đóng gói theo ASN.1 PER (NR RRC, NGAP, LTE RRC, S1AP), TLV (5GS NAS, EPS NAS), GTP-U, PFCP, và REST/JSON cho SBI. Tính toán bảo mật thật: Milenage (TS 35.206/208), KDF (TS 33.501 Annex A), NIA2/NEA2 (AES-CMAC, AES-CTR).
-3. **Mổ xẻ và kiểm thử chuyên nghiệp:** Mọi bản tin xuất ra file `trace.pcapng` chuẩn, khi mở bằng Wireshark/tshark được giải mã hoàn chỉnh đến từng bit/field, **tuyệt đối không có lỗi Malformed Packet**.
-4. **Trực quan hóa sư phạm cho người học:** 
-   - Sơ đồ tuần tự (Sequence Diagram) trực tiếp với định dạng chuẩn tài liệu (nền trắng, chữ đen, phông Times New Roman, dải giai đoạn, mũi tên đánh số).
-   - Cây phân tích chi tiết từng trường thông tin (IE), hex thô tương ứng.
-   - Giải thích tiếng Việt chuyên sâu cho các trường thông tin quan trọng kèm mục tham chiếu tài liệu chuẩn 3GPP tương ứng.
-   - Chế độ "Đi từng bước" (Step-by-step) cho phép người học dừng lại ở từng bản tin để quan sát sự biến đổi trạng thái của cả UE và Core Network.
+**Emu5G** là hệ thống emulator mạng di động 5G SA (kèm 4G LTE đối chiếu), đóng vai trò một giáo cụ trực quan và nền tảng thực nghiệm báo hiệu với các nguyên tắc:
+1. **Emulation thực tế (không simulation):** Mỗi thực thể mạng là một tiến trình độc lập, trao đổi dữ liệu qua socket mạng trên localhost.
+2. **Mã hóa và Bảo mật chuẩn 3GPP 100%:** Bản tin được đóng gói theo ASN.1 PER (NR/LTE RRC, NGAP, S1AP, XnAP, X2AP), TLV (5GS/EPS NAS, GTP-U, PFCP), và REST/JSON (SBI). Tính toán bảo mật bằng toán học thực thụ: Milenage (3GPP TS 35.206/208), KDF (3GPP TS 33.501 Annex A), NIA2/NEA2 (AES-CMAC, AES-CTR).
+3. **Mổ xẻ gói tin hoàn hảo:** Mọi bản tin xuất ra file bắt gói chuẩn đều được Wireshark giải mã tường minh đến từng bit/field, đáp ứng 4 tiêu chuẩn: không lỗi Malformed, không cảnh báo Expert (Warning trở lên), không rơi về dữ liệu thô ("data"), và hiển thị chính xác tên giao thức.
+4. **Trực quan hóa sư phạm cho người học:**
+   - Sơ đồ tuần tự trực tiếp theo chuẩn tài liệu kỹ thuật (Times New Roman, chữ đen nền trắng, dải tiêu đề giai đoạn, mũi tên đánh số).
+   - Cây phân tích chi tiết từng trường thông tin (IE) và hex thô tương ứng.
+   - Giải thích tiếng Việt chuyên sâu cho các trường thông tin kèm trích dẫn điều mục tài liệu chuẩn 3GPP tương ứng từ từ điển dữ liệu độc lập.
+   - Chế độ "Đi từng bước" (Step-by-step) đồng bộ với đồng hồ ảo, cho phép người học dừng lại ở từng bản tin để quan sát sự biến đổi trạng thái của cả UE và Core Network mà không làm nổ timer báo hiệu.
 
 ---
 
 ## 2. Đối tượng Người dùng và Tình huống Sử dụng
 
 ### 2.1 Đối tượng người dùng
-- **Sinh viên, Giảng viên chuyên ngành Điện tử Viễn thông:** Dùng làm giáo cụ trực quan học môn Mạng Di động Căn bản và Nâng cao, Thông tin Vô tuyến.
-- **Kỹ sư R&D, Kỹ sư Vận hành Khai thác mạng (NOC/SOC):** Nghiên cứu chi tiết các luồng báo hiệu (call flows), phân tích các tham số vô tuyến (MIB/SIB, UECapability, Measurement Report, Handover) và xử lý sự cố mạng (Root Cause Analysis).
-- **Chuyên viên Kiểm thử Bảo mật Viễn thông:** Phân tích quy trình xác thực 5G-AKA, cơ chế chuyển tiếp khóa bảo mật (Key Derivation), bảo vệ toàn vẹn và mã hóa NAS/AS.
+- **Sinh viên, Giảng viên chuyên ngành Điện tử Viễn thông:** Sử dụng làm giáo cụ học tập trực quan các môn Mạng Di động Căn bản và Nâng cao, Báo hiệu và Giao thức Viễn thông.
+- **Kỹ sư R&D, Vận hành Khai thác mạng (NOC/SOC):** Nghiên cứu chi tiết các luồng báo hiệu thực tế (call flows), phân tích các tham số vô tuyến (MIB/SIB, UECapability, Measurement Report, Handover) và xử lý sự cố mạng (Root Cause Analysis).
+- **Chuyên viên Kiểm thử An toàn Thông tin Viễn thông:** Phân tích quy trình xác thực 5G-AKA / EPS-AKA, cơ chế chuyển tiếp khóa bảo mật (Key Derivation), tính toán toàn vẹn và mã hóa tầng NAS/AS.
 
-### 2.2 Tình huống sử dụng chính (Use Cases)
-1. **Quan sát toàn trình Đăng ký ban đầu (Initial Registration):** Chạy một lệnh, theo dõi tuần tự bản tin từ phát quảng bá cell, chọn cell, RACH Msg1-4, thiết lập RRC, xác thực 5G-AKA qua AUSF/UDM, bảo mật NAS/AS, trao đổi năng lực UE, tới khi hoàn tất đăng ký.
-2. **Khám phá cấu trúc gói tin chuyên sâu:** Bấm vào bất kỳ bản tin nào trên sơ đồ để xem cây giải mã chi tiết, đối chiếu hex thô, đọc định nghĩa và ý nghĩa tham số bằng tiếng Việt (ví dụ: `q-RxLevMin`, `s-NSSAI`, `5G-GUTI`, `ABBA`, `Kgnb`).
-3. **Thực nghiệm kênh truyền và chọn lại Cell:** Di chuyển UE trên giao diện trực quan, quan sát biểu đồ RSRP/RSRQ/SINR thay đổi theo khoảng cách, chứng kiến tiêu chuẩn S (S-criterion) và tiêu chuẩn R (R-criterion) kích hoạt việc chọn lại cell hoặc chuyển giao (Handover).
-4. **Tiêm lỗi và nghiên cứu Timer 3GPP:** Cố tình cấu hình sai khóa K, làm lệch bộ đếm SQN, hoặc chặn bắt bản tin để quan sát các timer NAS (T3510, T3512, T3550...) đếm ngược và phát lại bản tin đúng số lần quy định.
-5. **So sánh trực tiếp kiến trúc 5G SA vs 4G LTE:** Chạy kịch bản 4G Attach / TAU / Detach / VoLTE để so sánh sự tiến hóa về cấu trúc bản tin (S1AP vs NGAP, EPS NAS vs 5GS NAS, S6a Diameter vs SBI HTTP/2).
-
----
-
-## 3. Phạm vi Chức năng (Functional Scope)
-
-### 3.1 Mô hình Vô tuyến (Radio Modeling for Signaling Triggering)
-- **Mục tiêu:** Sinh số đo thực tế để điều khiển luồng báo hiệu RRC/NAS, không mô phỏng dạng sóng hay xử lý tín hiệu số (DSP).
-- **Khai báo Cell cấu hình:** RAT (NR/E-UTRA), Band, Tần số trung tâm (NR-ARFCN / EARFCN), Băng thông (MHz), Subcarrier Spacing (SCS: 15/30 kHz), Physical Cell ID (PCI), TAC, Tọa độ không gian (x, y), Hướng anten (Azimuth), Công suất phát (Tx Power).
-- **Động học UE:** UE có tọa độ ban đầu và lộ trình di chuyển (tốc độ, hướng đi, các mốc thời gian).
-- **Tính toán suy hao và thông số kênh:**
-  - Suy hao đường truyền $PL$ theo mô hình 3GPP TR 38.901 UMa (Urban Macro) rút gọn cho môi trường Line-of-Sight (LOS) và Non-Line-of-Sight (NLOS).
-  - Thành phần fading bóng râm (Log-normal Shadowing) có tương quan không gian.
-  - RSRP thu nhận tại UE từ các cell phục vụ và cell lân cận.
-  - RSRQ và SINR tính toán dựa trên mức độ giao thoa và tải lưu lượng của các cell.
-- **Các thuật toán vô tuyến được kích hoạt:**
-  - Tiêu chuẩn lựa chọn Cell (S-criterion: $S_{rxlev} > 0$ và $S_{qual} > 0$).
-  - Tiêu chuẩn chọn lại Cell (R-criterion: $R_s$, $R_n$, mức ưu tiên tần số, độ trễ $T_{reselection}$, độ trễ ngưỡng $Q_{hyst}$).
-  - Cấu hình đo lường và phát hiện sự kiện chuyển giao: A1, A2, A3, A4, A5, A6 (NR) và B1, B2 (Inter-RAT sang LTE) với các tham số Offset, Hysteresis, Time-To-Trigger (TTT), bộ lọc L3 Filter ($k$).
-  - Giám sát liên kết vô tuyến (RLM): Đếm mất đồng bộ Out-of-sync ($N_{310}$), khởi động timer $T_{310}$, phát hiện sự cố vô tuyến (RLF).
+### 2.2 Tình huống sử dụng chính
+1. **Quan sát toàn trình Đăng ký ban đầu (Initial Registration):** Theo dõi tuần tự bản tin từ phát quảng bá cell, chọn cell, RACH Msg1-4, thiết lập RRC, xác thực 5G-AKA qua AUSF/UDM, kích hoạt an ninh NAS/AS, trao đổi năng lực UE, tới khi hoàn tất đăng ký.
+2. **Khám phá cấu trúc gói tin chuyên sâu:** Nhấp chuột vào bất kỳ bản tin nào trên sơ đồ để xem cây giải mã chi tiết, đối chiếu hex thô, đọc định nghĩa và ý nghĩa tham số bằng tiếng Việt (ví dụ: `q-RxLevMin`, `s-NSSAI`, `5G-GUTI`, `ABBA`, `Kgnb`).
+3. **Thực nghiệm kênh truyền và chọn lại Cell:** Di chuyển UE trên lộ trình, quan sát biến đổi RSRP/RSRQ/SINR theo khoảng cách và công suất cell, kích hoạt tiêu chuẩn S (chọn cell ban đầu), tiêu chuẩn R (chọn lại cell) hoặc sự kiện A3 (chuyển giao).
+4. **Tiêm lỗi và nghiên cứu Timer 3GPP:** Cố tình cấu hình sai khóa K, làm lệch bộ đếm SQN, hoặc chặn bắt bản tin để quan sát các timer NAS ($T_{3510}, T_{3512}, T_{3550}, T_{3560}$) đếm ngược và phát lại bản tin đúng số lần quy định.
+5. **So sánh trực tiếp kiến trúc 5G SA vs 4G LTE:** Chạy kịch bản 4G Attach / TAU / Detach / VoLTE để so sánh sự tiến hóa về cấu trúc bản tin và chức năng giữa hai thế hệ mạng.
 
 ---
 
-### 3.2 Danh mục Kịch bản 5G SA
+## 3. Quyết định Kỹ thuật Cốt lõi Đã Chốt
 
-#### Story 0 (P1): Phát quảng bá, Dò Cell, Chọn PLMN và Chọn Cell
-- **Sự kiện vật lý:** Phát hiện PSS/SSS ($N_{ID}^{(1)}, N_{ID}^{(2)} \rightarrow \text{PCI} = 3 N_{ID}^{(1)} + N_{ID}^{(2)}$), giải mã PBCH giải phóng thông tin chỉ số SSB và SFN.
-- **Bản tin MIB (BCCH-BCH):** Chứa `systemFrameNumber`, `subCarrierSpacingCommon`, `ssb-SubcarrierOffset`, `dmrs-TypeA-Position`, `pdcch-ConfigSIB1`, `cellBarred`, `intraFreqReselection`.
-- **Bản tin SIB1 (BCCH-DL-SCH):** 
-  - `cellSelectionInfo`: `q-RxLevMin`, `q-QualMin`.
-  - `cellAccessRelatedInfo`: Danh sách PLMN, TAC, `cellIdentity`.
-  - `si-SchedulingInfo`: Thông tin định thời SIB2..SIB5.
-  - `servingCellConfigCommonSIB`: Cấu hình mẫu TDD, `RACH-ConfigCommon`.
-  - `ue-TimersAndConstants`: $T_{300}, T_{301}, T_{310}, N_{310}, T_{311}, N_{311}, T_{319}$.
-  - `uac-BarringInfo`: Kiểm soát nghẽn truy nhập hợp nhất.
-- **Các bản tin SIB khác:** SIB2 (chọn lại cell cùng tần số), SIB3 (khác tần số), SIB4 (khác hệ thống E-UTRA), SIB5.
-- **Sự kiện tính toán:** Thể hiện rõ ràng từng bước tính tiêu chuẩn S trên sơ đồ tuần tự.
-
-#### Story 1 (P1): Truy nhập ngẫu nhiên (RACH) và Thiết lập RRC
-- **Thủ tục RACH 4 bước:**
-  - **Msg1:** UE phát Preamble ngẫu nhiên trên tài nguyên PRACH, tính toán RA-RNTI.
-  - **Msg2 (RAR):** gNB gửi MAC RAR chứa Timing Advance (TA), Uplink Grant, và Temporary C-RNTI (TC-RNTI).
-  - **Msg3 (RRCSetupRequest):** UE truyền trên UL-CCCH chứa `ue-Identity` (ngẫu nhiên 39-bit hoặc S-TMSI) và `establishmentCause` (`mo-Signalling`, `mo-Data`, ...).
-  - **Msg4 (RRCSetup + Contention Resolution):** gNB gửi RRCSetup trên DL-CCCH cấu hình SRB1, gán C-RNTI chính thức, kèm Contention Resolution Identity MAC CE giải quyết tranh chấp.
-- **RRCSetupComplete:** UE phản hồi trên UL-DCCH chứa `selectedPLMN-Identity`, `registeredAMF`, `s-NSSAI-List`, và đóng gói bản tin NAS đầu tiên (`dedicatedNAS-Message`).
-- **Nhánh từ chối (RRCReject):** Xử lý trường hợp mạng quá tải gửi RRCReject kèm tham số `waitTime`.
-
-#### Story 2 (P1): Thủ tục Đăng ký (5G Registration & Security)
-- **NGAP InitialUEMessage:** gNB chuyển tiếp bản tin NAS đến AMF qua giao diện N2, mang theo `RAN-UE-NGAP-ID`, `NAS-PDU`, `UserLocationInformation` (NR-CGI + TAI), và `RRCEstablishmentCause`.
-- **Registration Request:** Chứa Registration Type (`Initial registration`), ngKSI, định danh thuê bao (SUCI bảo mật mã hóa bằng khóa công khai hoặc 5G-GUTI), `UE Security Capability` (thuật toán mã hóa/toàn vẹn hỗ trợ), và `Requested NSSAI`.
-- **Identity Request / Response:** Lấy SUCI/SUPI nếu chưa nhận diện được.
-- **SBI Xác thực (Nausf_UEAuthentication / Nudm_UEAuthentication_Get):** AMF gọi AUSF, AUSF gọi UDM giải mã SUCI $\rightarrow$ SUPI và sinh Authentication Vector (5G-AKA: RAND, AUTN, XRES*, $K_{AUSF}$, $K_{SEAF}$).
-- **Authentication Request / Response:** AMF gửi RAND, AUTN, ngKSI, ABBA tới UE. UE chạy Milenage kiểm tra AUTN, sinh RES* và phái sinh khóa. Xử lý phân nhánh lỗi: MAC Failure, Synch Failure (kèm AUTS để đồng bộ lại SQN), Auth Reject.
-- **NAS Security Mode Command / Complete:** AMF kích hoạt bảo mật NAS, gửi thuật toán chọn lựa (128-NIA2/NEA2), UE xác thực MAC, mã hóa container gửi IMEISV.
-- **Nudm_UECM_Registration & Nudm_SDM:** AMF đăng ký quản lý ngữ cảnh thuê bao và tải thông tin đăng ký dịch vụ (Subscription Data) từ UDM.
-- **NGAP InitialContextSetupRequest:** AMF gửi gNB cấu hình an ninh AS, $K_{gNB}$, GUAMI, Allowed NSSAI, và đóng gói `Registration Accept`.
-- **Trao đổi Năng lực UE (UE Capability Transfer):**
-  - gNB gửi `UECapabilityEnquiry` (yêu cầu năng lực `nr`, `eutra-nr`).
-  - UE phản hồi `UECapabilityInformation` mô phỏng điện thoại thực tế (băng n41, n78, b1, b3, b8, b28; tổ hợp CA, power class 3, featureSets, pdcp-Parameters, ROHC).
-  - gNB thông báo cho AMF qua NGAP `UERadioCapabilityInfoIndication`.
-- **Bảo mật AS và Hoàn tất Ngữ cảnh:**
-  - RRC `SecurityModeCommand` / `SecurityModeComplete` (kích hoạt bảo vệ toàn vẹn và mã hóa trên vô tuyến).
-  - RRC `RRCReconfiguration` (cấu hình SRB2, đo lường vô tuyến `measConfig`, cấu hình tế bào con) / `RRCReconfigurationComplete`.
-  - gNB phản hồi AMF bằng NGAP `InitialContextSetupResponse`.
-- **Registration Accept / Complete:** UE nhận 5G-GUTI mới, danh sách TAI hợp lệ, Allowed NSSAI, chu kỳ Periodic Registration Timer ($T_{3512}$), thông tin hỗ trợ thoại IMS VoPS. UE xác nhận bằng `Registration Complete`.
-
-#### Story 3 (P2): Thiết lập Phiên dữ liệu (PDU Session Establishment & User Plane)
-- **Yêu cầu từ UE:** UE gửi bản tin NAS `PDU Session Establishment Request` (chứa PDU Session ID, PTI, PDU Type IPv4, SSC Mode, DNN `internet`, S-NSSAI) đóng gói trong `UL NAS Transport`.
-- **Giao tiếp SBI Core:** AMF điều phối sang SMF (`Nsmf_PDUSession_CreateSMContext`), SMF truy vấn chính sách từ PCF (`Npcf_SMPolicyControl`).
-- **Giao diện N4 (PFCP giữa SMF và UPF):**
-  - `PFCP Association Setup Request / Response`.
-  - `PFCP Session Establishment Request / Response` cài đặt các quy tắc xử lý gói tin: PDR (Packet Detection Rule), FAR (Forwarding Action Rule), QER (QoS Enforcement Rule), URR (Usage Report Rule).
-- **Cấu hình Vô tuyến N2/Uu:**
-  - AMF gửi NGAP `PDUSessionResourceSetupRequest` chứa thông tin TEID Uplink của UPF, QoS Flow Identifier (QFI), 5QI, Session AMBR, và `PDU Session Establishment Accept`.
-  - gNB gửi RRC `RRCReconfiguration` thiết lập DRB (Data Radio Bearer) và lớp ánh xạ SDAP (Service Data Adaptation Protocol).
-  - UE phản hồi `RRCReconfigurationComplete`, gNB gửi NGAP `PDUSessionResourceSetupResponse` (chứa TEID Downlink của gNB).
-- **Mặt bằng Người dùng (User Plane):** Gói tin người dùng (ICMP ping) được đóng gói trong GTP-U trên giao diện N3 có kèm Extension Header QFI.
-- **Sửa đổi và Giải phóng Phiên:** Thủ tục PDU Session Modification và PDU Session Release.
-
-#### Story 4 (P2): Trạng thái Nghỉ, Đánh thức và Tìm gọi (Idle, Inactive, Service Request, Paging)
-- **Giải phóng Ngữ cảnh do Không hoạt động:** Hết bộ đếm thời gian rảnh rỗi $\rightarrow$ gNB gửi NGAP `UEContextReleaseRequest` $\rightarrow$ AMF gửi `UEContextReleaseCommand` $\rightarrow$ gNB gửi RRC `RRCRelease` đưa UE về `CM-IDLE` $\rightarrow$ gNB gửi `UEContextReleaseComplete`.
-- **Chế độ RRC Inactive:** RRC `RRCRelease` mang thông tin `suspendConfig` (chứa I-RNTI, RNA, chu kỳ paging vô tuyến), UE chuyển sang `RRC_INACTIVE`. Khi có dữ liệu mới, UE dùng `RRCResumeRequest` $\rightarrow$ `RRCResume` $\rightarrow$ `RRCResumeComplete` để phục hồi kết nối nhanh không cần đi qua Core.
-- **Thủ tục Tìm gọi (Paging):**
-  - UPF nhận gói tin đường xuống khi UE đang ở trạng thái Idle $\rightarrow$ UPF gửi `PFCP Session Report Request` báo cho SMF $\rightarrow$ SMF gửi `Namf_Communication_N1N2MessageTransfer` tới AMF.
-  - AMF gửi NGAP `Paging` tới các gNB trong vùng đăng ký.
-  - gNB phát RRC `Paging` trên kênh PCCH tương ứng Frame và Subframe được tính từ 5G-S-TMSI.
-  - UE nhận bản tin Paging, khởi tạo thủ tục RACH với cause `mt-Access`, thiết lập RRC và gửi bản tin NAS `Service Request`.
-  - Mạng khôi phục kênh truyền dữ liệu và phản hồi `Service Accept`.
-
-#### Story 5 (P2): Tính Di động (Handover & Registration Update)
-- **Đo lường vô tuyến:** UE nhận cấu hình sự kiện đo lường A3 (lân cận tốt hơn phục vụ theo độ lệch Offset + Hysteresis trong khoảng thời gian TTT) $\rightarrow$ UE gửi `MeasurementReport`.
-- **Handover qua giao diện Xn (gNB $\rightarrow$ gNB):**
-  - Source gNB gửi `HandoverRequest` sang Target gNB qua XnAP; Target gNB chấp thuận bằng `HandoverRequestAcknowledge`.
-  - Source gNB gửi RRC `RRCReconfiguration` (mang thông tin `reconfigurationWithSync`) điều khiển UE đồng bộ sang Target cell.
-  - Chuyển giao trạng thái đếm số hiệu gói tin (`SN Status Transfer`) và chuyển tiếp dữ liệu mặt bằng người dùng (Data Forwarding).
-  - Target gNB gửi NGAP `PathSwitchRequest` lên AMF để cập nhật đường dẫn đường xuống tại UPF; AMF phản hồi `PathSwitchRequestAcknowledge`.
-  - Target gNB thông báo Source gNB giải phóng tài nguyên cũ (`UEContextRelease`).
-- **Handover qua giao diện N2 (qua Core AMF):** Thực hiện đầy đủ chuỗi bản tin `HandoverRequired` $\rightarrow$ `HandoverRequest` $\rightarrow$ `HandoverRequestAcknowledge` $\rightarrow$ `HandoverCommand` $\rightarrow$ `HandoverNotify`.
-- **Cập nhật Vùng đăng ký:** Thủ tục `Mobility Registration Update` khi đổi vùng TAI và `Periodic Registration Update` theo chu kỳ timer $T_{3512}$.
-
-#### Story 6 (P2): Xử lý Sự cố, Bộ đếm Thời gian và Rời mạng
-- **Sự cố Liên kết Vô tuyến (Radio Link Failure - RLF):** Mất đồng bộ liên tiếp chạm ngưỡng $N_{310}$, timer $T_{310}$ hết hạn $\rightarrow$ UE kích hoạt tìm kiếm cell và gửi `RRCReestablishmentRequest` $\rightarrow$ gNB phản hồi `RRCReestablishment` $\rightarrow$ `RRCReestablishmentComplete`.
-- **Từ chối từ Mạng theo Mã Nguyên nhân (Cause Codes):** Xử lý chi tiết các mã nguyên nhân chuẩn hóa 3GPP (như `#3 Illegal UE`, `#7 5GS services not allowed`, `#11 PLMN not allowed`, `#27 N1 mode not allowed`).
-- **Mô phỏng đầy đủ các Timer NAS chuẩn hóa:**
-  - $T_{3510}$ (Registration Request $\rightarrow$ Accept/Reject).
-  - $T_{3512}$ (Periodic Registration Update).
-  - $T_{3517}$ (Service Request).
-  - $T_{3550}$ (Registration Accept $\rightarrow$ Complete tại AMF).
-  - $T_{3560}$ (Authentication/Security Mode Command $\rightarrow$ Complete tại AMF).
-  - Xử lý phát lại đúng số lần tối đa (4 lần) trước khi phá hủy ngữ cảnh.
-- **Hủy Đăng ký (Deregistration):** Rời mạng do UE chủ động (Tắt nguồn switch-off hoặc Deregistration thông thường) và hủy đăng ký do mạng cưỡng chế.
-
-#### Story 8 (P3): Dịch vụ Thoại 5G (VoNR & EPS Fallback)
-- Đăng ký máy chủ IMS: SIP `REGISTER` $\rightarrow$ `401 Unauthorized` (kèm xác thực IMS-AKA) $\rightarrow$ `REGISTER` $\rightarrow$ `200 OK`.
-- Thiết lập cuộc gọi thoại VoNR: Kích hoạt QoS Flow chuyên dụng 5QI = 1 (Conversational Voice).
-- EPS Fallback: Chuyển giao hướng mạng hoặc chuyển hướng (Redirection) cuộc gọi về mạng 4G LTE khi 5G chưa hỗ trợ thoại vô tuyến tại cell hiện tại.
+1. **Dữ liệu tham chiếu chuẩn (Trace thật):** Thu thập các tệp bắt gói tham chiếu chuẩn hóa (Golden Traces) từ hệ thống mạng chuẩn để làm căn cứ đối chiếu từng trường thông tin, số lượng bản tin và cấu trúc gói tin của emulator.
+2. **Giao diện dịch vụ mạng lõi (SBI):** Kiến trúc dịch vụ mạng lõi giao tiếp qua giao thức Web API phi trạng thái dựa trên RESTful JSON tiêu chuẩn, bảo đảm các công cụ phân tích mạng nhận diện và mổ xẻ trực tiếp mà không cần cấu hình giải mã bổ sung.
+3. **Chế độ bảo mật NAS khi học tập:** Mặc định sử dụng bảo vệ toàn vẹn 128-NIA2 và thuật toán mã hóa rỗng NEA0 để toàn bộ nội dung bản tin NAS sau SMC hiển thị rõ ràng trên sơ đồ và Wireshark phục vụ mục đích sư phạm. Hệ thống cung cấp tùy chọn bật mã hóa 128-NEA2; khi bật NEA2, bộ thu trace sẽ ghi kèm một khung bản rõ phụ để người học vẫn đọc được nội dung giải mã.
+4. **Bảo vệ danh tính thuê bao (SUCI):** Mặc định sử dụng Null-scheme (Profile 0) phục vụ học tập luồng cơ bản. Cơ chế mã hóa khóa công khai ECIES Profile A (Curve25519) được tách thành một module kiểm thử độc lập đối chiếu theo vector thử chuẩn hóa của 3GPP TS 33.501 Phụ lục C.4.
 
 ---
 
-### 3.3 Danh mục Kịch bản 4G LTE Đối chiếu (Story 7 - P2)
-
-- **L0: Phát quảng bá và Chọn Cell LTE:**
-  - MIB LTE (`dl-Bandwidth`, `phich-Config`, `systemFrameNumber`).
-  - SIB1 LTE (PLMN, TAC, `cellIdentity`, `q-RxLevMin`, `freqBandIndicator`, `schedulingInfoList`).
-  - SIB2 LTE (RACH, `defaultPagingCycle`, $T_{300}/T_{301}/T_{310}/N_{310}$).
-  - SIB3, SIB4, SIB5 LTE (quy tắc chọn lại cell).
-- **L1: Truy nhập Vô tuyến LTE:** RACH Msg1-4, `RRCConnectionRequest`, `RRCConnectionSetup`, `RRCConnectionSetupComplete`, `RRCConnectionReject`.
-- **L2: Thủ tục Đính kèm Toàn trình (Attach Procedure):**
-  - UE gửi `Attach Request` lồng `PDN Connectivity Request`.
-  - eNB gửi S1AP `InitialUEMessage` tới MME.
-  - MME tương tác HSS qua giao diện S6a (Diameter `AIR/AIA` để lấy EPS-AKA vector, `ULR/ULA` để cập nhật vị trí).
-  - `Authentication Request / Response` (EPS-AKA tính toán theo Milenage).
-  - NAS `Security Mode Command / Complete`.
-  - ESM `Information Request / Response`.
-  - MME tương tác S-GW qua S11 bằng GTPv2-C (`Create Session Request / Response`), S-GW tương tác P-GW qua S5.
-  - S1AP `InitialContextSetupRequest` mang `Attach Accept` và `Activate Default EPS Bearer Context Request`.
-  - Trao đổi năng lực `UECapabilityEnquiry` / `UECapabilityInformation` (chuẩn LTE/NR) $\rightarrow$ S1AP `UECapabilityInfoIndication`.
-  - RRC `SecurityModeCommand / Complete`, `RRCConnectionReconfiguration / Complete`.
-  - eNB gửi S1AP `InitialContextSetupResponse`.
-  - UE gửi `Attach Complete` + `Activate Default EPS Bearer Context Accept`.
-- **L3: Yêu cầu Dịch vụ và Tìm gọi (Service Request & Paging 4G):**
-  - UE gửi bản tin ngắn `Service Request` (4 bytes).
-  - Downlink Data Notification (DDN) từ S-GW sang MME.
-  - S1AP `Paging` và RRC `Paging` (S-TMSI, Paging Frame / Paging Occasion tính theo $\text{IMSI} \pmod{1024}$).
-- **L4: Cập nhật Vùng theo dõi (TAU - Tracking Area Update):**
-  - TAU không đổi S-GW và TAU có chuyển đổi S-GW.
-  - Giao tiếp giữa các MME qua giao diện S10 (`Context Request / Response / Acknowledge`).
-- **L5: Hủy đính kèm (Detach 4G):** UE Detach hoặc Network Detach.
-- **L6: Chuyển giao 4G (X2 & S1 Handover):**
-  - X2 Handover: `HandoverRequest`, `HandoverRequestAcknowledge`, `mobilityControlInfo`, `SN Status Transfer`, `Path Switch Request`.
-  - S1 Handover khi không có liên kết X2 trực tiếp.
-  - Cấu hình khoảng trống đo lường (Measurement Gap gp0 / gp1).
-- **L7: Thoại qua LTE (VoLTE):**
-  - Thiết lập kênh mang chuyên dụng QCI = 1 (Dedicated Bearer).
-  - Luồng tín hiệu cuộc gọi SIP đầy đủ: `INVITE` $\rightarrow$ `183 Session Progress` $\rightarrow$ `PRACK` $\rightarrow$ `200 OK (PRACK)` $\rightarrow$ `UPDATE` $\rightarrow$ `200 OK (UPDATE)` $\rightarrow$ `180 Ringing` $\rightarrow$ `200 OK (INVITE)` $\rightarrow$ `ACK`.
-  - Kết thúc cuộc gọi (`BYE` $\rightarrow$ `200 OK`) và thu hồi Dedicated Bearer.
+## 4. Đặc tả Chi tiết các Story
 
 ---
 
-## 4. Yêu cầu Phi chức năng và Tiêu chí Đo lường (Measurable Criteria)
+### Story 0 (P1): Phát quảng bá, Dò Cell, Chọn PLMN và Chọn Cell
+- **Vì sao ưu tiên:** Là điều kiện tiên quyết bắt buộc trước mọi hoạt động truyền thông vô tuyến. UE không thể phát tín hiệu hay kết nối mạng nếu chưa đồng bộ tần số, đọc thông tin hệ thống và chọn được cell phù hợp.
+- **Kiểm độc lập thế nào:** Bật cell với cấu hình xác định, đặt UE ở các vị trí khác nhau. Kiểm tra UE tính toán đúng giá trị suy hao, RSRP, và công thức tiêu chuẩn S; UE chuyển trạng thái sang `Camped Normally` khi thỏa mãn điều kiện.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S0.1 (Chọn cell thành công khi tín hiệu tốt):**
+    - *Cho trước:* Cell 1 phát MIB (`scs30or120`) và SIB1 chứa $Q_{rxlevmin} = -120\text{ dBm}$ (mã hóa $-60$). UE đặt tại khoảng cách 50 m có $\text{RSRP} = -78.91\text{ dBm}$ (băng n41, $f_c = 2.55\text{ GHz}$).
+    - *Khi:* UE bật nguồn và tiến hành quét tần số.
+    - *Thì:* $S_{rxlev} = -78.91 - (-120) = +41.09\text{ dB} > 0$. UE chọn Cell 1 làm serving cell, chuyển trạng thái sang `Camped Normally` và sẵn sàng nhận lệnh RACH.
+  - **Kịch bản S0.2 (Từ chối cell khi dưới ngưỡng thu):**
+    - *Cho trước:* UE đặt tại khoảng cách 1000 m trong điều kiện che khuất (NLOS) có $\text{RSRP} = -128.07\text{ dBm}$.
+    - *Khi:* UE tính toán tiêu chuẩn S theo SIB1 ($Q_{rxlevmin} = -120\text{ dBm}$).
+    - *Thì:* $S_{rxlev} = -128.07 - (-120) = -8.07\text{ dB} \le 0$. UE đánh giá cell không khả dụng (not suitable) và tiếp tục tìm kiếm tần số khác.
+  - **Kịch bản S0.3 (Thông tin hệ thống SIB2..5 của NR):**
+    - *Cho trước:* gNB phát quảng bá các khối tin thông tin hệ thống.
+    - *Khi:* UE thu nhận SIB2, SIB3, SIB4, SIB5.
+    - *Thì:* SIB2 chứa thông tin chọn lại chung và tần số phục vụ (`cellReselectionInfoCommon`, `cellReselectionServingFreqInfo`); SIB3 chứa danh sách cell lân cận cùng tần số (`intraFreqNeighCellList`); SIB4 chứa danh sách tần số khác hệ thống NR (`interFreqCarrierFreqList`); SIB5 chứa danh sách tần số khác hệ thống E-UTRA (`carrierFreqListEUTRA`).
+
+---
+
+### Story 1 (P1): Truy nhập Ngẫu nhiên (RACH) và Thiết lập RRC
+- **Vì sao ưu tiên:** Chuyển đổi trạng thái của UE từ `RRC_IDLE` sang `RRC_CONNECTED`, tạo kênh mang báo hiệu vô tuyến SRB1 để truyền tải bản tin đăng ký ban đầu.
+- **Kiểm độc lập thế nào:** UE đã cắm trại ở Cell 1 khởi tạo thủ tục RACH. Kiểm tra đủ 4 bước Msg1..4, gán C-RNTI và thiết lập SRB1 thành công.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S1.1 (RACH 4 bước và RRCSetup thành công):**
+    - *Cho trước:* UE ở trạng thái `RRC_IDLE` đã nhận `RACH-ConfigCommon` từ SIB1.
+    - *Khi:* UE phát Preamble (Msg1) với RA-RNTI tính theo tài nguyên thời gian/tần số.
+    - *Thì:* gNB phản hồi MAC RAR (Msg2) mang Timing Advance, Uplink Grant và TC-RNTI; UE gửi `RRCSetupRequest` (Msg3) mang định danh ngẫu nhiên 39-bit và nguyên nhân `mo-Signalling`; gNB gửi `RRCSetup` (Msg4) mang cấu hình SRB1 và Contention Resolution MAC CE; UE phản hồi `RRCSetupComplete` chứa `dedicatedNAS-Message` và chuyển sang `RRC_CONNECTED`.
+  - **Kịch bản S1.2 (Tranh chấp RACH giữa 2 UE):**
+    - *Cho trước:* 2 UE cùng phát trùng mã Preamble trên cùng một tài nguyên PRACH.
+    - *Khi:* Cả 2 UE cùng nhận Msg2 và gửi Msg3 với 2 định danh ngẫu nhiên khác nhau.
+    - *Thì:* gNB chọn định danh của UE 1 đưa vào Contention Resolution Identity trong Msg4. UE 1 nhận diện khớp định danh và hoàn tất kết nối; UE 2 phát hiện tranh chấp thất bại, lui lại (backoff) và thực hiện lại RACH.
+
+---
+
+### Story 2 (P1): Đăng ký và Bảo mật 5G SA (Registration & Security)
+- **Vì sao ưu tiên:** Hoàn thành thủ tục đăng ký thuê bao vào mạng lõi 5GC, xác thực an ninh hai chiều, thiết lập ngữ cảnh an ninh tầng NAS và AS.
+- **Kiểm độc lập thế nào:** Khởi chạy cụm tiến trình UE, gNB, AMF, AUSF, UDM. Kiểm tra toàn bộ chuỗi bản tin N2/N1/SBI và trạng thái chuyển đổi sang `5GMM-REGISTERED`.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S2.1 (Đăng ký thành công và thứ tự an ninh chuẩn):**
+    - *Cho trước:* Thuê bao có thông tin hợp lệ trong UDM (SUPI, K, OPc khớp TS 35.208 Test Set 1).
+    - *Khi:* gNB chuyển tiếp `Registration Request` qua NGAP `InitialUEMessage`. AMF thực hiện xác thực 5G-AKA qua AUSF/UDM, gửi NAS `Authentication Request`, nhận `Authentication Response` mang RES* trùng khớp XRES*; kích hoạt NAS SMC. AMF gửi NGAP `InitialContextSetupRequest`.
+    - *Thì:* Thứ tự bản tin trên vô tuyến tuân thủ nghiêm ngặt chuẩn 3GPP TS 38.331 §5.6.1.1:
+      1. gNB thực hiện RRC `SecurityModeCommand` / `SecurityModeComplete` (kích hoạt bảo mật AS).
+      2. Chỉ sau khi AS Security đã kích hoạt, gNB mới gửi `UECapabilityEnquiry` và nhận `UECapabilityInformation`.
+      3. gNB gửi RRC `RRCReconfiguration` mang `Registration Accept`.
+      4. UE phản hồi `RRCReconfigurationComplete`, gNB gửi `InitialContextSetupResponse`.
+      5. UE gửi `Registration Complete`, chuyển sang `5GMM-REGISTERED`.
+  - **Kịch bản S2.2 (Từ chối đăng ký khi sai khóa K):**
+    - *Cho trước:* UE cấu hình sai khóa K so với dữ liệu tại UDM.
+    - *Khi:* UE nhận `Authentication Request` từ AMF và tính toán Milenage kiểm tra AUTN.
+    - *Thì:* Mã xác thực mạng MAC sai lệch. UE gửi `Authentication Failure` với nguyên nhân `MAC failure`. AMF chấm dứt quy trình và gửi `Authentication Reject`, phá hủy ngữ cảnh báo hiệu.
+  - **Kịch bản S2.3 (Lệch bộ đếm SQN và tái đồng bộ bằng AUTS):**
+    - *Cho trước:* Bộ đếm SQN tại UE lớn hơn bộ đếm lưu trong UDM do UE bị mất đồng bộ.
+    - *Khi:* UE nhận AUTN phát hiện giá trị SQN nằm ngoài cửa sổ hợp lệ.
+    - *Thì:* UE gửi `Authentication Failure` với nguyên nhân `Synch failure` mang trường thông tin `AUTS` (chứa $SQN_{MS} \oplus AK^*$ và $MAC-S$). UDM giải mã AUTS, khôi phục lại $SQN_{MS}$ của UE, cập nhật lại cơ sở dữ liệu và phát sinh Authentication Vector mới.
+
+---
+
+### Story 3 (P2): Phiên Dữ liệu PDU Session và Mặt bằng Người dùng (User Plane)
+- **Vì sao ưu tiên:** Cung cấp dịch vụ truyền dữ liệu người dùng (User Plane Connectivity), kích hoạt các quy tắc định tuyến PFCP và kênh mang vô tuyến DRB.
+- **Kiểm độc lập thế nào:** UE đã ở trạng thái `5GMM-REGISTERED` gửi yêu cầu thiết lập phiên PDU. Kiểm tra giao tiếp SMF-UPF qua PFCP N4, thiết lập DRB1/SDAP trên vô tuyến, và truyền gói tin ICMP ping qua đường hầm GTP-U N3.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S3.1 (Thiết lập phiên PDU thành công và truyền dữ liệu):**
+    - *Cho trước:* UE gửi `PDU Session Establishment Request` (IPv4, DNN `internet`, S-NSSAI SST=1).
+    - *Khi:* AMF điều phối sang SMF, SMF thiết lập phiên PFCP với UPF (cài đặt PDR, FAR, QER), cấp phát địa chỉ IP `10.45.0.2` cho UE; gNB thiết lập DRB1 và ánh xạ SDAP QFI=1 qua `RRCReconfiguration`.
+    - *Thì:* UE phát gói tin ICMP Echo Request; gNB đóng gói vào tiêu đề GTP-U (UDP port 2152) có kèm Extension Header PDU Session Container mang QFI=1 gửi tới UPF; UPF phản hồi Echo Reply; ping thành công.
+
+---
+
+### Story 4 (P2): Trạng thái Nghỉ, Đánh thức và Tìm gọi (Idle, Inactive, Paging)
+- **Vì sao ưu tiên:** Quản lý tài nguyên vô tuyến hiệu quả và tiết kiệm năng lượng cho thiết bị đầu cuối khi không có lưu lượng truyền dẫn.
+- **Kiểm độc lập thế nào:** Dừng truyền dữ liệu để kích hoạt giải phóng kết nối vô tuyến; gửi gói tin đường xuống từ UPF để kích hoạt quy trình tìm gọi toàn mạng.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S4.1 (Giải phóng về Idle và tìm gọi Paging):**
+    - *Cho trước:* UE ở trạng thái `RRC_CONNECTED`. Sau khoảng thời gian không hoạt động, gNB giải phóng kết nối qua `RRCRelease`, đưa UE về `CM-IDLE`.
+    - *Khi:* Có gói tin dữ liệu đường xuống gửi tới địa chỉ IP của UE tại UPF.
+    - *Thì:* UPF gửi thông báo `PFCP Session Report Request` tới SMF; SMF kích hoạt AMF gửi NGAP `Paging`; gNB phát RRC `Paging` trên kênh PCCH tương ứng Frame/Subframe của UE; UE nhận bản tin Paging, thực hiện RACH với nguyên nhân `mt-Access`, gửi bản tin NAS `Service Request` và khôi phục kênh truyền dữ liệu.
+  - **Kịch bản S4.2 (Chế độ RRC Inactive và phục hồi nhanh):**
+    - *Cho trước:* gNB gửi `RRCRelease` mang thông tin cấu hình `suspendConfig` (chứa I-RNTI, RNA).
+    - *Khi:* UE chuyển sang trạng thái `RRC_INACTIVE`. Khi phát sinh dữ liệu mới, UE phát `RRCResumeRequest` trên kênh UL-CCCH.
+    - *Thì:* gNB khôi phục ngữ cảnh đã treo, phản hồi `RRCResume` trên kênh DL-DCCH; UE hoàn tất bằng `RRCResumeComplete`, kết nối dữ liệu được khôi phục trực tiếp tại gNB mà không cần thực hiện lại các thủ tục trao đổi an ninh với mạng lõi AMF.
+
+---
+
+### Story 5 (P2): Tính Di động (Handover & Registration Update)
+- **Vì sao ưu tiên:** Đảm bảo tính liên tục của phiên dịch vụ khi thuê bao di chuyển qua lại giữa các vùng phủ sóng của các trạm thu phát.
+- **Kiểm độc lập thế nào:** Khởi chạy 2 trạm gNB (gNB 1 và gNB 2). Điều khiển tọa độ UE di chuyển từ vùng phủ Cell 1 sang Cell 2.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S5.1 (Báo cáo đo lường Sự kiện A3 và Chuyển giao qua Xn):**
+    - *Cho trước:* UE nhận cấu hình đo lường `measConfig` (Sự kiện A3: Offset = 2 dB, Hysteresis = 1 dB, TTT = 100 ms).
+    - *Khi:* UE di chuyển đến gần gNB 2 khiến $\text{RSRP}_{gNB2} > \text{RSRP}_{gNB1} + 3\text{ dB}$ duy trì liên tục trong suốt khoảng thời gian 100 ms.
+    - *Thì:* UE gửi `MeasurementReport`. gNB 1 gửi `HandoverRequest` sang gNB 2 qua giao diện Xn; gNB 2 chấp thuận bằng `HandoverRequestAcknowledge`; gNB 1 gửi RRC `RRCReconfiguration` mang `reconfigurationWithSync`; gNB 1 chuyển tiếp dữ liệu (`SN Status Transfer`); gNB 2 gửi NGAP `PathSwitchRequest` lên AMF để cập nhật đường dẫn đường xuống; chuyển giao hoàn tất không mất gói tin.
+
+---
+
+### Story 6 (P2): Xử lý Lỗi, Sự cố Vô tuyến và Bộ đếm Thời gian
+- **Vì sao ưu tiên:** Đảm bảo độ bền vững của hệ thống báo hiệu, kiểm chứng khả năng tự phục hồi khi xảy ra sự cố kênh truyền hoặc lỗi giao thức.
+- **Kiểm độc lập thế nào:** Cắt giảm mức tín hiệu vô tuyến để kích hoạt mất đồng bộ, hoặc chặn bắt bản tin trên đường truyền để kích hoạt timer đếm ngược.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S6.1 (Sự cố mất liên kết vô tuyến RLF và tái lập kết nối):**
+    - *Cho trước:* UE đang ở trạng thái `RRC_CONNECTED`.
+    - *Khi:* Mức thu RSRP rớt xuống dưới ngưỡng thu tối thiểu, lớp vật lý báo mất đồng bộ out-of-sync liên tiếp $N_{310} = 20$ lần, kích hoạt timer $T_{310} = 2000\text{ ms}$ đếm ngược đến hết hạn.
+    - *Thì:* UE tuyên bố xảy ra sự cố Radio Link Failure (RLF), tự động tìm kiếm cell tốt nhất còn lại và gửi `RRCReestablishmentRequest` trên kênh UL-CCCH; gNB phản hồi `RRCReestablishment` trên DL-DCCH; UE gửi `RRCReestablishmentComplete`, khôi phục kết nối.
+  - **Kịch bản S6.2 (Hoạt động của các Timer NAS chuẩn 3GPP):**
+    - *Cho trước:* Chặn bản tin phản hồi từ mạng hoặc từ UE.
+    - *Khi:* Các timer mạng $T_{3550}$ (chờ Registration Complete) và $T_{3560}$ (chờ Security Mode Complete) hết hạn sau 6 s; timer phía UE $T_{3510}$ (chờ Registration Accept) hết hạn sau 15 s.
+    - *Thì:* Phía mạng (AMF): phát lại bản tin `Registration Accept` (khi $T_{3550}$ hết hạn) hoặc `Security Mode Command` (khi $T_{3560}$ hết hạn). Ở lần hết hạn thứ 5 (sau đúng 4 lần phát lại theo TS 24.501 §5.5.1.2.7 và §5.4.1.2.5), AMF dừng phát lại và giải phóng toàn bộ ngữ cảnh tạm thời. Phía UE: khi $T_{3510}$ hết hạn, UE tăng bộ đếm số lần thử registration attempt counter (tối đa 5 lần theo TS 24.501 §5.5.1.2.6) và thực hiện phát lại `Registration Request`.
+
+---
+
+### Story 7 (P2): Hệ thống 4G LTE Đối chiếu Đầy đủ
+- **Vì sao ưu tiên:** Cung cấp hệ quy chiếu trực quan đối chiếu cấu trúc bản tin, sự tiến hóa của giao thức và các thực thể mạng giữa 4G LTE và 5G SA.
+- **Kiểm độc lập thế nào:** Khởi chạy cụm tiến trình eNB, MME, SGW, PGW, HSS, PCRF, P-CSCF. Thực hiện các kịch bản đính kèm mạng (Attach), tìm gọi, cập nhật vùng theo dõi (TAU), chuyển giao (X2/S1 Handover) và cuộc gọi thoại VoLTE.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S7.1 (Thủ tục Đính kèm 4G Attach toàn trình):**
+    - *Cho trước:* Thuê bao LTE cấu hình thông tin trên HSS.
+    - *Khi:* UE gửi `Attach Request` lồng `PDN Connectivity Request`.
+    - *Thì:* eNB chuyển tiếp qua S1AP `InitialUEMessage`. MME thực hiện nhận thực EPS-AKA qua giao diện S6a (Diameter `AIR/AIA`), kích hoạt NAS SMC, gửi ESM Information Request/Response, tạo phiên dữ liệu qua S11/S5 GTPv2-C, gửi S1AP `InitialContextSetupRequest`. eNB kích hoạt an ninh tầng AS và gửi `RRCConnectionReconfiguration` mang `Attach Accept`. UE phản hồi `Attach Complete`, hoàn tất phiên đính kèm.
+  - **Kịch bản S7.2 (Cuộc gọi thoại VoLTE và kênh mang chuyên dụng QCI 1):**
+    - *Cho trước:* UE 4G đã đính kèm mạng và đăng ký dịch vụ IMS thành công.
+    - *Khi:* UE thực hiện cuộc gọi thoại qua luồng báo hiệu SIP: `INVITE` $\rightarrow$ `183 Session Progress` $\rightarrow$ `PRACK` $\rightarrow$ `200 OK` $\rightarrow$ `UPDATE` $\rightarrow$ `180 Ringing` $\rightarrow$ `200 OK` $\rightarrow$ `ACK`.
+    - *Thì:* Mạng kích hoạt thiết lập kênh mang chuyên dụng QCI = 1 (Dedicated Bearer) qua giao diện S11 `Create Bearer Request` và S1AP `E-RABSetupRequest`. Sau khi cuộc gọi kết thúc bằng bản tin `BYE`, mạng tự động thu hồi kênh mang QCI 1.
+
+---
+
+### Story 8 (P3): Dịch vụ Thoại 5G VoNR và EPS Fallback
+- **Vì sao ưu tiên:** Hoàn thiện kiến trúc thoại chất lượng cao trên nền 5G SA và cơ chế chuyển đổi dự phòng cuộc gọi về mạng 4G khi vùng phủ 5G chưa tối ưu.
+- **Kiểm độc lập thế nào:** Cấu hình trạm gNB hỗ trợ hoặc không hỗ trợ QoS Flow 5QI = 1.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S8.1 (Cuộc gọi VoNR trực tiếp trên 5G):** Khi mạng 5G hỗ trợ thoại, UE thực hiện cuộc gọi qua máy chủ IMS, SMF kích hoạt luồng QoS Flow 5QI = 1 qua PDU Session Modification.
+  - **Kịch bản S8.2 (EPS Fallback sang 4G LTE):** Khi gNB nhận được yêu cầu thiết lập luồng thoại nhưng tế bào hiện tại chưa hỗ trợ thoại vô tuyến, gNB phát lệnh chuyển hướng (Redirection) hoặc chuyển giao (Handover) kèm thông tin đo lường điều khiển UE chuyển về trạm eNB 4G lân cận để tiếp tục xử lý cuộc gọi qua VoLTE.
+
+---
+
+## 5. Đặc tả Ca Biên (Edge Cases)
+
+1. **2 UE đăng ký đồng thời (Tranh chấp và phân định danh tính):**
+   - 2 UE cùng phát Msg1 trên cùng một tài nguyên PRACH. Tiến trình Kênh Vô tuyến (Air) tạo ra xung đột thực sự: một UE thắng tranh chấp tại Msg4, UE còn lại nhận diện không khớp và tự động lui lại để khởi tạo lại thủ tục RACH.
+   - Khi cả 2 UE đã kết nối, các thực thể gNB và AMF cấp phát các bộ định danh độc lập hoàn toàn: C-RNTI khác nhau, `RAN-UE-NGAP-ID` khác nhau, `AMF-UE-NGAP-ID` khác nhau, và cấp phát 5G-GUTI riêng biệt, đảm bảo các luồng sự kiện trace không bị nhầm lẫn.
+2. **UE lạ (Thuê bao không tồn tại trong cơ sở dữ liệu UDM):**
+   - UE gửi `Registration Request` với SUCI/SUPI không tồn tại trong UDM.
+   - UDM phản hồi mã lỗi 404 Not Found tới AUSF/AMF.
+   - AMF gửi bản tin NAS `Registration Reject` với mã nguyên nhân chuẩn 3GPP Cause #3 (Illegal UE theo đúng TS 24.501 §5.5.1.2.5). Bản tin từ chối từ mạng tuyệt đối không bổ sung hay để lộ thêm bất kỳ định danh thuê bao nhạy cảm nào ngoài những gì UE đã truyền lên ban đầu.
+3. **Chạy lần hai (Clean Reset và Bảo toàn Bộ đếm SQN):**
+   - Khi hệ thống chạy lại kịch bản lần thứ hai, trạng thái socket và bộ nhớ tạm của các tiến trình được dọn dẹp sạch sẽ.
+   - Để tránh lỗi `Synch failure` ngoài ý muốn do lệch SQN giữa USIM và UDM, hệ thống hỗ trợ cơ chế đồng bộ hoặc tái lập trạng thái khởi tạo đồng bộ cho bộ đếm SQN của thuê bao thử nghiệm.
+   - Thông tin nhận dạng cũ (như 5G-GUTI của phiên trước) nếu còn lưu tại UE sẽ kích hoạt thủ tục `Identity Request` / `Identity Response` chuẩn để AMF yêu cầu UE cung cấp lại SUCI ban đầu.
+4. **Xử lý khi một Thực thể Mạng (NF) tắt đột ngột:**
+   - Nếu một NF (như AUSF hoặc SMF) bị tắt giữa chừng, tiến trình đối tác (như AMF) không bị treo vĩnh viễn (deadlock), ghi nhận sự kiện timeout socket trong vòng $\le 5$ giây theo Đồng hồ ảo (SimClock) và gửi thông báo lỗi thích hợp tới các bên liên quan.
+   - Nếu tiến trình Bộ thu Vết (Trace Collector) gặp sự cố, các tiến trình NF mạng vẫn tiếp tục vận hành thông suốt các thủ tục báo hiệu, hàng đợi sự kiện trace tự động xả bớt khi đầy và ghi nhận số lượng sự kiện bị bỏ qua.
+   - Nếu trạm gNB bị tắt đột ngột khi UE đang ở trạng thái `CONNECTED`, UE phát hiện mất đồng bộ vô tuyến và tự động kích hoạt thủ tục RLF sau khi hết hạn timer $T_{310}$.
+5. **Thao tác điều khiển trên Giao diện:**
+   - Người dùng nhấp đúp liên tiếp nút "Tiếp tục" (Next Step): Giao diện tự động vô hiệu hóa lệnh thừa, đảm bảo mỗi bước chuyển trạng thái chỉ tiêu thụ đúng một sự kiện bản tin.
+   - Bản tin đến sai trạng thái (ví dụ nhận Security Mode Complete khi chưa gửi Command): Thực thể nhận từ chối xử lý và ghi nhận cảnh báo Protocol Error (Cause #98 hoặc #111) theo chuẩn 3GPP.
+6. **UE nằm ngoài vùng phủ sóng:**
+   - Khi UE di chuyển vào vùng không có bất kỳ cell nào thỏa mãn tiêu chuẩn lựa chọn ($S_{rxlev} \le 0$), UE tự động chuyển sang trạng thái `Any-Cell Selection` / `No Service` và không phát bất kỳ tín hiệu Uplink nào.
+
+---
+
+## 6. Tiêu chí Nghiệm thu Đo lường Được
 
 | Tiêu chí | Ngưỡng định lượng | Phương pháp đo lường / Công cụ kiểm chứng |
 | :--- | :--- | :--- |
-| **Tính chuẩn xác mã hóa** | $0$ gói tin lỗi (`0 packets`) | `tshark -r trace.pcapng -Y "_ws.malformed"` trả về rỗng. |
-| **Tốc độ thực thi Story 1** | Dưới $3.0$ giây ($< 3\text{ s}$) | Đo thời gian chạy tự động từ lúc bật hệ thống đến khi nhận `Registration Complete`. |
-| **Độ phủ giải mã trực quan** | $100\%$ bản tin | Mọi bản tin hiển thị trên Sequence Diagram đều có cây giải mã ASN.1/TLV đầy đủ và bảng hex tương ứng. |
-| **Độ phủ giải thích tiếng Việt** | $\ge 90\%$ các trường chính | Kiểm tra chéo file từ điển ngữ nghĩa `data/explanations_*.json` đối với tất cả IE bắt buộc trong chuẩn 3GPP. |
-| **Độ chính xác thuật toán mật mã** | $100\%$ trùng khớp Test Vectors | Kiểm thử tự động qua toàn bộ vector mẫu chuẩn: Milenage (3GPP TS 35.208 Test Sets 1–6), KDF (3GPP TS 33.501 Annex A), NIA2/NEA2. |
-| **Độ ổn định hệ thống đa tiến trình** | $100\%$ không treo / deadlock | Kịch bản 2 UE chạy song song không xung đột; reset trạng thái sạch sẽ giữa các lần chạy liên tiếp; tắt bất kỳ tiến trình nào các bên còn lại đều ghi nhận timeout/disconnect có log rõ ràng. |
-| **Độ bao phủ kiểm thử tự động** | Toàn bộ xanh (`100% pass`) | Chạy bộ test tự động bằng lệnh `pytest` trên môi trường Windows. |
-| **Khởi chạy hệ thống một lệnh** | 1 dòng lệnh duy nhất | `python run.py --scenario registration` khởi chạy đồng bộ toàn bộ cụm tiến trình và giao diện web. |
-
----
-
-## 5. Ranh giới và Giới hạn (Out of Scope)
-- Không bao gồm tầng vật lý vô tuyến thực (sóng điện từ RF, anten phần cứng, DSP, mã hóa kênh LDPC/Polar, điều chế QAM, mô phỏng lỗi khối BLER thời gian thực).
-- Thủ tục RACH được mô phỏng ở mức trao đổi bản tin logic MAC (Preamble Msg1, MAC RAR Msg2, Msg3, Msg4 Contention Resolution CE).
-- Không đo kiểm hiệu năng thông lượng tối đa (Gbps) của mạng thương mại; hệ thống tập trung hoàn toàn vào tính chân thực của **thủ tục báo hiệu (Control Plane Signaling)**.
+| **Tính chuẩn xác của gói tin xuất ra** | **Đạt đồng thời 5 điều kiện:**<br>1. Số gói lỗi Malformed $= 0$<br>2. Cảnh báo mức Warning trở lên $= 0$<br>3. Số gói rơi về dữ liệu thô không nhận diện $= 0$<br>4. Tên giao thức và chuỗi thông tin tóm tắt hiển thị đúng chuẩn<br>5. Không có khung tin nào chỉ dừng ở exported_pdu chưa phân rã | Chạy công cụ phân tích bắt gói độc lập để kiểm chứng tự động toàn bộ luồng gói tin xuất ra theo các bộ lọc lỗi và giao thức tương ứng. |
+| **Thời gian thực thi Story 1** | Dưới $3.0$ giây ($< 3\text{ s}$) | Đo thời gian từ khi UE phát Msg1 đến khi nhận bản tin `Registration Complete` tại AMF, thực hiện ở trạng thái tiến trình đã nạp ấm (warm cache). |
+| **Độ phủ giải mã trực quan** | $100\%$ bản tin | Mọi bản tin xuất hiện trên sơ đồ tuần tự đều có cây giải mã phân cấp chi tiết và hex thô đi kèm. |
+| **Độ phủ giải thích tiếng Việt** | $\ge 90\%$ các trường bắt buộc (Mandatory IEs) | Đối chiếu với file từ điển dữ liệu độc lập; mỗi trường có định nghĩa tiếng Việt và mã điều mục 3GPP tham chiếu. |
+| **Độ chính xác thuật toán mật mã** | $100\%$ trùng khớp | Vượt qua toàn bộ bộ vector thử chuẩn hóa của 3GPP TS 35.208 (Test Sets 1..6) và TS 33.501 Phụ lục C.4. |
+| **Độ bao phủ kiểm thử tự động** | $100\%$ Passed | Toàn bộ các ca kiểm thử tự động (Unit test, Integration test, E2E test) đều đạt trạng thái thành công tuyệt đối. |
