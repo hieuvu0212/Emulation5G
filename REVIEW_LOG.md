@@ -1235,3 +1235,138 @@ Sửa tài liệu sau đây TRƯỚC task ghi trong ngoặc (làm chung lượt 
 Thứ tự làm đề xuất: T0.1 -> T0.2a -> T0.2c -> T0.2b -> T0.5 -> (sửa 1,2) -> T0.3a -> ...
 Gửi nghiệm thu sau T0.1 (Milenage Test Sets 1..6 + KDF) trước khi đi tiếp.
 ```
+
+
+---
+---
+
+# Review 4: Nghiệm thu Task T0.1 (Milenage và KDF)
+
+Ngày: 2026-11-01. Commit mốc tài liệu `e70d0a1` (local, **chưa push**: `git ls-remote` vẫn `74f19d8`). Code T0.1 chưa commit: `emu5g/`, `tests/`, `pytest.ini`.
+Đầu vào: `REVIEW_REQUEST.md` (T0.1), `emu5g/crypto/milenage.py`, `emu5g/crypto/kdf.py`, `tests/test_t0_1_crypto.py`.
+
+## Kết luận: **CHƯA ĐẠT**: Milenage đạt, KDF chưa có test thật
+
+* **Milenage: ĐẠT.** Đầu vào và giá trị mong đợi của Test Set 1, 3, 4, 5, 6 khớp **65/65** với văn bản TS 35.208 V4.0.0. Test bắt được **5/5** đột biến thuật toán.
+* **KDF: CHƯA ĐẠT.** Test chỉ kiểm độ dài khóa. Phép thử "RFC 4231 TC2" gọi thẳng `cryptography.hmac`, **không đi qua `emu5g.crypto.kdf`**. Kết quả: 6/6 đột biến KDF (sai FC, sai P0, sai độ dài Li, cắt nhầm 128 bit) đều **lọt**, cả lỗi cũ `K_RRCint P0 = 0x02` của PLAN. Toàn bộ Story 2 (5G-AKA, NAS/AS security) dùng KDF.
+
+---
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pip install -r requirements.txt          # venv reviewer giờ có đúng phiên bản ghim
+& $P -m pytest tests/test_t0_1_crypto.py -v -s   # 8 passed
+& $P review\t01_crosscheck.py                    # Milenage/KDF độc lập của reviewer vs code emu5g
+& $P review\t01_vs_ts35208.py <35208.txt>        # so với văn bản TS 35.208 V4.0.0 (pdftotext -layout)
+& $P review\t01_mutations.py                     # 11 đột biến vào emu5g/crypto
+```
+Nguồn văn bản chuẩn: [3GPP TS 35.208 V4.0.0 (ETSI)](https://portal.etsi.org/new3g/TB/other/algorithms/35208-400.pdf). Trích chữ bằng `pdftotext -layout` (công cụ có sẵn trong Git Bash `/ucrt64/bin`).
+
+---
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo | Kết quả |
+|---|---|---|
+| Test của Antigravity | `pytest tests/test_t0_1_crypto.py -v` (pytest 8.3.3, cài từ `requirements.txt`) | `8 passed in 0.33s` |
+| Vector so với văn bản chuẩn | `t01_vs_ts35208.py` | set1, set3, set4, set5, set6: **KHỚP 13/13** mỗi bộ (K, RAND, SQN, AMF, OP, OPc, f1, f1*, f2, f5, f3, f4, f5*) |
+| Milenage độc lập | `t01_crosscheck.py` (1): Milenage của reviewer (`review/r1_crypto_check.py`, viết ở Review 1) chạy trên 6 bộ đầu vào của test | 6/6 bộ, 0 giá trị lệch |
+| Đột biến Milenage | `t01_mutations.py` A1–A5 (r5, c5, chiều xoay, f1* lấy nhầm nửa, RES lấy nhầm nửa) | **5/5 bị bắt** (`6 failed, 2 passed`) |
+| Khung KDF | `t01_crosscheck.py` (2): `kdf(key,0x6A,P0,P1)` so với `HMAC(key, FC‖P0‖L0‖P1‖L1)` do reviewer tự dựng | True |
+| Chuỗi khóa | K_AUSF, K_SEAF, K_AMF, K_NASint, K_NASenc, K_gNB của `emu5g` so với `r1_crypto_check.py` | trùng cả 6 (hai bản viết độc lập cho cùng kết quả; đây **chưa** phải vector 3GPP) |
+| Khóa AS | `derive_k_rrc_int` P0 = 0x04, `derive_k_rrc_enc` P0 = 0x03 (`kdf.py`) | đúng TS 33.501 Bảng A.8-1 (R2-6 đã thực hiện trong code) |
+| Thư viện | `kdf.py`, `milenage.py` chỉ import `cryptography` | không có CryptoMobile, không cần MSVC |
+| R3-5 | PLAN §8.3 dòng 482, 492–493 | TICK mỗi 10 ms thật; phát hiện collector chết bằng `time.monotonic()` > 3.0 s |
+| R3-6..R3-9 | PLAN | bỏ "Paging CE"; giữ một S-CSCF (`.26`); eNB 1.835 GHz; ngưỡng Air chỉ còn RSRP ≥ −140 dBm |
+| Git | `git log`, `git ls-remote origin` | commit `e70d0a1` có đủ tài liệu và `review/`; không push; `.gitignore` loại `review/.venv`, `out/`, `*.pcapng`, `__pycache__/` |
+
+---
+
+## 3. Phải sửa
+
+| # | Mức | Vấn đề | Tự kiểm lại bằng | Xong trước |
+|---|---|---|---|---|
+| T01-1 | **Chặn T0.1** | Test KDF không kiểm hàm KDF: 0/6 đột biến bị bắt | `review\t01_mutations.py` → B1–B6 phải chuyển sang BẮT ĐƯỢC | đóng T0.1 |
+| T01-2 | Trung bình | `derive_k_amf("imsi-001010000000001")` cho khóa **khác** `derive_k_amf("001010000000001")`, không báo lỗi gì | `t01_crosscheck.py` dòng cuối: `False` | T2.2a |
+| T01-3 | Thấp | Test "set2" ghi nguồn "TS 35.208 §4.3.2", nhưng trong TS 35.208 §4.3.2 **giống hệt** §4.3.1 (`t01_vs_ts35208.py`: `§4.3.2 giống hệt §4.3.1: True`). Bộ vector K = 0396eb31… là thật (OPc `53c15671…` có trong tài liệu SAGE [S3-020238](https://3gpp.org/FTP/tsg_sa/WG3_Security/TSGS3_23_Victoria/Docs/PDF/S3-020238.pdf)), nhưng nguồn ghi sai | `t01_vs_ts35208.py` | đóng T0.1 |
+| T01-4 | Thấp | TS 35.208 có Test Set 1..20 (mục lục §4.3.1–§4.3.20); TASKS chỉ đòi 1..6. Thêm 7..20 gần như không tốn gì (parse sẵn bằng `t01_vs_ts35208.py`) | — | tùy chọn |
+
+### T01-1. Test KDF phải kiểm chính hàm KDF
+
+**Vấn đề (đã đo, `review/t01_mutations.py`)**
+```
+[LỌT    ] B1 KDF: độ dài Li 1 byte thay vì 2         -> 8 passed
+[LỌT    ] B2 RES* lấy 128 bit đầu thay vì cuối       -> 8 passed
+[LỌT    ] B3 K_gNB access type 3GPP = 0x02           -> 8 passed
+[LỌT    ] B4 K_NASint dùng P0 0x01 (của enc)         -> 8 passed
+[LỌT    ] B5 K_SEAF FC 0x6C -> 0x6D                  -> 8 passed
+[LỌT    ] B6 K_RRCint P0 0x04 -> 0x02 (lỗi cũ PLAN)  -> 8 passed
+```
+`tests/test_t0_1_crypto.py::test_kdf_rfc4231_tc2_and_5g_chain` tính RFC 4231 bằng `hmac.HMAC(...)` trực tiếp, rồi với chuỗi 5G chỉ `assert len(...) == 32/16`. Mọi KDF trả 32 byte đều qua.
+
+**File cần sửa**: `tests/test_t0_1_crypto.py` (sửa). Không cần đổi `kdf.py`, trừ T01-2.
+
+**Cách code**: ba lớp kiểm, không cần vector 3GPP (vì không có):
+1. **Khung chuỗi S** viết tay bằng hex: ví dụ `kdf(b'\x0b'*32, 0x6C, b'AB')` phải bằng `HMAC(b'\x0b'*32, bytes.fromhex('6c' '4142' '0002'))`. Chuỗi S ghi **literal** trong test, không dựng bằng vòng lặp giống `kdf()`. Bắt được B1.
+2. **Bảng hằng số theo chuẩn**: một test duyệt bảng, mỗi dòng ghi mục TS 33.501:
+
+   | Hàm | FC | P0 | Cắt | Mục |
+   |---|---|---|---|---|
+   | derive_k_ausf | 0x6A | SNN, SQN⊕AK | 256 bit | A.2 |
+   | derive_res_star | 0x6B | SNN, RAND, RES | **128 bit cuối** | A.4 |
+   | derive_k_seaf | 0x6C | SNN | 256 | A.6 |
+   | derive_k_amf | 0x6D | SUPI, ABBA | 256 | A.7 |
+   | derive_k_nas_enc / int | 0x69 | 0x01 / 0x02, alg | 128 cuối | A.8 |
+   | derive_k_rrc_enc / int | 0x69 | 0x03 / 0x04, alg | 128 cuối | A.8 |
+   | derive_k_gnb | 0x6E | UL NAS COUNT (4 B), 0x01 (3GPP) | 256 | A.9 |
+
+   Mỗi dòng: `assert derive_x(...) == kdf(key, FC, *P)[slice]`, với FC/P0/slice **chép từ bảng**, không lấy từ code. Bắt được B2–B6.
+3. **Giá trị đóng băng đối chuẩn chéo**: dùng 9 giá trị K_AUSF … K_RRCint mà test đang in (đã trùng với cài đặt độc lập của reviewer). Ghi rõ trong test: "đối chuẩn chéo 2 cài đặt; thay bằng giá trị Open5GS khi xong T0.0d".
+
+Cách đã LOẠI BỎ: giữ RFC 4231 như là "test KDF". RFC 4231 kiểm HMAC của thư viện, không kiểm cách `kdf()` ghép FC‖P‖L. Vẫn giữ test này, nhưng đổi tên thành `test_hmac_primitive_rfc4231`.
+
+**⚠️ Bẫy bảo mật**: không in khóa thật ra log. Ở đây là khóa thử TS 35.208 nên được in, nhưng ghi rõ điều đó trong test.
+**⚠️ Bẫy dữ liệu và lỗi**: lớp 2 phải dùng hằng số viết tay. Nếu test import hằng số từ `kdf.py` thì sai ở code cũng là sai ở test, và B4/B5/B6 vẫn lọt.
+**Cách test**: `& $P review\t01_mutations.py` → `Tổng: test bắt được 11/11 đột biến`.
+**Xong là khi nào**: 11/11; `pytest` vẫn xanh; REVIEW_REQUEST dán output của `t01_mutations.py`.
+
+### T01-2. Chuẩn hóa SUPI cho K_AMF ở một chỗ
+
+**Vấn đề**: `derive_k_amf` nhận `str` hoặc `bytes` tùy ý. Truyền dạng SUPI theo SBI (`"imsi-001010000000001"`) thì ra khóa khác, không có lỗi nào. Cả `review/r1_crypto_check.py` lẫn test hiện tại đều dùng chuỗi chữ số không có tiền tố. UDM/AMF ở Story 2 sẽ cầm SUPI dạng `imsi-…` (TS 29.571).
+**Sửa**: trong `kdf.py`, nếu SUPI có dạng `imsi-…` thì hoặc bỏ tiền tố, hoặc `raise ValueError`, rồi ghi rõ trong docstring lựa chọn đó cùng mục TS 33.501 A.7. Thêm test cho cả hai dạng đầu vào.
+**Kiểm**: `t01_crosscheck.py` dòng cuối phải in `True` (nếu chọn bỏ tiền tố) hoặc test có `pytest.raises(ValueError)` (nếu chọn báo lỗi).
+**Xong trước**: T2.2a.
+
+---
+
+## 4. Việc của người dùng
+
+* `D:\git_admin_trash` vẫn còn (git dir cũ, remote `hieuvu0212/Emulation5G`). Tự xóa khi tiện.
+
+## 5. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 4: Nghiệm thu Task T0.1". Kết luận: CHƯA ĐẠT.
+Milenage ĐẠT (65/65 giá trị khớp TS 35.208, 5/5 đột biến bị bắt). KDF CHƯA có test thật (0/6 đột biến bị bắt).
+Chỉ sửa tests/ và emu5g/crypto/kdf.py. Không push.
+
+1. (T01-1, chặn) Viết lại test KDF trong tests/test_t0_1_crypto.py theo 3 lớp:
+   a. Khung S: so kdf(b'\x0b'*32, 0x6C, b'AB') với HMAC-SHA256 của chuỗi S viết LITERAL hex '6c41420002'.
+   b. Bảng hằng số TS 33.501 (A.2 0x6A, A.4 0x6B + 128 bit cuối, A.6 0x6C, A.7 0x6D, A.8 0x69 với P0 01/02/03/04,
+      A.9 0x6E + COUNT 4 byte + 0x01): mỗi derive_* == kdf(key, FC, *P)[slice], FC/P0/slice viết tay trong test,
+      KHÔNG import từ kdf.py.
+   c. Đóng băng 9 giá trị K_AUSF..K_RRCint đang in, ghi "đối chuẩn chéo, thay bằng Open5GS sau T0.0d".
+   Đổi tên test RFC 4231 thành test_hmac_primitive_rfc4231.
+   Xong khi: review/.venv/Scripts/python.exe review/t01_mutations.py in "test bắt được 11/11 đột biến".
+2. (T01-2) derive_k_amf: xử lý SUPI dạng "imsi-..." (bỏ tiền tố hoặc raise ValueError), ghi docstring + mục TS 33.501 A.7,
+   thêm test cho cả hai dạng.
+3. (T01-3) Sửa nguồn của test "set2": đây là vector của SAGE / TS 35.207, KHÔNG phải TS 35.208 §4.3.2
+   (TS 35.208 §4.3.2 giống hệt §4.3.1). Sửa cả docstring và REVIEW_REQUEST.
+4. (tùy chọn, T01-4) Thêm Test Set 7..20 của TS 35.208.
+
+Báo nghiệm thu: chạy pytest tests/ -v ; review/.venv/Scripts/python.exe review/t01_mutations.py ;
+review/.venv/Scripts/python.exe review/t01_crosscheck.py. Dán output nguyên văn vào REVIEW_REQUEST.md.
+Khi đạt mới commit "feat(crypto): T0.1 Milenage + KDF" (không push). Dừng chờ review.
+```

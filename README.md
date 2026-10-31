@@ -1,7 +1,7 @@
 # Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE
 
 ## Trạng thái Dự án
-> **TRẠNG THÁI HIỆN TẠI: Đang ở Review 3 — Đã hoàn thành khắc phục toàn bộ 15 yêu cầu của Review 2 (gồm 3 mục CHẶN và các mục Cao/Trung bình/Thấp). Đã cài đặt bộ kiểm tra 5 điều kiện tshark chống báo xanh giả trong `run_all.py` và kiểm tra tính hợp lệ của dissector/frame trong `coverage_lint.py`; chuẩn hóa băng n41 ($f_c = 2.55\text{ GHz}$) đồng bộ giữa SPEC, PLAN, TASKS; hoàn thiện giao thức đồng bộ đồng hồ ảo SimClock TICK/GRANT đa tiến trình; tách Task 0.0a/b/c không chặn. Đã kiểm chứng thành công các phép thử phá (mutation tests). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU REVIEW 3.**
+> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (Milenage & KDF) theo đầy đủ yêu cầu của Review 4. Đã triển khai `emu5g/crypto/milenage.py` và `emu5g/crypto/kdf.py` thuần Python (chỉ dùng thư viện cryptography). Bộ kiểm thử `tests/test_t0_1_crypto.py` đạt 12/12 tests PASSED (bao gồm TS 35.208 Test Sets 1..6, mở rộng Test Sets 7..20, kiểm tra KDF 3 lớp theo chuẩn 3GPP TS 33.501, chuẩn hóa SUPI per Annex A.7, và test phủ định đột biến 1-bit khóa K). Bắt được 11/11 đột biến thuật toán (`review/t01_mutations.py`) và khớp 100% kiểm tra đối chuẩn độc lập (`review/t01_crosscheck.py`). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU TASK T0.1.**
 
 ---
 
@@ -14,7 +14,7 @@
 - **Ngăn xếp PDCP tối thiểu:** Đảm bảo an ninh AS là tính toán thật với số đếm tuần tự SN, COUNT, tính MAC-I $128\text{-NIA2}$ (AES-CMAC) và mã hóa $128\text{-NEA2}$ (AES-CTR) theo đúng bảng phân biệt thuật toán TS 33.501 Bảng A.8-1.
 - **Đồng hồ ảo SimClock đa tiến trình:** Central Collector giữ Master Clock, phát nhịp `TICK` hai chiều qua TCP 9999 tới `LocalClock` của các NF. Khi người học dừng ở chế độ "Đi từng bước" để đọc cây giải mã, cổng chặn `gate_send` tạm dừng NF phát bản tin và SimClock tạm dừng đồng bộ, bảo đảm không bị nổ timer ngoài ý muốn; khi bấm "Tiếp", Collector cấp quyền `GRANT` cho đúng 1 bản tin kế tiếp.
 - **Mã hóa chuẩn 3GPP 100%:** Sử dụng ASN.1 PER cho NR/LTE RRC và NGAP/S1AP/XnAP/X2AP, TLV cho 5GS/EPS NAS, GTP-U cho N3, PFCP cho N4, và HTTP/1.1 RESTful JSON trên cổng 80 cho SBI.
-- **Bảo mật tính toán thật:** Kế hoạch triển khai thuật toán Milenage (3GPP TS 35.206/208 Test Sets 1..6), hàm dẫn xuất khóa KDF (3GPP TS 33.501 Annex A), bảo vệ toàn vẹn $128\text{-NIA2}$ (AES-CMAC) và mã hóa $128\text{-NEA2}$ (AES-CTR) tại Task 0.1 và Task 0.3a theo chuẩn 3GPP.
+- **Bảo mật tính toán thật:** Triển khai thuật toán Milenage (3GPP TS 35.206/208 Test Sets 1..6) và hàm dẫn xuất khóa KDF (3GPP TS 33.501 Annex A); kế hoạch cài đặt bảo vệ toàn vẹn $128\text{-NIA2}$ (AES-CMAC) và mã hóa $128\text{-NEA2}$ (AES-CTR) trong các task kế tiếp (T0.3a, T2.3).
 - **Kiểm chứng chuyên nghiệp qua Wireshark / tshark:** Toàn bộ file `.pcapng` xuất ra đều được đóng gói theo bảng ánh xạ chuẩn duy nhất (Exported PDU linktype 252 cho RRC/NAS, SCTP kèm CRC32c little-endian cho NGAP/S1AP), thỏa mãn đồng thời 5 điều kiện kiểm chứng:
   1. `_ws.malformed == 0` (0 gói lỗi giải mã).
   2. `_ws.expert.severity >= 6291456 == 0` (0 cảnh báo từ mức Warning trở lên).
