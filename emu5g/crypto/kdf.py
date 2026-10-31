@@ -133,11 +133,11 @@ def derive_k_amf(
     P1 = ABBA parameter (default 2 octets 0x0000)
     Key = K_SEAF (32 octets)
 
-    Per 3GPP TS 33.501 Annex A.7:
-    "In case the SUPI is an IMSI, the SUPI type is not included and only the decimal
-    digits of the IMSI shall be used as an ASCII string."
-    If SUPI is passed with prefix 'imsi-' (e.g. 'imsi-001010000000001' from SBI TS 29.571),
-    the prefix is automatically stripped to conform to TS 33.501 Annex A.7.
+    Diễn giải theo 3GPP TS 33.501 Annex A.7:
+    Khi SUPI là một IMSI, loại SUPI không được bao gồm và chỉ các chữ số
+    thập phân của IMSI được dùng dưới dạng chuỗi ASCII.
+    Nếu SUPI được truyền kèm tiền tố 'imsi-' (ví dụ 'imsi-001010000000001' từ SBI TS 29.571),
+    tiền tố sẽ tự động được loại bỏ để tuân thủ TS 33.501 Annex A.7.
 
     Returns:
         32-byte K_AMF.

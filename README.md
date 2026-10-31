@@ -1,7 +1,7 @@
 # Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE
 
 ## Trạng thái Dự án
-> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (Milenage & KDF) theo đầy đủ yêu cầu của Review 4. Đã triển khai `emu5g/crypto/milenage.py` và `emu5g/crypto/kdf.py` thuần Python (chỉ dùng thư viện cryptography). Bộ kiểm thử `tests/test_t0_1_crypto.py` đạt 12/12 tests PASSED (bao gồm TS 35.208 Test Sets 1..6, mở rộng Test Sets 7..20, kiểm tra KDF 3 lớp theo chuẩn 3GPP TS 33.501, chuẩn hóa SUPI per Annex A.7, và test phủ định đột biến 1-bit khóa K). Bắt được 11/11 đột biến thuật toán (`review/t01_mutations.py`) và khớp 100% kiểm tra đối chuẩn độc lập (`review/t01_crosscheck.py`). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU TASK T0.1.**
+> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (đạt Review 5, 20/20 Test Sets TS 35.208, bắt 17/17 đột biến, hoàn thành sửa nhỏ T01-5/T01-6) và hoàn thành Task T0.2a (Module Đồng hồ ảo SimClock, LocalClock, và giao thức đồng bộ TICK/SEND_REQ/GRANT trên TCP 127.0.0.100:9999). Bộ kiểm thử `tests/` đạt 18/18 tests PASSED (gồm 12 tests T0.1 và 6 tests T0.2a với 2 tiến trình thật multiprocessing, pause >= 8s, cảnh báo tắt master trong <= 3.5s). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU TASK T0.2a.**
 
 ---
 

@@ -1370,3 +1370,99 @@ Báo nghiệm thu: chạy pytest tests/ -v ; review/.venv/Scripts/python.exe rev
 review/.venv/Scripts/python.exe review/t01_crosscheck.py. Dán output nguyên văn vào REVIEW_REQUEST.md.
 Khi đạt mới commit "feat(crypto): T0.1 Milenage + KDF" (không push). Dừng chờ review.
 ```
+
+
+---
+---
+
+# Review 5: Nghiệm thu lại Task T0.1 (sau Review 4)
+
+Ngày: 2026-11-01. Commit `fc91662 feat(crypto): T0.1 Milenage + KDF` (local, **chưa push**: `git ls-remote` vẫn `74f19d8`). Working tree sạch, trừ 2 script mới của reviewer.
+
+## Kết luận: **ĐẠT** Task T0.1
+
+Milenage và KDF đều có test thật. Đã đo bằng 3 nguồn độc lập:
+1. **Văn bản chuẩn**: 20/20 Test Set của TS 35.208 V4.0.0 khớp từng byte (65 giá trị cho set 1, 3–6 và 182 giá trị cho set 7–20). Set 2 của TS 35.208 trùng set 1, đã được kiểm qua set 1.
+2. **Cài đặt độc lập của reviewer**: Milenage và chuỗi KDF trùng kết quả.
+3. **Đột biến**: test bắt được **17/17**. Gồm 11 đột biến cũ (lần trước KDF lọt 0/6, nay 6/6) và **6 đột biến mới** mà Antigravity chưa thấy.
+
+Còn 2 chỗ tài liệu lệch thực tế (mục 3, mức Thấp). Sửa cùng lượt với task kế tiếp; không chặn T0.2a.
+
+---
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"; $S="<scratchpad>\ts35208\35208.txt"
+& $P -m pytest tests/ -q                       # 12 passed
+& $P review\t01_mutations.py                   # 11/11 (bộ cũ)
+& $P review\t01b_mutations_new.py              # 6/6 (bộ mới)
+& $P review\t01_crosscheck.py                  # cài đặt độc lập của reviewer
+& $P review\t01_vs_ts35208.py $S               # set 1..6 so với văn bản chuẩn
+& $P review\t01b_sets_7_20.py $S               # set 7..20 so với văn bản chuẩn
+```
+`35208.txt` = `pdftotext -layout` của [TS 35.208 V4.0.0 (ETSI)](https://portal.etsi.org/new3g/TB/other/algorithms/35208-400.pdf).
+
+---
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo | Kết quả |
+|---|---|---|
+| Test | `pytest tests/ -q` (venv reviewer, cài đúng `requirements.txt`) | `12 passed in 0.06s` |
+| Set 1, 3, 4, 5, 6 so với chuẩn | `t01_vs_ts35208.py` | KHỚP 13/13 mỗi bộ |
+| Set 7..20 so với chuẩn | `t01b_sets_7_20.py` (đọc thẳng bảng `sets_data` trong test bằng `ast`) | `tổng: 182/182 giá trị khớp văn bản chuẩn`, 14 bộ |
+| Set 2 | docstring `test_milenage_ts35_208_set2` | đã ghi nguồn SAGE S3-020238 / TS 35.207 và ghi rằng §4.3.2 trùng §4.3.1 (T01-3 ✔) |
+| Đột biến cũ | `t01_mutations.py` | `Tổng: test bắt được 11/11 đột biến` (B1–B6 trước đây LỌT, nay đều BẮT ĐƯỢC) |
+| Đột biến mới | `t01b_mutations_new.py`: ABBA mặc định sai, COUNT little-endian, KDF đảo thứ tự tham số, K_AUSF dùng IK‖CK, RES* đổi chỗ RAND/RES, bỏ chuẩn hóa `imsi-` | `Tổng: test bắt được 6/6 đột biến` |
+| Lớp a: khung S | `test_kdf_s_string_framing` | so `kdf(b'\x0b'*32, 0x6C, b'AB')` với HMAC của **literal** `6c41420002` ✔ |
+| Lớp b: hằng số | `test_kdf_constants_and_hierarchy` | FC/P0/slice viết tay cho A.2, A.4, A.6, A.7, A.8 (01/02/03/04), A.9 (COUNT 4 B big-endian + 0x01); có kiểm cả gọi mặc định `derive_k_gnb(k, count=0)` lẫn `count=5` |
+| Lớp c: đóng băng | cùng test | 9 giá trị K_AUSF..K_RRCint, trùng giá trị cài đặt độc lập của reviewer |
+| SUPI (T01-2) | `t01_crosscheck.py` dòng cuối; `test_derive_k_amf_supi_normalization` | `K_AMF với 'imsi-…' == '001…': True`; kiểm cả `str` và `bytes` |
+| RFC 4231 | `test_hmac_primitive_rfc4231` | đổi tên đúng ý nghĩa (kiểm HMAC của thư viện) |
+| Script của reviewer | đếm và đọc `review/t01_mutations.py` trong commit | 11 đột biến, nội dung nguyên vẹn |
+| Git | `git log`, `git ls-remote` | commit `fc91662`, không push |
+
+---
+
+## 3. Phải sửa (Thấp, không chặn; làm cùng lượt T0.2a)
+
+| # | Vấn đề | Sửa | Kiểm |
+|---|---|---|---|
+| T01-5 | TASKS T0.1 vẫn ghi `kỳ vọng: 8 passed` và "Test Sets 2 đến 6 của TS 35.208"; thực tế là 12 test, set 1..20, và set 2 có nguồn khác | Sửa TASKS T0.1 cho khớp: 12 passed, set 1–20 của TS 35.208, set 2 lấy từ SAGE/TS 35.207, kèm 2 lệnh đột biến của reviewer | `pytest tests/test_t0_1_crypto.py -q` ra đúng con số ghi trong TASKS |
+| T01-6 | Docstring `derive_k_amf` đặt trong ngoặc kép một câu "trích" TS 33.501 A.7 mà reviewer chưa đối chiếu được nguyên văn. Docstring set2 viết "mistakenly duplicated", tức là suy đoán ý định của 3GPP | Ghi là *diễn giải* (bỏ ngoặc kép), hoặc dán nguyên văn kèm số phiên bản TS. Set 2: viết "trong bản V4.0.0, §4.3.2 trùng §4.3.1" | đọc lại docstring |
+
+Việc của người dùng: `D:\git_admin_trash` vẫn còn.
+
+---
+
+## 4. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 5". Kết luận: T0.1 ĐẠT (20/20 Test Set TS 35.208 khớp từng byte, test bắt 17/17 đột biến).
+Không push.
+
+1. Sửa nhỏ (T01-5, T01-6), làm chung lượt với T0.2a:
+   - TASKS T0.1: "kỳ vọng: 12 passed", Test Sets 1..20 của TS 35.208, set 2 lấy từ SAGE/TS 35.207;
+     thêm 2 lệnh: review/.venv/Scripts/python.exe review/t01_mutations.py và review/t01b_mutations_new.py.
+   - Docstring derive_k_amf: bỏ ngoặc kép (ghi là diễn giải TS 33.501 A.7) hoặc dán nguyên văn kèm phiên bản.
+     Docstring set2: "trong bản V4.0.0, §4.3.2 trùng §4.3.1" thay cho "mistakenly".
+
+2. Làm T0.2a (SimClock) đúng PLAN §8.2–§8.3, file emu5g/common/simclock.py:
+   - SimClock (master, chạy ở collector): now_ms, call_at, cancel, pause, resume, advance_by; timer cùng hạn chạy theo
+     thứ tự đăng ký; callback đăng ký thêm timer trong lúc advance thì vẫn chạy đúng thứ tự.
+   - LocalClock (mỗi NF): chỉ tiến khi nhận TICK {t_ms}; KHÔNG tự tăng giờ; theo dõi TICK cuối bằng time.monotonic(),
+     quá 3.0 s thật thì log WARNING và chuyển sang fallback (PLAN §8.3 mục 4).
+   - Giao thức TICK/SEND_REQ/GRANT trên TCP 127.0.0.100:9999, khung dòng "\n"; nhịp 10 ms thật = +10 ms ảo.
+   - Test (tests/test_t0_2a_simclock.py), mỗi test có số đo:
+     a. pause rồi advance 10 000 ms -> now_ms không đổi, 0 timer chạy;
+     b. resume, advance 10 000 ms -> timer 6000 ms chạy đúng 1 lần, tại now_ms == 6000;
+     c. 3 timer 300/100/200 ms -> chạy theo thứ tự 100, 200, 300; cancel một cái thì nó không chạy;
+     d. 2 TIẾN TRÌNH thật (multiprocessing hoặc subprocess) + master qua TCP loopback: cả hai đặt timer 6000 ms,
+        pause >= 8 s đồng hồ thật, resume -> cả hai báo timer chạy tại ts_sim_ms == 6000, 0 lần chạy trong lúc pause;
+     e. tắt master -> LocalClock in WARNING trong <= 3.5 s đồng hồ thật.
+   - Không dùng asyncio.sleep/time.time cho timer 3GPP (chỉ được dùng cho nhịp TICK và đo test).
+
+Báo nghiệm thu: pytest tests/ -v (dán nguyên văn), git log -3, git status; cập nhật README; ghi REVIEW_REQUEST.md.
+Commit sau khi test xanh: "feat(clock): T0.2a SimClock + LocalClock" (không push). Dừng chờ review.
+```

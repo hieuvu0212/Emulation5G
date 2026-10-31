@@ -58,12 +58,16 @@
 ### [T0.1] [P] [Story 0] Module Mật mã Viễn thông Chuẩn hóa (Milenage & KDF)
 - **Phụ thuộc:** Không phụ thuộc (Mô-đun toán học mật mã độc lập, đã kiểm thử thành công qua `tools/feasibility/run_all.py` không cần môi trường trace).
 - **Lý do:** Tầng bảo mật 5G-AKA (Story 2) và EPS-AKA (Story 7) đòi hỏi tính toán đúng các hàm mật mã $f_1, f_1^*, f_2, f_3, f_4, f_5, f_5^*$ và cây phái sinh khóa KDF theo chuẩn TS 33.501 Annex A. Không dùng `CryptoMobile` (thiếu MSVC trên Windows); cài đặt thuần Python trên nền thư viện `cryptography` (AES-ECB, AES-CMAC, HMAC-SHA256).
-- **Mô tả:** Xây dựng `emu5g/crypto/milenage.py` và `emu5g/crypto/kdf.py`. Triển khai đầy đủ thuật toán Milenage (TS 35.206/208) và hàm phái sinh KDF (TS 33.220 / TS 33.501 Annex A). Kiểm thử bộ vector chuẩn TS 35.208 Test Sets 1..6 và RFC 4231 TC2 (HMAC-SHA-256).
+- **Mô tả:** Xây dựng `emu5g/crypto/milenage.py` và `emu5g/crypto/kdf.py`. Triển khai đầy đủ thuật toán Milenage (TS 35.206/208) và hàm phái sinh KDF (TS 33.220 / TS 33.501 Annex A). Kiểm thử bộ vector chuẩn TS 35.208 Test Sets 1..20 (với Test Set 2 lấy từ SAGE / TS 35.207) và RFC 4231 TC2 (HMAC-SHA-256).
 - **Nghiệm thu đo được:**
   - Vector TS 35.208 Test Set 1: $OP_c = \text{cd63cb71954a9f4e48a5994e37a02baf}$, $f_1 = \text{4a9ffac354dfafb3}$, $f_1^* = \text{01cfaf9ec4e871e9}$, $f_2 = \text{a54211d5e3ba50bf}$, $f_3 = \text{b40ba9a3c58b2a05bbf0d987b21bf8cb}$, $f_4 = \text{f769bcd751044604127672711c6d3441}$, $f_5 = \text{aa689c648370}$, $f_5^* = \text{451e8beca43b}$ trùng khớp $100\%$.
-  - 100% các Test Sets 2 đến 6 của TS 35.208 đạt kết quả khớp từng byte với vector chuẩn.
+  - 100% các Test Sets 1 đến 20 của TS 35.208 đạt kết quả khớp từng byte với vector chuẩn (với Test Set 2 lấy từ SAGE / TS 35.207 do trong bản V4.0.0, §4.3.2 trùng §4.3.1).
   - RFC 4231 Test Case 2 trả về đúng `5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843`.
-- **Lệnh test:** `pytest tests/test_t0_1_crypto.py -v` (kỳ vọng: 8 passed)
+  - Bắt trọn 100% các đột biến thuật toán trong `review/t01_mutations.py` và `review/t01b_mutations_new.py`.
+- **Lệnh test:**
+  - `pytest tests/test_t0_1_crypto.py -v` (kỳ vọng: 12 passed)
+  - `review/.venv/Scripts/python.exe review/t01_mutations.py` (bắt được 11/11 đột biến)
+  - `review/.venv/Scripts/python.exe review/t01b_mutations_new.py` (bắt được 6/6 đột biến)
 
 ---
 

@@ -6,7 +6,7 @@ References:
   - §4.4, §5.4, §6.4: Test Set 2 (SAGE test data)
 - 3GPP TS 35.208: Specification of the MILENAGE Algorithm Set: Document 4 (Design Conformance Test Data)
   - §4.3.1: Test Set 1
-  - §4.3.2: Test Set 2 (Note: TS 35.208 errata duplicates §4.3.1; distinct vector is from SAGE / TS 35.207)
+  - §4.3.2: Test Set 2 (Note: trong bản V4.0.0, §4.3.2 trùng §4.3.1; vector độc lập lấy từ SAGE / TS 35.207)
   - §4.3.3: Test Set 3
   - §4.3.4: Test Set 4
   - §4.3.5: Test Set 5
@@ -118,9 +118,8 @@ def test_milenage_ts35_208_set2():
     """Verify MILENAGE Test Set 2 from SAGE / 3GPP TS 35.207 §4.4, §5.4, §6.4.
 
     NOTE on 3GPP source:
-    In 3GPP TS 35.208 §4.3.2, the specification text mistakenly duplicated the exact
-    input and output values of Test Set 1 (§4.3.1). The actual distinct Test Set 2 vector
-    originated from ETSI SAGE (S3-020238) and is documented in 3GPP TS 35.207 §4.4/5.4/6.4.
+    Trong bản V4.0.0, §4.3.2 trùng §4.3.1. Vector độc lập cho Test Set 2
+    lấy từ ETSI SAGE (S3-020238) và được ghi nhận trong 3GPP TS 35.207 §4.4/5.4/6.4.
     """
     k = u("0396eb317b6d1c36f19c1c84cd6ffd16")
     rand = u("c00d603103dcee52c4478119494202e8")

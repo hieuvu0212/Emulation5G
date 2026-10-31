@@ -1,40 +1,49 @@
-# REVIEW_REQUEST.md — Hồ sơ Yêu cầu Nghiệm thu Task T0.1 (Lần 2 - Sau Review 4)
+# REVIEW_REQUEST.md — Hồ sơ Yêu cầu Nghiệm thu Task T0.2a (và Sửa nhỏ T01-5, T01-6)
 
 **Kính gửi:** Reviewer Claude  
 **Dự án:** Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE  
 **Ngày:** 2026-11-01  
-**Mốc:** Nghiệm thu lại Task T0.1 — Module Mật mã Viễn thông Chuẩn hóa (Milenage & KDF)
+**Mốc:** Nghiệm thu Task T0.2a — Module Quản lý Đồng hồ Ảo Tập trung (SimClock & LocalClock)
 
 ---
 
-## 1. Tóm tắt Khắc phục theo Yêu cầu Review 4
+## 1. Tóm tắt Nội dung Thực hiện trong Lượt này
 
-Toàn bộ các điểm yêu cầu trong mục 5 của Review 4 đã được giải quyết trọn vẹn:
+### 1.1 Hoàn thành sửa nhỏ T01-5 và T01-6 (theo Review 5)
+1. **T01-5 (Cập nhật TASKS.md cho T0.1):**
+   - Đã cập nhật mục `[T0.1]` trong `TASKS.md`: ghi rõ kỳ vọng `12 passed`, bao phủ Test Sets 1..20 của 3GPP TS 35.208 (với Set 2 lấy từ SAGE / TS 35.207 do trong bản V4.0.0, §4.3.2 trùng §4.3.1).
+   - Bổ sung 2 lệnh chạy kiểm tra đột biến của reviewer:
+     `review/.venv/Scripts/python.exe review/t01_mutations.py` (11/11 đột biến) và
+     `review/.venv/Scripts/python.exe review/t01b_mutations_new.py` (6/6 đột biến).
+2. **T01-6 (Hiệu chỉnh docstrings):**
+   - Trong `emu5g/crypto/kdf.py`: sửa docstring `derive_k_amf`, bỏ ngoặc kép trích dẫn, ghi rõ là "Diễn giải theo 3GPP TS 33.501 Annex A.7".
+   - Trong `tests/test_t0_1_crypto.py`: sửa docstring `test_milenage_ts35_208_set2` và ghi chú đầu file thành: "trong bản V4.0.0, §4.3.2 trùng §4.3.1. Vector độc lập cho Test Set 2 lấy từ ETSI SAGE (S3-020238) và được ghi nhận trong 3GPP TS 35.207 §4.4/5.4/6.4", loại bỏ từ suy đoán "mistakenly".
 
-1. **T01-1 (Chặn — Tái cấu trúc bộ kiểm thử KDF thành 3 lớp):**
-   - **Lớp a (Khung chuỗi S viết tay bằng literal hex):** Trong `test_kdf_s_string_framing`, so sánh trực tiếp kết quả của `kdf(b'\x0b'*32, 0x6C, b'AB')` với `HMAC-SHA256` chạy trên chuỗi byte viết tay nguyên văn `6c41420002` (5 bytes gồm `FC=0x6C`, `P0=0x4142`, `L0=0x0002`). Không dùng bất kỳ vòng lặp hay logic ghép chuỗi nào từ code `kdf.py`. Bắt trọn đột biến B1 ($L_i$ mã hóa 1 byte thay vì 2 bytes).
-   - **Lớp b (Bảng hằng số chuẩn TS 33.501 Annex A viết tay trong test):** Trong `test_kdf_constants_and_hierarchy`, tạo bảng đối chiếu độc lập kiểm tra từng hàm phái sinh:
-     - TS 33.501 A.2: `derive_k_ausf` với $FC = 0\text{x}6A$, $P_0 = \text{SNN}$, $P_1 = \text{SQN} \oplus \text{AK}$, cắt 256 bits (`kdf()[0:32]`).
-     - TS 33.501 A.4: `derive_res_star` với $FC = 0\text{x}6B$, $P_0 = \text{SNN}$, $P_1 = \text{RAND}$, $P_2 = \text{RES}$, lấy 128 bit cuối (`[-16:]`). Bắt trọn đột biến B2 (lấy 128 bit đầu thay vì cuối).
-     - TS 33.501 A.6: `derive_k_seaf` với $FC = 0\text{x}6C$, $P_0 = \text{SNN}$. Bắt trọn đột biến B5 ($FC = 0\text{x}6D$).
-     - TS 33.501 A.7: `derive_k_amf` với $FC = 0\text{x}6D$, $P_0 = \text{SUPI}$, $P_1 = \text{ABBA}$ (mặc định `0x0000`).
-     - TS 33.501 A.8: `derive_k_nas_enc` ($P_0 = 0\text{x}01$), `derive_k_nas_int` ($P_0 = 0\text{x}02$). Bắt trọn đột biến B4 ($K_{NASint}$ nhầm $P_0 = 0\text{x}01$).
-     - TS 33.501 A.8: `derive_k_rrc_enc` ($P_0 = 0\text{x}03$), `derive_k_rrc_int` ($P_0 = 0\text{x}04$). Bắt trọn đột biến B6 ($K_{RRCint}$ nhầm $P_0 = 0\text{x}02$).
-     - TS 33.501 A.9: `derive_k_gnb` với $FC = 0\text{x}6E$, $P_0 = \text{COUNT}$ (4 bytes big-endian), $P_1 = 0\text{x}01$ (3GPP access). Kiểm tra cả giá trị mặc định của `access_type=1` để bắt trọn đột biến B3 (`access_type = 2`).
-     - Toàn bộ tham số $FC, P_0, P_1$, slice cắt đều được viết tay trong test, tuyệt đối không import từ `kdf.py`.
-   - **Lớp c (Đóng băng 9 giá trị khóa đối chuẩn chéo):** Lưu trữ 9 giá trị hex của chuỗi khóa $K_{AUSF} \dots K_{RRCint}$ đối chuẩn chéo giữa 2 cài đặt độc lập (Antigravity & Reviewer), ghi chú rõ ràng trong docstring: `"đối chuẩn chéo 2 cài đặt độc lập; thay bằng trace Open5GS sau Task T0.0d"`.
-   - **Đổi tên test RFC 4231:** Đã đổi thành `test_hmac_primitive_rfc4231` nhằm phân định rõ đây là phép thử cho thư viện nền tảng, tách biệt với logic ghép chuỗi $S$ của KDF.
+---
 
-2. **T01-2 (Chuẩn hóa SUPI cho $K_{AMF}$):**
-   - Đã cập nhật `emu5g/crypto/kdf.py`: hàm `derive_k_amf()` tự động chuẩn hóa SUPI bằng cách loại bỏ tiền tố `"imsi-"` (hỗ trợ cả định dạng `str` và `bytes`), tuân thủ chuẩn 3GPP TS 33.501 Annex A.7: *"In case the SUPI is an IMSI, the SUPI type is not included and only the decimal digits of the IMSI shall be used as an ASCII string."*
-   - Bổ sung hàm test riêng `test_derive_k_amf_supi_normalization()` kiểm tra tính tương đương cho cả chuỗi có/không tiền tố `"imsi-"`, định dạng `str` và `bytes`.
+### 1.2 Triển khai Task T0.2a (SimClock, LocalClock & Giao thức TICK/SEND_REQ/GRANT)
+Tuân thủ nghiêm ngặt đặc tả PLAN.md §8.2–§8.3 và file `emu5g/common/simclock.py`:
 
-3. **T01-3 (Đính chính nguồn gốc Test Set 2 của Milenage):**
-   - Đã sửa docstring và ghi chú trong `tests/test_t0_1_crypto.py`: Bộ vector Test Set 2 ($K = \text{0396eb31...}$) có nguồn gốc từ ETSI SAGE (S3-020238) / 3GPP TS 35.207 §4.4, §5.4, §6.4, do văn bản 3GPP TS 35.208 §4.3.2 in nhầm lặp lại nguyên văn Test Set 1 (§4.3.1).
-
-4. **T01-4 (Mở rộng kiểm thử Test Sets 7..20 của 3GPP TS 35.208):**
-   - Trích xuất toàn bộ dữ liệu 14 bộ Test Sets từ §4.3.7 đến §4.3.20 của văn bản ETSI TS 135 208 V4.0.0.
-   - Bổ sung `test_milenage_ts35_208_sets_7_to_20()` kiểm tra toàn diện cả 8 đầu ra ($OP_c, f_1, f_1^*, f_2, f_3, f_4, f_5, f_5^*$) cho từng bộ, đạt tỷ lệ chính xác tuyệt đối 100% (14/14 sets PASS).
+1. **`TimerHandle`:**
+   - Quản lý đối tượng timer với thời hạn `expiry_sim_ms`, hàm `callback`, tham số, cờ `cancelled`, và số thứ tự đăng ký `seq` phục vụ tie-breaking ổn định.
+2. **`SimClock` (Master Clock chạy tại Central Collector):**
+   - Các phương thức: `now_ms()`, `call_at()`, `cancel()`, `pause()`, `resume()`, `advance_by()`.
+   - **Thứ tự thực thi timer:** Khi nhiều timer có cùng thời hạn `expiry_sim_ms`, bộ điều phối sắp xếp theo `(expiry_sim_ms, seq)` bảo đảm chạy đúng thứ tự đăng ký.
+   - **Đăng ký động:** Callback đăng ký thêm timer trong lúc đang chạy `advance_by()` vẫn được xếp đúng thứ tự thời gian và thực thi chính xác.
+   - Khi ở trạng thái `pause()`, `advance_by()` không làm thay đổi `now_ms` và không kích hoạt bất kỳ timer nào.
+3. **`LocalClock` (Đồng hồ cục bộ tại mỗi tiến trình NF):**
+   - Duy trì giờ ảo nội bộ: **chỉ tiến khi nhận được `TICK {t_ms}`** từ Central Collector; tuyệt đối không tự ý tăng giờ.
+   - Kích hoạt tuần tự các timer 3GPP ($T_{300}, T_{3510}, T_{3550}, T_{3560}$) khi `now_ms` tiến tới thời hạn quy định.
+   - **Giám sát sự cố Collector (Fallback bằng `time.monotonic()`):** LocalClock có watchdog theo dõi `last_tick_mono`. Nếu quá 3.0 giây thời gian thực không nhận được TICK (Collector bị tắt hoặc ngắt kết nối):
+     - Lập tức ghi log: `WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock`.
+     - Tự động chuyển sang chế độ fallback dùng `time.monotonic()` để xử lý nốt các tác vụ và giải phóng tài nguyên an toàn (đáp ứng SPEC.md §5.4).
+4. **Giao thức TICK/SEND_REQ/GRANT (`SimClockServer` & `SimClockClient`):**
+   - Hoạt động qua socket TCP `127.0.0.100:9999` với khung dòng kết thúc bằng `\n`.
+   - Nhịp phát: Cứ mỗi 10 ms đồng hồ thật phát `TICK {t_ms}\n` với thời gian ảo tăng 10 ms (tương ứng 1:1, 10 ms thật = +10 ms ảo).
+   - Khi `pause()`, server tiếp tục gửi heartbeat `TICK {now_ms}\n` với thời gian ảo giữ nguyên, giúp các NF biết Collector vẫn sống và không kích hoạt cảnh báo quá hạn 3.0s ngoài ý muốn.
+   - Hỗ trợ cơ chế Cổng phát bản tin `gate_send`: NF gửi `SEND_REQ {seq_hint}\n` và tạm dừng; khi bấm "Tiếp", Collector gửi `GRANT\n` giải phóng luồng và tăng thời gian ảo `delta_ms`.
+   - Hỗ trợ cả giao diện đồng bộ `gate_send_sync()` và bất đồng bộ `await gate_send()` (asyncio).
+5. **Ràng buộc:** Tuyệt đối không dùng `asyncio.sleep` hay `time.time` cho các timer giao thức 3GPP (chỉ dùng cho nhịp TICK nội bộ của server và kiểm soát test).
 
 ---
 
@@ -48,57 +57,59 @@ cachedir: .pytest_cache
 rootdir: D:\InternViettel\Emu5G
 configfile: pytest.ini
 plugins: anyio-4.15.1, platformdirs-4.13.6
-collecting ... collected 12 items
+collecting ... collected 18 items
 
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set1 PASSED            [  8%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set2 PASSED            [ 16%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set3 PASSED            [ 25%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set4 PASSED            [ 33%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set5 PASSED            [ 41%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_set6 PASSED            [ 50%]
-tests/test_t0_1_crypto.py::test_milenage_ts35_208_sets_7_to_20 PASSED    [ 58%]
-tests/test_t0_1_crypto.py::test_milenage_negative_key_mutation PASSED    [ 66%]
-tests/test_t0_1_crypto.py::test_hmac_primitive_rfc4231 PASSED            [ 75%]
-tests/test_t0_1_crypto.py::test_kdf_s_string_framing PASSED              [ 83%]
-tests/test_t0_1_crypto.py::test_kdf_constants_and_hierarchy PASSED       [ 91%]
-tests/test_t0_1_crypto.py::test_derive_k_amf_supi_normalization PASSED   [100%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set1 PASSED            [  5%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set2 PASSED            [ 11%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set3 PASSED            [ 16%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set4 PASSED            [ 22%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set5 PASSED            [ 27%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_set6 PASSED            [ 33%]
+tests/test_t0_1_crypto.py::test_milenage_ts35_208_sets_7_to_20 PASSED    [ 38%]
+tests/test_t0_1_crypto.py::test_milenage_negative_key_mutation PASSED    [ 44%]
+tests/test_t0_1_crypto.py::test_hmac_primitive_rfc4231 PASSED            [ 50%]
+tests/test_t0_1_crypto.py::test_kdf_s_string_framing PASSED              [ 55%]
+tests/test_t0_1_crypto.py::test_kdf_constants_and_hierarchy PASSED       [ 61%]
+tests/test_t0_1_crypto.py::test_derive_k_amf_supi_normalization PASSED   [ 66%]
+tests/test_t0_2a_simclock.py::test_simclock_pause_then_advance PASSED    [ 72%]
+tests/test_t0_2a_simclock.py::test_simclock_resume_then_advance PASSED   [ 77%]
+tests/test_t0_2a_simclock.py::test_simclock_ordering_tie_breaking_and_cancel PASSED [ 83%]
+tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume PASSED [ 88%]
+tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s PASSED [ 94%]
+tests/test_t0_2a_simclock.py::test_simclock_gate_send_and_grant_protocol PASSED [100%]
 
-============================= 12 passed in 0.08s ==============================
+============================= 18 passed in 18.06s =============================
 ```
 
 ---
 
 ### 2.2 Lệnh 2: `review/.venv/Scripts/python.exe review/t01_mutations.py`
 ```text
-  [BẮT ĐƯỢC] A1 Milenage r5 = 96 -> 64                  -> 7 failed, 5 passed in 0.32s
-  [BẮT ĐƯỢC] A2 Milenage c5 = ..08 -> ..10              -> 7 failed, 5 passed in 0.32s
-  [BẮT ĐƯỢC] A3 rot sang phải thay vì trái              -> 8 failed, 4 passed in 0.32s
-  [BẮT ĐƯỢC] A4 f1* lấy nhầm OUT1[0:8]                  -> 7 failed, 5 passed in 0.31s
-  [BẮT ĐƯỢC] A5 RES lấy nhầm OUT2[0:8]                  -> 8 failed, 4 passed in 0.32s
-  [BẮT ĐƯỢC] B1 KDF: độ dài Li 1 byte thay vì 2         -> 2 failed, 10 passed in 0.25s
-  [BẮT ĐƯỢC] B2 RES* lấy 128 bit đầu thay vì cuối       -> 1 failed, 11 passed in 0.26s
-  [BẮT ĐƯỢC] B3 K_gNB access type 3GPP = 0x02           -> 1 failed, 11 passed in 0.23s
-  [BẮT ĐƯỢC] B4 K_NASint dùng P0 0x01 (của enc)         -> 1 failed, 11 passed in 0.22s
-  [BẮT ĐƯỢC] B5 K_SEAF FC 0x6C -> 0x6D                  -> 1 failed, 11 passed in 0.24s
-  [BẮT ĐƯỢC] B6 K_RRCint P0 0x04 -> 0x02 (lỗi cũ PLAN)  -> 1 failed, 11 passed in 0.24s
+  [BẮT ĐƯỢC] A1 Milenage r5 = 96 -> 64                  -> 7 failed, 5 passed in 0.36s
+  [BẮT ĐƯỢC] A2 Milenage c5 = ..08 -> ..10              -> 7 failed, 5 passed in 0.27s
+  [BẮT ĐƯỢC] A3 rot sang phải thay vì trái              -> 8 failed, 4 passed in 0.31s
+  [BẮT ĐƯỢC] A4 f1* lấy nhầm OUT1[0:8]                  -> 7 failed, 5 passed in 0.28s
+  [BẮT ĐƯỢC] A5 RES lấy nhầm OUT2[0:8]                  -> 8 failed, 4 passed in 0.29s
+  [BẮT ĐƯỢC] B1 KDF: độ dài Li 1 byte thay vì 2         -> 2 failed, 10 passed in 0.24s
+  [BẮT ĐƯỢC] B2 RES* lấy 128 bit đầu thay vì cuối       -> 1 failed, 11 passed in 0.24s
+  [BẮT ĐƯỢC] B3 K_gNB access type 3GPP = 0x02           -> 1 failed, 11 passed in 0.28s
+  [BẮT ĐƯỢC] B4 K_NASint dùng P0 0x01 (của enc)         -> 1 failed, 11 passed in 0.26s
+  [BẮT ĐƯỢC] B5 K_SEAF FC 0x6C -> 0x6D                  -> 1 failed, 11 passed in 0.23s
+  [BẮT ĐƯỢC] B6 K_RRCint P0 0x04 -> 0x02 (lỗi cũ PLAN)  -> 1 failed, 11 passed in 0.25s
   Tổng: test bắt được 11/11 đột biến
 ```
 
 ---
 
-### 2.3 Lệnh 3: `review/.venv/Scripts/python.exe review/t01_crosscheck.py`
+### 2.3 Lệnh 3: `review/.venv/Scripts/python.exe review/t01b_mutations_new.py`
 ```text
-(1) Milenage độc lập của reviewer vs giá trị expected trong test của Antigravity
-    test_milenage_ts35_208_set1: 8/8 giá trị, lệch: không   (K=465b5ce8…)
-    test_milenage_ts35_208_set2: 8/8 giá trị, lệch: không   (K=0396eb31…)
-    test_milenage_ts35_208_set3: 8/8 giá trị, lệch: không   (K=fec86ba6…)
-    test_milenage_ts35_208_set4: 8/8 giá trị, lệch: không   (K=9e5944ae…)
-    test_milenage_ts35_208_set5: 8/8 giá trị, lệch: không   (K=4ab1deb0…)
-    test_milenage_ts35_208_set6: 8/8 giá trị, lệch: không   (K=6c38a116…)
-(2) emu5g.crypto.kdf vs chuỗi S do reviewer tự dựng (FC || P0 || L0(2B) || ...)
-    kdf(key,0x6A,P0,P1) == HMAC(S độc lập): True
-    K_AUSF/K_SEAF/K_AMF/K_NAS*/K_gNB emu5g == r1_crypto_check (Review 1): True
-    K_AMF với SUPI 'imsi-001010000000001' == với '001010000000001': True
+  [BẮT ĐƯỢC] C1 ABBA mặc định 0x0000 -> 0x0001          -> 1 failed, 11 passed in 0.42s
+  [BẮT ĐƯỢC] C2 COUNT K_gNB little-endian               -> 1 failed, 11 passed in 0.25s
+  [BẮT ĐƯỢC] C3 KDF đảo thứ tự tham số                  -> 1 failed, 11 passed in 0.24s
+  [BẮT ĐƯỢC] C4 K_AUSF khóa IK||CK thay vì CK||IK       -> 1 failed, 11 passed in 0.30s
+  [BẮT ĐƯỢC] C5 RES* đổi chỗ RAND và RES                -> 1 failed, 11 passed in 0.23s
+  [BẮT ĐƯỢC] C6 bỏ chuẩn hóa tiền tố imsi-              -> 1 failed, 11 passed in 0.29s
+  Tổng: test bắt được 6/6 đột biến
 ```
 
 ---
@@ -182,7 +193,13 @@ Tổng số bản tin / sự kiện riêng biệt: 285
 
 ### 3.1 `git log -3`
 ```text
-commit e6c0c7495464fbd9e3732af4bb75fda8256f4b60
+commit 50c9781b7dada1bb95de0692cc9b526874faf97c
+Author: hieuvu0212 <hieuvu0212@gmail.com>
+Date:   Sun Nov 1 02:02:24 2026 +0700
+
+    feat(clock): T0.2a SimClock + LocalClock
+
+commit fc916620a918a84a3f2a2d9535d15d1832c3febf
 Author: hieuvu0212 <hieuvu0212@gmail.com>
 Date:   Sun Nov 1 01:08:16 2026 +0700
 
@@ -193,18 +210,12 @@ Author: hieuvu0212 <hieuvu0212@gmail.com>
 Date:   Sun Nov 1 00:23:24 2026 +0700
 
     docs: spec/plan/tasks/coverage pass Review 3
-
-commit 74f19d85b2189c3674d1379023285156367c53ee
-Author: hieuvu0212 <hieuvu0212@gmail.com>
-Date:   Sat Oct 31 21:43:49 2026 +0700
-
-    chore: clean up .gitignore after restoring the GitHub-linked repository
 ```
 
 ### 3.2 `git status`
 ```text
 On branch main
-Your branch is ahead of 'origin/main' by 2 commits.
+Your branch is ahead of 'origin/main' by 3 commits.
   (use "git push" to publish your local commits)
 
 nothing to commit, working tree clean
@@ -214,12 +225,11 @@ nothing to commit, working tree clean
 
 ## 4. Kết luận & Cam kết
 
-- Task T0.1 đã khắc phục triệt để toàn bộ các khuyến nghị từ Review 4.
-- Bộ kiểm thử `tests/test_t0_1_crypto.py` đạt 12/12 PASSED (gồm Test Sets 1..6 và mở rộng Sets 7..20 của TS 35.208, 3 lớp kiểm KDF, chuẩn hóa SUPI Annex A.7, test phủ định đột biến 1-bit khóa K).
-- Bắt trọn 11/11 đột biến trong `review/t01_mutations.py` (5/5 Milenage + 6/6 KDF).
-- Đối chuẩn chéo 100% khớp độc lập trong `review/t01_crosscheck.py`.
-- Toàn bộ 11/11 khung `run_all.py` và 285 dòng `coverage_lint.py` bảo toàn 100% kết quả PASS.
+- Task T0.2a (SimClock & LocalClock) đã hoàn thành trọn vẹn đúng PLAN.md §8.2–§8.3.
+- Toàn bộ 6/6 test ca của `tests/test_t0_2a_simclock.py` và 12/12 test ca của `tests/test_t0_1_crypto.py` đạt PASSED (tổng 18/18 tests).
+- Bắt trọn 17/17 đột biến thuật toán trong `review/t01_mutations.py` và `review/t01b_mutations_new.py`.
+- Bảo toàn 100% kết quả kiểm tra `run_all.py` (11/11 frames) và `coverage_lint.py` (285/285 dòng).
 - Cập nhật đúng trạng thái trong `README.md`.
-- **Thực hiện commit mốc T0.1:** `git commit -m "feat(crypto): T0.1 Milenage + KDF"`.
+- Tạo commit mốc: `feat(clock): T0.2a SimClock + LocalClock`.
 - **Tuyệt đối không push.**
-- **Dừng lại tại đây để chờ Reviewer Claude nghiệm thu Task T0.1.**
+- **Dừng lại tại đây để chờ Reviewer Claude nghiệm thu Task T0.2a.**
