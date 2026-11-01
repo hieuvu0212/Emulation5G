@@ -167,13 +167,15 @@ Tiến trình `Air` đóng vai trò môi trường truyền dẫn không dây, k
 | **SIP** (VoLTE Signaling) | UDP Cổng 5060 | Session Initiation Protocol RFC 3261 | `sip` |
 | **NAS Sau SMC (128-NEA2)** | Ghi 2 Khung liên tiếp | Khung 1: Hex mã hóa thực trên dây.<br>Khung 2: Exported PDU `nas-5gs` chứa bản rõ kèm comment `plaintext` | `nas-5gs` |
 
-### 2.3 Năm Tiêu chí Kiểm chứng File PCAPNG Bằng tshark
-Mọi file `.pcapng` sinh ra bắt buộc phải vượt qua toàn bộ 5 điều kiện đồng thời:
-1. `tshark -r trace.pcapng -Y _ws.malformed` $\rightarrow$ **0 gói tin**.
-2. `tshark -r trace.pcapng -Y "_ws.expert.severity >= 6291456"` $\rightarrow$ **0 cảnh báo** (không có lỗi hay cảnh báo từ Warning trở lên).
-3. `tshark -r trace.pcapng -Y "data && !gtp && !icmp && !http"` $\rightarrow$ **0 gói tin** (không gói nào bị rơi về dạng data thô chưa mổ xẻ).
-4. `frame.protocols` và `_ws.col.Info` phải khớp chính xác với danh sách bản tin mong đợi (kiểm tra suffix và substring).
+### 2.3 Sáu Tiêu chí Kiểm chứng File PCAPNG Bằng tshark
+
+Mọi lệnh tshark kiểm chứng file `.pcapng` bắt buộc kích hoạt các bộ giải mã heuristic MAC: `--enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp` và vượt qua toàn bộ 6 điều kiện đồng thời:
+1. `tshark --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp -r trace.pcapng -Y _ws.malformed` $\rightarrow$ **0 gói tin**.
+2. `tshark --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp -r trace.pcapng -Y "_ws.expert.severity >= 6291456"` $\rightarrow$ **0 cảnh báo** (không có lỗi hay cảnh báo từ Warning trở lên).
+3. `tshark --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp -r trace.pcapng -Y "data && !gtp && !icmp && !http"` $\rightarrow$ **0 gói tin** (không gói nào bị rơi về dạng data thô chưa mổ xẻ).
+4. `frame.protocols` và `_ws.col.Info` phải khớp chính xác với danh sách bản tin mong đợi trong `EXPECTED_FRAMES` (bao gồm cả các khung MAC-NR RAR và MAC-LTE RAR, kiểm tra suffix và substring).
 5. **Tuyệt đối không có khung nào giải mã thất bại chỉ dừng lại ở `frame.protocols == "exported_pdu"`** (phải phân rã trọn vẹn đến tầng giao thức con như `exported_pdu:nr-rrc`, `exported_pdu:nas-5gs`, `exported_pdu:lte_rrc`).
+6. `tshark --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp -o sctp.checksum:crc32c -r trace.pcapng -Y "sctp.checksum.status == 0"` $\rightarrow$ **0 dòng** (kiểm chứng tính hợp lệ của trường SCTP Checksum CRC32c độc lập bằng tshark, không dùng lại hàm Python đã sinh ra nó).
 
 ---
 
