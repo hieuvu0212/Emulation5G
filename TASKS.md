@@ -134,6 +134,7 @@
   - NAS sau SMC (128-NEA2): Ghi 2 khung liên tiếp (khung mã hóa thực trên dây và khung Exported PDU bản rõ kèm comment `plaintext`).
 - **Nghiệm thu đo được:**
   - Gửi 100 sự kiện TraceEvent có cấu trúc qua socket `TCP 127.0.0.100:9999`: Collector tiếp nhận toàn bộ, gán số thứ tự đơn điệu $seq \in [1..100]$ không đứt quãng.
+  - NF kết nối lại collector khởi động lại và thoát fallback, giờ không lùi (review/t02c_probes.py P27, P28).
   - Collector xuất các sự kiện nhận được qua socket TCP thành file pcapng kiểm chứng bằng tshark đạt đồng thời 5 điều kiện:
     - `tshark -r trace.pcapng -Y _ws.malformed` $\rightarrow$ đúng 0 gói.
     - `tshark -r trace.pcapng -Y "_ws.expert.severity >= 6291456"` $\rightarrow$ đúng 0 cảnh báo.
