@@ -188,3 +188,97 @@ def test_3_ts_references_match_coverage_and_r3_4():
     assert "§9.2.2.6" in e94["ts"] and "§9.2.4.3" not in e94["ts"], (
         f"R3-4 failed on STT 94: {e94['ts']}"
     )
+
+
+def test_4_explanations_uniqueness_and_quality():
+    """Test 4: All 285 message explanations are unique, >= 60 chars, and no template boilerplate."""
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+    all_entries = d5.all_entries() + d4.all_entries()
+    assert len(all_entries) == 285
+
+    seen_explanations = set()
+    forbidden_phrase = "nhằm phục vụ các thủ tục"
+
+    for entry in all_entries:
+        stt = entry["stt"]
+        gt = entry.get("giai_thich", "").strip()
+        assert len(gt) >= 60, f"STT {stt} giai_thich too short ({len(gt)} < 60)"
+        assert forbidden_phrase not in gt, f"STT {stt} contains boilerplate phrase '{forbidden_phrase}'"
+        assert gt not in seen_explanations, f"STT {stt} has duplicate explanation!"
+        seen_explanations.add(gt)
+
+    assert len(seen_explanations) == 285
+
+
+def test_5_rat_isolation_and_no_cross_rat_citations():
+    """Test 5: 4G messages must not cite TS 38.x/24.501; 5G must not cite TS 36.x/24.301."""
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+
+    # 4G checks
+    for entry in d4.all_entries():
+        stt = entry["stt"]
+        msg_ts = entry.get("ts", "")
+        assert not msg_ts.startswith("TS 38."), f"4G STT {stt} message cites TS 38: {msg_ts}"
+        assert not msg_ts.startswith("TS 24.501"), f"4G STT {stt} message cites TS 24.501: {msg_ts}"
+
+        for ie in entry.get("ie_bat_buoc", []):
+            ie_ts = ie.get("ts", "")
+            assert not ie_ts.startswith("TS 38."), f"4G STT {stt} IE '{ie.get('ten')}' cites TS 38: {ie_ts}"
+            assert not ie_ts.startswith("TS 24.501"), f"4G STT {stt} IE '{ie.get('ten')}' cites TS 24.501: {ie_ts}"
+
+    # 5G checks
+    for entry in d5.all_entries():
+        stt = entry["stt"]
+        msg_ts = entry.get("ts", "")
+        if stt != 154:  # 154 is EPS Fallback inter-system handover
+            assert not msg_ts.startswith("TS 36."), f"5G STT {stt} message cites TS 36: {msg_ts}"
+            assert not msg_ts.startswith("TS 24.301"), f"5G STT {stt} message cites TS 24.301: {msg_ts}"
+
+        for ie in entry.get("ie_bat_buoc", []):
+            ie_ts = ie.get("ts", "")
+            assert not ie_ts.startswith("TS 36."), f"5G STT {stt} IE '{ie.get('ten')}' cites TS 36: {ie_ts}"
+            assert not ie_ts.startswith("TS 24.301"), f"5G STT {stt} IE '{ie.get('ten')}' cites TS 24.301: {ie_ts}"
+
+
+def test_6_can_kiem_bound_and_handpicked_pairs(capsys):
+    """Test 6: can_kiem <= 10% and 10 handpicked standard-verified IE pairs are present."""
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+    all_entries = d5.all_entries() + d4.all_entries()
+
+    total_ies = 0
+    can_kiem_count = 0
+
+    for entry in all_entries:
+        for ie in entry.get("ie_bat_buoc", []):
+            total_ies += 1
+            if ie.get("can_kiem"):
+                can_kiem_count += 1
+
+    ratio = (can_kiem_count / total_ies) * 100.0
+    print(f"\n[T0.4 Review 14] Total IEs: {total_ies}, can_kiem: {can_kiem_count} ({ratio:.2f}%)")
+    assert ratio <= 10.0, f"can_kiem ratio {ratio:.2f}% exceeds 10.0% limit"
+
+    handpicked_pairs = [
+        (23, "RAN UE NGAP ID"),
+        (132, "PDU Session Resource Admitted List"),
+        (30, "ABBA"),
+        (158, "dl-Bandwidth"),
+        (104, "Cause"),
+        (176, "eNB UE S1AP ID"),
+        (174, "EPS attach type"),
+        (102, "resumeIdentity"),
+        (65, "Cause"),
+        (159, "cellAccessRelatedInfo"),
+    ]
+
+    for stt, target_ie_name in handpicked_pairs:
+        entry = lookup(stt)
+        found_names = [ie["ten"] for ie in entry.get("ie_bat_buoc", [])]
+        assert target_ie_name in found_names, (
+            f"Handpicked pair ({stt}, '{target_ie_name}') not found in STT {stt} ({entry.get('ten')})! "
+            f"Present IEs: {found_names}"
+        )
+

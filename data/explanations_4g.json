@@ -6,11 +6,11 @@
     "giao_thuc": "PHY Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.211 §6.11.1",
-    "giai_thich": "Bản tin LTE PSS - Primary Synchronization Signal (Sự kiện PHY) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Tín hiệu đồng bộ sơ cấp LTE PSS phát trên 72 sóng mang con trung tâm khe 0 và 10; hỗ trợ UE đồng bộ ký hiệu và xác định mã định danh vật lý nhánh N_ID_2 (0..2).",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Chuỗi Zadoff-Chu tần số gốc độ dài 62 ánh xạ trung tâm băng thông LTE.",
         "ts": "",
         "can_kiem": true
       }
@@ -23,11 +23,11 @@
     "giao_thuc": "PHY Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.211 §6.11.2",
-    "giai_thich": "Bản tin LTE SSS - Secondary Synchronization Signal (Sự kiện PHY) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Tín hiệu đồng bộ thứ cấp LTE SSS phát cùng sóng mang PSS; giúp UE xác định ranh giới khung vô tuyến 10 ms và chỉ số nhóm ô mạng N_ID_1 (0..167) để tính PCI LTE.",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Hai chuỗi m-sequence giao thoa độ dài 31 bit xác định chỉ số định danh PCI.",
         "ts": "",
         "can_kiem": true
       }
@@ -40,11 +40,11 @@
     "giao_thuc": "PHY Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.211 §6.6",
-    "giai_thich": "Bản tin LTE PBCH - Physical Broadcast Channel (Sự kiện PHY) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Kênh quảng bá vật lý LTE PBCH phát trong khe số 1 của khung vô tuyến; truyền tải nội dung bản tin MasterInformationBlock (LTE MIB) của mạng 4G.",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Khối thông tin 40 bit gồm 14 bit thông tin MIB, 10 bit dự phòng và 16 bit CRC che dấu theo số ăng-ten.",
         "ts": "",
         "can_kiem": true
       }
@@ -57,42 +57,27 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.bch`",
     "ts": "TS 36.331 §6.2.2 MasterInformationBlock",
-    "giai_thich": "Bản tin MasterInformationBlock (LTE MIB) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối thông tin chủ LTE MIB phát quảng bá trên PBCH; cung cấp băng thông đường xuống dl-Bandwidth, cấu hình kênh PHICH và 8 bit MSB của số khung SFN.",
     "ie_bat_buoc": [
       {
+        "ten": "dl-Bandwidth",
+        "giai_thich": "Băng thông đường xuống của ô mạng LTE (n6, n15, n25, n50, n75 hoặc n100).",
+        "ts": "TS 36.331 §6.2.2"
+      },
+      {
+        "ten": "phich-Config",
+        "giai_thich": "Cấu hình kênh chỉ thị HARQ vật lý gồm thời lượng phich-Duration và tài nguyên phich-Resource.",
+        "ts": "TS 36.331 §6.3.2"
+      },
+      {
         "ten": "systemFrameNumber",
-        "giai_thich": "6 bit MSB của số thứ tự khung hệ thống SFN (0..1023).",
-        "ts": "TS 38.331 §6.2.2"
+        "giai_thich": "8 bit có trọng số cao nhất của số khung hệ thống SFN (0..1023).",
+        "ts": "TS 36.331 §6.2.2"
       },
       {
-        "ten": "subCarrierSpacingCommon",
-        "giai_thich": "Khoảng cách sóng mang con (SCS) cho SIB1 (15 hoặc 30 kHz ở FR1).",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "ssb-SubcarrierOffset",
-        "giai_thich": "Độ dịch tần số tính theo sóng mang con giữa SSB và lưới RB chung (k_SSB).",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "dmrs-TypeA-Position",
-        "giai_thich": "Vị trí symbol đầu tiên của DMRS loại A trên khe (pos2 hoặc pos3).",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "pdcch-ConfigSIB1",
-        "giai_thich": "Cấu hình CORESET#0 và SearchSpace#0 để lập lịch thu SIB1.",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "cellBarred",
-        "giai_thich": "Cờ chỉ thị ô bị chặn (barred) hay cho phép UE truy nhập (notBarred).",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "intraFreqReselection",
-        "giai_thich": "Cho phép chọn lại ô cùng tần số khi ô hiện tại bị chặn.",
-        "ts": "TS 38.331 §6.2.2"
+        "ten": "spare",
+        "giai_thich": "Chuỗi bit dự phòng độ dài 10 bit dành cho mở rộng tiêu chuẩn tương lai.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -103,27 +88,37 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.2.2 SystemInformationBlockType1",
-    "giai_thich": "Bản tin SystemInformationBlockType1 (LTE SIB1) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối thông tin hệ thống LTE SIB1 phát chu kỳ 20 ms trong khe 5 của khung chẵn; chứa thông tin điều kiện truy cập ô mạng cellAccessRelatedInfo và lập lịch các SIB khác.",
     "ie_bat_buoc": [
       {
-        "ten": "cellSelectionInfo",
-        "giai_thich": "Thông tin chọn ô chứa ngưỡng mức thu tối thiểu q-RxLevMin.",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
         "ten": "cellAccessRelatedInfo",
-        "giai_thich": "Thông tin truy nhập mạng gồm danh sách PLMN và mã nhận dạng ô cellIdentity.",
-        "ts": "TS 38.331 §6.2.2"
+        "giai_thich": "Danh sách các PLMN ID, tracking area code (TAC) và Cell Identity của ô mạng LTE.",
+        "ts": "TS 36.331 §6.3.2"
       },
       {
-        "ten": "si-SchedulingInfo",
-        "giai_thich": "Lịch phát và cửa sổ thu nhận các khối SIB khác.",
-        "ts": "TS 38.331 §6.2.2"
+        "ten": "cellSelectionInfo",
+        "giai_thich": "Mức ngưỡng tối thiểu RSRP q-RxLevMin phục vụ chọn cắm trại trên ô mạng.",
+        "ts": "TS 36.331 §6.3.2"
       },
       {
-        "ten": "servingCellConfigCommon",
-        "giai_thich": "Cấu hình tài nguyên vô tuyến chung cho đường xuống và đường lên của ô.",
-        "ts": "TS 38.331 §6.2.2"
+        "ten": "freqBandIndicator",
+        "giai_thich": "Băng tần hoạt động E-UTRA của ô mạng (ví dụ Band 1, 3, 7, 20...).",
+        "ts": "TS 36.331 §6.3.2"
+      },
+      {
+        "ten": "schedulingInfoList",
+        "giai_thich": "Danh sách lập lịch phát định kỳ cho các khối thông tin SIB khác.",
+        "ts": "TS 36.331 §6.3.2"
+      },
+      {
+        "ten": "si-WindowLength",
+        "giai_thich": "Độ dài cửa sổ phát thông tin hệ thống tính theo mili-giây.",
+        "ts": "TS 36.331 §6.2.2"
+      },
+      {
+        "ten": "systemInfoValueTag",
+        "giai_thich": "Thẻ giá trị đánh dấu thay đổi nội dung thông tin hệ thống của ô mạng.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -134,22 +129,22 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType2",
-    "giai_thich": "Bản tin LTE SIB2: SystemInformationBlockType2 được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB2 phát quảng bá thông số cấu hình tài nguyên vô tuyến dùng chung radioResourceConfigCommon, thông số timer và hằng số vô tuyến ue-TimersAndConstants.",
     "ie_bat_buoc": [
       {
         "ten": "radioResourceConfigCommon",
-        "giai_thich": "Cấu hình tài nguyên vô tuyến chung cho RACH, BCCH, PCCH, PRACH.",
-        "ts": "TS 36.331 §6.3.1"
+        "giai_thich": "Cấu hình tài nguyên vô tuyến chung gồm PRACH, BCCH, PCCH, PDSCH, PUSCH và SoundingRS.",
+        "ts": "TS 36.331 §6.3.2"
       },
       {
         "ten": "ue-TimersAndConstants",
-        "giai_thich": "Các bộ đếm và timer định thời T300, T301, T310, N310.",
-        "ts": "TS 36.331 §6.3.1"
+        "giai_thich": "Các bộ đếm và timer lớp RRC như t300, t301, t310, n310, t311.",
+        "ts": "TS 36.331 §6.3.2"
       },
       {
         "ten": "freqInfo",
-        "giai_thich": "Thông số tần số sóng mang đường lên ul-CarrierFreq và băng thông ul-Bandwidth.",
-        "ts": "TS 36.331 §6.3.1"
+        "giai_thich": "Thông tin tần số sóng mang đường lên gồm ul-CarrierFreq và ul-Bandwidth.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -160,13 +155,22 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType3",
-    "giai_thich": "Bản tin LTE SIB3: SystemInformationBlockType3 (Chung) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB3 mang thông số cấu hình chọn lại ô mạng chung cellReselectionInfoCommon và thông tin tần số phục vụ để UE tự đánh giá chất lượng khi ở trạng thái IDLE.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE SIB3: SystemInformationBlockType3 (Chung).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "cellReselectionInfoCommon",
+        "giai_thich": "Thông số độ trễ hysteresis q-Hyst và cơ chế điều chỉnh tốc độ di chuyển.",
+        "ts": "TS 36.331 §6.3.1"
+      },
+      {
+        "ten": "cellReselectionServingFreqInfo",
+        "giai_thich": "Độ ưu tiên tần số phục vụ cellReselectionPriority và ngưỡng s-NonIntraSearch.",
+        "ts": "TS 36.331 §6.3.1"
+      },
+      {
+        "ten": "intraFreqCellReselectionInfo",
+        "giai_thich": "Ngưỡng công suất thu tối thiểu q-RxLevMin và timer t-ReselectionEUTRA.",
+        "ts": "TS 36.331 §6.3.1"
       }
     ]
   },
@@ -177,13 +181,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType4",
-    "giai_thich": "Bản tin LTE SIB4: SystemInformationBlockType4 (Lân cận cùng tần) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB4 cung cấp danh sách các ô lân cận cùng tần số phục vụ kèm độ lệch chất lượng q-OffsetCell phục vụ thủ tục chọn lại ô mạng trong mạng 4G.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE SIB4: SystemInformationBlockType4 (Lân cận cùng tần).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "intraFreqNeighCellList",
+        "giai_thich": "Danh sách các cell lân cận cùng tần số và độ lệch chất lượng tín hiệu thu.",
+        "ts": "TS 36.331 §6.3.1"
       }
     ]
   },
@@ -194,13 +197,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType5",
-    "giai_thich": "Bản tin LTE SIB5: SystemInformationBlockType5 (Khác tần số LTE) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB5 cung cấp danh sách tần số sóng mang E-UTRA khác tần số phục vụ (inter-frequency) kèm độ ưu tiên và ngưỡng đo kiểm phục vụ chọn lại ô mạng.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE SIB5: SystemInformationBlockType5 (Khác tần số LTE).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "interFreqCarrierFreqList",
+        "giai_thich": "Danh sách tần số LTE khác tần kèm độ ưu tiên reselectionPriority và băng thông đo.",
+        "ts": "TS 36.331 §6.3.1"
       }
     ]
   },
@@ -211,13 +213,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType6",
-    "giai_thich": "Bản tin LTE SIB6: SystemInformationBlockType6 (Khác hệ UTRA) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB6 cung cấp danh sách tần số sóng mang của hệ thống mạng 3G UTRA (WCDMA) kèm độ ưu tiên và ngưỡng chọn lại ô mạng khác công nghệ.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE SIB6: SystemInformationBlockType6 (Khác hệ UTRA).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "carrierFreqListUTRA-FDD",
+        "giai_thich": "Danh sách tần số sóng mang UTRA FDD phục vụ chọn lại ô mạng 3G.",
+        "ts": "TS 36.331 §6.3.1"
       }
     ]
   },
@@ -228,13 +229,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.bcch.dl.sch`",
     "ts": "TS 36.331 §6.3.1 SystemInformationBlockType7",
-    "giai_thich": "Bản tin LTE SIB7: SystemInformationBlockType7 (Khác hệ GERAN) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Khối LTE SIB7 cung cấp danh sách tần số sóng mang của hệ thống mạng 2G GERAN (GSM) phục vụ thủ tục chọn lại ô mạng về 2G khi mất sóng 4G/3G.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE SIB7: SystemInformationBlockType7 (Khác hệ GERAN).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "carrierFreqsInfoList",
+        "giai_thich": "Danh sách nhóm tần số sóng mang mạng GERAN kèm độ ưu tiên reselectionPriority.",
+        "ts": "TS 36.331 §6.3.1"
       }
     ]
   },
@@ -245,11 +245,11 @@
     "giao_thuc": "Math Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.304 §5.2.3.2",
-    "giai_thich": "Bản tin Sự kiện tính toán Tiêu chuẩn S LTE (S-Criterion) được truyền trên giao diện Uu sử dụng giao thức Math Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Sự kiện toán học tính toán Tiêu chuẩn S LTE theo TS 36.304: Srxlev > 0 và Squal > 0, đánh giá chất lượng tín hiệu ô phục vụ đủ điều kiện cắm trại.",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Các tham số công suất thu Qrxlevmeas, Qrxlevmin, Pcompensation và chất lượng Qqualmeas, Qqualmin.",
         "ts": "",
         "can_kiem": true
       }
@@ -262,11 +262,11 @@
     "giao_thuc": "Math Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.304 §5.2.4.6",
-    "giai_thich": "Bản tin Sự kiện tính toán Tiêu chuẩn R LTE (R-Criterion) được truyền trên giao diện Uu sử dụng giao thức Math Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Sự kiện toán học tính toán Tiêu chuẩn R LTE theo TS 36.304 để xếp hạng chất lượng ô phục vụ (Rs) và ô lân cận (Rn) trong thủ tục chọn lại ô mạng.",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Các tham số xếp hạng gồm Qmeas,s, Qmeas,n, Qhyst, Qoffset và timer Treselection.",
         "ts": "",
         "can_kiem": true
       }
@@ -279,11 +279,11 @@
     "giao_thuc": "PHY Event",
     "dissector": "`không có trong pcap`",
     "ts": "TS 36.211 §5.7",
-    "giai_thich": "Bản tin LTE Msg1: Random Access Preamble được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Xung tín hiệu LTE Msg1 Random Access Preamble truyền trên kênh PRACH để eNB ước lượng thời gian truyền trễ (Timing Advance) và cấp giấy phép đường lên.",
     "ie_bat_buoc": [
       {
         "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "giai_thich": "Chỉ số preamble index và vị trí tài nguyên tần số - thời gian prach-ConfigIndex.",
         "ts": "",
         "can_kiem": true
       }
@@ -296,27 +296,27 @@
     "giao_thuc": "MAC",
     "dissector": "`mac-lte`",
     "ts": "TS 36.321 §6.1.5",
-    "giai_thich": "Bản tin LTE Msg2: Random Access Response (MAC RAR) được truyền trên giao diện Uu sử dụng giao thức MAC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE Msg2 Random Access Response phát trên DL-SCH điều phối bởi RA-RNTI; mang lệnh bù thời gian Timing Advance, giấy phép UL Grant và định danh Temporary C-RNTI.",
     "ie_bat_buoc": [
       {
         "ten": "RAPID",
-        "giai_thich": "Chỉ số preamble truy nhập ngẫu nhiên (Random Access Preamble Identifier).",
-        "ts": "TS 38.321 §6.1.5"
+        "giai_thich": "Chỉ số định danh preamble nhận diện chính xác Msg1 UE đã phát.",
+        "ts": "TS 36.321 §6.1.5"
       },
       {
         "ten": "Timing Advance Command",
-        "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên (12 bit).",
-        "ts": "TS 38.321 §6.1.5"
+        "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên 11 bit.",
+        "ts": "TS 36.321 §6.1.5"
       },
       {
         "ten": "UL Grant",
-        "giai_thich": "Tài nguyên cấp phát đường lên cho Msg3 (27 bit).",
-        "ts": "TS 38.321 §6.1.5"
+        "giai_thich": "Giấy phép tài nguyên truyền dẫn đường lên 20 bit cấp cho Msg3.",
+        "ts": "TS 36.321 §6.1.5"
       },
       {
         "ten": "Temporary C-RNTI",
-        "giai_thich": "Định danh tạm thời cấp cho UE phục vụ trao đổi Msg3 và Msg4.",
-        "ts": "TS 38.321 §6.1.5"
+        "giai_thich": "Định danh vô tuyến tạm thời phân bổ cho UE trong phiên tranh chấp.",
+        "ts": "TS 36.321 §6.1.5"
       }
     ]
   },
@@ -327,16 +327,16 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionRequest",
-    "giai_thich": "Bản tin LTE Msg3: RRCConnectionRequest được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE Msg3 RRCConnectionRequest do UE gửi trên SRB0 qua UL-CCCH yêu cầu thiết lập kết nối RRC; mang định danh ue-Identity và lý do kết nối establishmentCause.",
     "ie_bat_buoc": [
       {
         "ten": "ue-Identity",
-        "giai_thich": "Định danh ngẫu nhiên (randomValue 40 bit) hoặc S-TMSI của UE.",
+        "giai_thich": "Định danh thiết bị gồm S-TMSI (nếu đã đăng ký) hoặc chuỗi ngẫu nhiên 40 bit.",
         "ts": "TS 36.331 §6.2.2"
       },
       {
         "ten": "establishmentCause",
-        "giai_thich": "Nguyên nhân thiết lập kết nối RRC LTE (mo-Signalling, mo-Data).",
+        "giai_thich": "Nguyên nhân kết nối (mo-Signalling, mo-Data, emergency...).",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -348,17 +348,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionSetup",
-    "giai_thich": "Bản tin LTE Msg4: RRCConnectionSetup được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE Msg4 RRCConnectionSetup do eNB phát qua DL-CCCH (SRB0) cấp cấu hình kênh mang báo hiệu SRB1 và cấu hình tài nguyên vô tuyến chuyên dụng cho UE.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
-      },
-      {
         "ten": "radioResourceConfigDedicated",
-        "giai_thich": "Cấu hình tài nguyên chuyên dụng cho SRB1.",
-        "ts": "TS 36.331 §6.2.2"
+        "giai_thich": "Cấu hình tài nguyên vô tuyến chuyên dụng gồm SRB1, MAC-MainConfig và PUSCH-ConfigDedicated.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -369,21 +364,16 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionSetupComplete",
-    "giai_thich": "Bản tin RRCConnectionSetupComplete được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin RRCConnectionSetupComplete do UE gửi lên eNB trên SRB1 xác nhận thiết lập kết nối RRC thành công; chở bản tin khởi tạo mạng NAS (Attach Request).",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
-      },
-      {
         "ten": "selectedPLMN-Identity",
-        "giai_thich": "Chỉ số mạng PLMN được chọn.",
+        "giai_thich": "Chỉ số trỏ tới PLMN mà UE lựa chọn từ danh sách phát trong SIB1.",
         "ts": "TS 36.331 §6.2.2"
       },
       {
         "ten": "dedicatedInfoNAS",
-        "giai_thich": "Bản tin NAS kèm theo chở Attach Request hoặc TAU Request.",
+        "giai_thich": "Bản tin tầng NAS (Attach Request + PDN Connectivity Request) được đóng gói chuyển tiếp.",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -395,13 +385,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReject",
-    "giai_thich": "Bản tin RRCConnectionReject được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin RRCConnectionReject do eNB gửi từ chối yêu cầu kết nối khi cell bị quá tải; chỉ định thời gian chờ waitTime (1..16 giây) mà UE không được kết nối lại.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin RRCConnectionReject.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "waitTime",
+        "giai_thich": "Thời gian chờ tối thiểu bằng giây trước khi UE được phép phát lại yêu cầu kết nối.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -412,27 +401,32 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.4",
-    "giai_thich": "Bản tin Attach Request (EPS NAS EMM) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Attach Request do UE gửi lên MME để đăng nhập vào mạng 4G; mang định danh IMSI/GUTI, năng lực bảo mật và luôn lồng kèm bản tin PDN Connectivity Request.",
     "ie_bat_buoc": [
       {
         "ten": "EPS attach type",
-        "giai_thich": "Loại đính kèm mạng EPS (EPS attach hoặc combined EPS/IMSI attach).",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Loại gắn kết mạng: EPS attach hoặc combined EPS/IMSI attach.",
+        "ts": "TS 24.301 §9.9.3.11"
       },
       {
         "ten": "NAS key set identifier",
-        "giai_thich": "Chỉ số tập khóa an ninh eKSI.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Chỉ số tập khóa bảo mật eKSI hiện hành của thiết bị.",
+        "ts": "TS 24.301 §9.9.3.21"
       },
       {
         "ten": "EPS mobile identity",
-        "giai_thich": "Định danh thuê bao IMSI hoặc GUTI cũ.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Định danh di động gồm IMSI hoặc GUTI đã cấp phát.",
+        "ts": "TS 24.301 §9.9.3.12"
       },
       {
         "ten": "UE network capability",
-        "giai_thich": "Năng lực mạng và thuật toán mật mã của thiết bị.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Danh sách các thuật toán mã hóa (EEA) và toàn vẹn (EIA) mà UE hỗ trợ.",
+        "ts": "TS 24.301 §9.9.3.34"
+      },
+      {
+        "ten": "ESM message container",
+        "giai_thich": "Container chứa gói tin quản lý phiên ESM (PDN Connectivity Request).",
+        "ts": "TS 24.301 §9.9.3.8"
       }
     ]
   },
@@ -443,13 +437,17 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.3.20",
-    "giai_thich": "Bản tin PDN Connectivity Request (EPS NAS ESM) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS PDN Connectivity Request do UE gửi kèm trong Attach Request để yêu cầu thiết lập kênh mang mặc định kết nối tới mạng dữ liệu gói (PDN).",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin PDN Connectivity Request (EPS NAS ESM).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "PDN type",
+        "giai_thich": "Loại địa chỉ mạng dữ liệu yêu cầu cấp phát (IPv4, IPv6 hoặc IPv4v6).",
+        "ts": "TS 24.301 §9.9.4.10"
+      },
+      {
+        "ten": "Request type",
+        "giai_thich": "Loại yêu cầu chỉ thị khởi tạo kết nối mới (initial request).",
+        "ts": "TS 24.301 §9.9.4.14"
       }
     ]
   },
@@ -460,27 +458,32 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.7.1",
-    "giai_thich": "Bản tin S1AP InitialUEMessage (mang Attach Request) được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP InitialUEMessage do eNB gửi lên MME qua giao diện S1-MME mang bản tin Attach Request đầu tiên; phân bổ định danh eNB UE S1AP ID và thông tin vị trí TAI/ECGI.",
     "ie_bat_buoc": [
       {
-        "ten": "RAN-UE-NGAP-ID",
-        "giai_thich": "Định danh phiên người dùng phía gNB trên giao diện N2.",
-        "ts": "TS 38.413 §9.2.5.1"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh kết nối UE duy nhất do trạm eNB phân bổ trên giao diện S1-MME.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
         "ten": "NAS-PDU",
-        "giai_thich": "Gói tin tầng NAS ban đầu từ UE chuyển tiếp lên AMF.",
-        "ts": "TS 38.413 §9.2.5.1"
+        "giai_thich": "Gói tin tầng NAS nhận từ UE được chuyển tiếp nguyên vẹn tới MME.",
+        "ts": "TS 36.413 §9.2.3.5"
       },
       {
-        "ten": "UserLocationInformation",
-        "giai_thich": "Thông tin vị trí của UE gồm ô phục vụ NR-CGI và vùng TAI.",
-        "ts": "TS 38.413 §9.2.5.1"
+        "ten": "TAI",
+        "giai_thich": "Mã vùng theo dõi Tracking Area Identity của ô mạng thu nhận.",
+        "ts": "TS 36.413 §9.2.3.16"
       },
       {
-        "ten": "RRCEstablishmentCause",
-        "giai_thich": "Nguyên nhân thiết lập RRC được chuyển giao từ tầng vô tuyến.",
-        "ts": "TS 38.413 §9.2.5.1"
+        "ten": "E-UTRAN CGI",
+        "giai_thich": "Định danh ô mạng toàn cầu E-UTRAN Cell Global Identifier.",
+        "ts": "TS 36.413 §9.2.1.37"
+      },
+      {
+        "ten": "RRC Establishment Cause",
+        "giai_thich": "Nguyên nhân thiết lập kết nối mức vô tuyến sao chép từ Msg3.",
+        "ts": "TS 36.413 §9.2.1.3"
       }
     ]
   },
@@ -491,13 +494,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.18",
-    "giai_thich": "Bản tin 4G Identity Request được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS 4G Identity Request do MME gửi tới UE để yêu cầu cung cấp số nhận dạng gốc IMSI hoặc số IMEI của máy khi MME không giải mã được GUTI cũ.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin 4G Identity Request.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Identity type",
+        "giai_thich": "Loại định danh yêu cầu gồm IMSI, IMEI hoặc IMEISV.",
+        "ts": "TS 24.301 §9.9.3.8"
       }
     ]
   },
@@ -508,13 +510,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.19",
-    "giai_thich": "Bản tin 4G Identity Response được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS 4G Identity Response do UE gửi trả lời MME mang định danh IMSI dạng rõ chưa mã hóa để MME truy vấn cơ sở dữ liệu thuê bao HSS.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin 4G Identity Response.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Mobile identity",
+        "giai_thich": "Giá trị nhận dạng thuê bao IMSI hoặc số IMEI thiết bị.",
+        "ts": "TS 24.301 §9.9.3.12"
       }
     ]
   },
@@ -524,23 +525,43 @@
     "giao_dien": "S6a",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.272 §5.2.1.1",
-    "giai_thich": "Bản tin S6a Authentication-Information-Request (AIR) được truyền trên giao diện S6a sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.272 §7.2.5",
+    "giai_thich": "Bản tin Diameter S6a Authentication-Information-Request (AIR) do MME gửi sang HSS để yêu cầu cấp bộ véc-tơ xác thực EPS-AKA (RAND, AUTN, XRES, K_ASME) dựa trên IMSI.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên giao thức Diameter duy nhất toàn cầu cho giao dịch.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Session-State",
+        "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
+        "ts": "TS 29.272 §7.3.11"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên FQDN định danh nút MME khởi xướng bản tin.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của mạng phục vụ MME.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Destination-Realm",
+        "giai_thich": "Miền Diameter đích trỏ tới máy chủ HSS quản lý thuê bao.",
+        "ts": "RFC 6733 §6.6"
+      },
+      {
+        "ten": "User-Name",
+        "giai_thich": "Chuỗi nhận dạng thuê bao IMSI cần xác thực.",
+        "ts": "TS 29.272 §7.3.2"
+      },
+      {
+        "ten": "Visited-PLMN-Id",
+        "giai_thich": "Mã nhận dạng mạng di động phục vụ PLMN ID (MCC và MNC).",
+        "ts": "TS 29.272 §7.3.9"
       }
     ]
   },
@@ -550,23 +571,38 @@
     "giao_dien": "S6a",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.272 §5.2.1.2",
-    "giai_thich": "Bản tin S6a Authentication-Information-Answer (AIA) được truyền trên giao diện S6a sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.272 §7.2.6",
+    "giai_thich": "Bản tin Diameter S6a Authentication-Information-Answer (AIA) do HSS trả lời MME mang một hoặc nhiều bộ véc-tơ xác thực EPS-AKA (RAND, AUTN, XRES, K_ASME).",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên giao dịch đối ứng với AIR.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Session-State",
+        "giai_thich": "Trạng thái phiên xác thực NO_STATE_MAINTAINED.",
+        "ts": "TS 29.272 §7.3.11"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên FQDN định danh máy chủ HSS trả lời.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của máy chủ HSS.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Auth-Application-Id",
+        "giai_thich": "Định danh ứng dụng Diameter S6a (16777251).",
+        "ts": "RFC 6733 §6.7"
+      },
+      {
+        "ten": "Result-Code",
+        "giai_thich": "Mã kết quả xử lý của Diameter (DIAMETER_SUCCESS 2001).",
+        "ts": "RFC 6733 §7.1"
       }
     ]
   },
@@ -577,13 +613,22 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.7",
-    "giai_thich": "Bản tin Authentication Request (EPS-AKA: RAND, AUTN) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Authentication Request do MME gửi tới UE mang số ngẫu nhiên RAND và mã xác thực mạng AUTN; yêu cầu USIM kiểm tra mạng và tính toán mã phản hồi RES.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Authentication Request (EPS-AKA: RAND, AUTN).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "NAS key set identifier",
+        "giai_thich": "Chỉ số tập khóa nhận diện bộ khóa K_ASME mới sẽ kích hoạt.",
+        "ts": "TS 24.301 §9.9.3.21"
+      },
+      {
+        "ten": "Authentication parameter RAND",
+        "giai_thich": "Chuỗi số ngẫu nhiên 128 bit đầu vào cho thuật toán Milenage trong SIM.",
+        "ts": "TS 24.301 §9.9.3.1"
+      },
+      {
+        "ten": "Authentication parameter AUTN",
+        "giai_thich": "Token xác thực mạng 128 bit gồm SQN xor AK, AMF và mã MAC mạng.",
+        "ts": "TS 24.301 §9.9.3.2"
       }
     ]
   },
@@ -594,13 +639,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.8",
-    "giai_thich": "Bản tin Authentication Response (RES) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Authentication Response do UE gửi trả lời MME mang kết quả phản hồi RES tính được từ thẻ SIM để MME so khớp với giá trị XRES của HSS.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Authentication Response (RES).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Authentication response parameter",
+        "giai_thich": "Mã phản hồi xác thực RES độ dài từ 32 bit đến 128 bit.",
+        "ts": "TS 24.301 §9.9.3.3"
       }
     ]
   },
@@ -611,13 +655,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.5",
-    "giai_thich": "Bản tin Authentication Failure (Mã lỗi MAC failure) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Authentication Failure (mã lỗi MAC failure) do UE gửi khi USIM phát hiện mã MAC trong AUTN không hợp lệ, từ chối mạng giả mạo.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Authentication Failure (Mã lỗi MAC failure).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EMM cause",
+        "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #20 (MAC failure).",
+        "ts": "TS 24.301 §9.9.3.9"
       }
     ]
   },
@@ -628,13 +671,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.5",
-    "giai_thich": "Bản tin Authentication Failure (Mã lỗi Synch failure và AUTS) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Authentication Failure (mã lỗi Synch failure) do UE gửi kèm tham số AUTS khi số đếm SQN của SIM không đồng bộ với HSS để yêu cầu phục hồi số đếm.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Authentication Failure (Mã lỗi Synch failure và AUTS).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EMM cause",
+        "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #21 (Synch failure).",
+        "ts": "TS 24.301 §9.9.3.9"
       }
     ]
   },
@@ -644,14 +686,13 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.2.9",
-    "giai_thich": "Bản tin Authentication Reject được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.2.6",
+    "giai_thich": "Bản tin EPS NAS Authentication Reject do MME phát tới UE khi việc kiểm tra RES thất bại, chấm dứt ngay thủ tục đăng ký mạng 4G của thuê bao.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Authentication Reject.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối EMM (thường là mã #9 UE identity cannot be derived).",
+        "ts": "TS 24.301 §9.9.3.9"
       }
     ]
   },
@@ -662,13 +703,22 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.20",
-    "giai_thich": "Bản tin NAS Security Mode Command được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Security Mode Command do MME phát tới UE để kích hoạt chế độ an toàn tầng NAS; lựa chọn cặp thuật toán toàn vẹn (EIA) và mã hóa (EEA) sử dụng.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin NAS Security Mode Command.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Selected NAS security algorithms",
+        "giai_thich": "Cặp thuật toán mã hóa và toàn vẹn NAS do mạng lựa chọn.",
+        "ts": "TS 24.301 §9.9.3.23"
+      },
+      {
+        "ten": "NAS key set identifier",
+        "giai_thich": "Chỉ số tập khóa nhận diện khóa K_NAS hiện hành.",
+        "ts": "TS 24.301 §9.9.3.21"
+      },
+      {
+        "ten": "Replayed UE security capabilities",
+        "giai_thich": "Năng lực bảo mật của UE được phản hồi lại để chống tấn công sửa đổi gói tin.",
+        "ts": "TS 24.301 §9.9.3.34"
       }
     ]
   },
@@ -679,13 +729,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.21",
-    "giai_thich": "Bản tin NAS Security Mode Complete được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Security Mode Complete do UE gửi trả lời MME xác nhận đã bật bảo vệ an toàn NAS thành công; toàn bộ bản tin được bảo vệ toàn vẹn bằng khóa K_NASint.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin NAS Security Mode Complete.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "NAS security mode complete message identity",
+        "giai_thich": "Định danh bản tin hoàn tất bật chế độ an toàn NAS.",
+        "ts": "TS 24.301 §8.2.21"
       }
     ]
   },
@@ -696,13 +745,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.22",
-    "giai_thich": "Bản tin NAS Security Mode Reject được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Security Mode Reject do UE gửi khi kiểm tra toàn vẹn trên Security Mode Command thất bại, hủy bỏ thủ tục thiết lập bảo mật mạng.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin NAS Security Mode Reject.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối #24 (Security mode rejected).",
+        "ts": "TS 24.301 §9.9.3.9"
       }
     ]
   },
@@ -713,13 +761,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.3.13",
-    "giai_thich": "Bản tin ESM Information Request (Đứng TRƯỚC ULR) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS ESM Information Request do MME gửi tới UE (được mã hóa) để truy vấn tên điểm truy cập APN và các tham số giao thức PCO trong phiên gắn kết an toàn.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin ESM Information Request (Đứng TRƯỚC ULR).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EPS session management message identity",
+        "giai_thich": "Định danh kiểu bản tin truy vấn thông tin quản lý phiên ESM.",
+        "ts": "TS 24.301 §8.3.13"
       }
     ]
   },
@@ -730,13 +777,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.3.14",
-    "giai_thich": "Bản tin ESM Information Response được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS ESM Information Response do UE gửi trả lời MME cung cấp chuỗi APN cụ thể (ví dụ 'internet' hoặc 'ims') và cấu hình tùy chọn giao thức PCO.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin ESM Information Response.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Access point name",
+        "giai_thich": "Chuỗi ký tự định danh tên điểm truy cập mạng dữ liệu gói APN.",
+        "ts": "TS 24.301 §9.9.4.1"
       }
     ]
   },
@@ -746,23 +792,43 @@
     "giao_dien": "S6a",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.272 §5.2.2.1",
-    "giai_thich": "Bản tin S6a Update-Location-Request (ULR) được truyền trên giao diện S6a sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.272 §7.2.3",
+    "giai_thich": "Bản tin Diameter S6a Update-Location-Request (ULR) do MME gửi sang HSS để đăng ký MME phục vụ và tải về hồ sơ thuê bao người dùng.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên Diameter toàn cầu duy nhất.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Session-State",
+        "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
+        "ts": "TS 29.272 §7.3.11"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên FQDN định danh trạm MME gửi yêu cầu.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của mạng phục vụ MME.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Destination-Realm",
+        "giai_thich": "Miền Diameter đích của máy chủ HSS.",
+        "ts": "RFC 6733 §6.6"
+      },
+      {
+        "ten": "User-Name",
+        "giai_thich": "Định danh thuê bao IMSI của người dùng.",
+        "ts": "TS 29.272 §7.3.2"
+      },
+      {
+        "ten": "RAT-Type",
+        "giai_thich": "Loại công nghệ vô tuyến truy cập EUTRAN (1004).",
+        "ts": "TS 29.272 §7.3.70"
       }
     ]
   },
@@ -772,23 +838,33 @@
     "giao_dien": "S6a",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.272 §5.2.2.2",
-    "giai_thich": "Bản tin S6a Update-Location-Answer (ULA) được truyền trên giao diện S6a sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.272 §7.2.4",
+    "giai_thich": "Bản tin Diameter S6a Update-Location-Answer (ULA) do HSS gửi trả lời MME chấp thuận đăng ký vị trí và mang toàn bộ dữ liệu hồ sơ thuê bao Subscription-Data.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên giao dịch Diameter tương ứng.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Session-State",
+        "giai_thich": "Trạng thái phiên NO_STATE_MAINTAINED.",
+        "ts": "TS 29.272 §7.3.11"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên FQDN của máy chủ HSS phản hồi.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của HSS.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Result-Code",
+        "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
+        "ts": "RFC 6733 §7.1"
       }
     ]
   },
@@ -799,17 +875,37 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.1",
-    "giai_thich": "Bản tin GTPv2-C Create Session Request được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Create Session Request do MME gửi sang SGW qua giao diện S11 (UDP 2123) để yêu cầu thiết lập kênh mang mặc định EPS Bearer.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "ten": "IMSI",
+        "giai_thich": "Định danh thuê bao di động quốc tế IMSI.",
+        "ts": "TS 29.274 §8.3"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Sender F-TEID for Control Plane",
+        "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME trên giao diện S11.",
+        "ts": "TS 29.274 §8.22"
+      },
+      {
+        "ten": "Serving Network",
+        "giai_thich": "Mã mạng phục vụ gồm MCC và MNC.",
+        "ts": "TS 29.274 §8.18"
+      },
+      {
+        "ten": "RAT Type",
+        "giai_thich": "Loại công nghệ truy cập vô tuyến EUTRAN.",
+        "ts": "TS 29.274 §8.17"
+      },
+      {
+        "ten": "APN",
+        "giai_thich": "Tên điểm truy cập mạng dữ liệu gói.",
+        "ts": "TS 29.274 §8.4"
+      },
+      {
+        "ten": "Bearer Context to be created",
+        "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS và TFT.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -820,17 +916,22 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.2",
-    "giai_thich": "Bản tin GTPv2-C Create Session Response được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Create Session Response do SGW gửi trả lời MME xác nhận đã tạo phiên thành công; cấp địa chỉ IP người dùng và thông số đường hầm GTP S1-U SGW.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "giai_thich": "Mã nguyên nhân xác nhận thành công Request accepted (16).",
+        "ts": "TS 29.274 §8.4"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Sender F-TEID for Control Plane",
+        "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của SGW trên giao diện S11.",
+        "ts": "TS 29.274 §8.22"
+      },
+      {
+        "ten": "Bearer Context created",
+        "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, S1-U SGW F-TEID.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -841,37 +942,37 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.4.1",
-    "giai_thich": "Bản tin S1AP InitialContextSetupRequest được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP InitialContextSetupRequest do MME gửi sang eNB yêu cầu tạo ngữ cảnh UE mức vô tuyến; mang khóa K_eNB, năng lực bảo mật và thông số đường hầm S1-U SGW.",
     "ie_bat_buoc": [
       {
-        "ten": "MME-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía MME.",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh ngữ cảnh UE phía MME trên liên kết S1-MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "eNB-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía eNB.",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh ngữ cảnh UE phía eNB trên liên kết S1-MME.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
-        "ten": "uEaggregateMaximumBitRate",
-        "giai_thich": "Tốc độ bit tối đa tổng hợp của UE (UE-AMBR).",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "UE Aggregate Maximum Bit Rate",
+        "giai_thich": "Tốc độ bit tối đa gộp của thuê bao UE-AMBR.",
+        "ts": "TS 36.413 §9.2.1.20"
       },
       {
-        "ten": "E-RABToBeSetupListCtxtSUReq",
-        "giai_thich": "Danh sách kênh mang E-RAB cần thiết lập kèm IP và TEID SGW.",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "E-RAB to Be Setup List",
+        "giai_thich": "Danh sách các kênh mang E-RAB cần thiết lập kèm địa chỉ GTP đường hầm SGW.",
+        "ts": "TS 36.413 §9.2.1.1"
       },
       {
-        "ten": "UE-SecurityCapabilities",
-        "giai_thich": "Năng lực thuật toán an ninh AS của UE.",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "UE Security Capabilities",
+        "giai_thich": "Danh sách thuật toán mật mã mức AS (128-EEA và 128-EIA) hỗ trợ.",
+        "ts": "TS 36.413 §9.2.1.40"
       },
       {
-        "ten": "SecurityKey",
-        "giai_thich": "Khóa an ninh tầng AS (KeNB) dẫn xuất từ K_ASME.",
-        "ts": "TS 36.413 §9.1.4.1"
+        "ten": "Security Key",
+        "giai_thich": "Khóa bảo mật trạm gốc K_eNB dùng để phái sinh khóa bảo vệ tầng PDCP vô tuyến.",
+        "ts": "TS 36.413 §9.2.1.41"
       }
     ]
   },
@@ -882,17 +983,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §6.2.2 SecurityModeCommand",
-    "giai_thich": "Bản tin RRC SecurityModeCommand (Bảo mật AS LTE) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRC SecurityModeCommand do eNB gửi tới UE trên SRB1 để kích hoạt mã hóa và toàn vẹn tầng AS LTE; mang thuật toán mật mã EIA/EEA được chọn.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch bảo mật AS.",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
         "ten": "securityConfigSMC",
-        "giai_thich": "Cấu hình thuật toán mã hóa và kiểm tra toàn vẹn tầng AS.",
-        "ts": "TS 38.331 §6.2.2"
+        "giai_thich": "Cấu hình thuật toán bảo mật AS gồm cipheringAlgorithm và integrityProtAlgorithm.",
+        "ts": "TS 36.331 §6.3.6"
       }
     ]
   },
@@ -903,12 +999,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 SecurityModeComplete",
-    "giai_thich": "Bản tin RRC SecurityModeComplete được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRC SecurityModeComplete do UE gửi lên eNB xác nhận đã bật bảo vệ toàn vẹn và mã hóa tầng AS LTE thành công.",
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh giao dịch kích hoạt an ninh AS thành công.",
-        "ts": "TS 38.331 §6.2.2"
+        "giai_thich": "Chỉ số phiên nhận diện phản hồi của bản tin SecurityModeCommand.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -919,17 +1015,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §6.2.2 UECapabilityEnquiry",
-    "giai_thich": "Bản tin UECapabilityEnquiry (Truy vấn sau khi AS an toàn) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRC UECapabilityEnquiry gửi từ eNB tới UE sau khi kích hoạt bảo mật AS để yêu cầu UE gửi báo cáo chi tiết năng lực phần cứng vô tuyến.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên truy vấn năng lực UE.",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
-        "ten": "ue-CapabilityRAT-FilterList",
-        "giai_thich": "Danh sách bộ lọc công nghệ vô tuyến cần báo cáo (NR, E-UTRA).",
-        "ts": "TS 38.331 §6.2.2"
+        "ten": "ue-CapabilityRequest",
+        "giai_thich": "Danh sách hệ thống vô tuyến cần truy vấn năng lực (eutra, utra, geran).",
+        "ts": "TS 36.331 §6.3.6"
       }
     ]
   },
@@ -940,17 +1031,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 UECapabilityInformation",
-    "giai_thich": "Bản tin UECapabilityInformation (Báo cáo năng lực E-UTRA) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRC UECapabilityInformation do UE gửi lên eNB chứa container năng lực vô tuyến UE-EUTRA-Capability gồm băng tần, MIMO, nhóm UE-Category.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên báo cáo năng lực vô tuyến.",
-        "ts": "TS 38.331 §6.2.2"
-      },
-      {
         "ten": "ue-CapabilityRAT-ContainerList",
-        "giai_thich": "Vùng chứa chi tiết cấu hình băng tần và tham số MIMO.",
-        "ts": "TS 38.331 §6.2.2"
+        "giai_thich": "Danh sách container đóng gói năng lực vô tuyến chi tiết của thiết bị.",
+        "ts": "TS 36.331 §6.3.6"
       }
     ]
   },
@@ -960,14 +1046,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5",
-    "giai_thich": "Bản tin S1AP UECapabilityInfoIndication được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.10",
+    "giai_thich": "Bản tin S1AP UECapabilityInfoIndication do eNB chuyển tiếp lên MME để lưu trữ năng lực vô tuyến của UE trong cơ sở dữ liệu mạng lõi EPC.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP UECapabilityInfoIndication.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "UE Radio Capability",
+        "giai_thich": "Chuỗi nhị phân đóng gói cấu trúc năng lực vô tuyến nhận từ UE.",
+        "ts": "TS 36.413 §9.2.1.27"
       }
     ]
   },
@@ -978,27 +1073,27 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.1",
-    "giai_thich": "Bản tin Attach Accept (EPS NAS EMM) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Attach Accept do MME gửi tới UE chấp thuận đăng ký mạng 4G; cấp định danh GUTI, vùng theo dõi TAI List và chở kèm gói tin Activate Default EPS Bearer Context Request.",
     "ie_bat_buoc": [
       {
         "ten": "EPS attach result",
-        "giai_thich": "Kết quả đính kèm mạng thành công.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Kết quả gắn kết mạng chỉ thị EPS only hoặc combined EPS/IMSI attach.",
+        "ts": "TS 24.301 §9.9.3.10"
       },
       {
         "ten": "T3412 value",
-        "giai_thich": "Chu kỳ định thời cập nhật định tuyến định kỳ.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Giá trị bộ đếm chu kỳ cập nhật vùng theo dõi định kỳ Periodic TAU timer.",
+        "ts": "TS 24.301 §9.9.3.16"
       },
       {
         "ten": "TAI list",
-        "giai_thich": "Danh sách vùng định tuyến được MME cấp phép.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Danh sách vùng theo dõi mà thiết bị được phép di chuyển tự do.",
+        "ts": "TS 24.301 §9.9.3.33"
       },
       {
         "ten": "ESM message container",
-        "giai_thich": "Vùng chứa bản tin ESM chở Activate Default EPS Bearer Context Request.",
-        "ts": "TS 24.301 §8.2.1"
+        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Request.",
+        "ts": "TS 24.301 §9.9.3.8"
       }
     ]
   },
@@ -1009,13 +1104,22 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.3.6",
-    "giai_thich": "Bản tin Activate Default EPS Bearer Context Request (ESM) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Activate Default EPS Bearer Context Request do MME gửi lồng trong Attach Accept để cấu hình kênh mang mặc định; cấp địa chỉ IP (PDN Address) và thông số QoS.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Activate Default EPS Bearer Context Request (ESM).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EPS QoS",
+        "giai_thich": "Chất lượng dịch vụ của kênh mang mặc định gồm QCI và ARP.",
+        "ts": "TS 24.301 §9.9.4.3"
+      },
+      {
+        "ten": "Access point name",
+        "giai_thich": "Tên điểm truy cập mạng dữ liệu được cấp phát.",
+        "ts": "TS 24.301 §9.9.4.1"
+      },
+      {
+        "ten": "PDN address",
+        "giai_thich": "Địa chỉ IP (IPv4 hoặc IPv6) cấp phát cho thiết bị kết nối Internet.",
+        "ts": "TS 24.301 §9.9.4.9"
       }
     ]
   },
@@ -1026,12 +1130,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReconfiguration",
-    "giai_thich": "Bản tin RRCConnectionReconfiguration (chở Attach Accept) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReconfiguration do eNB phát tới UE để thiết lập kênh mang dữ liệu vô tuyến DRB1 và chở bản tin Attach Accept xuống tầng NAS của UE.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
+        "ten": "radioResourceConfigDedicated",
+        "giai_thich": "Cấu hình tài nguyên vô tuyến chuyên dụng cho kênh mang dữ liệu DRB1.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -1042,11 +1146,11 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReconfigurationComplete",
-    "giai_thich": "Bản tin RRCConnectionReconfigurationComplete được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReconfigurationComplete do UE gửi lên eNB xác nhận đã thiết lập thành công kênh mang dữ liệu DRB1 trên giao diện vô tuyến Uu.",
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh giao dịch xác nhận hoàn tất tái cấu hình kết nối LTE.",
+        "giai_thich": "Chỉ số phiên nhận diện phản hồi của bản tin tái cấu hình.",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -1057,23 +1161,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.4.2",
-    "giai_thich": "Bản tin S1AP InitialContextSetupResponse được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.4.3",
+    "giai_thich": "Bản tin S1AP InitialContextSetupResponse do eNB gửi trả lời MME thông báo đã hoàn tất thiết lập ngữ cảnh vô tuyến thành công và cấp GTP-TEID đường xuống của eNB cho SGW.",
     "ie_bat_buoc": [
       {
-        "ten": "MME-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía MME.",
-        "ts": "TS 36.413 §9.1.4.2"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "eNB-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía eNB.",
-        "ts": "TS 36.413 §9.1.4.2"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
-        "ten": "E-RABSetupListCtxtSURes",
-        "giai_thich": "Danh sách kênh mang E-RAB thiết lập thành công kèm IP và TEID eNB.",
-        "ts": "TS 36.413 §9.1.4.2"
+        "ten": "E-RAB Setup List",
+        "giai_thich": "Danh sách các kênh mang E-RAB đã thiết lập kèm điểm cuối S1-U eNB.",
+        "ts": "TS 36.413 §9.2.1.2"
       }
     ]
   },
@@ -1084,12 +1188,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.2",
-    "giai_thich": "Bản tin Attach Complete được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Attach Complete do UE gửi lên MME xác nhận đã kích hoạt thành công kênh mang mặc định; kết thúc toàn bộ thủ tục đăng nhập mạng 4G.",
     "ie_bat_buoc": [
       {
         "ten": "ESM message container",
-        "giai_thich": "Vùng chứa bản tin ESM Activate Default EPS Bearer Context Accept.",
-        "ts": "TS 24.301 §8.2.2"
+        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Accept.",
+        "ts": "TS 24.301 §9.9.3.8"
       }
     ]
   },
@@ -1099,14 +1203,13 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.3.7",
-    "giai_thich": "Bản tin Activate Default EPS Bearer Context Accept được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.3.4",
+    "giai_thich": "Bản tin EPS NAS Activate Default EPS Bearer Context Accept do UE gửi lồng trong Attach Complete để xác nhận đã tiếp nhận kênh mang dữ liệu mặc định thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Activate Default EPS Bearer Context Accept.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EPS QoS",
+        "giai_thich": "Chất lượng dịch vụ của kênh mang được UE chấp thuận.",
+        "ts": "TS 24.301 §9.9.4.3"
       }
     ]
   },
@@ -1117,17 +1220,12 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.7",
-    "giai_thich": "Bản tin GTPv2-C Modify Bearer Request được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Modify Bearer Request do MME gửi sang SGW cập nhật thông tin điểm cuối đường hầm S1-U của eNB để SGW bắt đầu chuyển tiếp dữ liệu đường xuống tới trạm gốc.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Bearer Context to be modified",
+        "giai_thich": "Chứa định danh EPS Bearer ID và thông số S1-U eNB F-TEID.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -1138,17 +1236,17 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.8",
-    "giai_thich": "Bản tin GTPv2-C Modify Bearer Response được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Modify Bearer Response do SGW gửi trả lời MME xác nhận đã hoàn tất kết nối đường truyền hai chiều mặt phẳng người dùng S1-U.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "giai_thich": "Mã nguyên nhân xác nhận thành công Request accepted (16).",
+        "ts": "TS 29.274 §8.4"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Bearer Context modified",
+        "giai_thich": "Ngữ cảnh kênh mang đã cập nhật thành công.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -1158,23 +1256,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.4.6",
-    "giai_thich": "Bản tin S1AP UEContextReleaseRequest (Inactivity) được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.4.5",
+    "giai_thich": "Bản tin S1AP UEContextReleaseRequest do eNB gửi sang MME yêu cầu giải phóng ngữ cảnh vô tuyến do UE không có lưu lượng truyền dẫn trong thời gian dài (Inactivity).",
     "ie_bat_buoc": [
       {
-        "ten": "MME-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía MME.",
-        "ts": "TS 36.413 §9.1.4.7"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "eNB-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía eNB.",
-        "ts": "TS 36.413 §9.1.4.7"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
         "ten": "Cause",
-        "giai_thich": "Nguyên nhân yêu cầu giải phóng ngữ cảnh người dùng.",
-        "ts": "TS 36.413 §9.1.4.7"
+        "giai_thich": "Nguyên nhân yêu cầu giải phóng (User Inactivity).",
+        "ts": "TS 36.413 §9.2.1.3"
       }
     ]
   },
@@ -1185,17 +1283,12 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.21",
-    "giai_thich": "Bản tin GTPv2-C Release Access Bearers Request được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Release Access Bearers Request do MME gửi sang SGW yêu cầu xóa thông tin đường hầm S1-U của trạm eNB khi UE chuyển về trạng thái nghỉ ECM-IDLE.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Node Type",
+        "giai_thich": "Loại nút mạng khởi xướng yêu cầu giải phóng (MME).",
+        "ts": "TS 29.274 §8.34"
       }
     ]
   },
@@ -1206,17 +1299,12 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.22",
-    "giai_thich": "Bản tin GTPv2-C Release Access Bearers Response được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Release Access Bearers Response do SGW gửi trả lời MME xác nhận đã ngắt đường hầm vô tuyến và chuyển sang chế độ đệm gói tin khi có dữ liệu đến.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "giai_thich": "Mã nguyên nhân xác nhận giải phóng thành công (Request accepted).",
+        "ts": "TS 29.274 §8.4"
       }
     ]
   },
@@ -1226,18 +1314,18 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.4.4",
-    "giai_thich": "Bản tin S1AP UEContextReleaseCommand được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.4.6",
+    "giai_thich": "Bản tin S1AP UEContextReleaseCommand do MME gửi xuống eNB chỉ thị giải phóng kết nối vô tuyến của UE và đưa thiết bị về trạng thái nghỉ ECM-IDLE.",
     "ie_bat_buoc": [
       {
-        "ten": "UE-S1AP-IDs",
-        "giai_thich": "Cặp định danh phiên người dùng phía MME và eNB.",
-        "ts": "TS 36.413 §9.1.4.5"
+        "ten": "UE S1AP ID pair",
+        "giai_thich": "Cặp định danh gồm MME UE S1AP ID và eNB UE S1AP ID.",
+        "ts": "TS 36.413 §9.2.3.1"
       },
       {
         "ten": "Cause",
-        "giai_thich": "Nguyên nhân ra lệnh giải phóng ngữ cảnh.",
-        "ts": "TS 36.413 §9.1.4.5"
+        "giai_thich": "Nguyên nhân giải phóng ngữ cảnh kết nối.",
+        "ts": "TS 36.413 §9.2.1.3"
       }
     ]
   },
@@ -1248,16 +1336,11 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionRelease",
-    "giai_thich": "Bản tin RRCConnectionRelease (Chuyển về ECM-IDLE) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionRelease do eNB phát xuống UE trên SRB1 điều khiển giải phóng kết nối vô tuyến RRC và đưa UE chuyển về trạng thái RRC_IDLE.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch giải phóng kết nối.",
-        "ts": "TS 36.331 §6.2.2"
-      },
-      {
         "ten": "releaseCause",
-        "giai_thich": "Nguyên nhân giải phóng kết nối (other, loadBalancingTAUrequired).",
+        "giai_thich": "Nguyên nhân giải phóng kết nối (other, normal).",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -1268,18 +1351,18 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.4.5",
-    "giai_thich": "Bản tin S1AP UEContextReleaseComplete được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.4.7",
+    "giai_thich": "Bản tin S1AP UEContextReleaseComplete do eNB gửi lên MME xác nhận đã giải phóng toàn bộ tài nguyên vô tuyến của UE thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "MME-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía MME.",
-        "ts": "TS 36.413 §9.1.4.6"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "eNB-UE-S1AP-ID",
-        "giai_thich": "Định danh người dùng phía eNB.",
-        "ts": "TS 36.413 §9.1.4.6"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
       }
     ]
   },
@@ -1289,18 +1372,18 @@
     "giao_dien": "S11",
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
-    "ts": "TS 29.274 §7.2.11",
-    "giai_thich": "Bản tin Downlink Data Notification (DDN) được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.274 §7.2.11.1",
+    "giai_thich": "Bản tin GTPv2-C Downlink Data Notification (DDN) do SGW gửi sang MME khi nhận được gói tin dữ liệu người dùng nhưng đường hầm S1-U đang bị ngắt kết nối.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "giai_thich": "Mã nguyên nhân kích hoạt thông báo dữ liệu đường xuống.",
+        "ts": "TS 29.274 §8.4"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "EPS Bearer ID",
+        "giai_thich": "Định danh kênh mang dữ liệu có gói tin đang chờ gửi.",
+        "ts": "TS 29.274 §8.8"
       }
     ]
   },
@@ -1310,18 +1393,13 @@
     "giao_dien": "S11",
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
-    "ts": "TS 29.274 §7.2.12",
-    "giai_thich": "Bản tin Downlink Data Notification Acknowledge được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.274 §7.2.11.2",
+    "giai_thich": "Bản tin GTPv2-C Downlink Data Notification Acknowledge do MME gửi trả lời SGW xác nhận đã tiếp nhận thông báo và chuẩn bị kích hoạt thủ tục tìm gọi thiết bị.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "giai_thich": "Mã nguyên nhân chấp nhận thông báo (Request accepted).",
+        "ts": "TS 29.274 §8.4"
       }
     ]
   },
@@ -1332,13 +1410,17 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.6",
-    "giai_thich": "Bản tin S1AP Paging được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP Paging do MME phát xuống các trạm eNB trong danh sách vùng theo dõi TAI List để kích hoạt phát sóng tìm gọi thiết bị qua sóng vô tuyến.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP Paging.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "UE Paging Identity",
+        "giai_thich": "Định danh tìm gọi S-TMSI của thiết bị cần kết nối.",
+        "ts": "TS 36.413 §9.2.3.10"
+      },
+      {
+        "ten": "TAI List",
+        "giai_thich": "Danh sách các vùng theo dõi cần phát sóng tìm gọi.",
+        "ts": "TS 36.413 §9.2.3.16"
       }
     ]
   },
@@ -1349,13 +1431,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.pcch`",
     "ts": "TS 36.331 §6.2.2 Paging",
-    "giai_thich": "Bản tin LTE RRC Paging được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRC Paging do eNB phát qua kênh PCCH tới các UE đang ở trạng thái RRC_IDLE trong khung thời gian Paging Frame tương ứng.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE RRC Paging.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "pagingRecordList",
+        "giai_thich": "Danh sách các bản ghi tìm gọi chứa ue-Identity của các thuê bao.",
+        "ts": "TS 36.331 §6.3.6"
       }
     ]
   },
@@ -1366,13 +1447,17 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.25",
-    "giai_thich": "Bản tin Service Request (4 bytes MAC) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Service Request do UE gửi lên MME khi có nhu cầu truyền dữ liệu người dùng hoặc phản hồi sau khi nhận tin nhắn tìm gọi Paging; được bảo vệ bằng mã Short MAC.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Service Request (4 bytes MAC).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "KSI and sequence number",
+        "giai_thich": "Chỉ số tập khóa bảo mật và số đếm gói tin NAS.",
+        "ts": "TS 24.301 §9.9.3.22"
+      },
+      {
+        "ten": "Short MAC",
+        "giai_thich": "Mã xác thực toàn vẹn 16 bit rút gọn bảo vệ yêu cầu dịch vụ.",
+        "ts": "TS 24.301 §9.9.3.28"
       }
     ]
   },
@@ -1383,22 +1468,22 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.29",
-    "giai_thich": "Bản tin Tracking Area Update Request (Periodic Update) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Tracking Area Update Request (Periodic Update) do UE gửi định kỳ theo timer T3412 để báo cáo với MME thiết bị vẫn đang kết nối mạng.",
     "ie_bat_buoc": [
       {
         "ten": "EPS update type",
-        "giai_thich": "Kiểu cập nhật vùng định tuyến (TA updating hoặc periodic updating).",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Loại cập nhật chỉ thị định kỳ periodic updating.",
+        "ts": "TS 24.301 §9.9.3.14"
       },
       {
         "ten": "NAS key set identifier",
-        "giai_thich": "Chỉ số khóa an ninh NAS eKSI.",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Chỉ số tập khóa bảo mật NAS hiện hành.",
+        "ts": "TS 24.301 §9.9.3.21"
       },
       {
         "ten": "Old GUTI",
-        "giai_thich": "Định danh tạm thời GUTI trước đó của UE.",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Định danh GUTI cũ mà mạng đã cấp phát cho thiết bị.",
+        "ts": "TS 24.301 §9.9.3.12"
       }
     ]
   },
@@ -1409,22 +1494,22 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.29",
-    "giai_thich": "Bản tin Tracking Area Update Request (Mobility Update) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Tracking Area Update Request (Mobility Update) do UE gửi khi di chuyển sang vùng theo dõi Tracking Area mới nằm ngoài danh sách TAI List hiện có.",
     "ie_bat_buoc": [
       {
         "ten": "EPS update type",
-        "giai_thich": "Kiểu cập nhật vùng định tuyến (TA updating hoặc periodic updating).",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Loại cập nhật chỉ thị di động mobility updating.",
+        "ts": "TS 24.301 §9.9.3.14"
       },
       {
         "ten": "NAS key set identifier",
-        "giai_thich": "Chỉ số khóa an ninh NAS eKSI.",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Chỉ số tập khóa bảo mật NAS.",
+        "ts": "TS 24.301 §9.9.3.21"
       },
       {
         "ten": "Old GUTI",
-        "giai_thich": "Định danh tạm thời GUTI trước đó của UE.",
-        "ts": "TS 24.301 §8.2.29"
+        "giai_thich": "Định danh GUTI thiết bị đang sử dụng.",
+        "ts": "TS 24.301 §9.9.3.12"
       }
     ]
   },
@@ -1435,12 +1520,17 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.26",
-    "giai_thich": "Bản tin Tracking Area Update Accept được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Tracking Area Update Accept do MME gửi trả UE chấp thuận cập nhật vùng theo dõi; cấp phát danh sách TAI List mới và số GUTI mới nếu có.",
     "ie_bat_buoc": [
       {
         "ten": "EPS update result",
-        "giai_thich": "Kết quả cập nhật vùng định tuyến thành công.",
-        "ts": "TS 24.301 §8.2.26"
+        "giai_thich": "Kết quả cập nhật chỉ thị thành công (TA updated).",
+        "ts": "TS 24.301 §9.9.3.13"
+      },
+      {
+        "ten": "T3412 value",
+        "giai_thich": "Chu kỳ timer cập nhật vùng theo dõi định kỳ mới.",
+        "ts": "TS 24.301 §9.9.3.16"
       }
     ]
   },
@@ -1451,13 +1541,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.27",
-    "giai_thich": "Bản tin Tracking Area Update Complete được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Tracking Area Update Complete do UE gửi xác nhận đã nhận GUTI mới thành công, kết thúc thủ tục cập nhật vùng theo dõi.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Tracking Area Update Complete.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Tracking area update complete message identity",
+        "giai_thich": "Định danh bản tin hoàn tất cập nhật vùng theo dõi.",
+        "ts": "TS 24.301 §8.2.27"
       }
     ]
   },
@@ -1468,17 +1557,17 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.3.5",
-    "giai_thich": "Bản tin S10 Context Request (Đổi MME) được truyền trên giao diện S10 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C S10 Context Request do MME mới gửi sang MME cũ qua giao diện S10 để yêu cầu chuyển giao ngữ cảnh an ninh và kênh mang của UE khi đổi MME phục vụ.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "ten": "IMSI",
+        "giai_thich": "Định danh thuê bao di động quốc tế của thiết bị.",
+        "ts": "TS 29.274 §8.3"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "S10 MME F-TEID",
+        "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME mới trên giao diện S10.",
+        "ts": "TS 29.274 §8.22"
       }
     ]
   },
@@ -1489,17 +1578,17 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.3.6",
-    "giai_thich": "Bản tin S10 Context Response được truyền trên giao diện S10 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C S10 Context Response do MME cũ gửi trả MME mới cung cấp toàn bộ hồ sơ ngữ cảnh MM Context (khóa K_ASME, vector) và thông tin kênh mang EPS Bearer.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "giai_thich": "Mã nguyên nhân chấp nhận chuyển giao ngữ cảnh (Request accepted).",
+        "ts": "TS 29.274 §8.4"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "MM Context",
+        "giai_thich": "Ngữ cảnh quản lý di động chứa khóa K_ASME và thông số an ninh.",
+        "ts": "TS 29.274 §8.29"
       }
     ]
   },
@@ -1510,17 +1599,12 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.3.7",
-    "giai_thich": "Bản tin S10 Context Acknowledge được truyền trên giao diện S10 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C S10 Context Acknowledge do MME mới gửi trả MME cũ xác nhận đã tiếp nhận thành công ngữ cảnh thuê bao, cho phép MME cũ giải phóng tài nguyên.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "giai_thich": "Mã nguyên nhân xác nhận thành công.",
+        "ts": "TS 29.274 §8.4"
       }
     ]
   },
@@ -1531,13 +1615,17 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.11.1",
-    "giai_thich": "Bản tin Detach Request (UE-originating switch-off) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Detach Request (loại switch-off) do UE gửi khi người dùng chủ động tắt máy; mạng lõi giải phóng kết nối ngay mà không cần gửi phản hồi.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Detach Request (UE-originating switch-off).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Detach type",
+        "giai_thich": "Loại ngắt kết nối chỉ thị tắt nguồn thiết bị (switch-off).",
+        "ts": "TS 24.301 §9.9.3.7"
+      },
+      {
+        "ten": "EPS mobile identity",
+        "giai_thich": "Định danh GUTI của thiết bị tắt nguồn.",
+        "ts": "TS 24.301 §9.9.3.12"
       }
     ]
   },
@@ -1547,14 +1635,18 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.2.11.2",
-    "giai_thich": "Bản tin Detach Request (UE-originating normal) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.2.11.1",
+    "giai_thich": "Bản tin EPS NAS Detach Request (loại thông thường) do UE gửi yêu cầu ngắt kết nối khi tắt dữ liệu di động; mạng cần trả lời bằng bản tin Detach Accept.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Detach Request (UE-originating normal).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Detach type",
+        "giai_thich": "Loại ngắt kết nối bình thường (normal detach).",
+        "ts": "TS 24.301 §9.9.3.7"
+      },
+      {
+        "ten": "EPS mobile identity",
+        "giai_thich": "Định danh GUTI của thuê bao.",
+        "ts": "TS 24.301 §9.9.3.12"
       }
     ]
   },
@@ -1565,13 +1657,12 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.2.10.1",
-    "giai_thich": "Bản tin Detach Accept (Network-to-UE) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Detach Accept do MME gửi trả UE xác nhận đã xóa bỏ toàn bộ ngữ cảnh kết nối của thuê bao khỏi mạng lõi 4G.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Detach Accept (Network-to-UE).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Detach accept message identity",
+        "giai_thich": "Định danh bản tin chấp thuận ngắt kết nối.",
+        "ts": "TS 24.301 §8.2.10.1"
       }
     ]
   },
@@ -1582,12 +1673,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §5.5.2",
-    "giai_thich": "Bản tin RRCConnectionReconfiguration (chứa measConfig LTE) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReconfiguration mang cấu hình đo kiểm measConfig để thiết lập các sự kiện đo lường vô tuyến chất lượng các ô lân cận cho UE.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
+        "ten": "measConfig",
+        "giai_thich": "Cấu hình đo kiểm gồm đối tượng đo measObject, cấu hình báo cáo reportConfig và định danh measId.",
+        "ts": "TS 36.331 §6.3.5"
       }
     ]
   },
@@ -1598,13 +1689,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §5.5.4.4",
-    "giai_thich": "Bản tin MeasurementReport LTE (Sự kiện A3) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE MeasurementReport gửi từ UE lên eNB báo cáo sự kiện A3 khi một ô lân cận tốt hơn ô phục vụ một giá trị offset, kích hoạt thủ tục chuyển giao 4G.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "measResults",
+        "giai_thich": "Kết quả đo chi tiết gồm mức RSRP/RSRQ của ô phục vụ và ô lân cận đạt chuẩn.",
+        "ts": "TS 36.331 §6.3.5"
       }
     ]
   },
@@ -1615,13 +1705,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.133 §8.1.2",
-    "giai_thich": "Bản tin Measurement Gap Pattern Configuration được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Cấu hình khoảng trống đo kiểm Measurement Gap Pattern do eNB cấp phát để UE tạm ngừng thu phát sóng ô phục vụ để đo đạc các tần số khác hoặc hệ thống khác.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Measurement Gap Pattern Configuration.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "measGapConfig",
+        "giai_thich": "Cấu hình chu kỳ gap gp0 (40 ms) hoặc gp1 (80 ms) với độ dài khoảng trống 6 ms.",
+        "ts": "TS 36.133 §8.1.2"
       }
     ]
   },
@@ -1632,13 +1721,32 @@
     "giao_thuc": "X2AP",
     "dissector": "`x2ap`",
     "ts": "TS 36.423 §9.1.1.1",
-    "giai_thich": "Bản tin X2AP HandoverRequest được truyền trên giao diện X2 sử dụng giao thức X2AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin X2AP HandoverRequest do eNB nguồn gửi sang eNB đích qua giao diện X2 để yêu cầu chuẩn bị tài nguyên tiếp nhận chuyển giao nhanh mức trạm gốc.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin X2AP HandoverRequest.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Old eNB UE X2AP ID",
+        "giai_thich": "Định danh kết nối UE phía trạm eNB nguồn.",
+        "ts": "TS 36.423 §9.2.1"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân chuyển giao mạng vô tuyến.",
+        "ts": "TS 36.423 §9.2.6"
+      },
+      {
+        "ten": "Target Cell ID",
+        "giai_thich": "Định danh ô mạng mục tiêu tiếp nhận UE.",
+        "ts": "TS 36.423 §9.2.14"
+      },
+      {
+        "ten": "GUMMEI",
+        "giai_thich": "Định danh toàn cầu của nút MME đang phục vụ thuê bao.",
+        "ts": "TS 36.423 §9.2.16"
+      },
+      {
+        "ten": "UE Context Information",
+        "giai_thich": "Ngữ cảnh thuê bao chứa thông tin kênh mang E-RAB và bối cảnh an ninh AS.",
+        "ts": "TS 36.423 §9.2.10"
       }
     ]
   },
@@ -1649,13 +1757,27 @@
     "giao_thuc": "X2AP",
     "dissector": "`x2ap`",
     "ts": "TS 36.423 §9.1.1.2",
-    "giai_thich": "Bản tin X2AP HandoverRequestAcknowledge được truyền trên giao diện X2 sử dụng giao thức X2AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin X2AP HandoverRequestAcknowledge do eNB đích gửi trả eNB nguồn thông báo đã chuẩn bị tài nguyên xong và gửi kèm lệnh chuyển giao vô tuyến cho UE.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin X2AP HandoverRequestAcknowledge.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Old eNB UE X2AP ID",
+        "giai_thich": "Định danh UE phía trạm nguồn.",
+        "ts": "TS 36.423 §9.2.1"
+      },
+      {
+        "ten": "New eNB UE X2AP ID",
+        "giai_thich": "Định danh UE mới cấp phát tại trạm đích.",
+        "ts": "TS 36.423 §9.2.2"
+      },
+      {
+        "ten": "E-RABs Admitted List",
+        "giai_thich": "Danh sách các kênh mang E-RAB được trạm đích chấp thuận tiếp nhận.",
+        "ts": "TS 36.423 §9.2.8"
+      },
+      {
+        "ten": "Target eNB To Source eNB Transparent Container",
+        "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
+        "ts": "TS 36.423 §9.2.33"
       }
     ]
   },
@@ -1666,12 +1788,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §5.3.5.4",
-    "giai_thich": "Bản tin RRCConnectionReconfiguration (mobilityControlInfo) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin RRCConnectionReconfiguration mang phần tử mobilityControlInfo chỉ thị UE ngắt sóng ô cũ và đồng bộ sang ô mạng trạm đích trong thủ tục chuyển giao.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
+        "ten": "mobilityControlInfo",
+        "giai_thich": "Cấu hình chuyển giao gồm C-RNTI mới, cấu hình RACH chuyên dụng và tần số cell đích.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -1682,11 +1804,11 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReconfigurationComplete",
-    "giai_thich": "Bản tin RRCConnectionReconfigurationComplete (Target eNB) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin RRCConnectionReconfigurationComplete do UE gửi lên trạm eNB đích sau khi truy cập ngẫu nhiên thành công, hoàn tất quá trình chuyển vùng vô tuyến.",
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh giao dịch xác nhận hoàn tất tái cấu hình kết nối LTE.",
+        "giai_thich": "Chỉ số phiên nhận diện phản hồi hoàn tất cấu hình chuyển giao.",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -1697,14 +1819,23 @@
     "giao_dien": "X2",
     "giao_thuc": "X2AP",
     "dissector": "`x2ap`",
-    "ts": "TS 36.423 §9.1.1.3",
-    "giai_thich": "Bản tin X2AP SNStatusTransfer được truyền trên giao diện X2 sử dụng giao thức X2AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.423 §9.1.1.4",
+    "giai_thich": "Bản tin X2AP SNStatusTransfer do eNB nguồn gửi sang eNB đích để chuyển giao số thứ tự gói tin PDCP (SN và HFN) để trạm đích tiếp tục truyền dẫn không mất gói.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin X2AP SNStatusTransfer.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Old eNB UE X2AP ID",
+        "giai_thich": "Định danh kết nối UE tại trạm nguồn.",
+        "ts": "TS 36.423 §9.2.1"
+      },
+      {
+        "ten": "New eNB UE X2AP ID",
+        "giai_thich": "Định danh kết nối UE tại trạm đích.",
+        "ts": "TS 36.423 §9.2.2"
+      },
+      {
+        "ten": "E-RABs Subject to Status Transfer List",
+        "giai_thich": "Danh sách kênh mang kèm trạng thái số thứ tự PDCP truyền nhận.",
+        "ts": "TS 36.423 §9.2.19"
       }
     ]
   },
@@ -1715,13 +1846,27 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.5.8",
-    "giai_thich": "Bản tin S1AP PathSwitchRequest được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP PathSwitchRequest do eNB đích gửi lên MME yêu cầu chuyển hướng đường hầm dữ liệu đường xuống S1-U từ eNB nguồn sang eNB đích.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP PathSwitchRequest.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE tại trạm eNB đích.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RAB to Be Switched in DL List",
+        "giai_thich": "Danh sách kênh mang E-RAB cần chuyển hướng đường truyền GTP-U.",
+        "ts": "TS 36.413 §9.2.1.9"
+      },
+      {
+        "ten": "TAI",
+        "giai_thich": "Mã vùng theo dõi tại ô mạng mới.",
+        "ts": "TS 36.413 §9.2.3.16"
+      },
+      {
+        "ten": "E-UTRAN CGI",
+        "giai_thich": "Định danh ô mạng toàn cầu của cell đích.",
+        "ts": "TS 36.413 §9.2.1.37"
       }
     ]
   },
@@ -1732,13 +1877,22 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.5.9",
-    "giai_thich": "Bản tin S1AP PathSwitchRequestAcknowledge được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP PathSwitchRequestAcknowledge do MME gửi trả eNB đích xác nhận mạng lõi EPC đã chuyển đường truyền dữ liệu người dùng thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP PathSwitchRequestAcknowledge.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía trạm đích.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "Security Context",
+        "giai_thich": "Bối cảnh an ninh cập nhật chỉ số NCC để tính khóa K_eNB mới.",
+        "ts": "TS 36.413 §9.2.1.42"
       }
     ]
   },
@@ -1748,14 +1902,18 @@
     "giao_dien": "X2",
     "giao_thuc": "X2AP",
     "dissector": "`x2ap`",
-    "ts": "TS 36.423 §9.1.1.4",
-    "giai_thich": "Bản tin X2AP UEContextRelease được truyền trên giao diện X2 sử dụng giao thức X2AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.423 §9.1.1.5",
+    "giai_thich": "Bản tin X2AP UEContextRelease do eNB đích gửi sang eNB nguồn thông báo chuyển giao đã thành công hoàn toàn, yêu cầu trạm nguồn giải phóng ngữ cảnh UE.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin X2AP UEContextRelease.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Old eNB UE X2AP ID",
+        "giai_thich": "Định danh UE tại trạm nguồn.",
+        "ts": "TS 36.423 §9.2.1"
+      },
+      {
+        "ten": "New eNB UE X2AP ID",
+        "giai_thich": "Định danh UE tại trạm đích.",
+        "ts": "TS 36.423 §9.2.2"
       }
     ]
   },
@@ -1766,37 +1924,37 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.5.1",
-    "giai_thich": "Bản tin S1AP HandoverRequired được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP HandoverRequired do eNB nguồn gửi lên MME yêu cầu chuyển giao qua mạng lõi (S1-based Handover) khi không có giao diện X2 kết nối trực tiếp.",
     "ie_bat_buoc": [
       {
-        "ten": "AMF-UE-NGAP-ID",
-        "giai_thich": "Định danh người dùng phía AMF.",
-        "ts": "TS 38.413 §9.2.3.1"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "RAN-UE-NGAP-ID",
-        "giai_thich": "Định danh người dùng phía gNB.",
-        "ts": "TS 38.413 §9.2.3.1"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB nguồn.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
-        "ten": "HandoverType",
-        "giai_thich": "Kiểu chuyển giao (Intra5GS, 5GStoEPS).",
-        "ts": "TS 38.413 §9.2.3.1"
+        "ten": "Handover Type",
+        "giai_thich": "Loại hình chuyển giao nội bộ LTE qua liên kết S1.",
+        "ts": "TS 36.413 §9.2.1.13"
       },
       {
         "ten": "Cause",
-        "giai_thich": "Nguyên nhân kích hoạt chuyển giao (ví dụ: Better Cell).",
-        "ts": "TS 38.413 §9.2.3.1"
+        "giai_thich": "Nguyên nhân kích hoạt chuyển giao do sóng vô tuyến.",
+        "ts": "TS 36.413 §9.2.1.3"
       },
       {
-        "ten": "TargetID",
-        "giai_thich": "Định danh trạm đích nhận chuyển giao.",
-        "ts": "TS 38.413 §9.2.3.1"
+        "ten": "Target ID",
+        "giai_thich": "Định danh trạm gốc eNB mục tiêu tiếp nhận.",
+        "ts": "TS 36.413 §9.2.1.6"
       },
       {
-        "ten": "SourceToTarget-TransparentContainer",
-        "giai_thich": "Vùng chứa trong suốt cấu hình RRC chuyển từ trạm nguồn sang trạm đích.",
-        "ts": "TS 38.413 §9.2.3.1"
+        "ten": "Source to Target Transparent Container",
+        "giai_thich": "Container chứa cấu hình RRC chuyển tiếp tới trạm đích.",
+        "ts": "TS 36.413 §9.2.1.56"
       }
     ]
   },
@@ -1806,14 +1964,38 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5.2",
-    "giai_thich": "Bản tin S1AP HandoverRequest được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.5.4",
+    "giai_thich": "Bản tin S1AP HandoverRequest do MME gửi sang eNB đích yêu cầu chuẩn bị tài nguyên tiếp nhận UE trong thủ tục chuyển giao qua mạng lõi S1.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP HandoverRequest.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Loại chuyển giao điều phối bởi MME.",
+        "ts": "TS 36.413 §9.2.1.13"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân chuyển giao tiếp nhận.",
+        "ts": "TS 36.413 §9.2.1.3"
+      },
+      {
+        "ten": "UE Aggregate Maximum Bit Rate",
+        "giai_thich": "Tốc độ bit tối đa gộp của thuê bao.",
+        "ts": "TS 36.413 §9.2.1.20"
+      },
+      {
+        "ten": "E-RAB to Be Setup List",
+        "giai_thich": "Danh sách kênh mang cần thiết lập tại trạm đích.",
+        "ts": "TS 36.413 §9.2.1.1"
+      },
+      {
+        "ten": "Source to Target Transparent Container",
+        "giai_thich": "Container chứa ngữ cảnh RRC trạm nguồn.",
+        "ts": "TS 36.413 §9.2.1.56"
       }
     ]
   },
@@ -1823,14 +2005,28 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5.3",
-    "giai_thich": "Bản tin S1AP HandoverRequestAcknowledge được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.5.5",
+    "giai_thich": "Bản tin S1AP HandoverRequestAcknowledge do eNB đích trả lời MME xác nhận đã cấp phát tài nguyên thành công kèm lệnh chuyển tiếp gửi xuống UE.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP HandoverRequestAcknowledge.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE mới tại trạm đích.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RABs Admitted List",
+        "giai_thich": "Danh sách các kênh mang E-RAB được chấp thuận tiếp nhận.",
+        "ts": "TS 36.413 §9.2.1.2"
+      },
+      {
+        "ten": "Target to Source Transparent Container",
+        "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
+        "ts": "TS 36.413 §9.2.1.57"
       }
     ]
   },
@@ -1840,14 +2036,28 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5.4",
-    "giai_thich": "Bản tin S1AP HandoverCommand được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.5.2",
+    "giai_thich": "Bản tin S1AP HandoverCommand do MME gửi xuống eNB nguồn chuyển tiếp lệnh chuyển giao từ trạm đích, yêu cầu điều khiển UE đổi sang cell mới.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP HandoverCommand.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB nguồn.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Loại hình chuyển giao.",
+        "ts": "TS 36.413 §9.2.1.13"
+      },
+      {
+        "ten": "Target to Source Transparent Container",
+        "giai_thich": "Container chứa lệnh chuyển giao gửi xuống UE.",
+        "ts": "TS 36.413 §9.2.1.57"
       }
     ]
   },
@@ -1857,14 +2067,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5.5",
-    "giai_thich": "Bản tin S1AP eNBStatusTransfer được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.5.13",
+    "giai_thich": "Bản tin S1AP eNBStatusTransfer do eNB nguồn gửi lên MME chuyển tiếp trạng thái số đếm gói PDCP khi không có liên kết trực tiếp X2.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP eNBStatusTransfer.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB nguồn.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "eNB Status Transfer Transparent Container",
+        "giai_thich": "Container đóng gói số đếm PDCP SN và HFN.",
+        "ts": "TS 36.413 §9.2.1.31"
       }
     ]
   },
@@ -1874,14 +2093,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.5.6",
-    "giai_thich": "Bản tin S1AP MMEStatusTransfer được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.5.14",
+    "giai_thich": "Bản tin S1AP MMEStatusTransfer do MME chuyển tiếp trạng thái số đếm gói PDCP tới trạm eNB đích để trạm đích không phát trùng gói.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP MMEStatusTransfer.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB đích.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "eNB Status Transfer Transparent Container",
+        "giai_thich": "Container chứa thông số trạng thái PDCP.",
+        "ts": "TS 36.413 §9.2.1.31"
       }
     ]
   },
@@ -1892,22 +2120,27 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.5.7",
-    "giai_thich": "Bản tin S1AP HandoverNotify được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP HandoverNotify do eNB đích gửi lên MME báo cáo UE đã truy cập thành công vào ô mạng mới, hoàn tất thủ tục chuyển giao S1.",
     "ie_bat_buoc": [
       {
-        "ten": "AMF-UE-NGAP-ID",
-        "giai_thich": "Định danh người dùng phía AMF.",
-        "ts": "TS 38.413 §9.2.3.7"
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
       },
       {
-        "ten": "RAN-UE-NGAP-ID",
-        "giai_thich": "Định danh người dùng trạm đích.",
-        "ts": "TS 38.413 §9.2.3.7"
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE tại trạm đích.",
+        "ts": "TS 36.413 §9.2.3.4"
       },
       {
-        "ten": "UserLocationInformation",
-        "giai_thich": "Vị trí ô mới của UE sau khi đồng bộ thành công sang trạm đích.",
-        "ts": "TS 38.413 §9.2.3.7"
+        "ten": "TAI",
+        "giai_thich": "Vùng theo dõi mới tại trạm đích.",
+        "ts": "TS 36.413 §9.2.3.16"
+      },
+      {
+        "ten": "E-UTRAN CGI",
+        "giai_thich": "Định danh ô mạng toàn cầu của cell đích.",
+        "ts": "TS 36.413 §9.2.1.37"
       }
     ]
   },
@@ -1918,35 +2151,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §10.2",
-    "giai_thich": "Bản tin SIP REGISTER (VoLTE IMS Registration Khởi tạo) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP REGISTER ban đầu do UE gửi qua kênh mang mặc định LTE tới IMS P-CSCF để khởi tạo thủ tục đăng ký thuê bao dịch vụ thoại VoLTE.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề SIP gồm Request-URI, From, To, Contact, Call-ID, CSeq và Authorization.",
         "ts": "",
         "can_kiem": true
       }
@@ -1959,35 +2168,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.4.2",
-    "giai_thich": "Bản tin SIP 401 Unauthorized (IMS-AKA Challenge) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 401 Unauthorized do IMS Core gửi trả UE chứa thách đố xác thực IMS-AKA (tiêu đề WWW-Authenticate mang nonce và opaque).",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề WWW-Authenticate chứa thách đố xác thực IMS-AKA.",
         "ts": "",
         "can_kiem": true
       }
@@ -2000,35 +2185,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §10.2",
-    "giai_thich": "Bản tin SIP REGISTER (Kèm Authentication Response) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP REGISTER thứ hai do UE gửi tới IMS Core mang tiêu đề Authorization chứa chuỗi phản hồi xác thực digest response tính từ thẻ SIM.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề Authorization chứa giá trị phản hồi xác thực người dùng.",
         "ts": "",
         "can_kiem": true
       }
@@ -2041,35 +2202,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
-    "giai_thich": "Bản tin SIP 200 OK (Đăng ký IMS Thành công) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 200 OK do IMS Core gửi trả UE xác nhận quá trình đăng ký dịch vụ thoại VoLTE thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Thời hạn đăng ký hợp lệ trong tiêu đề Contact và Service-Route.",
         "ts": "",
         "can_kiem": true
       }
@@ -2082,35 +2219,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §13.2.1",
-    "giai_thich": "Bản tin SIP INVITE (Thiết lập cuộc gọi thoại VoLTE) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP INVITE do UE phát đi để thiết lập cuộc gọi thoại VoLTE; mang mô tả phiên SDP yêu cầu mạng cấp kênh mang thoại chuyên dụng QCI 1.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Nội dung mô tả phiên truyền thông SDP gồm codec thoại AMR và địa chỉ RTP.",
         "ts": "",
         "can_kiem": true
       }
@@ -2122,23 +2235,38 @@
     "giao_dien": "Rx",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.214 §5.3.1",
-    "giai_thich": "Bản tin Diameter Rx AA-Request (AAR) được truyền trên giao diện Rx sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.214 §5.6.1",
+    "giai_thich": "Bản tin Diameter Rx AA-Request (AAR) do P-CSCF gửi sang PCRF để thông báo luồng truyền thông thoại mới và yêu cầu thiết lập quy tắc chính sách QoS tương ứng.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên Diameter Rx toàn cầu duy nhất.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Application-Id",
+        "giai_thich": "Định danh ứng dụng Diameter Rx (16777236).",
+        "ts": "RFC 6733 §6.7"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên định danh nút máy chủ P-CSCF gửi yêu cầu.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của mạng phục vụ P-CSCF.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Destination-Realm",
+        "giai_thich": "Miền Diameter đích của nút chính sách PCRF.",
+        "ts": "RFC 6733 §6.6"
+      },
+      {
+        "ten": "Media-Component-Description",
+        "giai_thich": "Mô tả luồng truyền thông âm thanh yêu cầu đảm bảo băng thông QoS.",
+        "ts": "TS 29.214 §5.3.8"
       }
     ]
   },
@@ -2148,23 +2276,33 @@
     "giao_dien": "Rx",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.214 §5.3.2",
-    "giai_thich": "Bản tin Diameter Rx AA-Answer (AAA) được truyền trên giao diện Rx sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.214 §5.6.2",
+    "giai_thich": "Bản tin Diameter Rx AA-Answer (AAA) do PCRF trả lời P-CSCF xác nhận đã ghi nhận yêu cầu chính sách dịch vụ thoại thành công.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên giao dịch đối ứng với AAR.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Application-Id",
+        "giai_thich": "Định danh ứng dụng Diameter Rx.",
+        "ts": "RFC 6733 §6.7"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên định danh nút PCRF phản hồi.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của máy chủ PCRF.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Result-Code",
+        "giai_thich": "Mã kết quả xử lý thành công DIAMETER_SUCCESS (2001).",
+        "ts": "RFC 6733 §7.1"
       }
     ]
   },
@@ -2174,23 +2312,48 @@
     "giao_dien": "Gx",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.212 §5.3.4",
-    "giai_thich": "Bản tin Diameter Gx Re-Auth-Request (RAR) được truyền trên giao diện Gx sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.212 §5.6.4",
+    "giai_thich": "Bản tin Diameter Gx Re-Auth-Request (RAR) do PCRF chủ động gửi sang PGW qua giao diện Gx để cài đặt quy tắc tính cước và chất lượng dịch vụ QoS (QCI 1) cho cuộc gọi thoại.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên Diameter Gx duy nhất toàn cầu.",
+        "ts": "RFC 6733 §8.8"
+      },
+      {
+        "ten": "Auth-Application-Id",
+        "giai_thich": "Định danh ứng dụng Diameter Gx (16777238).",
+        "ts": "RFC 6733 §6.7"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên định danh nút PCRF khởi xướng yêu cầu.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của nút PCRF.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Destination-Realm",
+        "giai_thich": "Miền Diameter đích của PGW.",
+        "ts": "RFC 6733 §6.6"
+      },
+      {
+        "ten": "Destination-Host",
+        "giai_thich": "Tên định danh máy chủ PGW tiếp nhận.",
+        "ts": "RFC 6733 §6.5"
+      },
+      {
+        "ten": "Re-Auth-Request-Type",
+        "giai_thich": "Loại xác thực lại chỉ thị AUTHORIZE_ONLY.",
+        "ts": "TS 29.212 §5.3.7"
+      },
+      {
+        "ten": "Charging-Rule-Install",
+        "giai_thich": "Quy tắc cài đặt chính sách cước và mức QoS QCI 1 cho luồng thoại.",
+        "ts": "TS 29.212 §5.3.2"
       }
     ]
   },
@@ -2200,23 +2363,28 @@
     "giao_dien": "Gx",
     "giao_thuc": "Diameter",
     "dissector": "`diameter`",
-    "ts": "TS 29.212 §5.3.5",
-    "giai_thich": "Bản tin Diameter Gx Re-Auth-Answer (RAA) được truyền trên giao diện Gx sử dụng giao thức Diameter nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.212 §5.6.5",
+    "giai_thich": "Bản tin Diameter Gx Re-Auth-Answer (RAA) do PGW gửi trả lời PCRF xác nhận đã tiếp nhận quy tắc chính sách QoS thoại thành công.",
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh toàn cầu duy nhất của phiên giao dịch Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Định danh phiên Diameter đối ứng với RAR.",
+        "ts": "RFC 6733 §8.8"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Định danh FQDN của nút mạng gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Tên định danh nút PGW gửi phản hồi.",
+        "ts": "RFC 6733 §6.3"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Tên miền của thực thể gửi bản tin Diameter.",
-        "ts": "TS 29.272 §5.2.1.1"
+        "giai_thich": "Miền Diameter của PGW.",
+        "ts": "RFC 6733 §6.4"
+      },
+      {
+        "ten": "Result-Code",
+        "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
+        "ts": "RFC 6733 §7.1"
       }
     ]
   },
@@ -2227,17 +2395,12 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.3",
-    "giai_thich": "Bản tin GTPv2-C Create Bearer Request (QCI 1 VoLTE) được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Create Bearer Request do PGW/SGW gửi sang MME yêu cầu thiết lập kênh mang chuyên dụng Dedicated Bearer (QCI 1) phục vụ truyền luồng âm thanh VoLTE.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Bearer Context to be created",
+        "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS (QCI 1), TFT và S1-U SGW F-TEID.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -2248,13 +2411,22 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.3.1",
-    "giai_thich": "Bản tin S1AP E-RABSetupRequest được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP E-RABSetupRequest do MME gửi sang eNB yêu cầu cấp phát tài nguyên vô tuyến chuyên dụng cho kênh mang thoại E-RAB (QCI 1 GBR).",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP E-RABSetupRequest.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RAB to Be Setup List",
+        "giai_thich": "Danh sách kênh mang thoại cần thiết lập kèm tham số QCI 1 và địa chỉ S1-U SGW.",
+        "ts": "TS 36.413 §9.2.1.1"
       }
     ]
   },
@@ -2265,13 +2437,17 @@
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
     "ts": "TS 24.301 §8.3.3",
-    "giai_thich": "Bản tin Activate Dedicated EPS Bearer Context Request (ESM) được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin EPS NAS Activate Dedicated EPS Bearer Context Request do MME gửi tới UE yêu cầu kích hoạt kênh mang thoại chuyên dụng kèm bộ lọc gói TFT.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Activate Dedicated EPS Bearer Context Request (ESM).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EPS QoS",
+        "giai_thich": "Chất lượng dịch vụ chỉ định QCI 1 với băng thông đảm bảo GBR.",
+        "ts": "TS 24.301 §9.9.4.3"
+      },
+      {
+        "ten": "Traffic flow aggregate",
+        "giai_thich": "Bộ lọc luồng gói tin TFT định tuyến gói âm thanh RTP vào kênh mang.",
+        "ts": "TS 24.301 §9.9.4.15"
       }
     ]
   },
@@ -2282,12 +2458,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReconfiguration",
-    "giai_thich": "Bản tin RRCConnectionReconfiguration (Dedicated Bearer QCI 1) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReconfiguration do eNB phát tới UE để cấu hình kênh mang dữ liệu vô tuyến DRB2 tương ứng với kênh mang thoại chuyên dụng QCI 1.",
     "ie_bat_buoc": [
       {
-        "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh phiên giao dịch RRC.",
-        "ts": "TS 36.331 §6.2.2"
+        "ten": "radioResourceConfigDedicated",
+        "giai_thich": "Cấu hình tài nguyên chuyên dụng cho kênh mang DRB2.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -2298,11 +2474,11 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReconfigurationComplete",
-    "giai_thich": "Bản tin RRCConnectionReconfigurationComplete được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReconfigurationComplete do UE gửi lên eNB xác nhận đã thiết lập kênh mang DRB2 trên tầng vô tuyến thành công.",
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
-        "giai_thich": "Định danh giao dịch xác nhận hoàn tất tái cấu hình kết nối LTE.",
+        "giai_thich": "Chỉ số phiên nhận diện giao dịch tái cấu hình.",
         "ts": "TS 36.331 §6.2.2"
       }
     ]
@@ -2313,14 +2489,13 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.3.4",
-    "giai_thich": "Bản tin Activate Dedicated EPS Bearer Context Accept được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.3.1",
+    "giai_thich": "Bản tin EPS NAS Activate Dedicated EPS Bearer Context Accept do UE gửi trả lời mạng báo cáo đã kích hoạt kênh mang thoại chuyên dụng thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Activate Dedicated EPS Bearer Context Accept.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "EPS QoS",
+        "giai_thich": "Chất lượng dịch vụ kênh mang thoại được UE phê duyệt.",
+        "ts": "TS 24.301 §9.9.4.3"
       }
     ]
   },
@@ -2331,13 +2506,22 @@
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
     "ts": "TS 36.413 §9.1.3.2",
-    "giai_thich": "Bản tin S1AP E-RABSetupResponse được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin S1AP E-RABSetupResponse do eNB gửi trả MME báo cáo đã cấp phát tài nguyên vô tuyến cho kênh mang thoại thành công và cấp GTP-TEID S1-U của trạm gốc.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP E-RABSetupResponse.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RAB Setup List",
+        "giai_thich": "Danh sách kênh mang thoại đã kích hoạt kèm điểm cuối S1-U eNB.",
+        "ts": "TS 36.413 §9.2.1.2"
       }
     ]
   },
@@ -2348,17 +2532,17 @@
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
     "ts": "TS 29.274 §7.2.4",
-    "giai_thich": "Bản tin GTPv2-C Create Bearer Response được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin GTPv2-C Create Bearer Response do MME gửi trả lời SGW/PGW xác nhận kênh mang thoại chuyên dụng đã hoàn tất thiết lập trên toàn tuyến.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "giai_thich": "Mã nguyên nhân xác nhận thành công Request accepted (16).",
+        "ts": "TS 29.274 §8.4"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "Bearer Context created",
+        "giai_thich": "Ngữ cảnh kênh mang đã kích hoạt kèm S1-U eNB F-TEID.",
+        "ts": "TS 29.274 §8.28"
       }
     ]
   },
@@ -2369,35 +2553,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.1.5",
-    "giai_thich": "Bản tin SIP 183 Session Progress (SDP Early Media) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 183 Session Progress do mạng IMS gửi trả UE mang mô tả phiên SDP Early Media để kiểm tra và dành trước tài nguyên truyền dẫn.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Mô tả truyền thông SDP tạm thời và tiêu đề Require 100rel.",
         "ts": "",
         "can_kiem": true
       }
@@ -2410,35 +2570,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3262 §4",
-    "giai_thich": "Bản tin SIP PRACK được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP PRACK do UE gửi để xác nhận tin cậy đã nhận được phản hồi tạm thời có giá trị (SIP 183 Session Progress).",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề RAck chứa số chuỗi phản hồi tạm thời cần xác nhận.",
         "ts": "",
         "can_kiem": true
       }
@@ -2451,35 +2587,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
-    "giai_thich": "Bản tin SIP 200 OK (PRACK) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 200 OK phản hồi bản tin PRACK xác nhận quá trình thỏa thuận tài nguyên tạm thời đã hoàn tất thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Mã trạng thái phản hồi 200 OK cho giao dịch PRACK.",
         "ts": "",
         "can_kiem": true
       }
@@ -2492,35 +2604,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3311 §5.1",
-    "giai_thich": "Bản tin SIP UPDATE được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP UPDATE do UE gửi để cập nhật trạng thái đã sẵn sàng tài nguyên vô tuyến chuyên dụng (preconditions met) cho cuộc gọi thoại.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Nội dung SDP cập nhật trạng thái tiền điều kiện chất lượng QoS.",
         "ts": "",
         "can_kiem": true
       }
@@ -2533,35 +2621,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
-    "giai_thich": "Bản tin SIP 200 OK (UPDATE) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 200 OK phản hồi bản tin UPDATE xác nhận hai đầu liên lạc đều đã hoàn tất dành trước tài nguyên chất lượng thoại.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Phản hồi xác nhận cập nhật tiền điều kiện hoàn tất.",
         "ts": "",
         "can_kiem": true
       }
@@ -2574,35 +2638,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.1.2",
-    "giai_thich": "Bản tin SIP 180 Ringing được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 180 Ringing do đầu máy bị gọi gửi về thông báo thiết bị đầu xa đang đổ chuông chờ người dùng nhấc máy.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Mã trạng thái chỉ thị thiết bị đầu cuối đang đổ chuông.",
         "ts": "",
         "can_kiem": true
       }
@@ -2615,35 +2655,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
-    "giai_thich": "Bản tin SIP 200 OK (INVITE Answer) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 200 OK (INVITE Answer) do người bị gọi gửi khi nhấc máy chấp nhận cuộc gọi, bắt đầu phiên đàm thoại thoại thực sự qua luồng RTP.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Nội dung SDP hoàn thiện xác định địa chỉ IP và cổng RTP thoại hai chiều.",
         "ts": "",
         "can_kiem": true
       }
@@ -2656,35 +2672,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §13.2.2.4",
-    "giai_thich": "Bản tin SIP ACK được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP ACK do UE gọi phát đi xác nhận đã nhận bản tin 200 OK cuối cùng, chính thức thiết lập phiên thoại VoLTE hoàn tất.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Bản tin xác nhận bắt tay 3 bước hoàn tất phiên giao dịch INVITE.",
         "ts": "",
         "can_kiem": true
       }
@@ -2697,35 +2689,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §15.1.1",
-    "giai_thich": "Bản tin SIP BYE (Kết thúc cuộc gọi thoại) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP BYE do một bên phát đi khi bấm nút kết thúc cuộc gọi để chấm dứt phiên thoại truyền thông.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề yêu cầu chấm dứt phiên thoại hiện hành.",
         "ts": "",
         "can_kiem": true
       }
@@ -2738,35 +2706,11 @@
     "giao_thuc": "SIP",
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
-    "giai_thich": "Bản tin SIP 200 OK (BYE) được truyền trên giao diện S1-U sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin SIP 200 OK (BYE) do đầu xa phản hồi xác nhận phiên thoại đã được giải phóng thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "Via",
-        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "From",
-        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "To",
-        "giai_thich": "Định danh người nhận cuộc gọi.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "Call-ID",
-        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
-        "ts": "",
-        "can_kiem": true
-      },
-      {
-        "ten": "CSeq",
-        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ten": "parameters",
+        "giai_thich": "Mã xác nhận kết thúc phiên liên lạc hoàn toàn.",
         "ts": "",
         "can_kiem": true
       }
@@ -2778,14 +2722,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.3.3",
-    "giai_thich": "Bản tin S1AP E-RABReleaseCommand được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.3.5",
+    "giai_thich": "Bản tin S1AP E-RABReleaseCommand do MME gửi sang eNB chỉ thị giải phóng kênh mang thoại chuyên dụng E-RAB (QCI 1) sau khi cuộc gọi kết thúc.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP E-RABReleaseCommand.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RAB to Be Released List",
+        "giai_thich": "Danh sách kênh mang thoại cần giải phóng khỏi cấu hình trạm gốc.",
+        "ts": "TS 36.413 §9.2.1.7"
       }
     ]
   },
@@ -2795,14 +2748,13 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.3.9",
-    "giai_thich": "Bản tin Deactivate EPS Bearer Context Request được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.3.12",
+    "giai_thich": "Bản tin EPS NAS Deactivate EPS Bearer Context Request do MME gửi tới UE yêu cầu ngắt kênh mang chuyên dụng QCI 1 sau khi kết thúc đàm thoại.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Deactivate EPS Bearer Context Request.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "ESM cause",
+        "giai_thich": "Nguyên nhân ngắt kênh mang chỉ thị #36 Regular deactivation.",
+        "ts": "TS 24.301 §9.9.4.4"
       }
     ]
   },
@@ -2812,14 +2764,13 @@
     "giao_dien": "Uu",
     "giao_thuc": "EPS NAS",
     "dissector": "`nas-eps`",
-    "ts": "TS 24.301 §8.3.10",
-    "giai_thich": "Bản tin Deactivate EPS Bearer Context Accept được truyền trên giao diện Uu sử dụng giao thức EPS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 24.301 §8.3.11",
+    "giai_thich": "Bản tin EPS NAS Deactivate EPS Bearer Context Accept do UE gửi trả lời MME xác nhận đã giải phóng kênh mang chuyên dụng thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin Deactivate EPS Bearer Context Accept.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "Deactivate EPS bearer context accept message identity",
+        "giai_thich": "Định danh bản tin chấp thuận giải phóng kênh mang.",
+        "ts": "TS 24.301 §8.3.11"
       }
     ]
   },
@@ -2829,14 +2780,23 @@
     "giao_dien": "S1-MME",
     "giao_thuc": "S1AP",
     "dissector": "`s1ap`",
-    "ts": "TS 36.413 §9.1.3.4",
-    "giai_thich": "Bản tin S1AP E-RABReleaseResponse được truyền trên giao diện S1-MME sử dụng giao thức S1AP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 36.413 §9.1.3.6",
+    "giai_thich": "Bản tin S1AP E-RABReleaseResponse do eNB gửi trả MME báo cáo đã thu hồi tài nguyên vô tuyến của kênh mang thoại thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin S1AP E-RABReleaseResponse.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "MME UE S1AP ID",
+        "giai_thich": "Định danh UE phía MME.",
+        "ts": "TS 36.413 §9.2.3.3"
+      },
+      {
+        "ten": "eNB UE S1AP ID",
+        "giai_thich": "Định danh UE phía eNB.",
+        "ts": "TS 36.413 §9.2.3.4"
+      },
+      {
+        "ten": "E-RAB Release List",
+        "giai_thich": "Danh sách kênh mang đã thu hồi tài nguyên thành công.",
+        "ts": "TS 36.413 §9.2.1.8"
       }
     ]
   },
@@ -2846,18 +2806,18 @@
     "giao_dien": "S11",
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
-    "ts": "TS 29.274 §7.2.9",
-    "giai_thich": "Bản tin GTPv2-C Delete Bearer Request được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.274 §7.2.9.2",
+    "giai_thich": "Bản tin GTPv2-C Delete Bearer Request do SGW gửi sang MME yêu cầu xóa kênh mang chuyên dụng trên giao diện S11.",
     "ie_bat_buoc": [
       {
-        "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
+        "ten": "Linked EPS Bearer ID",
+        "giai_thich": "Định danh kênh mang mặc định liên kết của phiên.",
+        "ts": "TS 29.274 §8.8"
       },
       {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "ten": "EPS Bearer IDs",
+        "giai_thich": "Danh sách các kênh mang chuyên dụng cần giải phóng.",
+        "ts": "TS 29.274 §8.8"
       }
     ]
   },
@@ -2867,18 +2827,13 @@
     "giao_dien": "S11",
     "giao_thuc": "GTPv2-C",
     "dissector": "`gtpv2`",
-    "ts": "TS 29.274 §7.2.10",
-    "giai_thich": "Bản tin GTPv2-C Delete Bearer Response được truyền trên giao diện S11 sử dụng giao thức GTPv2-C nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ts": "TS 29.274 §7.2.10.2",
+    "giai_thich": "Bản tin GTPv2-C Delete Bearer Response do MME gửi trả SGW xác nhận đã hủy bỏ kênh mang chuyên dụng thành công.",
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân phản hồi kết quả xử lý thủ tục GTPv2.",
-        "ts": "TS 29.274 §7.2.2"
-      },
-      {
-        "ten": "F-TEID",
-        "giai_thich": "Định danh điểm cuối đường hầm Fully Qualified TEID gồm IP và TEID.",
-        "ts": "TS 29.274 §7.2.1"
+        "giai_thich": "Mã nguyên nhân xác nhận thành công Request accepted (16).",
+        "ts": "TS 29.274 §8.4"
       }
     ]
   },
@@ -2889,13 +2844,17 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReestablishmentRequest",
-    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentRequest (RLF) được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentRequest do UE gửi lên eNB trên SRB0 sau khi mất sóng hoặc timer T310 hết hạn để xin khôi phục kết nối.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE RRCConnectionReestablishmentRequest (RLF).",
-        "ts": "",
-        "can_kiem": true
+        "ten": "ue-Identity",
+        "giai_thich": "Định danh gồm C-RNTI cũ, physCellId của cell trước đó và mã shortMAC-I.",
+        "ts": "TS 36.331 §6.3.6"
+      },
+      {
+        "ten": "reestablishmentCause",
+        "giai_thich": "Lý do xin tái lập kết nối (reconfigurationFailure, handoverFailure, otherFailure).",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -2906,13 +2865,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReestablishment",
-    "giai_thich": "Bản tin LTE RRCConnectionReestablishment được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReestablishment do eNB gửi xuống UE trên SRB1 chấp thuận yêu cầu tái lập kết nối vô tuyến và tái kích hoạt bảo mật AS.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE RRCConnectionReestablishment.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "nextHopChainingCount",
+        "giai_thich": "Tham số chuỗi NCC dùng để tính khóa K_eNB mới.",
+        "ts": "TS 36.331 §6.3.2"
       }
     ]
   },
@@ -2923,13 +2881,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.ul.dcch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReestablishmentComplete",
-    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentComplete được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentComplete do UE gửi lên eNB xác nhận đã hoàn tất tái lập kết nối RRC thành công.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE RRCConnectionReestablishmentComplete.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số nhận diện giao dịch tái lập RRC hoàn tất.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   },
@@ -2940,13 +2897,12 @@
     "giao_thuc": "LTE RRC",
     "dissector": "`lte-rrc.dl.ccch`",
     "ts": "TS 36.331 §6.2.2 RRCConnectionReestablishmentReject",
-    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentReject được truyền trên giao diện Uu sử dụng giao thức LTE RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "giai_thich": "Bản tin LTE RRCConnectionReestablishmentReject do eNB gửi từ chối yêu cầu tái lập kết nối khi trạm đích không tìm thấy ngữ cảnh cũ của UE, buộc UE chuyển về IDLE.",
     "ie_bat_buoc": [
       {
-        "ten": "parameters",
-        "giai_thich": "Tham số bản tin LTE RRCConnectionReestablishmentReject.",
-        "ts": "",
-        "can_kiem": true
+        "ten": "criticalExtensions",
+        "giai_thich": "Cấu trúc thông báo từ chối tái lập kết nối vô tuyến.",
+        "ts": "TS 36.331 §6.2.2"
       }
     ]
   }

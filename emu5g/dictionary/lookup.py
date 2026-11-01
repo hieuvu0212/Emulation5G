@@ -7,6 +7,11 @@ be rendered in downstream interfaces such as the Web Dashboard (T0.3b).
 Downstream UI consumers MUST properly HTML-escape all explanation and IE strings
 before rendering in HTML/DOM to prevent Cross-Site Scripting (XSS) vulnerabilities.
 All JSON parsing is performed strictly using `json.load`, never `eval`.
+
+QUY ƯỚC DANH MỤC IE BẮT BUỘC (ie_bat_buoc):
+Các IE giao thức cơ sở lặp lại trên mọi bản tin như Message Type được lược bỏ
+trong danh mục ie_bat_buoc nhằm tập trung vào các trường dữ liệu nghiệp vụ
+và tham số điều khiển cốt lõi của từng thủ tục báo hiệu theo chuẩn 3GPP.
 """
 
 import json
