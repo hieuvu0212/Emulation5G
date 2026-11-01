@@ -100,7 +100,9 @@
   - Cơ chế tranh chấp Msg1 PRACH: Khi 2 UE cùng phát trùng Preamble trong cùng một khe thời gian (slot), Air chuyển tiếp cả 2 tới gNB và điều phối Contention Resolution ID để chỉ 1 UE thắng, UE kia lùi thời gian ngẫu nhiên (Backoff) và thực hiện lại PRACH.
 - **Nghiệm thu đo được:**
   - Test 2 UE gửi cùng preamble: Đúng 1 UE nhận được Contention Resolution thành công, UE thứ hai chuyển sang trạng thái chờ backoff và gửi lại Msg1 sau thời gian quy định.
-- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 3 passed)
+  - `review/.venv/Scripts/python.exe review/t02e_probes.py` (P29..P41 đạt)
+  - `review/.venv/Scripts/python.exe review/t02e_mutations.py` (bắt được 12/12 đột biến)
+- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 13 passed)
 
 ---
 

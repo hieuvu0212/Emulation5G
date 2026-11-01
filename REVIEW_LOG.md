@@ -2316,3 +2316,172 @@ Người dùng trả lời trong phiên review: **"Duyệt cả hai"**.
 2. PLAN §8.3 mục 4, phương án B: Antigravity thay câu cuối của mục 4 bằng đúng câu đề xuất ở REVIEW_REQUEST (Review 8) mục 2.4: chưa hỗ trợ Collector khởi động lại giữa chừng; NF giữ fallback tới khi tiến trình kết thúc; kết nối lại và đồng bộ kỷ nguyên mới để tới T0.3a. Khi sửa, đổi luôn "SPEC §5.4" trong mục 4 thành "SPEC §5 mục 4".
 
 Bước 2 của prompt Review 9 vì vậy đổi thành: sửa PLAN §8.3 mục 4 như trên, gộp vào commit "test(clock): ..." hoặc tách thành commit "docs(plan): §8.3 mục 4 phương án B".
+
+
+---
+---
+
+# Review 10: Nghiệm thu Task T0.2b (Air Process và tranh chấp PRACH)
+
+Ngày: 2026-11-01. Có bốn commit mới, không amend, chưa push:
+- `1ab28bc test(clock): T0.2a bổ sung theo Review 9`: thêm test G6, G8. Antigravity cũng commit luôn REVIEW_LOG Review 9 và `review/t02d_mutations.py`. Reviewer đã so: nội dung khớp nguyên văn.
+- `bd006db docs(plan): §8.3 mục 4 phương án B`: PLAN và TASKS T0.3a.
+- `7ffaded feat(radio): T0.2b Air Process and PRACH contention`: `emu5g/radio/air.py`, `channel.py`, `radio_config.yaml`, 3 test.
+- `8766f74 docs: ho so nghiem thu T0.2b Review 10`.
+
+## Kết luận
+
+- **Phần T0.2a bổ sung và PLAN §8.3: ĐẠT.** Bộ G bắt 9/9. PLAN §8.3 mục 4 dùng đúng câu đã duyệt, và đã đổi "SPEC §5.4" thành "SPEC §5 mục 4". TASKS T0.3a có thêm dòng nghiệm thu P27/P28.
+- **T0.2b: CHƯA ĐẠT.** 3 test của TASKS đều xanh. Tuy vậy, phép đo của reviewer cho thấy:
+  - UE không tranh chấp vẫn bị coi là thua (P34).
+  - Backoff không ngẫu nhiên. UE phát lại luôn bằng preamble 23, slot 1 (P29, P30, P32).
+  - Một UE treo làm cả Air đứng (P38).
+  - Bộ test chỉ bắt 4/12 đột biến mới (`review/t02e_mutations.py`).
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 55 passed
+& $P -m pytest tests/test_t0_2b_air_rach.py -v -p no:cacheprovider   # 3 passed
+& $P review\t02a_probes.py 2>$null | Select-String '^\['        # P1..P14
+& $P review\t02b_probes_new.py 2>$null | Select-String '^\['    # P15..P21
+& $P review\t02c_probes.py 2>$null | Select-String '^\['        # P22..P28
+& $P review\t02e_probes.py 2>$null | Select-String '^\['        # P29..P41 (MỚI, T0.2b)
+& $P review\t02a_mutations.py; & $P review\t02b_mutations_new.py
+& $P review\t02c_mutations.py; & $P review\t02d_mutations.py
+& $P review\t02e_mutations.py                                   # H 4/12 (MỚI, T0.2b)
+```
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo được | Đánh giá |
+|---|---|---|
+| pytest toàn bộ | 55 passed in 26.44 s | Đúng |
+| Lệnh test TASKS T0.2b | 3 passed in 0.91 s (TASKS kỳ vọng 3 passed) | Đúng |
+| T02-21, T02-22 | G 9/9 bắt được; G6: `1 failed, 38 passed`; G8: `1 failed, 39 passed` | Đúng |
+| Hồi quy T0.2a | P1..P28 như Review 9: P22 `[False, True]`, P23 `{'A': True, 'AB': False}`, P27/P28 `fallback=True` (đúng với phương án B) | Đúng |
+| Bộ D, E, F, G (chạy lại) | D 12/15, E 12/14, F 10/11, G 9/9; 0 LỌT (các mục còn lại không áp được, đã có G thay) | Đúng |
+| PLAN §8.3 mục 4 | đúng câu đã duyệt; "SPEC §5 mục 4" | Đúng |
+| TR 38.901 Bảng 7.4.1-1, tự tính lại | d'BP = 4·24·0.5·2.55e9/3e8 = 408 m; d3D(50 m) = 55.25 m; PL'NLOS = 13.54 + 39.08·log10(55.25) + 20·log10(2.55) = 89.76 dB; P_RE = 46 − 10·log10(3276) = 10.847 dBm; RSRP(50 m) = −78.91 dBm; RSRP(1000 m) = −128.07 dBm | Khớp code và PLAN §4 |
+| Lọc theo ngưỡng vật lý | UE ở 50 m nhận SIB1, `rsrp_dbm` = −78.91; UE ở 6000 m không nhận gì; không dùng Q_rxlevmin | Đúng PLAN §1.3 mục 1 |
+| Khung TCP | tiền tố 4 byte Big-endian, đọc đủ n byte (`recv_exact`) | Đúng PLAN §1.5 |
+| Backoff chạy trên giờ ảo (P32) | backoff 40 ms: tại t = 39 phát lại 0 Msg1, tại t = 40 phát lại 1 Msg1 | Đúng PLAN §8.4 (không dùng `time.sleep`) |
+| Bind | Air mặc định `127.0.0.1:38400` | Đúng PLAN §1.2, §1.5 |
+
+## 3. Phải sửa (xếp theo mức nghiêm trọng)
+
+| # | Mức | Vấn đề (đo được) | Nguồn | Tự kiểm |
+|---|---|---|---|---|
+| T02b-1 | **Cao** | **Msg4 không lọc theo TC-RNTI.** Air gửi Msg4 tới mọi UE cùng PCI (`_handle_msg4`). UE cũng không so `tc_rnti`. P34: hai UE dùng preamble khác nhau (TC-RNTI 110 và 120); gNB gửi Msg4 đúng cho từng UE. Kết quả: `state=['CONNECTED', 'BACKOFF']`. UE2 nhận Msg4 của UE1 và tưởng mình thua. Story 1 (SPEC kịch bản S1.1, S1.2) sẽ sai mỗi khi hai UE RACH gần nhau | TS 38.321 §5.1.5 (PDCCH gửi tới TEMPORARY_C-RNTI); PLAN §1.3 mục 2 ("gNB chỉ gửi Msg4 cho 1 UE") | P34 → cả hai `CONNECTED`, `had_contention_failure=[False, False]` |
+| T02b-2 | **Cao** | **Backoff không ngẫu nhiên, đặt sai bản tin, phát lại cố định.** P29: 20 lần thua với backoff 60 ms đều lùi đúng `[60]`. P30: khi thiếu trường, UE lấy hằng số 20 ms. Backoff nằm trong Msg4 (`backoff_ms`); chuẩn đặt BI trong Msg2. P32: lần đầu dùng preamble 5, slot 7, lần phát lại luôn là preamble 23, slot 1. Hậu quả: hai UE cùng thua sẽ cùng lúc phát lại cùng preamble, cùng slot, nên đụng nhau mãi | TASKS T0.2b ("lùi thời gian ngẫu nhiên"); PLAN §1.3 mục 2; TS 38.321 §5.1.4 (BI trong RAR, Bảng 7.2-1), §5.1.5 (chọn đều trong [0, PREAMBLE_BACKOFF]), §5.1.2 (chọn preamble ngẫu nhiên đều); PLAN §4 (seed 20261031) | P29 → nhiều giá trị khác nhau, đều trong [0, 60]; chạy 2 lần cùng seed thì ra cùng dãy; P32 → slot phát lại lấy từ giờ ảo, preamble chọn ngẫu nhiên |
+| T02b-3 | **Cao** | **Một UE treo làm cả Air đứng.** `_handle_broadcast`, `_handle_msg4` và các hàm khác gọi `sendall` khi đang giữ `self._lock`. P38: một UE không đọc socket, gNB phát 200 khung 1 MB. Sau đó Msg1 của UE khác không tới gNB trong 3 s, `Air._lock` vẫn bị giữ. Đối chứng không phát khung lớn: Msg1 tới ngay. Ở chế độ từng bước, luồng nhận của UE có thể đứng chờ GRANT (PLAN §8.3 mục 3), nên tình huống này có thật | PLAN §1.5 (không làm tắc luồng báo hiệu); PLAN §8.3 mục 3 | P38 → gNB nhận Msg1 `True`, lock không bị giữ |
+| T02b-4 | Trung bình | **Bản tin hỏng làm chết luồng của kết nối.** P36: REGISTER thiếu `entity_id` gây `KeyError`; khung JSON là mảng `[1,2]` gây `AttributeError`. Luồng `_client_handler` chết nhưng socket vẫn mở và kết nối thành điếc: REGISTER đúng gửi sau đó không được nhận | PLAN §1.5 (xử lý lỗi runtime); bài học T02-2 ở Review 6 | P36 → REGISTER đúng sau bản tin hỏng vẫn đăng ký được; danh sách luồng chết rỗng |
+| T02b-5 | Trung bình | **UE kết nối lại thì bị xóa.** P37: ue1 kết nối lại (cùng `entity_id`). Khi kết nối cũ đóng, phần dọn dẹp xóa luôn bản ghi mới: `'ue1' còn trong Air: False`, kết nối mới nhận 0 MIB | — (lỗi logic dọn dẹp, `air.py` dòng 191–194) | P37 → `True`, nhận 1 MIB |
+| T02b-6 | Trung bình | **"Slot" không gắn với giờ ảo, bảng tranh chấp không bao giờ xóa.** `AirProcess.clock` là `None` (Air không dùng SimClock), slot do UE tự khai. P35: ue1, ue2 RACH ở slot 0, preamble 23; về sau ue3 RACH một mình cùng slot/preamble đó. Kết quả: RAR mới gửi tới cả ue1, ue2, ue3, và `_prach_records[(1,0,23)]=['ue1','ue2','ue3']` cứ phình ra | TASKS T0.2b ("Phụ thuộc: T0.2a, dùng SimClock"); PLAN §1.3 mục 2 ("cùng một khe thời gian") | P35 → RAR thứ hai chỉ tới ue3; bảng không còn khóa cũ sau khi hết cửa sổ RAR |
+| T02b-7 | Trung bình | **UE có thể kẹt vĩnh viễn.** P31: `backoff_ms` = `"abc"`, `-5` hoặc `None` (đến từ mạng) gây `TypeError`/`ValueError` trong callback. UE ở `BACKOFF` mãi, sau 10 s ảo không phát lại. P33: gửi Msg3 rồi không có Msg4, sau 5000 ms ảo UE vẫn ở `WAIT_MSG4`, vì không có ra-ContentionResolutionTimer | TS 38.321 §5.1.5; TS 38.331 `RACH-ConfigCommon` (`ra-ContentionResolutionTimer` sf8..sf64) | P31 → bỏ giá trị xấu, dùng BI mặc định, vẫn phát lại; P33 → hết timer thì coi là thua và vào backoff |
+| T02b-8 | Trung bình | **`radio_config.yaml` không phải nguồn duy nhất.** P39: eNB1 (1.835 GHz, 100 PRB) ở 500 m, Air báo −116.32 dBm, là giá trị của n41. Theo cấu hình phải là −109.10 dBm (lệch 7.2 dB). P40: `AirClient('gnb2')` không truyền vị trí; Air ghi (0, 0) thay vì (1200, 0) vì AirClient luôn gửi vị trí mặc định. `p_tx_dbm` từng cell cũng bị bỏ qua. `d_bp_prime_m`, `p_tx_re_dbm` trong YAML là giá trị dẫn xuất, không ai đọc, dễ lệch khi đổi cấu hình | PLAN §4; `radio_config.yaml` dòng 1 ("Single Source of Truth") | P39 → −109.10 dBm; P40 → (1200.0, 0.0) |
+| T02b-9 | Thấp | **Air tin trường tự khai.** P41: một UE gửi BROADCAST với `source_id='gnb1'`, và UE khác nhận được. `ue_id` trong PRACH cũng lấy từ bản tin chứ không từ kết nối (P35 cho một socket khai là `ue2`). Ngoài ra, `ue_identity` mặc định là `ue_rand_<id>`, không phải randomValue 39 bit | PLAN §1.3; TS 38.331 `InitialUE-Identity` | P41 → 0 bản; Air dùng định danh của kết nối |
+| T02b-10 | **Cao (test)** | **Test chỉ bắt 4/12 đột biến** (`review/t02e_mutations.py`). Các đột biến LỌT: H1, H2 (phát lại ngay, không chờ backoff: test 3 chờ 0.2 s thật nên không phân biệt được), H3 (ngưỡng `>=` thành `>`), H4 (bỏ kẹp 10 m), H5, H6 (sai công thức LOS: test chỉ đo 2 điểm, NLOS đều thắng), H7 (gửi RAR cho mọi UE), H12 (bỏ giới hạn khung) | TASKS T0.2b ("gửi lại Msg1 sau thời gian quy định"); bài học Review 7 | `review/t02e_mutations.py` → 12/12 |
+
+**Ghi chú phạm vi (không chặn).** `channel.py` thuộc T0.5 theo TASKS. Ở T0.2b chấp nhận phần pathloss/RSRP. T0.5 vẫn phải tự có test riêng cho shadowing, seed, SINR, RSRQ (TASKS T0.5).
+
+Việc treo từ trước: R3-1 (heuristic MAC) và R3-2 (kiểm CRC32c SCTP) phải xong trước khi nghiệm thu T0.3a.
+
+## 4. Hướng dẫn sửa (7 phần)
+
+### Vấn đề
+Air và UE đã chạy được kịch bản trong test, nhưng chưa đúng thủ tục RACH:
+- Msg4 không theo TC-RNTI.
+- Backoff không theo chuẩn.
+- Slot không gắn với giờ ảo.
+- Air dễ đứng hoặc chết luồng khi gặp kết nối xấu.
+- Bộ test không phân biệt được code đúng với code sai ở 8/12 chỗ.
+
+### File cần sửa
+- `emu5g/radio/air.py`: `AirProcess`, `UeRachController`.
+- `radio_config.yaml`, phần mới `rach` (BI, `ra_contention_resolution_timer_ms`, `seed`).
+- `tests/test_t0_2b_air_rach.py`: thêm test, giữ 3 test cũ. Khi tăng số test, sửa luôn dòng "kỳ vọng" trong TASKS T0.2b.
+- Không sửa `review/`.
+
+### Cách code
+1. **Msg4 theo TC-RNTI (T02b-1).**
+   - Khi Air chuyển RAR, lưu `tc_rnti → [ue_id đã nhận RAR này]`.
+   - `_handle_msg4` chỉ gửi cho các UE trong danh sách đó, rồi xóa khóa.
+   - Phía UE, ở `WAIT_MSG4`, bỏ qua Msg4 có `tc_rnti != self.tc_rnti`.
+2. **Backoff (T02b-2, T02b-7).**
+   - Đưa trường `bi` (chỉ số 0..13 theo TS 38.321 Bảng 7.2-1) vào Msg2. UE lưu `PREAMBLE_BACKOFF`; nếu RAR không có BI thì dùng 0.
+   - Khi thua (Msg4 sai identity, hoặc hết `ra-ContentionResolutionTimer`), UE chọn `random.Random(seed).randint(0, PREAMBLE_BACKOFF)`. Seed lấy từ cấu hình, kèm `ue_id` để hai UE không ra cùng dãy.
+   - Kiểm kiểu: BI không phải số nguyên trong [0, 13] thì ghi cảnh báo và dùng 0.
+   - Bật `ra-ContentionResolutionTimer` bằng `local_clock.call_later` ngay khi gửi Msg3, và hủy khi nhận Msg4 hợp lệ.
+   - Phát lại: chọn preamble ngẫu nhiên (cùng bộ sinh số); slot tính từ giờ ảo.
+3. **Slot theo giờ ảo (T02b-6).**
+   - Air nhận `clock` (SimClock hoặc LocalClock). Slot = `now_ms // slot_ms`, với `slot_ms` = 0.5 ms cho SCS 30 kHz (TS 38.211 §4.3.2). Nếu muốn dùng số nguyên ms thì ghi rõ quy ước trong PLAN.
+   - Không tin trường `slot` từ UE.
+   - Xóa `_prach_records[key]` khi đã gửi RAR, hoặc khi hết cửa sổ RAR.
+4. **Không gửi socket khi giữ khóa (T02b-3).**
+   - Trong khóa chỉ chụp danh sách `(sock, msg)`, rồi nhả khóa mới `sendall`.
+   - Tốt hơn: mỗi kết nối có một hàng đợi gửi có giới hạn và một luồng gửi riêng. Hàng đợi đầy thì bỏ bản tin, đếm số bản bị bỏ (giống quy tắc hàng đợi trace ở PLAN §1.5).
+5. **Chống bản tin hỏng (T02b-4, T02b-9).**
+   - Bọc `_handle_message` trong `try/except Exception`: ghi log, bỏ bản tin, giữ kết nối.
+   - Bản tin không phải `dict` thì bỏ.
+   - Khi REGISTER, kiểm `entity_id` là chuỗi ngắn, `entity_type` thuộc {gnb, enb, ue}. Dùng giới hạn khung riêng cho Air (ví dụ 1 MiB) thay vì 10 MiB.
+   - BROADCAST, RAR, Msg4 chỉ nhận từ kết nối đã đăng ký là gnb/enb. `source_id` và `ue_id` lấy từ `_sock_to_entity[sock]`.
+6. **Kết nối lại (T02b-5).** Khi dọn dẹp, chỉ xóa `_entities[eid]` nếu `_entities[eid]["sock"] is sock`. Xóa luôn `_pci_to_gnb` khi gNB rời đi.
+7. **Cấu hình (T02b-8).**
+   - Khi tính RSRP, lấy `fc_ghz`, `prb`, `p_tx_dbm` của đúng cell nguồn (khớp theo `entity_id`, hoặc theo PCI).
+   - `AirClient.position` mặc định là `None` và không gửi trường này, để Air lấy vị trí từ `radio_config.yaml`.
+   - Xóa `d_bp_prime_m`, `p_tx_re_dbm` khỏi YAML, hoặc chuyển chúng vào chú thích.
+
+### Bẫy bảo mật
+- Không `eval`, không `pickle`.
+- Không bind `0.0.0.0` (PLAN §1.5). Kiểm `host` bắt đầu bằng `127.0.0.` khi khởi tạo Air.
+- Giới hạn độ dài khung **trước** khi cấp bộ nhớ.
+- Mọi trường số từ mạng (`bi`, `preamble_index`, `tc_rnti`, `position`) phải kiểm kiểu và miền giá trị: preamble 0..63, TC-RNTI 1..65519 theo TS 38.321 Bảng 7.1-1.
+
+### Bẫy dữ liệu và lỗi
+- Không dùng `random` toàn cục: cần một `random.Random` có seed để test lặp lại được.
+- Giờ ảo và `slot_ms` = 0.5 không chia hết cho 1 ms. Chọn quy ước số nguyên và ghi vào PLAN.
+- Hủy `ra-ContentionResolutionTimer` khi thắng. Nếu không, timer cũ sẽ đẩy UE đã CONNECTED về BACKOFF.
+- Callback trong `LocalClock` chạy ngoài khóa clock, còn callback của `AirClient` chạy ở luồng nhận. Trạng thái của `UeRachController` bị hai luồng cùng đụng, nên cần một khóa nhỏ.
+- `_prach_records` và bảng `tc_rnti` phải được dọn, không để phình mãi.
+
+### Cách test (thêm vào `tests/test_t0_2b_air_rach.py`; dùng `LocalClock` đã `on_tick(0)` rồi gọi `on_tick(t)` để điều khiển giờ ảo, không dùng fallback hay `time.sleep` để chờ backoff)
+- Không phát lại trước hạn backoff: tại `t = hạn − 1` có 0 Msg1, tại `t = hạn` có 1 Msg1 (giết H1, H2).
+- 50 lần thua với BI ứng 60 ms: mọi độ trễ nằm trong [0, 60], có ít nhất 2 giá trị khác nhau. Chạy lại cùng seed ra cùng dãy (T02b-2).
+- Hai UE không tranh chấp đều `CONNECTED` (P34). Hết ra-ContentionResolutionTimer thì vào backoff (P33). BI xấu không làm kẹt UE (P31).
+- RAR chỉ tới UE đã gửi đúng preamble trong đúng slot; UE ở slot khác không nhận (giết H7, kiểm P35).
+- Ngưỡng biên: đặt UE ở khoảng cách sao cho RSRP = −140.00 ± 0.005 dBm (tìm bằng chia đôi), kỳ vọng nhận; thêm 1 m thì không nhận (giết H3).
+- Pathloss: d2D = 5 m cho cùng kết quả với 10 m (giết H4). PL_LOS tại 100 m và 1000 m so với tính tay theo TR 38.901, sai số < 0.01 dB (giết H5, H6).
+- Khung dài hơn giới hạn thì kết nối bị đóng, Air vẫn phục vụ client khác (giết H12). Bản tin hỏng không làm điếc kết nối (P36).
+- Một UE không đọc socket không chặn Msg1 của UE khác (P38). Kết nối lại cùng `entity_id` vẫn nhận quảng bá (P37). eNB dùng thông số band 3 (P39).
+
+### Xong là khi nào
+- `review/t02e_probes.py`: P29 nhiều giá trị trong [0, 60]; P31 UE phát lại; P32 preamble/slot không cố định; P33 vào backoff; P34 cả hai `CONNECTED`; P35 RAR thứ hai chỉ tới ue3; P36 đăng ký được, không luồng chết; P37 `True`, nhận 1 MIB; P38 gNB nhận `True`; P39 −109.10 dBm; P40 (1200.0, 0.0); P41 0 bản.
+- `review/t02e_mutations.py` → 12/12.
+- `pytest tests/ -q` xanh, dưới 40 s. Các script t02a..t02d vẫn như Review 10 mục 2.
+- REVIEW_REQUEST dán `git log -3` và `git status` chạy **sau** khi commit.
+
+## 5. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 10". Kết luận: phần T0.2a bổ sung và PLAN §8.3 ĐẠT; T0.2b CHƯA ĐẠT.
+Không push, không amend, không sửa file trong review/. Làm trong 1 commit "fix(radio): T0.2b theo Review 10".
+
+Sửa theo bảng mục 3 và hướng dẫn mục 4, thứ tự ưu tiên:
+1 T02b-1 Msg4 chỉ tới UE đã nhận RAR có cùng TC-RNTI; UE bỏ Msg4 khác tc_rnti (P34: cả hai CONNECTED).
+2 T02b-2/7 BI nằm trong Msg2 (TS 38.321 Bảng 7.2-1); khi thua, UE chọn ngẫu nhiên đều [0, PREAMBLE_BACKOFF]
+  bằng random.Random có seed từ radio_config; có ra-ContentionResolutionTimer qua LocalClock; BI xấu không làm
+  kẹt UE; phát lại chọn preamble ngẫu nhiên, slot từ giờ ảo.
+3 T02b-3 Không sendall khi giữ Air._lock (P38).
+4 T02b-4/5/9 Bản tin hỏng không làm chết luồng; kết nối lại không bị xóa; chỉ gnb/enb được phát quảng bá,
+  định danh lấy từ kết nối.
+5 T02b-6 Air dùng clock để tính slot, không tin slot từ UE; dọn _prach_records.
+6 T02b-8 RSRP dùng fc/prb/p_tx của đúng cell; vị trí gNB lấy từ radio_config khi không truyền.
+7 T02b-10 Thêm test theo mục 4 "Cách test"; cập nhật số "kỳ vọng" trong TASKS T0.2b cho khớp.
+
+Xong là khi: review/.venv/Scripts/python.exe review/t02e_probes.py ra đúng như mục 4 "Xong là khi nào";
+review/t02e_mutations.py -> 12/12; pytest tests/ xanh < 40 s; t02a..t02d vẫn như cũ.
+Báo nghiệm thu trong REVIEW_REQUEST.md: pytest tests/ -v, output nguyên văn t02e_probes và t02e_mutations,
+git log -3 và git status (chạy SAU khi commit). Dừng chờ review.
+```

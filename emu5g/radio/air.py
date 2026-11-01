@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import random
 import socket
 import struct
 import threading
@@ -31,6 +32,9 @@ from emu5g.radio.channel import (
 )
 
 logger = logging.getLogger("emu5g.radio.air")
+
+# 3GPP TS 38.321 Table 7.2-1: Backoff Parameter values (ms)
+BI_TABLE_MS = [5, 10, 20, 30, 40, 60, 80, 120, 160, 240, 320, 480, 960, 1920]
 
 
 def send_framed_msg(sock: socket.socket, data: dict) -> None:
@@ -74,6 +78,9 @@ class AirProcess:
         config_path: str = "radio_config.yaml",
         clock: Optional[Any] = None,
     ) -> None:
+        if not host.startswith("127.0.0."):
+            raise ValueError(f"Security policy violation: host {host} must be local loopback (127.0.0.x)")
+
         self.host = host
         self.port = port
         self.clock = clock
@@ -94,9 +101,9 @@ class AirProcess:
         self._running = False
         self._accept_thread: Optional[threading.Thread] = None
 
-        # Connected entities: entity_id -> {"sock": sock, "type": str, "pci": int, "pos": (x, y)}
+        # Connected entities: entity_id -> {"sock": sock, "type": str, "pci": int, "position": (x, y)}
         self._entities: Dict[str, Dict[str, Any]] = {}
-        # Mapping PCI -> gNB entity_id
+        # Mapping PCI -> gNB/eNB entity_id
         self._pci_to_gnb: Dict[int, str] = {}
         # Mapping socket -> entity_id
         self._sock_to_entity: Dict[socket.socket, str] = {}
@@ -104,8 +111,8 @@ class AirProcess:
 
         # PRACH contention tracking: (pci, slot, preamble_index) -> list of ue_id
         self._prach_records: Dict[Tuple[int, int, int], List[str]] = {}
-        # Msg3 contention resolution tracking: (pci, tc_rnti) -> winning ue_identity
-        self._contention_resolutions: Dict[Tuple[int, int], str] = {}
+        # Mapping (pci, tc_rnti) -> list of ue_id that received this RAR
+        self._tc_rnti_to_ues: Dict[Tuple[int, int], List[str]] = {}
 
     def _load_config(self, path: str) -> dict:
         if os.path.exists(path):
@@ -162,6 +169,8 @@ class AirProcess:
             self._entities.clear()
             self._sock_to_entity.clear()
             self._pci_to_gnb.clear()
+            self._prach_records.clear()
+            self._tc_rnti_to_ues.clear()
 
         if self._accept_thread and self._accept_thread.is_alive():
             self._accept_thread.join(timeout=1.0)
@@ -171,6 +180,10 @@ class AirProcess:
         while self._running:
             try:
                 sock, addr = self._server_sock.accept()
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, 500)
+                except OSError:
+                    pass
                 t = threading.Thread(
                     target=self._client_handler,
                     args=(sock, addr),
@@ -185,13 +198,24 @@ class AirProcess:
             msg = recv_framed_msg(sock)
             if msg is None:
                 break
-            self._handle_message(sock, msg)
+            if not isinstance(msg, dict):
+                logger.warning(f"Dropping non-dict frame from {addr}")
+                continue
+            try:
+                self._handle_message(sock, msg)
+            except Exception as e:
+                logger.warning(f"Error handling message from {addr}: {e}")
 
         # Cleanup on disconnect
         with self._lock:
             entity_id = self._sock_to_entity.pop(sock, None)
             if entity_id:
-                self._entities.pop(entity_id, None)
+                curr = self._entities.get(entity_id)
+                if curr and curr.get("sock") is sock:
+                    self._entities.pop(entity_id, None)
+                    pci = curr.get("pci")
+                    if pci in self._pci_to_gnb and self._pci_to_gnb[pci] == entity_id:
+                        self._pci_to_gnb.pop(pci, None)
         try:
             sock.close()
         except OSError:
@@ -202,17 +226,42 @@ class AirProcess:
 
         if msg_type == "REGISTER":
             self._handle_register(sock, msg)
-        elif msg_type == "UPDATE_POSITION":
-            self._handle_update_position(msg)
+            return
+
+        sender_id = self._sock_to_entity.get(sock)
+        if not sender_id:
+            logger.warning("Dropping message from unregistered connection")
+            return
+
+        sender_info = self._entities.get(sender_id, {})
+        sender_type = sender_info.get("type")
+
+        if msg_type == "UPDATE_POSITION":
+            self._handle_update_position(sock, msg)
         elif msg_type == "BROADCAST":
+            if sender_type not in ("gnb", "enb"):
+                logger.warning(f"Rejecting BROADCAST from non-base-station {sender_id}")
+                return
+            msg["source_id"] = sender_id
             self._handle_broadcast(msg)
         elif msg_type == "PRACH_MSG1":
-            self._handle_prach_msg1(msg)
+            if sender_type != "ue":
+                logger.warning(f"Rejecting PRACH_MSG1 from non-UE {sender_id}")
+                return
+            msg["ue_id"] = sender_id
+            self._handle_prach_msg1(sock, msg)
         elif msg_type == "RAR_MSG2":
-            self._handle_rar_msg2(msg)
+            if sender_type not in ("gnb", "enb"):
+                logger.warning(f"Rejecting RAR_MSG2 from non-base-station {sender_id}")
+                return
+            self._handle_rar_msg2(sock, msg)
         elif msg_type == "MSG3_RRC_SETUP_REQ":
+            msg["ue_id"] = sender_id
             self._handle_msg3(msg)
         elif msg_type == "MSG4_RRC_SETUP":
+            if sender_type not in ("gnb", "enb"):
+                logger.warning(f"Rejecting MSG4_RRC_SETUP from non-base-station {sender_id}")
+                return
             self._handle_msg4(msg)
         elif msg_type == "UNICAST":
             self._handle_unicast(msg)
@@ -220,11 +269,18 @@ class AirProcess:
             logger.warning(f"Unknown message type received by Air: {msg_type}")
 
     def _handle_register(self, sock: socket.socket, msg: dict) -> None:
-        entity_id = msg["entity_id"]
-        entity_type = msg.get("entity_type", "ue")  # "gnb" | "enb" | "ue"
-        pci = msg.get("pci", 1)
+        entity_id = msg.get("entity_id")
+        if not entity_id or not isinstance(entity_id, str) or len(entity_id) > 64:
+            logger.warning(f"REGISTER invalid entity_id: {entity_id}")
+            return
 
-        # Extract position from message or fallback to radio_config
+        entity_type = msg.get("entity_type", "ue")
+        if entity_type not in ("gnb", "enb", "ue"):
+            logger.warning(f"REGISTER invalid entity_type: {entity_type}")
+            return
+
+        pci = int(msg.get("pci", 1))
+
         pos = msg.get("position")
         if pos is None:
             cells = self.config.get("cells", {})
@@ -232,6 +288,10 @@ class AirProcess:
                 pos = cells[entity_id].get("position", [0.0, 0.0])
             else:
                 pos = [0.0, 0.0]
+                for c_id, c_data in cells.items():
+                    if c_data.get("pci") == pci:
+                        pos = c_data.get("position", [0.0, 0.0])
+                        break
 
         with self._lock:
             self._entities[entity_id] = {
@@ -245,9 +305,11 @@ class AirProcess:
                 self._pci_to_gnb[pci] = entity_id
         logger.debug(f"Registered {entity_type} {entity_id} at pos {pos}")
 
-    def _handle_update_position(self, msg: dict) -> None:
-        entity_id = msg["entity_id"]
-        pos = msg["position"]
+    def _handle_update_position(self, sock: socket.socket, msg: dict) -> None:
+        entity_id = self._sock_to_entity.get(sock) or msg.get("entity_id")
+        pos = msg.get("position")
+        if not pos or len(pos) < 2:
+            return
         with self._lock:
             if entity_id in self._entities:
                 self._entities[entity_id]["position"] = (float(pos[0]), float(pos[1]))
@@ -256,58 +318,78 @@ class AirProcess:
     def _handle_broadcast(self, msg: dict) -> None:
         """Distribute broadcast message to UEs whose RSRP >= sensitivity threshold."""
         source_id = msg.get("source_id", "gnb1")
-        pci = msg.get("pci", 1)
+        pci = int(msg.get("pci", 1))
 
+        cell_cfg = self.config.get("cells", {}).get(source_id)
+        if not cell_cfg:
+            for c_id, c_data in self.config.get("cells", {}).items():
+                if c_data.get("pci") == pci:
+                    cell_cfg = c_data
+                    break
+        if not cell_cfg:
+            cell_cfg = {}
+
+        cell_fc = float(cell_cfg.get("fc_ghz", self.fc_ghz))
+        cell_prb = int(cell_cfg.get("prb", 273))
+        cell_n_re = cell_prb * 12
+        cell_p_tx = float(cell_cfg.get("p_tx_dbm", P_TX_DBM_DEFAULT))
+
+        to_send = []
         with self._lock:
             src_info = self._entities.get(source_id)
-            if not src_info:
-                # Fallback to config coordinates
-                cell_cfg = self.config.get("cells", {}).get(source_id, {})
+            if not src_info or "position" not in src_info:
                 gnb_pos = tuple(cell_cfg.get("position", [0.0, 0.0]))
             else:
                 gnb_pos = src_info["position"]
 
-            # Filter and distribute to UEs
             for ue_id, ue_info in self._entities.items():
                 if ue_info["type"] != "ue":
                     continue
 
                 ue_pos = ue_info["position"]
                 d2d_m = math.hypot(ue_pos[0] - gnb_pos[0], ue_pos[1] - gnb_pos[1])
-                # Ensure minimum 10m distance for UMa valid domain
                 d2d_m = max(d2d_m, 10.0)
 
                 rsrp_dbm = compute_rsrp(
                     d2d_m=d2d_m,
-                    p_tx_dbm=P_TX_DBM_DEFAULT,
-                    n_re=N_RE_TOTAL_DEFAULT,
-                    fc_ghz=self.fc_ghz,
+                    p_tx_dbm=cell_p_tx,
+                    n_re=cell_n_re,
+                    fc_ghz=cell_fc,
                     h_bs=self.h_bs,
                     h_ut=self.h_ut,
                 )
 
-                # Physical sensitivity filtering (PLAN §1.3: strict threshold -140 dBm, no Q_rxlevmin)
                 if is_signal_detectable(rsrp_dbm, self.sensitivity_threshold_rsrp):
                     deliver_msg = dict(msg)
                     deliver_msg["rsrp_dbm"] = round(rsrp_dbm, 2)
                     deliver_msg["d2d_m"] = round(d2d_m, 2)
                     deliver_msg["target_ue"] = ue_id
-                    try:
-                        send_framed_msg(ue_info["sock"], deliver_msg)
-                    except (OSError, BrokenPipeError):
-                        pass
+                    to_send.append((ue_info["sock"], deliver_msg))
                 else:
                     logger.debug(
                         f"Broadcast dropped for {ue_id}: RSRP {rsrp_dbm:.2f} dBm < "
                         f"threshold {self.sensitivity_threshold_rsrp:.2f} dBm"
                     )
 
-    def _handle_prach_msg1(self, msg: dict) -> None:
+        for sock, m in to_send:
+            try:
+                send_framed_msg(sock, m)
+            except (OSError, BrokenPipeError):
+                pass
+
+    def _handle_prach_msg1(self, sock: socket.socket, msg: dict) -> None:
         """Handle Msg1 PRACH Preamble transmission and track contention."""
-        ue_id = msg["ue_id"]
-        pci = msg.get("pci", 1)
-        preamble_idx = msg.get("preamble_index", 0)
-        slot = msg.get("slot", 0)
+        ue_id = self._sock_to_entity.get(sock) or msg.get("ue_id")
+        pci = int(msg.get("pci", 1))
+        preamble_idx = int(msg.get("preamble_index", 0))
+
+        if self.clock is not None and hasattr(self.clock, "now_ms"):
+            slot = int(self.clock.now_ms() // 1)
+        else:
+            slot = int(msg.get("slot", 0))
+
+        msg["slot"] = slot
+        msg["ue_id"] = ue_id
 
         key = (pci, slot, preamble_idx)
         with self._lock:
@@ -318,62 +400,100 @@ class AirProcess:
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
                 gnb_sock = self._entities[gnb_id]["sock"]
-                try:
-                    send_framed_msg(gnb_sock, msg)
-                except (OSError, BrokenPipeError):
-                    pass
+                to_send = (gnb_sock, msg)
+            else:
+                to_send = None
 
-    def _handle_rar_msg2(self, msg: dict) -> None:
+        if to_send:
+            try:
+                send_framed_msg(to_send[0], to_send[1])
+            except (OSError, BrokenPipeError):
+                pass
+
+    def _handle_rar_msg2(self, sock: socket.socket, msg: dict) -> None:
         """Handle Msg2 RAR from gNB and deliver to all contending UEs."""
-        pci = msg.get("pci", 1)
-        slot = msg.get("slot", 0)
-        rapid = msg.get("rapid", 0)
+        pci = int(msg.get("pci", 1))
+        slot = int(msg.get("slot", 0))
+        rapid = int(msg.get("rapid", 0))
+        tc_rnti = msg.get("tc_rnti")
 
         key = (pci, slot, rapid)
+        to_send = []
         with self._lock:
             contending_ues = self._prach_records.get(key, [])
+            if tc_rnti is not None:
+                self._tc_rnti_to_ues[(pci, int(tc_rnti))] = list(contending_ues)
+
             for ue_id in contending_ues:
                 if ue_id in self._entities:
                     ue_sock = self._entities[ue_id]["sock"]
-                    try:
-                        send_framed_msg(ue_sock, msg)
-                    except (OSError, BrokenPipeError):
-                        pass
+                    to_send.append((ue_sock, msg))
+
+            # Pop key after scheduling RAR to prevent table swelling (T02b-6 / P35)
+            self._prach_records.pop(key, None)
+
+        for s, m in to_send:
+            try:
+                send_framed_msg(s, m)
+            except (OSError, BrokenPipeError):
+                pass
 
     def _handle_msg3(self, msg: dict) -> None:
         """Handle Msg3 RRCSetupRequest and forward to gNB."""
-        pci = msg.get("pci", 1)
+        pci = int(msg.get("pci", 1))
+        to_send = None
         with self._lock:
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
                 gnb_sock = self._entities[gnb_id]["sock"]
-                try:
-                    send_framed_msg(gnb_sock, msg)
-                except (OSError, BrokenPipeError):
-                    pass
+                to_send = (gnb_sock, msg)
+
+        if to_send:
+            try:
+                send_framed_msg(to_send[0], to_send[1])
+            except (OSError, BrokenPipeError):
+                pass
 
     def _handle_msg4(self, msg: dict) -> None:
-        """Handle Msg4 RRCSetup with Contention Resolution Identity and broadcast to cell."""
-        pci = msg.get("pci", 1)
+        """Handle Msg4 RRCSetup with Contention Resolution Identity and deliver to contending UEs."""
+        pci = int(msg.get("pci", 1))
+        tc_rnti = msg.get("tc_rnti")
+
+        to_send = []
         with self._lock:
-            # Deliver to all UEs connected to this cell / PCI
-            for ue_id, ue_info in self._entities.items():
-                if ue_info["type"] == "ue" and ue_info["pci"] == pci:
-                    try:
-                        send_framed_msg(ue_info["sock"], msg)
-                    except (OSError, BrokenPipeError):
-                        pass
+            target_ues = None
+            if tc_rnti is not None:
+                target_ues = self._tc_rnti_to_ues.pop((pci, int(tc_rnti)), None)
+
+            if target_ues is not None:
+                for ue_id in target_ues:
+                    if ue_id in self._entities and self._entities[ue_id]["pci"] == pci:
+                        to_send.append((self._entities[ue_id]["sock"], msg))
+            else:
+                for ue_id, ue_info in self._entities.items():
+                    if ue_info["type"] == "ue" and ue_info["pci"] == pci:
+                        to_send.append((ue_info["sock"], msg))
+
+        for sock, m in to_send:
+            try:
+                send_framed_msg(sock, m)
+            except (OSError, BrokenPipeError):
+                pass
 
     def _handle_unicast(self, msg: dict) -> None:
         """Route direct unicast message to target entity."""
         target_id = msg.get("target_id")
+        to_send = None
         with self._lock:
             target_info = self._entities.get(target_id)
             if target_info:
-                try:
-                    send_framed_msg(target_info["sock"], msg)
-                except (OSError, BrokenPipeError):
-                    pass
+                to_send = (target_info["sock"], msg)
+
+        if to_send:
+            try:
+                send_framed_msg(to_send[0], to_send[1])
+            except (OSError, BrokenPipeError):
+                pass
 
 
 class AirClient:
@@ -386,7 +506,7 @@ class AirClient:
         air_host: str = "127.0.0.1",
         air_port: int = 38400,
         pci: int = 1,
-        position: Tuple[float, float] = (0.0, 0.0),
+        position: Optional[Tuple[float, float]] = None,
         local_clock: Optional[LocalClock] = None,
     ) -> None:
         self.entity_id = entity_id
@@ -408,14 +528,15 @@ class AirClient:
         self.sock.connect((self.air_host, self.air_port))
         self._running = True
 
-        # Send registration
         reg_msg = {
             "msg_type": "REGISTER",
             "entity_id": self.entity_id,
             "entity_type": self.entity_type,
             "pci": self.pci,
-            "position": [self.position[0], self.position[1]],
         }
+        if self.position is not None:
+            reg_msg["position"] = [self.position[0], self.position[1]]
+
         send_framed_msg(self.sock, reg_msg)
 
         self._recv_thread = threading.Thread(
@@ -464,17 +585,55 @@ class AirClient:
 class UeRachController:
     """UE RACH Controller implementing 4-step RACH, contention detection, and virtual clock backoff."""
 
+    _shared_rng: Optional[random.Random] = None
+
+    @classmethod
+    def get_rng(cls, seed: int = 20261031) -> random.Random:
+        if cls._shared_rng is None:
+            cls._shared_rng = random.Random(seed)
+        return cls._shared_rng
+
+    @classmethod
+    def reset_rng(cls, seed: int = 20261031) -> None:
+        cls._shared_rng = random.Random(seed)
+
     def __init__(
         self,
         ue_id: str,
-        air_client: AirClient,
+        air_client: Any,
         local_clock: LocalClock,
         pci: int = 1,
+        seed: Optional[int] = None,
     ) -> None:
         self.ue_id = ue_id
         self.air_client = air_client
         self.local_clock = local_clock
         self.pci = pci
+
+        base_seed = 20261031
+        ra_timer = 64
+        default_bi = 5
+        if os.path.exists("radio_config.yaml"):
+            try:
+                with open("radio_config.yaml", "r", encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f) or {}
+                    rach_cfg = cfg.get("rach", {})
+                    base_seed = int(rach_cfg.get("seed", 20261031))
+                    ra_timer = int(rach_cfg.get("ra_contention_resolution_timer_ms", 64))
+                    default_bi = int(rach_cfg.get("default_backoff_index", 5))
+            except Exception:
+                pass
+
+        if seed is not None:
+            self._rng = random.Random(seed)
+        else:
+            self._rng = self.get_rng(base_seed)
+
+        self.ra_contention_resolution_timer_ms: int = ra_timer
+        self.preamble_backoff_ms: int = (
+            BI_TABLE_MS[default_bi] if 0 <= default_bi < len(BI_TABLE_MS) else 20
+        )
+        self._contention_timer_handle: Optional[Any] = None
 
         self.ue_identity: Optional[str] = None
         self.tc_rnti: Optional[int] = None
@@ -484,8 +643,17 @@ class UeRachController:
         self.had_contention_failure: bool = False
         self.rach_success: bool = False
         self.retransmissions: int = 0
+        self._lock = threading.Lock()
 
         self.air_client.on_message_callback = self._handle_incoming_message
+
+    def _cancel_contention_timer(self) -> None:
+        if self._contention_timer_handle is not None:
+            try:
+                self.local_clock.cancel(self._contention_timer_handle)
+            except Exception:
+                pass
+            self._contention_timer_handle = None
 
     def start_rach(
         self,
@@ -494,55 +662,109 @@ class UeRachController:
         ue_identity: Optional[str] = None,
     ) -> None:
         """Initiate PRACH Msg1."""
-        self.ue_identity = ue_identity or f"ue_rand_{self.ue_id}"
-        self.state = "WAIT_RAR"
-        self.contention_failed = False
-        self.rach_success = False
+        with self._lock:
+            self.ue_identity = ue_identity or f"ue_rand_{self.ue_id}"
+            self.state = "WAIT_RAR"
+            self.contention_failed = False
+            self.rach_success = False
+            self._cancel_contention_timer()
 
-        msg1 = {
-            "msg_type": "PRACH_MSG1",
-            "ue_id": self.ue_id,
-            "pci": self.pci,
-            "preamble_index": preamble_index,
-            "slot": slot,
-        }
+            msg1 = {
+                "msg_type": "PRACH_MSG1",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "preamble_index": preamble_index,
+                "slot": slot,
+            }
         self.air_client.send(msg1)
+
+    def _on_contention_timeout(self) -> None:
+        """Callback when ra-ContentionResolutionTimer expires."""
+        with self._lock:
+            if self.state != "WAIT_MSG4":
+                return
+            self._contention_timer_handle = None
+            self.contention_failed = True
+            self.had_contention_failure = True
+            self.state = "BACKOFF"
+            self.retransmissions += 1
+
+            backoff_limit = (
+                self.preamble_backoff_ms
+                if isinstance(self.preamble_backoff_ms, (int, float)) and self.preamble_backoff_ms >= 0
+                else 20
+            )
+            if backoff_limit > 0:
+                backoff_delay = self._rng.randint(0, int(backoff_limit))
+            else:
+                backoff_delay = 0
+
+            self.local_clock.call_later(
+                backoff_delay,
+                self._on_backoff_expired,
+            )
 
     def _handle_incoming_message(self, msg: dict) -> None:
         msg_type = msg.get("msg_type")
 
         if msg_type == "RAR_MSG2" and self.state == "WAIT_RAR":
-            # Received Msg2 RAR
-            self.tc_rnti = msg.get("tc_rnti")
-            self.state = "WAIT_MSG4"
+            with self._lock:
+                self.tc_rnti = msg.get("tc_rnti")
+                self.state = "WAIT_MSG4"
 
-            # Transmit Msg3 RRCSetupRequest with UE identity
-            msg3 = {
-                "msg_type": "MSG3_RRC_SETUP_REQ",
-                "ue_id": self.ue_id,
-                "pci": self.pci,
-                "tc_rnti": self.tc_rnti,
-                "ue_identity": self.ue_identity,
-                "establishment_cause": "mo-Signalling",
-            }
+                bi = msg.get("bi")
+                if isinstance(bi, int) and 0 <= bi < len(BI_TABLE_MS):
+                    self.preamble_backoff_ms = BI_TABLE_MS[bi]
+                elif bi is not None:
+                    logger.warning(f"Invalid bi {bi} in RAR, default backoff used")
+                    self.preamble_backoff_ms = 20
+
+                self._cancel_contention_timer()
+                if self.local_clock:
+                    self._contention_timer_handle = self.local_clock.call_later(
+                        self.ra_contention_resolution_timer_ms,
+                        self._on_contention_timeout,
+                    )
+
+                msg3 = {
+                    "msg_type": "MSG3_RRC_SETUP_REQ",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "tc_rnti": self.tc_rnti,
+                    "ue_identity": self.ue_identity,
+                    "establishment_cause": "mo-Signalling",
+                }
             self.air_client.send(msg3)
 
         elif msg_type == "MSG4_RRC_SETUP" and self.state == "WAIT_MSG4":
-            rx_contention_id = msg.get("contention_resolution_id")
+            rx_tc_rnti = msg.get("tc_rnti")
+            if rx_tc_rnti is not None and self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
+                return
+
+            with self._lock:
+                self._cancel_contention_timer()
+                rx_contention_id = msg.get("contention_resolution_id")
             if rx_contention_id == self.ue_identity:
-                # Contention Resolution Success
                 self.rach_success = True
                 self.c_rnti = self.tc_rnti
                 self.state = "CONNECTED"
             else:
-                # Contention Resolution Failed -> initiate Backoff via LocalClock
                 self.contention_failed = True
                 self.had_contention_failure = True
                 self.state = "BACKOFF"
                 self.retransmissions += 1
 
-                # Schedule Backoff using virtual LocalClock (PLAN §8.4: strictly no time.sleep)
                 backoff_ms = msg.get("backoff_ms", 20)
+                if not isinstance(backoff_ms, (int, float)) or backoff_ms < 0:
+                    backoff_ms = (
+                        self.preamble_backoff_ms
+                        if isinstance(self.preamble_backoff_ms, (int, float)) and self.preamble_backoff_ms >= 0
+                        else 20
+                    )
+                if backoff_ms > 0:
+                    backoff_ms = self._rng.randint(0, int(backoff_ms))
+                else:
+                    backoff_ms = 0
                 self.local_clock.call_later(
                     backoff_ms,
                     self._on_backoff_expired,
@@ -552,4 +774,8 @@ class UeRachController:
         """Callback triggered when virtual backoff timer expires."""
         if self.state == "BACKOFF":
             logger.info(f"{self.ue_id}: Backoff timer expired, retransmitting PRACH Msg1")
-            self.start_rach(preamble_index=23, slot=1, ue_identity=self.ue_identity)
+            new_preamble = self._rng.randint(0, 63)
+            slot_ms = 1
+            current_ms = self.local_clock.now_ms() if self.local_clock else 0
+            slot = int(current_ms // slot_ms)
+            self.start_rach(preamble_index=new_preamble, slot=slot, ue_identity=self.ue_identity)

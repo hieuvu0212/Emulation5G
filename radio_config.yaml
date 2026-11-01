@@ -6,8 +6,14 @@ channel:
   h_bs_m: 25.0
   h_ut_m: 1.5
   sensitivity_threshold_rsrp_dbm: -140.0
-  d_bp_prime_m: 408.00
-  p_tx_re_dbm: 10.84656
+  # Derived values (informative):
+  # d_bp_prime_m: 408.00
+  # p_tx_re_dbm: 10.84656
+
+rach:
+  seed: 20261031
+  ra_contention_resolution_timer_ms: 64
+  default_backoff_index: 5
 
 cells:
   gnb1:
