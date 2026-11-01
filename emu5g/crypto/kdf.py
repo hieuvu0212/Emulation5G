@@ -225,3 +225,34 @@ def derive_k_rrc_int(k_gnb: bytes, algorithm_id: int = 2) -> bytes:
     p1 = bytes([algorithm_id])
     out = kdf(k_gnb, 0x69, p0, p1)
     return out[-16:]
+
+
+def derive_k_up_enc(k_gnb: bytes, algorithm_id: int = 2) -> bytes:
+    """Derive K_UPenc per 3GPP TS 33.501 Annex A.8.
+
+    FC = 0x69
+    P0 = 0x05 (N-UP-enc-alg)
+    P1 = algorithm_id
+    Key = K_gNB
+    Returns least significant 128 bits (16 octets).
+    """
+    p0 = bytes([0x05])
+    p1 = bytes([algorithm_id])
+    out = kdf(k_gnb, 0x69, p0, p1)
+    return out[-16:]
+
+
+def derive_k_up_int(k_gnb: bytes, algorithm_id: int = 2) -> bytes:
+    """Derive K_UPint per 3GPP TS 33.501 Annex A.8.
+
+    FC = 0x69
+    P0 = 0x06 (N-UP-int-alg)
+    P1 = algorithm_id
+    Key = K_gNB
+    Returns least significant 128 bits (16 octets).
+    """
+    p0 = bytes([0x06])
+    p1 = bytes([algorithm_id])
+    out = kdf(k_gnb, 0x69, p0, p1)
+    return out[-16:]
+

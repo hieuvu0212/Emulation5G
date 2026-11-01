@@ -23,7 +23,11 @@ from emu5g.crypto.kdf import (
     derive_k_gnb,
     derive_k_rrc_enc,
     derive_k_rrc_int,
+    derive_k_up_enc,
+    derive_k_up_int,
 )
+from emu5g.crypto.nia2 import compute_nia2, verify_nia2
+from emu5g.crypto.nea2 import compute_nea2
 
 __all__ = [
     "compute_opc",
@@ -46,4 +50,9 @@ __all__ = [
     "derive_k_gnb",
     "derive_k_rrc_enc",
     "derive_k_rrc_int",
+    "derive_k_up_enc",
+    "derive_k_up_int",
+    "compute_nia2",
+    "verify_nia2",
+    "compute_nea2",
 ]

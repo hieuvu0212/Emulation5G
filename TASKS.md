@@ -124,7 +124,8 @@
 - **Nghiệm thu đo được:**
   - Sửa đổi 1 bit bất kỳ trong tải tin SRB1 sau khi kích hoạt SMC: bên nhận phát hiện lỗi toàn vẹn (Integrity Check Failure) và hủy bỏ bản tin.
   - Mã hóa và giải mã bản tin SRB1/SRB2/DRB khôi phục $100\%$ dữ liệu gốc (nguyên vẹn từng byte).
-- **Lệnh test:** `pytest tests/test_t0_2c_pdcp.py -v` (kỳ vọng: 4 passed)
+  - Đầy đủ test vector TS 33.401 Annex C: 128-EEA2 Test Set 1..6 và 128-EIA2 Test Set 1..8.
+- **Lệnh test:** `pytest tests/test_t0_2c_pdcp.py -v` (kỳ vọng: 19 passed; toàn bộ test suite đạt 109 passed)
 
 ---
 
