@@ -1,9 +1,11 @@
-"""Unit and Conformance Tests for Task T0.5: Radio Channel Model (N0, SINR, RSRQ, Shadowing).
+"""Unit and Conformance Tests for Task T0.5: Radio Channel Model (N0, SINR, RSRQ, Shadowing, Measure).
 
 References:
 - 3GPP TR 38.901 Table 7.4.1-1: UMa Pathloss Model.
 - 3GPP TS 38.215 §5.1.3: Reference Signal Received Quality (RSRQ).
+- 3GPP TS 38.133 Table 10.1.11.1-1: RSRQ reporting range [-43.0, 20.0] dB.
 - Review 13 §5.2 Benchmark Table.
+- Review 14 §5.4: measure() function, input validation, and mutations M1..M7.
 """
 
 import math
@@ -19,6 +21,7 @@ from emu5g.radio.channel import (
     compute_shadowing,
     compute_sinr,
     is_co_channel,
+    measure,
 )
 
 
@@ -65,6 +68,82 @@ def test_review13_table_5_2_benchmark_values():
         assert abs(rsrq - exp_rsrq) <= 0.05, f"At x={x}m: RSRQ {rsrq:.2f} != {exp_rsrq}"
 
 
+def test_measure_with_config_table_5_2_benchmarks():
+    """Verify measure() loads radio_config.yaml and replicates Table 5.2 at 50m, 600m, 1000m."""
+    benchmarks = [
+        (50.0, -78.91, -130.44, 42.70, -10.79),
+        (600.0, -119.41, -119.41, -1.82, -14.81),
+        (1000.0, -128.07, -100.86, -27.24, -38.04),
+    ]
+
+    for x, exp_rsrp1, exp_rsrp2, exp_sinr, exp_rsrq in benchmarks:
+        meas = measure(ue_id="ue1", ue_pos=(x, 0.0), cfg="radio_config.yaml")
+
+        assert "gnb1" in meas and "gnb2" in meas and "enb1" in meas
+
+        g1 = meas["gnb1"]
+        g2 = meas["gnb2"]
+
+        assert abs(g1["rsrp"] - exp_rsrp1) <= 0.05, f"At x={x}m: gnb1 RSRP {g1['rsrp']:.2f} != {exp_rsrp1}"
+        assert abs(g2["rsrp"] - exp_rsrp2) <= 0.05, f"At x={x}m: gnb2 RSRP {g2['rsrp']:.2f} != {exp_rsrp2}"
+        assert abs(g1["sinr"] - exp_sinr) <= 0.05, f"At x={x}m: gnb1 SINR {g1['sinr']:.2f} != {exp_sinr}"
+        assert abs(g1["rsrq"] - exp_rsrq) <= 0.05, f"At x={x}m: gnb1 RSRQ {g1['rsrq']:.2f} != {exp_rsrq}"
+
+
+def test_measure_enb_isolation_and_scs():
+    """Verify that eNB1 (1.835 GHz, SCS 15 kHz) does not interfere with gNB1/gNB2 on Band n41."""
+    # At x=50m, measure all cells
+    meas_all = measure(ue_id="ue1", ue_pos=(50.0, 0.0), cfg="radio_config.yaml")
+
+    # Measure with only gNB cells (no eNB)
+    cells_gnb_only = {
+        "gnb1": {"fc_ghz": 2.55, "p_tx_dbm": 46.0, "prb": 273, "scs_khz": 30.0, "position": [0.0, 0.0]},
+        "gnb2": {"fc_ghz": 2.55, "p_tx_dbm": 46.0, "prb": 273, "scs_khz": 30.0, "position": [1200.0, 0.0]},
+    }
+    meas_gnb_only = measure(ue_id="ue1", ue_pos=(50.0, 0.0), cells=cells_gnb_only, cfg="radio_config.yaml")
+
+    # The presence of eNB1 must not change gnb1's SINR or RSRQ
+    assert abs(meas_all["gnb1"]["sinr"] - meas_gnb_only["gnb1"]["sinr"]) < 1e-6
+    assert abs(meas_all["gnb1"]["rsrq"] - meas_gnb_only["gnb1"]["rsrq"]) < 1e-6
+
+    # eNB1 has no co-channel interferers, so its SINR is determined purely by N0 (15 kHz)
+    # N0_15khz = -125.24 dBm. At 50m, RSRP ~ -71.84 dBm => SINR ~ 53.40 dB
+    enb1 = meas_all["enb1"]
+    expected_sinr_enb = enb1["rsrp"] - (-125.239)
+    assert abs(enb1["sinr"] - expected_sinr_enb) < 0.05
+
+
+def test_measure_shadowing_toggle():
+    """Verify that enabling shadowing shifts RSRP by compute_shadowing."""
+    cfg_no_sh = {
+        "channel": {
+            "noise_figure_db": 7.0,
+            "load": 1.0,
+            "shadowing": {"enabled": False, "sigma_los_db": 4.0, "sigma_nlos_db": 6.0, "seed": 20261031},
+        },
+        "cells": {
+            "gnb1": {"fc_ghz": 2.55, "p_tx_dbm": 46.0, "prb": 273, "scs_khz": 30.0, "position": [0.0, 0.0]},
+        },
+    }
+    cfg_sh = {
+        "channel": {
+            "noise_figure_db": 7.0,
+            "load": 1.0,
+            "shadowing": {"enabled": True, "sigma_los_db": 4.0, "sigma_nlos_db": 6.0, "seed": 20261031},
+        },
+        "cells": {
+            "gnb1": {"fc_ghz": 2.55, "p_tx_dbm": 46.0, "prb": 273, "scs_khz": 30.0, "position": [0.0, 0.0]},
+        },
+    }
+
+    res_no_sh = measure(ue_id="ue1", ue_pos=(100.0, 0.0), cfg=cfg_no_sh)
+    res_sh = measure(ue_id="ue1", ue_pos=(100.0, 0.0), cfg=cfg_sh)
+
+    expected_sh = compute_shadowing("ue1", "gnb1", base_seed=20261031, los=False, sigma_nlos_db=6.0)
+    diff = res_sh["gnb1"]["rsrp"] - res_no_sh["gnb1"]["rsrp"]
+    assert abs(diff - expected_sh) < 1e-9
+
+
 def test_shadowing_reproducibility_and_isolation():
     """Verify shadowing repeatability with fixed seed, divergence with different seed, and pair isolation."""
     # Identical runs with same base_seed produce identical values
@@ -85,13 +164,12 @@ def test_shadowing_reproducibility_and_isolation():
     assert val1 != val_ue2, "Different UEs for same cell must receive independent shadowing"
 
 
-def test_shadowing_statistical_distribution_10000_samples():
-    """Verify log-normal shadowing distribution over 10,000 samples has zero mean and std dev ~ sigma (within ±5%)."""
+def test_shadowing_nlos_statistical_distribution_10000_samples():
+    """Verify log-normal shadowing NLOS distribution over 10,000 samples has zero mean and std dev ~ sigma (within ±5%)."""
     sigma = 6.0
     samples = []
     base_seed = 12345
     for i in range(10000):
-        # generate samples with varied ue names
         s = compute_shadowing(f"ue_{i}", "gnb1", base_seed=base_seed, los=False, sigma_nlos_db=sigma)
         samples.append(s)
 
@@ -100,6 +178,67 @@ def test_shadowing_statistical_distribution_10000_samples():
 
     assert abs(mean_val) < 0.15, f"Shadowing mean {mean_val:.4f} should be approximately 0.0"
     assert abs(std_val - sigma) / sigma < 0.05, f"Shadowing std {std_val:.4f} should be within 5% of sigma {sigma}"
+
+
+def test_shadowing_los_statistical_distribution_10000_samples():
+    """Verify log-normal shadowing in LOS uses sigma_los_db = 4.0 dB (TR 38.901 Table 7.4.1-1). Kills M4."""
+    sigma_los = 4.0
+    sigma_nlos = 6.0
+    samples = []
+    base_seed = 99999
+    for i in range(10000):
+        s = compute_shadowing(
+            f"ue_{i}",
+            "gnb1",
+            base_seed=base_seed,
+            los=True,
+            sigma_los_db=sigma_los,
+            sigma_nlos_db=sigma_nlos,
+        )
+        samples.append(s)
+
+    mean_val = statistics.mean(samples)
+    std_val = statistics.stdev(samples)
+
+    assert abs(mean_val) < 0.15, f"LOS Shadowing mean {mean_val:.4f} should be approximately 0.0"
+    # std_val must be within 5% of 4.0 dB (3.80 - 4.20 dB).
+    # If M4 is active (using sigma_nlos = 6.0 dB), std_val will be ~6.0 dB, failing this assertion.
+    assert abs(std_val - sigma_los) < 0.20, f"LOS Shadowing std {std_val:.4f} must be close to sigma_los {sigma_los}"
+    assert std_val < 5.0, f"LOS Shadowing std {std_val:.4f} must not be equal to sigma_nlos (6.0 dB)"
+
+
+def test_rsrq_clamping_bounds_and_valid_range():
+    """Verify RSRQ clamping to 3GPP TS 38.133 Table 10.1.11.1-1 range [-43.0, 20.0] dB. Kills M6."""
+    # 1. Extreme interference case: raw RSRQ << -50 dB
+    # Under TS 38.133, reporting range lowest index is -43.0 dB.
+    # If M6 is active, clamp is max(-34.0, ...), which erroneously returns -34.0 dB instead of -43.0 dB.
+    clamped_low = compute_rsrq(
+        rsrp_dbm=-150.0,
+        rsrp_interferers_dbm=[-80.0],
+        n0_dbm=-122.23,
+        clamp=True,
+    )
+    assert clamped_low == -43.0, f"RSRQ lower clamp must be -43.0 dB (TS 38.133), got {clamped_low}"
+
+    # 2. Case where raw RSRQ is -38.04 dB (e.g. at x=1000m):
+    # Under correct code: -38.04 is within [-43.0, 20.0], so it returns -38.04 dB.
+    # Under M6 (clamp lower bound -34.0 dB): max(-34.0, -38.04) returns -34.0 dB!
+    val_38 = compute_rsrq(
+        rsrp_dbm=-128.07,
+        rsrp_interferers_dbm=[-100.86],
+        n0_dbm=-122.23,
+        clamp=True,
+    )
+    assert abs(val_38 - (-38.04)) < 0.05, f"RSRQ of -38.04 dB must not be clamped to -34.0 dB, got {val_38}"
+
+    # 3. High RSRQ bound test
+    clamped_high = compute_rsrq(
+        rsrp_dbm=-40.0,
+        rsrp_interferers_dbm=[],
+        n0_dbm=-140.0,
+        clamp=True,
+    )
+    assert -43.0 <= clamped_high <= 20.0
 
 
 def test_frequency_isolation_between_enb_and_gnb():
@@ -113,10 +252,32 @@ def test_frequency_isolation_between_enb_and_gnb():
     # SINR when eNB is filtered out:
     n0_dbm = compute_noise_power_re(scs_khz=30.0, noise_figure_db=7.0)
     rsrp_serving = -78.91
-    # If eNB is not in interferers list, SINR is clean
     sinr_no_interf = compute_sinr(rsrp_serving, [], n0_dbm)
     assert abs(sinr_no_interf - (rsrp_serving - n0_dbm)) < 0.01
     assert sinr_no_interf > 40.0
+
+
+def test_non_finite_inputs_raise_value_error():
+    """Verify non-finite inputs (NaN, inf, -inf) raise ValueError across public functions."""
+    # compute_rsrp with NaN/inf
+    with pytest.raises(ValueError):
+        compute_rsrp(float("nan"))
+    with pytest.raises(ValueError):
+        compute_rsrp(float("inf"))
+    with pytest.raises(ValueError):
+        compute_rsrp(-float("inf"))
+
+    # compute_pathloss_uma with NaN/inf
+    with pytest.raises(ValueError):
+        compute_pathloss_uma(float("nan"))
+    with pytest.raises(ValueError):
+        compute_pathloss_uma(100.0, fc_ghz=float("nan"))
+
+    # measure() with NaN/inf coordinates
+    with pytest.raises(ValueError):
+        measure("ue1", (float("nan"), 0.0))
+    with pytest.raises(ValueError):
+        measure("ue1", (0.0, float("inf")))
 
 
 def test_t02b_rsrp_regression_preserved():
@@ -126,4 +287,3 @@ def test_t02b_rsrp_regression_preserved():
     p_tx_re_enb = 46.0 - 10.0 * math.log10(100 * 12)  # 100 PRBs
     rsrp_enb_500m = p_tx_re_enb - pl_nlos
     assert abs(rsrp_enb_500m - (-109.10)) < 0.05, f"Expected -109.10 dBm for eNB at 500m, got {rsrp_enb_500m:.2f}"
-

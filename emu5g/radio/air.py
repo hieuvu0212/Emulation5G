@@ -114,6 +114,9 @@ class AirProcess:
         self.sensitivity_threshold_rsrp = float(
             channel_cfg.get("sensitivity_threshold_rsrp_dbm", SENSITIVITY_THRESHOLD_DEFAULT)
         )
+        self.noise_figure_db = float(channel_cfg.get("noise_figure_db", 7.0))
+        self.load = float(channel_cfg.get("load", 1.0))
+        self.shadowing_cfg = channel_cfg.get("shadowing", {})
 
         self._server_sock: Optional[socket.socket] = None
         self._running = False
@@ -149,6 +152,14 @@ class AirProcess:
                 "h_bs_m": H_BS_M,
                 "h_ut_m": H_UT_M,
                 "sensitivity_threshold_rsrp_dbm": SENSITIVITY_THRESHOLD_DEFAULT,
+                "noise_figure_db": 7.0,
+                "load": 1.0,
+                "shadowing": {
+                    "enabled": False,
+                    "sigma_los_db": 4.0,
+                    "sigma_nlos_db": 6.0,
+                    "seed": 20261031,
+                },
             },
             "cells": {
                 "gnb1": {"pci": 1, "position": [0.0, 0.0], "p_tx_dbm": 46.0},
