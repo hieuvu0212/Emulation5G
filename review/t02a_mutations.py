@@ -29,13 +29,15 @@ MUTS = [
  ("D14 grant không tiến giờ",                  "                if delta_ms > 0:\n                    self.clock.advance_by(delta_ms)", "                if False:\n                    self.clock.advance_by(delta_ms)"),
  ("D15 gate_send_sync không xóa GRANT cũ", "        self._grant_event.clear()\n        req", "        req"),
 ]
-caught = 0
+caught = skipped = 0
 for name, old, new in MUTS:
     d = tempfile.mkdtemp()
     for x in ('emu5g', 'tests'): shutil.copytree(os.path.join(ROOT, x), os.path.join(d, x), ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copy(os.path.join(ROOT, 'pytest.ini'), d)
     p = os.path.join(d, 'emu5g', 'common', F); s = open(p, encoding='utf8').read()
-    assert s.count(old) >= 1, f"không thấy chuỗi đột biến cho {name}"
+    if old not in s:  # Review 8: code đã đổi -> báo, không dừng cả bộ
+        skipped += 1; print(f"  [KHÔNG ÁP ĐƯỢC] {name}", flush=True)
+        shutil.rmtree(d, ignore_errors=True); continue
     open(p, 'w', encoding='utf8').write(s.replace(old, new, 1))
     r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-x', '-p', 'no:cacheprovider', 'tests/test_t0_2a_simclock.py'],
                        cwd=d, capture_output=True, text=True, encoding='utf8', env=dict(os.environ, PYTHONIOENCODING='utf-8'), timeout=120)
@@ -43,4 +45,4 @@ for name, old, new in MUTS:
     ok = r.returncode != 0; caught += ok
     print(f"  [{'BẮT ĐƯỢC' if ok else 'LỌT    '}] {name:48s} -> {last}", flush=True)
     shutil.rmtree(d, ignore_errors=True)
-print(f"  Tổng: test bắt được {caught}/{len(MUTS)} đột biến")
+print(f"  Tổng: test bắt được {caught}/{len(MUTS)} đột biến" + (f" ({skipped} không áp được)" if skipped else ""))

@@ -904,3 +904,276 @@ def test_p19_grant_callback_exception_preserves_pause():
     client.close()
     server.stop()
 
+
+def test_f1_grant_specific_newer_waiter():
+    """Kill F1: GRANT thả đúng waiter theo req_id, không lấy waiter cũ nhất bừa bãi."""
+    import asyncio
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    async def run_test():
+        ta = asyncio.create_task(client.gate_send("A", timeout=0.8))
+        await asyncio.sleep(0.02)
+        tb = asyncio.create_task(client.gate_send("B", timeout=0.8))
+
+        t0 = time.monotonic()
+        while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+            await asyncio.sleep(0.02)
+
+        # Grant B (the NEWER waiter), NOT A
+        server.grant("B")
+
+        done, pending = await asyncio.wait([ta, tb], timeout=0.15)
+        assert tb in done, "B (newer waiter) must be released by grant('B')"
+        assert ta in pending, "A (older waiter) must still be pending"
+
+        server.grant("A")
+        await asyncio.gather(ta, tb)
+
+    try:
+        asyncio.run(run_test())
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_f2_and_f4_async_duplicate_hint_unique_ids():
+    """Kill F2 and F4: req_id phải có số đếm tăng dần, không trùng nhau khi hint trùng."""
+    import asyncio
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    async def run_test():
+        t1 = asyncio.create_task(client.gate_send("msg", timeout=0.8))
+        await asyncio.sleep(0.02)
+        t2 = asyncio.create_task(client.gate_send("msg", timeout=0.8))
+
+        t0 = time.monotonic()
+        while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+            await asyncio.sleep(0.02)
+
+        assert len(server._pending_requests) == 2
+        id1 = server._pending_requests[0][1]
+        id2 = server._pending_requests[1][1]
+        assert id1 != id2, f"Two identical hints must have unique req_ids, got id1={id1}, id2={id2}"
+        assert id1 != "msg", "req_id must include counter, not just hint"
+        assert id2 != "msg", "req_id must include counter, not just hint"
+
+        server.grant()
+        server.grant()
+        await asyncio.gather(t1, t2)
+
+    try:
+        asyncio.run(run_test())
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_f3_sync_duplicate_hint_unique_ids():
+    """Kill F3: gate_send_sync req_id phải có số đếm, không được bằng seq_hint."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    t1 = threading.Thread(target=lambda: client.gate_send_sync("sync_hint", timeout=0.8), daemon=True)
+    t2 = threading.Thread(target=lambda: client.gate_send_sync("sync_hint", timeout=0.8), daemon=True)
+    t1.start()
+    time.sleep(0.02)
+    t2.start()
+
+    t0 = time.monotonic()
+    while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+        time.sleep(0.02)
+
+    assert len(server._pending_requests) == 2
+    id1 = server._pending_requests[0][1]
+    id2 = server._pending_requests[1][1]
+    assert id1 != id2, f"Two sync requests must have unique req_ids, got id1={id1}, id2={id2}"
+    assert id1 != "sync_hint", f"sync req_id must have counter, got {id1}"
+    assert id2 != "sync_hint", f"sync req_id must have counter, got {id2}"
+
+    server.grant()
+    server.grant()
+    t1.join(timeout=0.5)
+    t2.join(timeout=0.5)
+    client.close()
+    server.stop()
+
+
+def test_f5_grant_no_prefix_hijack():
+    """Kill F5: grant('A') không được khớp nhầm 'AB'."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    res = {}
+    def send_fn(h, to=0.8):
+        res[h] = client.gate_send_sync(h, timeout=to)
+
+    t_ab = threading.Thread(target=send_fn, args=("AB", 0.25), daemon=True)
+    t_a = threading.Thread(target=send_fn, args=("A", 0.8), daemon=True)
+    t_ab.start()
+    time.sleep(0.03)
+    t_a.start()
+
+    t0 = time.monotonic()
+    while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+        time.sleep(0.02)
+
+    assert len(server._pending_requests) == 2
+    ok = server.grant("A")
+    assert ok is True
+
+    t_a.join(timeout=0.5)
+    t_ab.join(timeout=0.6)
+
+    assert res.get("A") is True, "A must be granted"
+    assert res.get("AB") is False, "AB must NOT be granted when granting A"
+    with server._req_lock:
+        assert len(server._pending_requests) == 1
+        assert server._pending_requests[0][1].startswith("AB.")
+
+    # Test 64-char hint can be granted
+    hint64 = "x" * 64
+    t64 = threading.Thread(target=send_fn, args=(hint64, 0.8), daemon=True)
+    t64.start()
+    t0 = time.monotonic()
+    while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+        time.sleep(0.02)
+    server.grant(hint64)
+    t64.join(timeout=0.5)
+    assert res.get(hint64) is True, "64-char hint must be granted successfully"
+
+    server.grant("AB")
+    client.close()
+    server.stop()
+
+
+def test_f6_simclock_safe_cb_and_step_exception():
+    """Kill F6: SimClock.call_at bọc safe_cb, callback lỗi không làm nổ grant và callback sau vẫn chạy."""
+    clock = SimClock(10)
+    clock.pause()
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port, sim_clock=clock)
+    server.start()
+
+    records = []
+    def bad_cb():
+        records.append("bad")
+        raise RuntimeError("boom")
+
+    def good_cb():
+        records.append("good")
+
+    clock.call_at(11, bad_cb)
+    clock.call_at(12, good_cb)
+
+    dummy = socket.socket()
+    try:
+        with server._req_lock:
+            server._pending_requests.append((dummy, "req.1"))
+
+        ok = server.grant(delta_ms=5)
+        assert ok is True
+        assert records == ["bad", "good"], f"Both callbacks must execute, got {records}"
+        assert clock.now_ms() == 15, f"Clock must reach 15, got {clock.now_ms()}"
+    finally:
+        dummy.close()
+        server.stop()
+
+
+def test_f9_resync_clock_monotonic_no_regression():
+    """Kill F9: Thoát fallback giờ ảo không đi lùi về t_ms."""
+    lc = LocalClock(timeout_s=0.1)
+    lc.on_tick(100)
+    time.sleep(0.35)
+    assert lc.is_fallback_mode() is True
+    fb_time = lc.now_ms()
+    assert fb_time >= 300, f"Fallback time should be well ahead, got {fb_time}"
+
+    lc.on_tick(110)
+    assert lc.is_fallback_mode() is False
+    curr = lc.now_ms()
+    assert curr >= fb_time, f"LocalClock time regressed! curr={curr} < fb_time={fb_time}"
+    assert curr >= 110
+    lc.close()
+
+
+def test_f11_f12_pre_sync_call_later_deferred_to_first_tick():
+    """Kill F11 and F12: call_later trước TICK đầu phải hoãn và tính hạn từ t_ms đầu tiên."""
+    lc = LocalClock(timeout_s=1.0)
+    ran = []
+    lc.call_later(1000, lambda: ran.append(lc.now_ms()))
+
+    lc.on_tick(5000)
+    assert ran == [], "Timer with 1000ms delay scheduled at TICK 5000 must NOT fire at 5000 (expiry 6000)"
+
+    lc.on_tick(5990)
+    assert ran == [], "Timer must NOT fire at TICK 5990"
+
+    lc.on_tick(6000)
+    assert ran == [6000], f"Timer must fire at TICK 6000, got {ran}"
+    lc.close()
+
+
+def test_p22_gate_send_sync_no_hint_single_grant():
+    """P22 / T02-15: Two gate_send_sync() calls without hint, single grant releases only one."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    res = []
+    def g():
+        res.append(client.gate_send_sync(timeout=0.8))
+
+    t1 = threading.Thread(target=g, daemon=True)
+    t2 = threading.Thread(target=g, daemon=True)
+    t1.start()
+    time.sleep(0.03)
+    t2.start()
+
+    t0 = time.monotonic()
+    while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+        time.sleep(0.02)
+
+    server.grant()
+    t1.join(timeout=1.0)
+    t2.join(timeout=1.0)
+
+    assert sorted(res) == [False, True], f"Expected one True and one False, got {res}"
+    with server._req_lock:
+        assert len(server._pending_requests) == 1, f"Expected 1 remaining request in server, got {len(server._pending_requests)}"
+
+    server.grant()
+    client.close()
+    server.stop()
+
+

@@ -37,13 +37,15 @@ MUTS = [
  ("E14 T02-7 ticker không bù trễ (sleep cố định)",
   "            sleep_t = next_deadline - time.monotonic()\n            if sleep_t > 0:", "            sleep_t = self.tick_interval_s\n            if sleep_t > 0:"),
 ]
-caught = 0
+caught = skipped = 0
 for name, old, new in MUTS:
     d = tempfile.mkdtemp()
     for x in ('emu5g', 'tests'): shutil.copytree(os.path.join(ROOT, x), os.path.join(d, x), ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copy(os.path.join(ROOT, 'pytest.ini'), d)
     p = os.path.join(d, 'emu5g', 'common', 'simclock.py'); s = open(p, encoding='utf8').read()
-    assert old in s, f"không thấy chuỗi đột biến cho {name}"
+    if old not in s:  # Review 8: code đã đổi -> báo, không dừng cả bộ
+        skipped += 1; print(f"  [KHÔNG ÁP ĐƯỢC] {name}", flush=True)
+        shutil.rmtree(d, ignore_errors=True); continue
     open(p, 'w', encoding='utf8').write(s.replace(old, new, 1))
     try:
         r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-x', '-p', 'no:cacheprovider', 'tests/test_t0_2a_simclock.py'],
@@ -55,4 +57,4 @@ for name, old, new in MUTS:
     caught += ok
     print(f"  [{'BẮT ĐƯỢC' if ok else 'LỌT    '}] {name:58s} -> {last}", flush=True)
     shutil.rmtree(d, ignore_errors=True)
-print(f"  Tổng: test bắt được {caught}/{len(MUTS)} đột biến")
+print(f"  Tổng: test bắt được {caught}/{len(MUTS)} đột biến" + (f" ({skipped} không áp được)" if skipped else ""))

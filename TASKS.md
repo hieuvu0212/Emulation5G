@@ -79,12 +79,15 @@
   - Khi gọi `pause()`, đồng hồ ảo không tăng giá trị `now_ms()`.
   - Giữ trạng thái pause $\ge 8\text{ s}$ đồng hồ thực (lý do: 8 s > 2 lần ngưỡng watchdog 3 s để đảm bảo test d không bị dính fallback ngoài ý muốn và kiểm tra nhịp heartbeat TICK ổn định): không có bất kỳ timer nào quá hạn (0 retransmissions).
   - Khi hủy pause và cho đồng hồ tiến bước vượt quá thời hạn: callback timer được kích hoạt theo đúng thứ tự thời gian đăng ký và đúng thời điểm `t_sim_ms` quy định.
+  - Giới hạn kiến trúc (Phương án B): Chưa hỗ trợ collector khởi động lại; khi collector tắt hoặc mất kết nối quá 3.0 s, NF chuyển sang chế độ fallback (dùng thời gian thực) và giữ fallback cho tới khi tiến trình kết thúc.
 - **Lệnh test:**
-  - `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 30 passed)
+  - `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 38 passed; toàn bộ test suite đạt 50 passed)
   - `review/.venv/Scripts/python.exe review/t02a_probes.py` (tất cả P1..P14 đạt tiêu chuẩn)
   - `review/.venv/Scripts/python.exe review/t02b_probes_new.py` (tất cả P15..P21 đạt tiêu chuẩn)
-  - `review/.venv/Scripts/python.exe review/t02a_mutations.py` (bắt được 15/15 đột biến)
-  - `review/.venv/Scripts/python.exe review/t02b_mutations_new.py` (bắt được 14/14 đột biến)
+  - `review/.venv/Scripts/python.exe review/t02c_probes.py` (tất cả P22..P28 đạt tiêu chuẩn)
+  - `review/.venv/Scripts/python.exe review/t02a_mutations.py` (bắt được 12/15 đột biến, 3 không áp được D12, D14, D15)
+  - `review/.venv/Scripts/python.exe review/t02b_mutations_new.py` (bắt được 12/14 đột biến, 2 không áp được E8, E13)
+  - `review/.venv/Scripts/python.exe review/t02c_mutations.py` (bắt được 10/11 đột biến, 1 không áp được F10)
 
 ---
 

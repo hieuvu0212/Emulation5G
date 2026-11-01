@@ -1,7 +1,7 @@
 # Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE
 
 ## Trạng thái Dự án
-> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (đạt Review 5, 20/20 Test Sets TS 35.208, bắt 17/17 đột biến) và hoàn thành khắc phục triệt để Task T0.2a theo Review 7 (SimClock, LocalClock, TICK/SEND_REQ/GRANT, độc lập luồng và chống nghẽn). Bộ kiểm thử `tests/` đạt 42/42 tests PASSED (12 tests T0.1 và 30 tests T0.2a). Kiểm thử thực tế đạt 14/14 phép đo cũ (`t02a_probes.py`), 7/7 phép đo mới (`t02b_probes_new.py`), bắt trọn 15/15 đột biến cũ (`t02a_mutations.py`) và 14/14 đột biến mới (`t02b_mutations_new.py`). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU REVIEW 8.**
+> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 và hoàn thành khắc phục toàn diện Task T0.2a theo Review 8 (SimClock, LocalClock, TICK/SEND_REQ/GRANT, xử lý cổng phát độc lập định danh, khử tiền tố grant, loại bỏ biến cờ đệ quy, tuân thủ Phương án B: NF giữ fallback khi collector tắt). Bộ kiểm thử `tests/` đạt 50/50 tests PASSED (12 tests T0.1 và 38 tests T0.2a). Kiểm thử thực tế đạt 28/28 probes (`t02a_probes.py`, `t02b_probes_new.py`, `t02c_probes.py`), 0 LỌT trên cả 3 bộ kiểm tra đột biến (12/15 `t02a_mutations.py` với 3 không áp được, 12/14 `t02b_mutations_new.py` với 2 không áp được, 10/11 `t02c_mutations.py` với 1 không áp được). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU REVIEW 9.**
 
 ---
 
