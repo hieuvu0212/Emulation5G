@@ -23,6 +23,7 @@ import math
 import random
 import socket
 import struct
+import threading
 import time
 from typing import List
 
@@ -479,16 +480,17 @@ def test_invalid_backoff_from_network_does_not_hang_ue():
         clk.close()
 
 
-def test_legacy_msg4_backoff_when_no_rar_bi():
-    """Verify legacy fallback to Msg4 backoff_ms when RAR contains no BI (kills H2)."""
+def test_rar_no_bi_and_msg4_backoff_yields_zero_delay():
+    """TS 38.321 §5.1.4: When RAR contains no BI, PREAMBLE_BACKOFF is 0 ms.
+    Msg4 carries no backoff parameter; any backoff_ms in Msg4 is ignored and yields 0 delay (T02b-18).
+    """
     clk = LocalClock(timeout_s=1000.0)
     clk.on_tick(0)
     delays = []
     orig = clk.call_later
     clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
     fa = FakeAir()
-    # Seed 12345 guarantees randint(0, 40) > 0
-    ue = UeRachController("ue_h2", fa, clk, pci=1, seed=12345)
+    ue = UeRachController("ue_no_bi", fa, clk, pci=1, seed=12345)
     ue.start_rach(preamble_index=1, slot=0, ue_identity="idH2")
     ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 10})  # No BI in RAR
     ue._handle_incoming_message({
@@ -500,8 +502,7 @@ def test_legacy_msg4_backoff_when_no_rar_bi():
     })
     clk.close()
     assert len(delays) == 1
-    assert delays[0] > 0, "Backoff delay must be > 0 when msg4 provides backoff_ms (kills H2)"
-    assert delays[0] <= 40
+    assert delays[0] == 0, "Backoff delay must be 0 ms when RAR lacks BI (Msg4 has no backoff field)"
 
 
 def test_rar_delivered_only_to_matching_preamble_and_slot():
@@ -1076,5 +1077,206 @@ def test_air_hung_client_does_not_block_healthy_client():
     finally:
         dead.close()
         healthy.close()
+        g.close()
+        air.stop()
+
+
+def test_subsequent_ra_procedure_resets_transmission_counter():
+    """TS 38.321 §5.1.1: Random Access procedure initialization resets PREAMBLE_TRANSMISSION_COUNTER to 1.
+    Second RA procedure sends preamble_trans_max (10) Msg1 before reaching RA_PROBLEM (P52, T02b-19).
+    Initial counter before RACH start must be 1 per TS 38.321 §5.1.1 (kills J5).
+    """
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    fa = FakeAir()
+    ue = UeRachController("ue_ra_retry", fa, clk, pci=1)
+    assert ue.preamble_trans_counter == 1, "Initial counter must be 1 per TS 38.321 §5.1.1 (kills J5)"
+    ue.start_rach(preamble_index=3, ue_identity="a")
+    clk.on_tick(5000)
+    first_msg1 = sum(1 for m in fa.sent if m.get("msg_type") == "PRACH_MSG1")
+    assert ue.state == "RA_PROBLEM"
+    assert first_msg1 == 10
+
+    # Start second RA procedure
+    ue.start_rach(preamble_index=4, ue_identity="a")
+    clk.on_tick(10000)
+    second_msg1 = sum(1 for m in fa.sent if m.get("msg_type") == "PRACH_MSG1") - first_msg1
+    assert ue.state == "RA_PROBLEM"
+    assert second_msg1 == 10
+    clk.close()
+
+
+def test_subsequent_ra_procedure_resets_preamble_backoff():
+    """TS 38.321 §5.1.1: Random Access procedure initialization resets PREAMBLE_BACKOFF to 0 ms.
+    If RA1 gets bi=13 (1920 ms) and completes CONNECTED, RA2 timeout without RAR yields backoff delay 0 ms (P53, T02b-19).
+    """
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    fa = FakeAir()
+    ue = UeRachController("ue_bi_reset", fa, clk, pci=1)
+    ue.start_rach(preamble_index=3, ue_identity="b")
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 5, "bi": 13})
+    ue._handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": 5, "contention_resolution_id": "b"})
+    assert ue.state == "CONNECTED"
+
+    delays = []
+    orig = clk.call_later
+    clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
+
+    # Second RA procedure
+    ue.start_rach(preamble_index=4, ue_identity="b")
+    clk.on_tick(clk.now_ms() + ue.ra_response_window_ms)
+    assert len(delays) == 1
+    assert delays[0] == 0, f"Expected 0 ms backoff for fresh RA procedure without RAR BI, got {delays[0]}"
+    clk.close()
+
+
+def test_rar_bi_invalid_or_bool_resets_preamble_backoff():
+    """TS 38.321 §5.1.4: Invalid BI index or missing BI resets PREAMBLE_BACKOFF to 0 ms.
+    Boolean bi=True must not be treated as integer 1 (kills J6, J7).
+    """
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    ue = UeRachController("ue_bi_val", FakeAir(), clk, pci=1)
+    ue.start_rach(preamble_index=1, slot=0)
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 12})
+    assert ue.preamble_backoff_ms == 960
+
+    # Next RAR with invalid index bi=99 -> resets to 0 (kills J6)
+    ue.state = "WAIT_RAR"
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 99})
+    assert ue.preamble_backoff_ms == 0, "Invalid bi=99 must reset PREAMBLE_BACKOFF to 0 ms (kills J6)"
+
+    # Set to valid again
+    ue.state = "WAIT_RAR"
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 12})
+    assert ue.preamble_backoff_ms == 960
+
+    # Next RAR with bi=True (boolean) -> must reset to 0, not treated as int(1) (kills J7)
+    ue.state = "WAIT_RAR"
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": True})
+    assert ue.preamble_backoff_ms == 0, "Boolean bi=True must not be accepted as valid BI integer (kills J7)"
+
+    # Next RAR without BI field -> resets to 0
+    ue.state = "WAIT_RAR"
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 12})
+    ue.state = "WAIT_RAR"
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1})
+    assert ue.preamble_backoff_ms == 0
+    clk.close()
+
+
+def test_ue_independent_prng_different_sequences_across_ues():
+    """Independent PRNG per UE seeded by crc32(ue_id) yields distinct sequences across UEs (kills J8, P45, P54)."""
+    clk_a = LocalClock(timeout_s=1000.0)
+    clk_b = LocalClock(timeout_s=1000.0)
+    ue_a = UeRachController("ue_alpha", FakeAir(), clk_a, pci=1)
+    ue_b = UeRachController("ue_beta", FakeAir(), clk_b, pci=1)
+
+    seq_a = [ue_a._rng.randint(0, 1000000) for _ in range(10)]
+    seq_b = [ue_b._rng.randint(0, 1000000) for _ in range(10)]
+    assert seq_a != seq_b, "Different UE IDs must produce distinct RNG sequences (kills J8)"
+
+    # Same UE ID created again must reproduce exact same sequence
+    ue_a2 = UeRachController("ue_alpha", FakeAir(), clk_a, pci=1)
+    seq_a2 = [ue_a2._rng.randint(0, 1000000) for _ in range(10)]
+    assert seq_a2 == seq_a, "Same UE ID must deterministically reproduce the RNG sequence"
+    clk_a.close()
+    clk_b.close()
+
+
+def test_ue_and_air_ignore_cwd_radio_config(monkeypatch, tmp_path):
+    """AirProcess and UeRachController must ignore rogue radio_config.yaml in cwd (kills J11, P57)."""
+    fake_yaml = tmp_path / "radio_config.yaml"
+    fake_yaml.write_text(
+        "rach:\n  seed: 999\n  preamble_trans_max: 3\ncells:\n  gnb1:\n    pci: 1\n    position: [999.0, 0.0]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    air = AirProcess("127.0.0.1", 0)
+    ue = UeRachController("ue_cwd", FakeAir(), None, pci=1)
+    pos = air.config.get("cells", {}).get("gnb1", {}).get("position")
+    assert pos != [999.0, 0.0], f"Air loaded rogue cwd config: {pos}"
+    assert ue.preamble_trans_max == 10, f"UE loaded rogue cwd config preamble_trans_max={ue.preamble_trans_max} (kills J11)"
+
+
+def test_air_send_worker_error_closes_socket(monkeypatch):
+    """Worker thread closes socket immediately upon send error (kills J10)."""
+    import queue
+    from emu5g.radio import air as air_mod
+
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    server_sock, client_sock = socket.socketpair()
+
+    def failing_send(sock, data):
+        raise socket.timeout("Forced send timeout")
+
+    monkeypatch.setattr(air_mod, "send_framed_msg", failing_send)
+    air._running = True
+    q = queue.Queue(maxsize=16)
+    q.put({"type": "test_msg"})
+
+    t = threading.Thread(target=air._send_worker, args=(server_sock, q, ("127.0.0.1", 1234)), daemon=True)
+    t.start()
+    t.join(timeout=1.0)
+
+    assert server_sock.fileno() == -1, "Socket must be closed when send_framed_msg raises error (kills J10)"
+    client_sock.close()
+
+
+def test_air_send_queue_full_closes_socket():
+    """Send queue overflow (>64 frames) terminates hung connection and increments dropped count (kills J12)."""
+    import queue
+
+    air = AirProcess(host="127.0.0.1", port=0)
+    server_sock, client_sock = socket.socketpair()
+    q = queue.Queue(maxsize=4)
+    air._send_queues[server_sock] = q
+
+    for i in range(4):
+        q.put({"type": "fill", "i": i})
+
+    air._enqueue_msg(server_sock, {"type": "overflow"}, "hung_ue")
+    assert server_sock.fileno() == -1, "Socket must be closed when send queue is full (kills J12)"
+    assert air._dropped_count.get("hung_ue", 0) > 0, "Dropped count must be incremented on queue full"
+    client_sock.close()
+
+
+def test_air_unicast_overwrites_source_id_and_msg3_rejected_from_gnb():
+    """Air overwrites source_id in UNICAST with real sender; rejects MSG3 from non-UE (T02b-21, P55)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    grx = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = grx.append
+    g.connect()
+
+    rx1 = []
+    u1 = AirClient("ue1", "ue", air_port=port, pci=1, position=(50.0, 0.0))
+    u1.on_message_callback = rx1.append
+    u1.connect()
+
+    u2 = AirClient("ue2", "ue", air_port=port, pci=1, position=(60.0, 0.0))
+    u2.on_message_callback = lambda m: None
+    u2.connect()
+    time.sleep(0.15)
+
+    u2.send({"msg_type": "UNICAST", "target_id": "ue1", "source_id": "gnb1", "payload": {"type": "RRCRelease"}})
+    g.send({"msg_type": "MSG3_RRC_SETUP_REQ", "pci": 1, "tc_rnti": 1, "ue_identity": "fake"})
+    time.sleep(0.3)
+
+    unicast_msgs = [m for m in rx1 if m.get("msg_type") == "UNICAST"]
+    msg3_msgs = [m for m in grx if m.get("msg_type") == "MSG3_RRC_SETUP_REQ"]
+
+    try:
+        assert len(unicast_msgs) == 1
+        assert unicast_msgs[0].get("source_id") == "ue2", f"Air must overwrite spoofed source_id, got {unicast_msgs[0].get('source_id')}"
+        assert len(msg3_msgs) == 0, f"Air must reject MSG3 from gNB, got {msg3_msgs}"
+    finally:
+        u1.close()
+        u2.close()
         g.close()
         air.stop()

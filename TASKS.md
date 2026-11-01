@@ -102,9 +102,11 @@
   - Test 2 UE gửi cùng preamble: Đúng 1 UE nhận được Contention Resolution thành công, UE thứ hai chuyển sang trạng thái chờ backoff và gửi lại Msg1 sau thời gian quy định.
   - `review/.venv/Scripts/python.exe review/t02e_probes.py` (P29..P41 đạt)
   - `review/.venv/Scripts/python.exe review/t02f_probes.py` (P42..P50 đạt)
+  - `review/.venv/Scripts/python.exe review/t02g_probes.py` (P51..P57 đạt)
   - `review/.venv/Scripts/python.exe review/t02e_mutations.py` (bắt được 12/12 đột biến)
   - `review/.venv/Scripts/python.exe review/t02f_mutations.py` (bắt được 14/14 đột biến)
-- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 29 passed; toàn bộ test suite đạt 81 passed)
+  - `review/.venv/Scripts/python.exe review/t02g_mutations.py` (bắt được 12/12 đột biến)
+- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 37 passed; toàn bộ test suite đạt 89 passed)
 
 ---
 

@@ -42,6 +42,19 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 DEFAULT_CONFIG_PATH = os.path.join(PROJECT_ROOT, "radio_config.yaml")
 
 
+def resolve_config_path(path: Optional[str] = None) -> str:
+    """Resolve configuration file path without relying on current working directory.
+    - If path is None or 'radio_config.yaml', returns DEFAULT_CONFIG_PATH in PROJECT_ROOT.
+    - If path is absolute, returns path.
+    - If path is relative, resolves relative to PROJECT_ROOT.
+    """
+    if not path or path == "radio_config.yaml":
+        return DEFAULT_CONFIG_PATH
+    if os.path.isabs(path):
+        return path
+    return os.path.join(PROJECT_ROOT, path)
+
+
 def send_framed_msg(sock: socket.socket, data: dict) -> None:
     """Send JSON message with 4-byte Big-endian length prefix (PLAN §1.5)."""
     raw = json.dumps(data).encode("utf-8")
@@ -123,8 +136,7 @@ class AirProcess:
         self._tc_rnti_to_ues: Dict[Tuple[int, int], List[str]] = {}
 
     def _load_config(self, path: str) -> dict:
-        if not os.path.isabs(path) and not os.path.exists(path):
-            path = os.path.join(PROJECT_ROOT, path)
+        path = resolve_config_path(path)
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
@@ -325,6 +337,9 @@ class AirProcess:
                 return
             self._handle_rar_msg2(sock, msg)
         elif msg_type == "MSG3_RRC_SETUP_REQ":
+            if sender_type != "ue":
+                logger.warning(f"Rejecting MSG3_RRC_SETUP_REQ from non-UE {sender_id}")
+                return
             msg["ue_id"] = sender_id
             self._handle_msg3(msg)
         elif msg_type == "MSG4_RRC_SETUP":
@@ -333,6 +348,7 @@ class AirProcess:
                 return
             self._handle_msg4(msg)
         elif msg_type == "UNICAST":
+            msg["source_id"] = sender_id
             self._handle_unicast(msg)
         else:
             logger.warning(f"Unknown message type received by Air: {msg_type}")
@@ -663,8 +679,8 @@ class UeRachController:
         self.pci = pci
 
         cfg_file = config_path or DEFAULT_CONFIG_PATH
-        if not os.path.exists(cfg_file) and os.path.exists("radio_config.yaml"):
-            cfg_file = "radio_config.yaml"
+        if config_path and not os.path.isabs(cfg_file):
+            cfg_file = resolve_config_path(cfg_file)
 
         base_seed = 20261031
         ra_timer = 64
@@ -732,9 +748,20 @@ class UeRachController:
         slot: int = 0,
         ue_identity: Optional[str] = None,
     ) -> None:
-        """Initiate PRACH Msg1."""
+        """Initiate PRACH procedure (TS 38.321 §5.1.1).
+        Resets transmission counter to 1, PREAMBLE_BACKOFF to 0 ms, and retransmissions to 0.
+        """
         with self._lock:
+            self.preamble_trans_counter = 1
+            self.preamble_backoff_ms = 0
+            self._has_rar_bi = False
+            self.retransmissions = 0
             self.ue_identity = ue_identity or f"ue_rand_{self.ue_id}"
+            self._transmit_msg1(preamble_index, slot)
+
+    def _transmit_msg1(self, preamble_index: int, slot: int) -> None:
+        """Transmit PRACH Msg1 and start ra-ResponseWindow (TS 38.321 §5.1.3)."""
+        with self._lock:
             self.state = "WAIT_RAR"
             self.contention_failed = False
             self.rach_success = False
@@ -776,8 +803,8 @@ class UeRachController:
             self.had_contention_failure = True
             self._start_backoff()
 
-    def _start_backoff(self, msg: Optional[dict] = None) -> None:
-        """Unified backoff initiation for all failure paths."""
+    def _start_backoff(self) -> None:
+        """Unified backoff initiation for all failure paths (TS 38.321 §5.1.4)."""
         self._cancel_rar_window_timer()
         self._cancel_contention_timer()
 
@@ -790,13 +817,7 @@ class UeRachController:
 
         self.state = "BACKOFF"
 
-        if msg is not None and "backoff_ms" in msg and not self._has_rar_bi:
-            backoff_ms = msg.get("backoff_ms", 20)
-            if not isinstance(backoff_ms, (int, float)) or isinstance(backoff_ms, bool) or backoff_ms < 0:
-                backoff_ms = self.preamble_backoff_ms
-        else:
-            backoff_ms = self.preamble_backoff_ms
-
+        backoff_ms = self.preamble_backoff_ms
         if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
             backoff_ms = self._rng.randint(0, int(backoff_ms))
         else:
@@ -845,22 +866,29 @@ class UeRachController:
                 }
             self.air_client.send(msg3)
 
-        elif msg_type == "MSG4_RRC_SETUP" and self.state == "WAIT_MSG4":
+        elif msg_type == "MSG4_RRC_SETUP":
             rx_tc_rnti = msg.get("tc_rnti")
-            if rx_tc_rnti is not None and self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
-                return
-
             with self._lock:
+                if self.state != "WAIT_MSG4":
+                    return
+                if rx_tc_rnti is not None and self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
+                    return
                 self._cancel_contention_timer()
-            rx_contention_id = msg.get("contention_resolution_id")
+                rx_contention_id = msg.get("contention_resolution_id")
             if rx_contention_id == self.ue_identity:
-                self.rach_success = True
-                self.c_rnti = self.tc_rnti
-                self.state = "CONNECTED"
+                with self._lock:
+                    if self.state != "WAIT_MSG4":
+                        return
+                    self.rach_success = True
+                    self.c_rnti = self.tc_rnti
+                    self.state = "CONNECTED"
             else:
-                self.contention_failed = True
-                self.had_contention_failure = True
-                self._start_backoff(msg)
+                with self._lock:
+                    if self.state != "WAIT_MSG4":
+                        return
+                    self.contention_failed = True
+                    self.had_contention_failure = True
+                    self._start_backoff()
 
     def _on_backoff_expired(self) -> None:
         """Callback triggered when virtual backoff timer expires."""
@@ -870,4 +898,4 @@ class UeRachController:
             slot_ms = 1
             current_ms = self.local_clock.now_ms() if self.local_clock else 0
             slot = int(current_ms // slot_ms)
-            self.start_rach(preamble_index=new_preamble, slot=slot, ue_identity=self.ue_identity)
+            self._transmit_msg1(preamble_index=new_preamble, slot=slot)
