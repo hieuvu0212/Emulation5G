@@ -114,9 +114,6 @@ class AirProcess:
         self.sensitivity_threshold_rsrp = float(
             channel_cfg.get("sensitivity_threshold_rsrp_dbm", SENSITIVITY_THRESHOLD_DEFAULT)
         )
-        self.noise_figure_db = float(channel_cfg.get("noise_figure_db", 7.0))
-        self.load = float(channel_cfg.get("load", 1.0))
-        self.shadowing_cfg = channel_cfg.get("shadowing", {})
 
         self._server_sock: Optional[socket.socket] = None
         self._running = False
