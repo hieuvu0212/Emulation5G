@@ -13,7 +13,8 @@ channel:
 rach:
   seed: 20261031
   ra_contention_resolution_timer_ms: 64
-  default_backoff_index: 5
+  ra_response_window_ms: 10
+  preamble_trans_max: 10
 
 cells:
   gnb1:

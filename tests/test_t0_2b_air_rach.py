@@ -15,6 +15,7 @@ Verifies:
 11. Exact physical sensitivity boundary threshold verification (H3).
 12. Distance clamp (min 10 m) and pathloss formula accuracy (H4, H5, H6).
 13. Oversized frame rejection and Air process socket robustness (H12, P36, P37, P39, P41).
+14. Targeted test coverage for I1..I14 mutations and Review 11 behaviors.
 """
 
 import json
@@ -179,9 +180,9 @@ def test_air_single_ue_rach_success():
 def test_air_two_ue_rach_contention_and_backoff():
     """Test 3: Two UEs send the SAME preamble in the SAME slot.
 
-    - Air forwards Msg1s; gNB issues Msg2 RAR for both UEs.
+    - Air forwards Msg1s; gNB issues Msg2 RAR with bi=2 (20 ms) for both UEs.
     - Both UEs send Msg3 with distinct identities.
-    - gNB arbitrates: UE1 wins, UE2 loses contention.
+    - gNB arbitrates: UE1 wins, UE2 loses contention (Msg4 has NO backoff_ms).
     - UE1 transitions to CONNECTED (contention resolution successful).
     - UE2 detects Contention Resolution Failure, enters BACKOFF via LocalClock.call_later.
     - When backoff expires, UE2 retransmits Msg1 and completes RACH successfully.
@@ -208,6 +209,7 @@ def test_air_two_ue_rach_contention_and_backoff():
                     "slot": msg.get("slot", 0),
                     "rapid": msg.get("preamble_index", 23),
                     "tc_rnti": 17921,
+                    "bi": 2,  # 20 ms backoff in RAR (TS 38.321)
                     "ta": 16,
                     "ul_grant": 4660,
                 })
@@ -234,7 +236,6 @@ def test_air_two_ue_rach_contention_and_backoff():
                         "pci": 1,
                         "tc_rnti": 17921,
                         "contention_resolution_id": "ue_rand_1",
-                        "backoff_ms": 20,
                     })
             elif tc_rnti == 17922:
                 gnb_client.send({
@@ -300,13 +301,13 @@ def test_ue_backoff_timing_via_local_clock():
     # Seed 12345 guarantees randint(0, 30) produces 13
     ue = UeRachController("ue_test", fa, clk, pci=1, seed=12345)
     ue.start_rach(preamble_index=1, slot=0, ue_identity="id1")
-    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 100})
+    # RAR carries bi=3 (30 ms)
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 100, "bi": 3})
     ue._handle_incoming_message({
         "msg_type": "MSG4_RRC_SETUP",
         "pci": 1,
         "tc_rnti": 100,
         "contention_resolution_id": "other_ue",
-        "backoff_ms": 30,
     })
 
     assert len(fa.sent) == 2, "Only Msg1 and Msg3 should be sent so far"
@@ -325,46 +326,42 @@ def test_ue_backoff_timing_via_local_clock():
 def test_ue_backoff_randomness_and_determinism():
     """Test 5: Backoff values are pseudo-random in [0, BI] and reproducible with same seed (T02b-2, P29)."""
     delays_run1 = []
-    UeRachController.reset_rng(20261031)
 
-    for _ in range(50):
+    for i in range(50):
         clk = LocalClock(timeout_s=1000.0)
         orig = clk.call_later
-        # Record only backoff delays (exclude contention resolution timer 64 ms)
-        clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays_run1.append(d) if d <= 60 else None, _o(d, cb, *a, **k))[1]
+        # Record only backoff delays (exclude contention resolution timer 64 ms and ra-ResponseWindow)
+        clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays_run1.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
         fa = FakeAir()
-        ue = UeRachController("ueX", fa, clk, pci=1)
+        ue = UeRachController(f"ue_{i}", fa, clk, pci=1, seed=20261031 + i)
         ue.start_rach(preamble_index=5, slot=0, ue_identity="idX")
-        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1})
+        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 5})  # bi=5 is 60 ms
         ue._handle_incoming_message({
             "msg_type": "MSG4_RRC_SETUP",
             "pci": 1,
             "tc_rnti": 1,
             "contention_resolution_id": "other",
-            "backoff_ms": 60,
         })
         clk.close()
 
     assert all(0 <= d <= 60 for d in delays_run1)
     assert len(set(delays_run1)) >= 10, f"Expected varied backoff delays in [0, 60], got {set(delays_run1)}"
 
-    # Reset seed and re-run: must produce identical sequence
+    # Re-run: must produce identical sequence
     delays_run2 = []
-    UeRachController.reset_rng(20261031)
-    for _ in range(50):
+    for i in range(50):
         clk = LocalClock(timeout_s=1000.0)
         orig = clk.call_later
-        clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays_run2.append(d) if d <= 60 else None, _o(d, cb, *a, **k))[1]
+        clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays_run2.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
         fa = FakeAir()
-        ue = UeRachController("ueX", fa, clk, pci=1)
+        ue = UeRachController(f"ue_{i}", fa, clk, pci=1, seed=20261031 + i)
         ue.start_rach(preamble_index=5, slot=0, ue_identity="idX")
-        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1})
+        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 5})
         ue._handle_incoming_message({
             "msg_type": "MSG4_RRC_SETUP",
             "pci": 1,
             "tc_rnti": 1,
             "contention_resolution_id": "other",
-            "backoff_ms": 60,
         })
         clk.close()
 
@@ -456,30 +453,55 @@ def test_contention_resolution_timer_expiry():
 
 
 def test_invalid_backoff_from_network_does_not_hang_ue():
-    """Test 8: Malformed backoff_ms values ('abc', -5, None) fall back safely (T02b-7, P31)."""
-    for bad_val in ("abc", -5, None):
+    """Test 8: Malformed bi values ('abc', -5, 99) in RAR fall back safely to 0 (T02b-7, P31)."""
+    for bad_bi in ("abc", -5, 99):
         clk = LocalClock(timeout_s=1000.0)
         clk.on_tick(0)
         fa = FakeAir()
 
         ue = UeRachController("ueX", fa, clk, pci=1)
         ue.start_rach(preamble_index=1, slot=0, ue_identity="idX")
-        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1})
+        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": bad_bi})
 
-        # Deliver invalid backoff
+        # Deliver Msg4 without backoff
         ue._handle_incoming_message({
             "msg_type": "MSG4_RRC_SETUP",
             "pci": 1,
             "tc_rnti": 1,
             "contention_resolution_id": "other",
-            "backoff_ms": bad_val,
         })
 
         assert ue.had_contention_failure is True
-        # Advancing clock past default backoff must retransmit
-        clk.on_tick(1000)
-        assert len(fa.sent) == 3, f"Failed to retransmit with bad backoff {bad_val}"
+        # PREAMBLE_BACKOFF is 0 when bi is invalid (TS 38.321 §5.1.4), so next tick triggers retransmission
+        clk.on_tick(1)
+        assert len(fa.sent) == 3, f"Failed to retransmit with bad bi {bad_bi}"
+        assert fa.sent[-1]["msg_type"] == "PRACH_MSG1"
         clk.close()
+
+
+def test_legacy_msg4_backoff_when_no_rar_bi():
+    """Verify legacy fallback to Msg4 backoff_ms when RAR contains no BI (kills H2)."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    delays = []
+    orig = clk.call_later
+    clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
+    fa = FakeAir()
+    # Seed 12345 guarantees randint(0, 40) > 0
+    ue = UeRachController("ue_h2", fa, clk, pci=1, seed=12345)
+    ue.start_rach(preamble_index=1, slot=0, ue_identity="idH2")
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 10})  # No BI in RAR
+    ue._handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "pci": 1,
+        "tc_rnti": 10,
+        "contention_resolution_id": "other_ue",
+        "backoff_ms": 40,
+    })
+    clk.close()
+    assert len(delays) == 1
+    assert delays[0] > 0, "Backoff delay must be > 0 when msg4 provides backoff_ms (kills H2)"
+    assert delays[0] <= 40
 
 
 def test_rar_delivered_only_to_matching_preamble_and_slot():
@@ -654,3 +676,405 @@ def test_air_reconnect_and_isolated_broadcast():
     u_new.close()
     e.close()
     air.stop()
+
+
+# ==============================================================================
+# Targeted Tests for Review 11 (Mutations I1..I14 and P42..P50 behaviors)
+# ==============================================================================
+
+
+def test_ue_ignores_msg4_with_mismatched_tc_rnti():
+    """UE ignores Msg4 when tc_rnti does not match its allocated tc_rnti (kills I1)."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    fa = FakeAir()
+    ue = UeRachController("ue1", fa, clk, pci=1)
+    ue.start_rach(preamble_index=10, slot=0, ue_identity="ue1_id")
+    ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 100})
+    assert ue.state == "WAIT_MSG4"
+
+    # Mismatched tc_rnti 200 in Msg4
+    ue._handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "pci": 1,
+        "tc_rnti": 200,
+        "contention_resolution_id": "other_id",
+    })
+    assert ue.state == "WAIT_MSG4", "UE must ignore Msg4 with mismatched tc_rnti (kills I1)"
+    assert ue.had_contention_failure is False
+    clk.close()
+
+
+def test_air_msg4_delivered_only_to_matching_tc_rnti_ue():
+    """Air delivers Msg4 only to UEs matching tc_rnti, not all UEs in cell (kills I2)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.connect()
+
+    u1_msgs: List[dict] = []
+    u1 = AirClient("ue1", "ue", air_port=port, pci=1)
+    u1.on_message_callback = u1_msgs.append
+    u1.connect()
+
+    u2_msgs: List[dict] = []
+    u2 = AirClient("ue2", "ue", air_port=port, pci=1)
+    u2.on_message_callback = u2_msgs.append
+    u2.connect()
+
+    time.sleep(0.05)
+    # ue1 sends Msg1 (pci 1, slot 0, preamble 10)
+    u1.send({"msg_type": "PRACH_MSG1", "ue_id": "ue1", "pci": 1, "preamble_index": 10, "slot": 0})
+    time.sleep(0.05)
+    # gNB sends RAR with tc_rnti 100 for preamble 10
+    g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 10, "tc_rnti": 100})
+    time.sleep(0.05)
+    u1_msgs.clear()
+    u2_msgs.clear()
+
+    # gNB sends Msg4 for tc_rnti 100
+    g.send({"msg_type": "MSG4_RRC_SETUP", "pci": 1, "tc_rnti": 100, "contention_resolution_id": "ue1_id"})
+    time.sleep(0.05)
+
+    try:
+        assert len(u1_msgs) == 1, "ue1 must receive Msg4 matching its tc_rnti"
+        assert len(u2_msgs) == 0, "ue2 must NOT receive Msg4 intended for ue1's tc_rnti (kills I2)"
+    finally:
+        u1.close()
+        u2.close()
+        g.close()
+        air.stop()
+
+
+def test_air_clock_determines_slot_ignoring_ue_slot():
+    """AirProcess with clock calculates slot from clock, ignoring slot declared by UE (kills I3)."""
+    air_clk = LocalClock(timeout_s=1000.0)
+    air_clk.on_tick(1000)
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port, clock=air_clk)
+    air.start()
+
+    g_msgs: List[dict] = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = g_msgs.append
+    g.connect()
+
+    u = AirClient("ue1", "ue", air_port=port, pci=1)
+    u.connect()
+    time.sleep(0.05)
+
+    # UE sends Msg1 declaring slot 42, but clock is at 1000 ms
+    u.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 5, "slot": 42})
+    time.sleep(0.05)
+
+    try:
+        assert len(g_msgs) == 1
+        assert g_msgs[0]["slot"] == 1000, "Air must set slot to clock.now_ms() // 1 (kills I3)"
+    finally:
+        u.close()
+        g.close()
+        air.stop()
+        air_clk.close()
+
+
+def test_air_broadcast_sender_validation_and_source_id_override():
+    """Air drops broadcast from UE and overrides spoofed source_id with sender_id (kills I4, I5)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    u_rx_msgs: List[dict] = []
+    u_rx = AirClient("ue_rx", "ue", air_port=port, pci=1, position=(50.0, 0.0))
+    u_rx.on_message_callback = u_rx_msgs.append
+    u_rx.connect()
+
+    # I4: UE attempting BROADCAST
+    u_bad = AirClient("ue_bad", "ue", air_port=port, pci=1)
+    u_bad.connect()
+    time.sleep(0.05)
+    u_bad.send({"msg_type": "BROADCAST", "pci": 1, "payload": {"data": "bad"}})
+    time.sleep(0.05)
+    assert len(u_rx_msgs) == 0, "Air must reject BROADCAST from non-base-station (kills I4)"
+
+    # I5: gNB1 sends BROADCAST with spoofed source_id="gnb_fake"
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.connect()
+    time.sleep(0.05)
+    g.send({"msg_type": "BROADCAST", "source_id": "gnb_fake", "pci": 1, "payload": {"data": "ok"}})
+    time.sleep(0.05)
+
+    try:
+        assert len(u_rx_msgs) == 1
+        assert u_rx_msgs[0]["source_id"] == "gnb1", "Air must overwrite source_id with authentic connection id (kills I5)"
+    finally:
+        u_bad.close()
+        u_rx.close()
+        g.close()
+        air.stop()
+
+
+def test_air_prach_msg1_overwrites_spoofed_ue_id():
+    """Air overwrites spoofed ue_id in PRACH_MSG1 with authentic sender entity_id (kills I6)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    g_msgs: List[dict] = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = g_msgs.append
+    g.connect()
+
+    u = AirClient("ue_real", "ue", air_port=port, pci=1)
+    u.connect()
+    time.sleep(0.05)
+
+    # ue_real sends Msg1 claiming to be ue_spoofed
+    u.send({"msg_type": "PRACH_MSG1", "ue_id": "ue_spoofed", "pci": 1, "preamble_index": 7, "slot": 0})
+    time.sleep(0.05)
+
+    try:
+        assert len(g_msgs) == 1
+        assert g_msgs[0]["ue_id"] == "ue_real", "Air must set ue_id to authentic registered connection entity (kills I6)"
+    finally:
+        u.close()
+        g.close()
+        air.stop()
+
+
+def test_air_reconnect_cleanup_does_not_remove_new_socket():
+    """Disconnecting old socket of reconnected entity does not remove new registration (kills I7)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    u1 = AirClient("ue1", "ue", air_port=port, pci=1)
+    u1.connect()
+    time.sleep(0.05)
+    server_sock1 = air._entities.get("ue1", {}).get("sock")
+    assert server_sock1 is not None
+
+    # Connect u2 with same entity_id
+    u2 = AirClient("ue1", "ue", air_port=port, pci=1)
+    u2.connect()
+    time.sleep(0.05)
+    server_sock2 = air._entities.get("ue1", {}).get("sock")
+    assert server_sock2 is not None and server_sock2 is not server_sock1
+
+    # Close old client u1
+    u1.close()
+    time.sleep(0.05)
+
+    try:
+        assert "ue1" in air._entities, "ue1 must remain registered after old socket disconnects (kills I7)"
+        assert air._entities["ue1"]["sock"] is server_sock2
+    finally:
+        u2.close()
+        air.stop()
+
+
+def test_air_survives_handler_exception_and_accepts_next_message():
+    """Client handler survives exceptions during message processing without thread death (kills I8)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.connect(("127.0.0.1", port))
+    # Send REGISTER with pci="bad" which triggers int("bad") ValueError in _handle_register
+    send_framed_msg(s, {"msg_type": "REGISTER", "entity_id": "ue_crash", "entity_type": "ue", "pci": "bad"})
+    time.sleep(0.05)
+
+    # Next valid message on same socket must succeed
+    send_framed_msg(s, {"msg_type": "REGISTER", "entity_id": "ue_ok", "entity_type": "ue", "pci": 1})
+    time.sleep(0.05)
+
+    try:
+        assert "ue_ok" in air._entities, "Handler thread must stay alive after message error (kills I8)"
+    finally:
+        s.close()
+        air.stop()
+
+
+def test_ue_retransmission_randomizes_preamble():
+    """UE retransmission selects a pseudo-random preamble, not always fixed preamble 23 (kills I9)."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    fa = FakeAir()
+    ue = UeRachController("ue_preamble", fa, clk, pci=1, seed=42)
+    preambles = []
+
+    for i in range(20):
+        ue.start_rach(preamble_index=1, slot=0, ue_identity="id")
+        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 1})
+        ue._handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": 1, "contention_resolution_id": "other"})
+        # Reset counter to keep retransmitting
+        ue.preamble_trans_counter = 1
+        clk.on_tick(clk.now_ms() + 50)
+        retransmitted = fa.sent[-1]
+        preambles.append(retransmitted.get("preamble_index"))
+
+    clk.close()
+    assert len(set(preambles)) > 1, f"Retransmissions must not all use preamble 23 (kills I9): {set(preambles)}"
+
+
+def test_ue_rar_bi_sets_preamble_backoff():
+    """RAR with bi=6 sets preamble_backoff_ms to 80 ms, producing delays > 20 ms (kills I10)."""
+    delays = []
+    for i in range(15):
+        clk = LocalClock(timeout_s=1000.0)
+        orig = clk.call_later
+        clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]
+        fa = FakeAir()
+        ue = UeRachController(f"ue_{i}", fa, clk, pci=1, seed=500 + i)
+        ue.start_rach(preamble_index=1, slot=0, ue_identity="id")
+        ue._handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 1, "bi": 6})  # bi=6 is 80 ms
+        ue._handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": 1, "contention_resolution_id": "other"})
+        clk.close()
+
+    assert any(d > 20 for d in delays), f"Expected backoff delay > 20 ms with bi=6 (80 ms), got {delays} (kills I10)"
+
+
+def test_air_clears_prach_record_after_rar():
+    """AirProcess pops and clears prach_records entry after dispatching RAR (kills I11)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.connect()
+
+    u = AirClient("ue1", "ue", air_port=port, pci=1)
+    u.connect()
+    time.sleep(0.05)
+
+    u.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 12, "slot": 0})
+    time.sleep(0.05)
+    assert (1, 0, 12) in air._prach_records
+
+    g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 12, "tc_rnti": 50})
+    time.sleep(0.05)
+
+    try:
+        assert (1, 0, 12) not in air._prach_records, "Air must clear _prach_records entry after RAR (kills I11)"
+    finally:
+        u.close()
+        g.close()
+        air.stop()
+
+
+def test_air_uses_cell_specific_carrier_frequency():
+    """Air calculates RSRP using cell's specific carrier frequency fc_ghz (kills I12)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    e = AirClient("enb1", "enb", air_port=port, position=(0.0, 0.0), pci=101)
+    e.connect()
+
+    u_msgs: List[dict] = []
+    u = AirClient("ue_fc", "ue", air_port=port, position=(500.0, 0.0), pci=101)
+    u.on_message_callback = u_msgs.append
+    u.connect()
+    time.sleep(0.05)
+
+    # enb1 has fc_ghz=1.835 GHz, while default Air fc_ghz=2.55 GHz
+    e.send({"msg_type": "BROADCAST", "source_id": "enb1", "pci": 101, "payload": {"test": True}})
+    time.sleep(0.05)
+
+    try:
+        assert len(u_msgs) == 1
+        # At 500 m: fc=1.835 GHz gives -109.10 dBm; fc=2.55 GHz gives -116.32 dBm
+        assert abs(u_msgs[0]["rsrp_dbm"] - (-109.10)) < 0.5, "Air must use cell_fc (1.835 GHz) not default (kills I12)"
+    finally:
+        u.close()
+        e.close()
+        air.stop()
+
+
+def test_air_loads_cell_position_from_config_when_unspecified():
+    """Air loads position from radio_config for base station registered without position (kills I13)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    # gnb2 has position [1200.0, 0.0] in radio_config.yaml
+    g = AirClient("gnb2", "gnb", air_port=port, pci=2, position=None)
+    g.connect()
+    time.sleep(0.05)
+
+    try:
+        assert air._entities["gnb2"]["position"] == (1200.0, 0.0), "Air must load position from config (kills I13)"
+    finally:
+        g.close()
+        air.stop()
+
+
+def test_air_process_bind_host_security_check():
+    """AirProcess rejects non-loopback host 0.0.0.0 (kills I14)."""
+    with pytest.raises(ValueError, match="Security policy violation"):
+        AirProcess(host="0.0.0.0")
+
+
+def test_ue_ra_response_window_timeout_and_max_transmissions():
+    """ra-ResponseWindow timeout triggers retransmission; exceeds preambleTransMax -> RA_PROBLEM (P46)."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    fa = FakeAir()
+    ue = UeRachController("ue_rar_timeout", fa, clk, pci=1)
+    ue.start_rach(preamble_index=3, ue_identity="ue_rar")
+
+    assert ue.state == "WAIT_RAR"
+    # Advance clock past 5000 ms: triggers retransmissions until preambleTransMax
+    clk.on_tick(5000)
+
+    assert ue.state == "RA_PROBLEM"
+    msg1_count = sum(1 for m in fa.sent if m.get("msg_type") == "PRACH_MSG1")
+    assert msg1_count == 10
+    clk.close()
+
+
+def test_air_hung_client_does_not_block_healthy_client():
+    """Hung client socket does not delay broadcasts to healthy client (>10 frames in < 0.2s) (P50)."""
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port)
+    air.start()
+
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.connect()
+
+    # Hung client with tiny 4KB receive buffer
+    dead = socket.socket()
+    dead.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    dead.connect(("127.0.0.1", port))
+    send_framed_msg(dead, {"msg_type": "REGISTER", "entity_id": "a_treo", "entity_type": "ue", "pci": 1, "position": [50, 0]})
+
+    healthy_msgs: List[dict] = []
+    healthy = AirClient("z_khoe", "ue", air_port=port, pci=1, position=(60.0, 0.0))
+    healthy.on_message_callback = healthy_msgs.append
+    healthy.connect()
+    time.sleep(0.05)
+
+    # Fill dead client's buffer
+    g.send({"msg_type": "BROADCAST", "pci": 1, "payload": {"pad": "x" * 2_000_000}})
+    time.sleep(0.05)
+
+    t0 = time.monotonic()
+    for i in range(10):
+        g.send({"msg_type": "BROADCAST", "pci": 1, "payload": {"type": "SIB1", "i": i}})
+
+    for _ in range(50):
+        if len(healthy_msgs) >= 10:
+            break
+        time.sleep(0.01)
+
+    elapsed = time.monotonic() - t0
+    try:
+        assert len(healthy_msgs) >= 10, f"Healthy client should receive all 10 SIB1, got {len(healthy_msgs)}"
+        assert elapsed < 0.2, f"Expected delivery in < 0.2s, took {elapsed:.2f}s (P50)"
+    finally:
+        dead.close()
+        healthy.close()
+        g.close()
+        air.stop()

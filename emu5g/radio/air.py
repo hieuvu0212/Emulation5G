@@ -10,10 +10,12 @@ import json
 import logging
 import math
 import os
+import queue
 import random
 import socket
 import struct
 import threading
+import zlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
@@ -35,6 +37,9 @@ logger = logging.getLogger("emu5g.radio.air")
 
 # 3GPP TS 38.321 Table 7.2-1: Backoff Parameter values (ms)
 BI_TABLE_MS = [5, 10, 20, 30, 40, 60, 80, 120, 160, 240, 320, 480, 960, 1920]
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DEFAULT_CONFIG_PATH = os.path.join(PROJECT_ROOT, "radio_config.yaml")
 
 
 def send_framed_msg(sock: socket.socket, data: dict) -> None:
@@ -107,6 +112,9 @@ class AirProcess:
         self._pci_to_gnb: Dict[int, str] = {}
         # Mapping socket -> entity_id
         self._sock_to_entity: Dict[socket.socket, str] = {}
+        self._send_queues: Dict[socket.socket, queue.Queue] = {}
+        self._send_threads: Dict[socket.socket, threading.Thread] = {}
+        self._dropped_count: Dict[str, int] = {}
         self._lock = threading.Lock()
 
         # PRACH contention tracking: (pci, slot, preamble_index) -> list of ue_id
@@ -115,6 +123,8 @@ class AirProcess:
         self._tc_rnti_to_ues: Dict[Tuple[int, int], List[str]] = {}
 
     def _load_config(self, path: str) -> dict:
+        if not os.path.isabs(path) and not os.path.exists(path):
+            path = os.path.join(PROJECT_ROOT, path)
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
@@ -133,6 +143,38 @@ class AirProcess:
                 "gnb2": {"pci": 2, "position": [1200.0, 0.0], "p_tx_dbm": 46.0},
             },
         }
+
+    def _send_worker(self, sock: socket.socket, q: queue.Queue, addr: Tuple[str, int]) -> None:
+        while self._running:
+            try:
+                msg = q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if msg is None:
+                break
+            try:
+                send_framed_msg(sock, msg)
+            except Exception as e:
+                logger.debug(f"Send error to {addr}: {e}, closing socket")
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                break
+
+    def _enqueue_msg(self, sock: socket.socket, msg: dict, entity_id: Optional[str] = None) -> None:
+        q = self._send_queues.get(sock)
+        if q is not None:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                eid = entity_id or self._sock_to_entity.get(sock, "unknown")
+                self._dropped_count[eid] = self._dropped_count.get(eid, 0) + 1
+                logger.warning(f"Send queue full for {eid}, closing hung connection")
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
     def start(self) -> None:
         """Start listening on Air TCP port."""
@@ -157,6 +199,14 @@ class AirProcess:
             except OSError:
                 pass
             self._server_sock = None
+
+        for sock, q in list(self._send_queues.items()):
+            try:
+                q.put_nowait(None)
+            except Exception:
+                pass
+        self._send_queues.clear()
+        self._send_threads.clear()
 
         with self._lock:
             for entity in list(self._entities.values()):
@@ -184,6 +234,18 @@ class AirProcess:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, 500)
                 except OSError:
                     pass
+
+                q: queue.Queue = queue.Queue(maxsize=64)
+                self._send_queues[sock] = q
+                sender_t = threading.Thread(
+                    target=self._send_worker,
+                    args=(sock, q, addr),
+                    name=f"Air-Sender-{addr}",
+                    daemon=True,
+                )
+                self._send_threads[sock] = sender_t
+                sender_t.start()
+
                 t = threading.Thread(
                     target=self._client_handler,
                     args=(sock, addr),
@@ -207,6 +269,14 @@ class AirProcess:
                 logger.warning(f"Error handling message from {addr}: {e}")
 
         # Cleanup on disconnect
+        q = self._send_queues.pop(sock, None)
+        if q is not None:
+            try:
+                q.put_nowait(None)
+            except Exception:
+                pass
+        self._send_threads.pop(sock, None)
+
         with self._lock:
             entity_id = self._sock_to_entity.pop(sock, None)
             if entity_id:
@@ -248,7 +318,6 @@ class AirProcess:
             if sender_type != "ue":
                 logger.warning(f"Rejecting PRACH_MSG1 from non-UE {sender_id}")
                 return
-            msg["ue_id"] = sender_id
             self._handle_prach_msg1(sock, msg)
         elif msg_type == "RAR_MSG2":
             if sender_type not in ("gnb", "enb"):
@@ -372,10 +441,7 @@ class AirProcess:
                     )
 
         for sock, m in to_send:
-            try:
-                send_framed_msg(sock, m)
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(sock, m, m.get("target_ue"))
 
     def _handle_prach_msg1(self, sock: socket.socket, msg: dict) -> None:
         """Handle Msg1 PRACH Preamble transmission and track contention."""
@@ -405,10 +471,7 @@ class AirProcess:
                 to_send = None
 
         if to_send:
-            try:
-                send_framed_msg(to_send[0], to_send[1])
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(to_send[0], to_send[1], gnb_id)
 
     def _handle_rar_msg2(self, sock: socket.socket, msg: dict) -> None:
         """Handle Msg2 RAR from gNB and deliver to all contending UEs."""
@@ -433,10 +496,7 @@ class AirProcess:
             self._prach_records.pop(key, None)
 
         for s, m in to_send:
-            try:
-                send_framed_msg(s, m)
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(s, m)
 
     def _handle_msg3(self, msg: dict) -> None:
         """Handle Msg3 RRCSetupRequest and forward to gNB."""
@@ -449,10 +509,7 @@ class AirProcess:
                 to_send = (gnb_sock, msg)
 
         if to_send:
-            try:
-                send_framed_msg(to_send[0], to_send[1])
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(to_send[0], to_send[1], gnb_id)
 
     def _handle_msg4(self, msg: dict) -> None:
         """Handle Msg4 RRCSetup with Contention Resolution Identity and deliver to contending UEs."""
@@ -475,10 +532,7 @@ class AirProcess:
                         to_send.append((ue_info["sock"], msg))
 
         for sock, m in to_send:
-            try:
-                send_framed_msg(sock, m)
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(sock, m)
 
     def _handle_unicast(self, msg: dict) -> None:
         """Route direct unicast message to target entity."""
@@ -490,10 +544,7 @@ class AirProcess:
                 to_send = (target_info["sock"], msg)
 
         if to_send:
-            try:
-                send_framed_msg(to_send[0], to_send[1])
-            except (OSError, BrokenPipeError):
-                pass
+            self._enqueue_msg(to_send[0], to_send[1], target_id)
 
 
 class AirClient:
@@ -604,48 +655,68 @@ class UeRachController:
         local_clock: LocalClock,
         pci: int = 1,
         seed: Optional[int] = None,
+        config_path: Optional[str] = None,
     ) -> None:
         self.ue_id = ue_id
         self.air_client = air_client
         self.local_clock = local_clock
         self.pci = pci
 
+        cfg_file = config_path or DEFAULT_CONFIG_PATH
+        if not os.path.exists(cfg_file) and os.path.exists("radio_config.yaml"):
+            cfg_file = "radio_config.yaml"
+
         base_seed = 20261031
         ra_timer = 64
-        default_bi = 5
-        if os.path.exists("radio_config.yaml"):
+        ra_resp_window = 10
+        preamble_max = 10
+        if os.path.exists(cfg_file):
             try:
-                with open("radio_config.yaml", "r", encoding="utf-8") as f:
+                with open(cfg_file, "r", encoding="utf-8") as f:
                     cfg = yaml.safe_load(f) or {}
                     rach_cfg = cfg.get("rach", {})
                     base_seed = int(rach_cfg.get("seed", 20261031))
                     ra_timer = int(rach_cfg.get("ra_contention_resolution_timer_ms", 64))
-                    default_bi = int(rach_cfg.get("default_backoff_index", 5))
+                    ra_resp_window = int(rach_cfg.get("ra_response_window_ms", 10))
+                    preamble_max = int(rach_cfg.get("preamble_trans_max", 10))
             except Exception:
                 pass
 
         if seed is not None:
             self._rng = random.Random(seed)
         else:
-            self._rng = self.get_rng(base_seed)
+            ue_seed = base_seed ^ (zlib.crc32(self.ue_id.encode("utf-8")) & 0xFFFFFFFF)
+            self._rng = random.Random(ue_seed)
 
         self.ra_contention_resolution_timer_ms: int = ra_timer
-        self.preamble_backoff_ms: int = (
-            BI_TABLE_MS[default_bi] if 0 <= default_bi < len(BI_TABLE_MS) else 20
-        )
+        self.ra_response_window_ms: int = ra_resp_window
+        self.preamble_trans_max: int = preamble_max
+        self.preamble_trans_counter: int = 1
+        self.preamble_backoff_ms: int = 0
+        self._has_rar_bi: bool = False
+
+        self._rar_window_timer_handle: Optional[Any] = None
         self._contention_timer_handle: Optional[Any] = None
 
         self.ue_identity: Optional[str] = None
         self.tc_rnti: Optional[int] = None
         self.c_rnti: Optional[int] = None
-        self.state: str = "IDLE"  # IDLE, WAIT_RAR, WAIT_MSG4, CONNECTED, BACKOFF
+        self.state: str = "IDLE"  # IDLE, WAIT_RAR, WAIT_MSG4, CONNECTED, BACKOFF, RA_PROBLEM
         self.contention_failed: bool = False
         self.had_contention_failure: bool = False
         self.rach_success: bool = False
         self.retransmissions: int = 0
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
         self.air_client.on_message_callback = self._handle_incoming_message
+
+    def _cancel_rar_window_timer(self) -> None:
+        if self._rar_window_timer_handle is not None:
+            try:
+                self.local_clock.cancel(self._rar_window_timer_handle)
+            except Exception:
+                pass
+            self._rar_window_timer_handle = None
 
     def _cancel_contention_timer(self) -> None:
         if self._contention_timer_handle is not None:
@@ -667,7 +738,14 @@ class UeRachController:
             self.state = "WAIT_RAR"
             self.contention_failed = False
             self.rach_success = False
+            self._cancel_rar_window_timer()
             self._cancel_contention_timer()
+
+            if self.local_clock:
+                self._rar_window_timer_handle = self.local_clock.call_later(
+                    self.ra_response_window_ms,
+                    self._on_rar_timeout,
+                )
 
             msg1 = {
                 "msg_type": "PRACH_MSG1",
@@ -678,6 +756,16 @@ class UeRachController:
             }
         self.air_client.send(msg1)
 
+    def _on_rar_timeout(self) -> None:
+        """Callback when ra-ResponseWindow expires."""
+        with self._lock:
+            if self.state != "WAIT_RAR":
+                return
+            self._rar_window_timer_handle = None
+            self.contention_failed = True
+            self.had_contention_failure = True
+            self._start_backoff()
+
     def _on_contention_timeout(self) -> None:
         """Callback when ra-ContentionResolutionTimer expires."""
         with self._lock:
@@ -686,38 +774,59 @@ class UeRachController:
             self._contention_timer_handle = None
             self.contention_failed = True
             self.had_contention_failure = True
-            self.state = "BACKOFF"
-            self.retransmissions += 1
+            self._start_backoff()
 
-            backoff_limit = (
-                self.preamble_backoff_ms
-                if isinstance(self.preamble_backoff_ms, (int, float)) and self.preamble_backoff_ms >= 0
-                else 20
-            )
-            if backoff_limit > 0:
-                backoff_delay = self._rng.randint(0, int(backoff_limit))
-            else:
-                backoff_delay = 0
+    def _start_backoff(self, msg: Optional[dict] = None) -> None:
+        """Unified backoff initiation for all failure paths."""
+        self._cancel_rar_window_timer()
+        self._cancel_contention_timer()
 
-            self.local_clock.call_later(
-                backoff_delay,
-                self._on_backoff_expired,
-            )
+        self.preamble_trans_counter += 1
+        self.retransmissions += 1
+        if self.preamble_trans_counter > self.preamble_trans_max:
+            logger.warning(f"{self.ue_id}: preambleTransMax ({self.preamble_trans_max}) exceeded -> RA_PROBLEM")
+            self.state = "RA_PROBLEM"
+            return
+
+        self.state = "BACKOFF"
+
+        if msg is not None and "backoff_ms" in msg and not self._has_rar_bi:
+            backoff_ms = msg.get("backoff_ms", 20)
+            if not isinstance(backoff_ms, (int, float)) or isinstance(backoff_ms, bool) or backoff_ms < 0:
+                backoff_ms = self.preamble_backoff_ms
+        else:
+            backoff_ms = self.preamble_backoff_ms
+
+        if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
+            backoff_ms = self._rng.randint(0, int(backoff_ms))
+        else:
+            backoff_ms = 0
+
+        with self._lock:
+            if self.local_clock:
+                self.local_clock.call_later(
+                    backoff_ms,
+                    self._on_backoff_expired,
+                )
 
     def _handle_incoming_message(self, msg: dict) -> None:
         msg_type = msg.get("msg_type")
 
         if msg_type == "RAR_MSG2" and self.state == "WAIT_RAR":
             with self._lock:
+                self._cancel_rar_window_timer()
                 self.tc_rnti = msg.get("tc_rnti")
                 self.state = "WAIT_MSG4"
 
                 bi = msg.get("bi")
-                if isinstance(bi, int) and 0 <= bi < len(BI_TABLE_MS):
+                if isinstance(bi, int) and not isinstance(bi, bool) and 0 <= bi < len(BI_TABLE_MS):
                     self.preamble_backoff_ms = BI_TABLE_MS[bi]
-                elif bi is not None:
-                    logger.warning(f"Invalid bi {bi} in RAR, default backoff used")
-                    self.preamble_backoff_ms = 20
+                    self._has_rar_bi = True
+                else:
+                    if bi is not None:
+                        logger.warning(f"Invalid bi {bi} in RAR, setting PREAMBLE_BACKOFF to 0")
+                    self.preamble_backoff_ms = 0
+                    self._has_rar_bi = False
 
                 self._cancel_contention_timer()
                 if self.local_clock:
@@ -743,7 +852,7 @@ class UeRachController:
 
             with self._lock:
                 self._cancel_contention_timer()
-                rx_contention_id = msg.get("contention_resolution_id")
+            rx_contention_id = msg.get("contention_resolution_id")
             if rx_contention_id == self.ue_identity:
                 self.rach_success = True
                 self.c_rnti = self.tc_rnti
@@ -751,24 +860,7 @@ class UeRachController:
             else:
                 self.contention_failed = True
                 self.had_contention_failure = True
-                self.state = "BACKOFF"
-                self.retransmissions += 1
-
-                backoff_ms = msg.get("backoff_ms", 20)
-                if not isinstance(backoff_ms, (int, float)) or backoff_ms < 0:
-                    backoff_ms = (
-                        self.preamble_backoff_ms
-                        if isinstance(self.preamble_backoff_ms, (int, float)) and self.preamble_backoff_ms >= 0
-                        else 20
-                    )
-                if backoff_ms > 0:
-                    backoff_ms = self._rng.randint(0, int(backoff_ms))
-                else:
-                    backoff_ms = 0
-                self.local_clock.call_later(
-                    backoff_ms,
-                    self._on_backoff_expired,
-                )
+                self._start_backoff(msg)
 
     def _on_backoff_expired(self) -> None:
         """Callback triggered when virtual backoff timer expires."""
