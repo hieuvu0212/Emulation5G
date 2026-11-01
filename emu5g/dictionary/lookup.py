@@ -45,7 +45,7 @@ def _validate_entry(key: str, entry: Dict[str, Any], file_path: str) -> None:
     if not isinstance(entry, dict):
         raise SchemaValidationError(f"Entry '{key}' in {file_path} must be a dictionary.")
 
-    required_fields = ["ten", "giao_dien", "giai_thich", "ts", "ie_bat_buoc"]
+    required_fields = ["ten", "giao_dien", "giai_thich", "ts", "ie"]
     for field in required_fields:
         if field not in entry:
             raise SchemaValidationError(
@@ -57,12 +57,26 @@ def _validate_entry(key: str, entry: Dict[str, Any], file_path: str) -> None:
                     f"Entry '{key}' field '{field}' in {file_path} must be a non-empty string."
                 )
 
-    ies = entry.get("ie_bat_buoc")
+    # Check nguon for non-RRC 3GPP messages (Review 15 §5.1)
+    proto = entry.get("giao_thuc", "")
+    ts_msg = entry.get("ts", "")
+    if proto not in ("NR RRC", "LTE RRC") and ts_msg.startswith("TS ") and "Phụ lục" not in ts_msg:
+        if "nguon" not in entry or not isinstance(entry["nguon"], str):
+            raise SchemaValidationError(
+                f"Non-RRC 3GPP entry '{key}' missing required 'nguon' field in {file_path}."
+            )
+        if not entry["nguon"].startswith("https://itecspec.com/3gpp/"):
+            raise SchemaValidationError(
+                f"Entry '{key}' 'nguon' must be an iTecSpec URL: {entry['nguon']}"
+            )
+
+    ies = entry.get("ie")
     if not isinstance(ies, list):
         raise SchemaValidationError(
-            f"Entry '{key}' field 'ie_bat_buoc' in {file_path} must be a list."
+            f"Entry '{key}' field 'ie' in {file_path} must be a list."
         )
 
+    valid_presences = {"M", "O", "C", "CO"}
     for i, ie in enumerate(ies):
         if not isinstance(ie, dict):
             raise SchemaValidationError(
@@ -75,6 +89,17 @@ def _validate_entry(key: str, entry: Dict[str, Any], file_path: str) -> None:
                 )
         if "ts" not in ie:
             raise SchemaValidationError(f"Entry '{key}' IE #{i} missing 'ts'.")
+
+        pres = ie.get("presence")
+        if pres is not None:
+            if pres not in valid_presences:
+                raise SchemaValidationError(
+                    f"Entry '{key}' IE #{i} has invalid presence '{pres}'. Must be one of {valid_presences}."
+                )
+        elif not ie.get("can_kiem"):
+            raise SchemaValidationError(
+                f"Entry '{key}' IE #{i} ('{ie.get('ten')}') missing required 'presence' field."
+            )
 
 
 class ProtocolDictionary:

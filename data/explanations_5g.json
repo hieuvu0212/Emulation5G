@@ -7,14 +7,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.211 §7.4.2.2",
     "giai_thich": "Tín hiệu đồng bộ sơ cấp PSS phát định kỳ từ gNB giúp UE đồng bộ thời gian và tần số ở mức ký hiệu OFDM, đồng thời xác định chỉ số N_ID_2 (0..2) của ô mạng.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Chuỗi m-sequence độ dài 127 ánh xạ trên 127 sóng mang con trung tâm của SSB.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Chuỗi m-sequence độ dài 127 ánh xạ trên 127 sóng mang con trung tâm của SSB.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.211/s/7.4.2.2"
   },
   "2": {
     "stt": 2,
@@ -24,14 +35,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.211 §7.4.2.3",
     "giai_thich": "Tín hiệu đồng bộ thứ cấp SSS phát cùng khối SSB để xác định chỉ số nhóm ô mạng N_ID_1 (0..335), kết hợp với PSS suy ra định danh vật lý ô mạng PCI = 3*N_ID_1 + N_ID_2.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Chuỗi Gold sequence độ dài 127 kết hợp với PSS để tính toán PCI của cell.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Chuỗi Gold sequence độ dài 127 kết hợp với PSS để tính toán PCI của cell.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.211/s/7.4.2.3"
   },
   "3": {
     "stt": 3,
@@ -41,14 +63,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.211 §7.4.3",
     "giai_thich": "Kênh quảng bá vật lý PBCH truyền payload MIB cùng tín hiệu DMRS hỗ trợ giải điều chế, cung cấp thông tin định thời khung hệ thống và cấu hình nhận SIB1.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Payload PBCH 32 bit gồm 24 bit MIB từ tầng RRC và 8 bit định thời lớp vật lý.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Payload PBCH 32 bit gồm 24 bit MIB từ tầng RRC và 8 bit định thời lớp vật lý.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.211/s/7.4.3"
   },
   "4": {
     "stt": 4,
@@ -58,41 +91,92 @@
     "dissector": "`nr-rrc.bcch.bch`",
     "ts": "TS 38.331 §6.2.2 MIB",
     "giai_thich": "Khối thông tin chủ MIB phát quảng bá liên tục trên PBCH qua kênh logic BCCH-BCH; cung cấp 6 bit MSB của SFN, cấu hình lưới sóng mang con chung và thông số lập lịch PDCCH cho SIB1.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "systemFrameNumber",
         "giai_thich": "6 bit có trọng số cao nhất (MSB) của số khung hệ thống SFN (0..1023).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "subCarrierSpacingCommon",
         "giai_thich": "Khoảng cách sóng mang con chung (15/30 kHz cho FR1, 60/120 kHz cho FR2).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "ssb-SubcarrierOffset",
         "giai_thich": "Độ lệch tần số sóng mang con k_SSB giữa SSB và lưới tài nguyên chung.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "dmrs-TypeA-Position",
         "giai_thich": "Vị trí ký hiệu OFDM đầu tiên cho DMRS loại A trong khe (pos2 hoặc pos3).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "pdcch-ConfigSIB1",
         "giai_thich": "Chỉ số bảng xác định không gian tìm kiếm SearchSpace#0 và CORESET#0 để giải mã SIB1.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "cellBarred",
         "giai_thich": "Chỉ thị ô mạng có bị cấm truy cập hay cho phép UE kết nối.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "intraFreqReselection",
         "giai_thich": "Kiểm soát việc chọn lại ô mạng cùng tần số khi ô hiện tại bị cấm.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "systemFrameNumber",
+        "giai_thich": "6 bit có trọng số cao nhất (MSB) của số khung hệ thống SFN (0..1023).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "subCarrierSpacingCommon",
+        "giai_thich": "Khoảng cách sóng mang con chung (15/30 kHz cho FR1, 60/120 kHz cho FR2).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "ssb-SubcarrierOffset",
+        "giai_thich": "Độ lệch tần số sóng mang con k_SSB giữa SSB và lưới tài nguyên chung.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "dmrs-TypeA-Position",
+        "giai_thich": "Vị trí ký hiệu OFDM đầu tiên cho DMRS loại A trong khe (pos2 hoặc pos3).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "pdcch-ConfigSIB1",
+        "giai_thich": "Chỉ số bảng xác định không gian tìm kiếm SearchSpace#0 và CORESET#0 để giải mã SIB1.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "cellBarred",
+        "giai_thich": "Chỉ thị ô mạng có bị cấm truy cập hay cho phép UE kết nối.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "intraFreqReselection",
+        "giai_thich": "Kiểm soát việc chọn lại ô mạng cùng tần số khi ô hiện tại bị cấm.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -104,16 +188,26 @@
     "dissector": "`nr-rrc.bcch.dl.sch`",
     "ts": "TS 38.331 §6.2.2 SIB1",
     "giai_thich": "Khối thông tin hệ thống SIB1 phát định kỳ trên DL-SCH chở qua BCCH-DL-SCH; chứa thông tin bắt buộc để UE đánh giá điều kiện chọn ô mạng (cellSelectionInfo), định danh PLMN và lập lịch các SIB khác.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "cellSelectionInfo",
         "giai_thich": "Mức ngưỡng tối thiểu RSRP/RSRQ (q-RxLevMin, q-QualMin) để UE được cắm trại trên ô.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       },
       {
         "ten": "cellAccessRelatedInfo",
         "giai_thich": "Danh sách các PLMN ID, tracking area code (TAC) và Cell Identity của ô mạng.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "cellAccessRelatedInfo",
+        "giai_thich": "Danh sách các PLMN ID, tracking area code (TAC) và Cell Identity của ô mạng.",
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
       }
     ]
   },
@@ -125,21 +219,44 @@
     "dissector": "`nr-rrc.bcch.dl.sch`",
     "ts": "TS 38.331 §6.3.1 SIB2",
     "giai_thich": "SIB2 chứa thông tin cấu hình chọn lại ô mạng chung cho mọi UE trong ô, bao gồm ngưỡng phục vụ q-Hyst, chu kỳ đo kiểm và cấu hình tần số phục vụ NR.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "cellReselectionInfoCommon",
         "giai_thich": "Các tham số chọn lại ô mạng chung như q-Hyst và cơ chế kiểm soát tốc độ di chuyển.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
       },
       {
         "ten": "cellReselectionServingFreqInfo",
         "giai_thich": "Độ ưu tiên tần số phục vụ cellReselectionPriority và ngưỡng s-NonIntraSearchP/Q.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
       },
       {
         "ten": "intraFreqCellReselectionInfo",
         "giai_thich": "Thông số chọn lại ô cùng tần số như q-RxLevMin, s-IntraSearchP và t-ReselectionNR.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "cellReselectionInfoCommon",
+        "giai_thich": "Các tham số chọn lại ô mạng chung như q-Hyst và cơ chế kiểm soát tốc độ di chuyển.",
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "cellReselectionServingFreqInfo",
+        "giai_thich": "Độ ưu tiên tần số phục vụ cellReselectionPriority và ngưỡng s-NonIntraSearchP/Q.",
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "intraFreqCellReselectionInfo",
+        "giai_thich": "Thông số chọn lại ô cùng tần số như q-RxLevMin, s-IntraSearchP và t-ReselectionNR.",
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
       }
     ]
   },
@@ -151,13 +268,15 @@
     "dissector": "`nr-rrc.bcch.dl.sch`",
     "ts": "TS 38.331 §6.3.1 SIB3",
     "giai_thich": "SIB3 cung cấp danh sách ô mạng lân cận cùng tần số phục vụ intraFreqNeighCellList kèm các độ lệch chất lượng (q-OffsetCell) và danh sách ô bị cấm chọn lại.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "intraFreqNeighCellList",
         "giai_thich": "Danh sách ô lân cận cùng tần số và độ lệch chất lượng công suất thu.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "8": {
     "stt": 8,
@@ -167,11 +286,20 @@
     "dissector": "`nr-rrc.bcch.dl.sch`",
     "ts": "TS 38.331 §6.3.1 SIB4",
     "giai_thich": "SIB4 cung cấp danh sách các tần số sóng mang NR khác tần số phục vụ interFreqCarrierFreqList, cấu hình đo kiểm và độ ưu tiên phục vụ thủ tục chọn lại ô khác tần.",
+    "ie": [
+      {
+        "ten": "interFreqCarrierFreqList",
+        "giai_thich": "Danh sách tần số NR khác tần kèm độ ưu tiên reselectionPriority và ngưỡng tìm kiếm.",
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "interFreqCarrierFreqList",
         "giai_thich": "Danh sách tần số NR khác tần kèm độ ưu tiên reselectionPriority và ngưỡng tìm kiếm.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "M"
       }
     ]
   },
@@ -183,13 +311,15 @@
     "dissector": "`nr-rrc.bcch.dl.sch`",
     "ts": "TS 38.331 §6.3.1 SIB5",
     "giai_thich": "SIB5 cung cấp danh sách tần số sóng mang E-UTRA (4G LTE) phục vụ cho thủ tục chọn lại ô mạng khác hệ thống (inter-RAT cell reselection) khi sóng 5G suy hao.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "carrierFreqListEUTRA",
         "giai_thich": "Danh sách tần số LTE E-UTRA kèm băng thông và ngưỡng chọn lại ô inter-RAT.",
-        "ts": "TS 38.331 §6.3.1"
+        "ts": "TS 38.331 §6.3.1",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "10": {
     "stt": 10,
@@ -199,11 +329,20 @@
     "dissector": "`nr-rrc.ul.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCSystemInfoRequest",
     "giai_thich": "Bản tin RRCSystemInfoRequest gửi từ UE lên gNB qua UL-CCCH (SRB0) để yêu cầu phát theo yêu cầu (on-demand) các khối SIB ngoài SIB1 mà mạng không quảng bá liên tục.",
+    "ie": [
+      {
+        "ten": "requested-SI-List",
+        "giai_thich": "Danh sách bitmask chỉ thị các SIB cụ thể mà UE đang yêu cầu gNB phát quảng bá.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "requested-SI-List",
         "giai_thich": "Danh sách bitmask chỉ thị các SIB cụ thể mà UE đang yêu cầu gNB phát quảng bá.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -215,14 +354,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.304 §5.2.3.2",
     "giai_thich": "Sự kiện toán học tính toán Tiêu chuẩn S (S-Criterion) tại UE theo TS 38.304: Srxlev > 0 và Squal > 0, quyết định xem một ô mạng có thỏa mãn điều kiện cắm trại (suitable cell) hay không.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số tính toán gồm Qrxlevmeas, Qrxlevmin, Pcompensation, Qqualmeas, Qqualmin.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Các tham số tính toán gồm Qrxlevmeas, Qrxlevmin, Pcompensation, Qqualmeas, Qqualmin.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.304/s/5.2.3.2"
   },
   "12": {
     "stt": 12,
@@ -232,14 +382,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.304 §5.2.4.6",
     "giai_thich": "Sự kiện toán học đánh giá Tiêu chuẩn R (R-Criterion) theo TS 38.304 để xếp hạng chất lượng ô phục vụ (Rs) và các ô lân cận (Rn), phục vụ quyết định chọn lại ô mạng tốt hơn.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số xếp hạng gồm Qmeas,s, Qmeas,n, Qhyst, Qoffset và timer Treselection.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Các tham số xếp hạng gồm Qmeas,s, Qmeas,n, Qhyst, Qoffset và timer Treselection.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.304/s/5.2.4.6"
   },
   "13": {
     "stt": 13,
@@ -249,14 +410,25 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 38.211 §6.3.3",
     "giai_thich": "Msg1 PRACH Preamble là xung tín hiệu Zadoff-Chu phát trên tài nguyên PRACH ngẫu nhiên; không mang dữ liệu L2/L3 mà dùng để gNB ước lượng khoảng cách và độ dịch thời gian (Timing Advance).",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Chỉ số preamble index (0..63) và chỉ số khe thời gian vô tuyến slot truyền phát.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Chỉ số preamble index (0..63) và chỉ số khe thời gian vô tuyến slot truyền phát.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.211/s/6.3.3"
   },
   "14": {
     "stt": 14,
@@ -266,28 +438,59 @@
     "dissector": "`mac-nr`",
     "ts": "TS 38.321 §6.1.5",
     "giai_thich": "Bản tin Msg2 MAC RAR phát từ gNB trên DL-SCH (quản lý bởi RA-RNTI trên PDCCH); mang thông số bù thời gian Timing Advance, giấy phép đường lên UL Grant và định danh tạm TC-RNTI cho UE.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "RAPID",
         "giai_thich": "Chỉ số định danh preamble nhận diện chính xác Msg1 mà UE đã phát.",
-        "ts": "TS 38.321 §6.1.5"
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
       },
       {
         "ten": "Timing Advance Command",
         "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên 12 bit.",
-        "ts": "TS 38.321 §6.1.5"
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
       },
       {
         "ten": "UL Grant",
         "giai_thich": "Giấy phép tài nguyên vô tuyến 27 bit cấp cho UE truyền bản tin Msg3 trên PUSCH.",
-        "ts": "TS 38.321 §6.1.5"
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
       },
       {
         "ten": "Temporary C-RNTI",
         "giai_thich": "Định danh tạm thời gán cho UE trong quá trình giải quyết tranh chấp ngẫu nhiên.",
-        "ts": "TS 38.321 §6.1.5"
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "RAPID",
+        "giai_thich": "Chỉ số định danh preamble nhận diện chính xác Msg1 mà UE đã phát.",
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
+      },
+      {
+        "ten": "Timing Advance Command",
+        "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên 12 bit.",
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
+      },
+      {
+        "ten": "UL Grant",
+        "giai_thich": "Giấy phép tài nguyên vô tuyến 27 bit cấp cho UE truyền bản tin Msg3 trên PUSCH.",
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
+      },
+      {
+        "ten": "Temporary C-RNTI",
+        "giai_thich": "Định danh tạm thời gán cho UE trong quá trình giải quyết tranh chấp ngẫu nhiên.",
+        "ts": "TS 38.321 §6.1.5",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.321/s/6.1.5"
   },
   "15": {
     "stt": 15,
@@ -297,16 +500,32 @@
     "dissector": "`nr-rrc.ul.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCSetupRequest",
     "giai_thich": "Bản tin Msg3 RRCSetupRequest gửi từ UE trên SRB0 qua UL-CCCH xin thiết lập kết nối RRC; mang định danh tạm thời ngẫu nhiên của UE và nguyên nhân thiết lập kết nối (establishmentCause).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "ue-Identity",
         "giai_thich": "Định danh ngẫu nhiên 39 bit của UE hoặc 5G-S-TMSI nếu đã đăng ký mạng.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "establishmentCause",
         "giai_thich": "Lý do khởi tạo kết nối (mo-Signalling, mo-Data, emergency...).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "ue-Identity",
+        "giai_thich": "Định danh ngẫu nhiên 39 bit của UE hoặc 5G-S-TMSI nếu đã đăng ký mạng.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "establishmentCause",
+        "giai_thich": "Lý do khởi tạo kết nối (mo-Signalling, mo-Data, emergency...).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -318,16 +537,32 @@
     "dissector": "`nr-rrc.dl.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCSetup",
     "giai_thich": "Bản tin Msg4 RRCSetup phát từ gNB qua DL-CCCH (SRB0) để cấp cấu hình tài nguyên SRB1, cấu hình masterCellGroup và các tham số điều khiển mức vô tuyến cho UE chuyển sang trạng thái RRC_CONNECTED.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "radioBearerConfig",
         "giai_thich": "Cấu hình kênh mang vô tuyến SRB1 bao gồm cấu hình tầng PDCP và RLC.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
       },
       {
         "ten": "masterCellGroup",
         "giai_thich": "Cấu hình nhóm cell chính bao gồm RLC-BearerConfig, MAC-CellGroupConfig và SpCellConfig.",
-        "ts": "TS 38.331 §6.3.4"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "radioBearerConfig",
+        "giai_thich": "Cấu hình kênh mang vô tuyến SRB1 bao gồm cấu hình tầng PDCP và RLC.",
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "masterCellGroup",
+        "giai_thich": "Cấu hình nhóm cell chính bao gồm RLC-BearerConfig, MAC-CellGroupConfig và SpCellConfig.",
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
       }
     ]
   },
@@ -339,13 +574,23 @@
     "dissector": "`mac-nr`",
     "ts": "TS 38.321 §6.1.3.4",
     "giai_thich": "Phần tử điều khiển Contention Resolution Identity MAC CE mang 48 bit của Msg3 giúp UE xác nhận chiến thắng trong thủ tục tranh chấp ngẫu nhiên và nâng cấp TC-RNTI thành C-RNTI chính thức.",
+    "ie": [
+      {
+        "ten": "UE Contention Resolution Identity",
+        "giai_thich": "Chuỗi 48 bit sao chép chính xác từ CCCH SDU trong Msg3 của UE chiến thắng.",
+        "ts": "TS 38.321 §6.1.3.4",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "UE Contention Resolution Identity",
         "giai_thich": "Chuỗi 48 bit sao chép chính xác từ CCCH SDU trong Msg3 của UE chiến thắng.",
-        "ts": "TS 38.321 §6.1.3.4"
+        "ts": "TS 38.321 §6.1.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.321/s/6.1.3.4"
   },
   "18": {
     "stt": 18,
@@ -355,16 +600,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCSetupComplete",
     "giai_thich": "Bản tin RRCSetupComplete do UE gửi lên gNB trên SRB1 qua DL-DCCH để hoàn tất bắt tay RRC; chở theo bản tin khởi tạo tầng NAS (Registration Request) và định danh mạng PLMN đã chọn.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "selectedPLMN-Identity",
         "giai_thich": "Chỉ số trỏ tới PLMN mà UE đã lựa chọn từ danh sách trong SIB1.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
         "ten": "dedicatedNAS-Message",
         "giai_thich": "Gói tin NAS đầu tiên (Registration Request) đóng gói dưới dạng OCTET STRING.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "selectedPLMN-Identity",
+        "giai_thich": "Chỉ số trỏ tới PLMN mà UE đã lựa chọn từ danh sách trong SIB1.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "dedicatedNAS-Message",
+        "giai_thich": "Gói tin NAS đầu tiên (Registration Request) đóng gói dưới dạng OCTET STRING.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -376,13 +637,15 @@
     "dissector": "`nr-rrc.dl.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCReject",
     "giai_thich": "Bản tin RRCReject do gNB phát qua DL-CCCH từ chối yêu cầu kết nối của UE khi cell bị quá tải; chỉ định thời gian chờ waitTime (1..16 giây) mà UE không được phép gửi lại RRCSetupRequest.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "waitTime",
         "giai_thich": "Thời gian chờ tối thiểu bằng giây trước khi UE được phép thử kết nối lại.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "20": {
     "stt": 20,
@@ -392,23 +655,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.6.1",
     "giai_thich": "Bản tin NGSetupRequest do gNB gửi tới AMF qua giao diện N2 (SCTP PPID 60) để thiết lập mối quan hệ ứng dụng NG-C; khai báo danh sách Tracking Area (Supported TA List) và định danh trạm.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Global RAN Node ID",
         "giai_thich": "Định danh toàn cầu duy nhất của trạm gNB gồm PLMN ID và gNB ID.",
-        "ts": "TS 38.413 §9.3.1.5"
+        "ts": "TS 38.413 §9.3.1.5",
+        "presence": "M"
       },
       {
         "ten": "Supported TA List",
         "giai_thich": "Danh sách các vùng theo dõi Tracking Area và các phân đoạn mạng S-NSSAI hỗ trợ.",
-        "ts": "TS 38.413 §9.3.3.7"
+        "ts": "TS 38.413 §9.3.3.7",
+        "presence": "M"
       },
       {
         "ten": "Default Paging DRX",
         "giai_thich": "Chu kỳ nhận tin nhắn tìm gọi mặc định của trạm gốc.",
-        "ts": "TS 38.413 §9.3.1.17"
+        "ts": "TS 38.413 §9.3.1.17",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Global RAN Node ID",
+        "giai_thich": "Định danh toàn cầu duy nhất của trạm gNB gồm PLMN ID và gNB ID.",
+        "ts": "TS 38.413 §9.3.1.5",
+        "presence": "M"
+      },
+      {
+        "ten": "Supported TA List",
+        "giai_thich": "Danh sách các vùng theo dõi Tracking Area và các phân đoạn mạng S-NSSAI hỗ trợ.",
+        "ts": "TS 38.413 §9.3.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "Default Paging DRX",
+        "giai_thich": "Chu kỳ nhận tin nhắn tìm gọi mặc định của trạm gốc.",
+        "ts": "TS 38.413 §9.3.1.17",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.6.1"
   },
   "21": {
     "stt": 21,
@@ -418,23 +705,53 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.6.2",
     "giai_thich": "Bản tin NGSetupResponse do AMF gửi trả lời gNB chấp thuận thiết lập kết nối NG-C; mang tên AMF, danh sách PLMN phục vụ và dung lượng tương đối của AMF trong pool.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF Name",
-        "giai_thich": "Tên định danh dạng chuỗi ký tự của AMF trong mạng lõi 5GC.",
-        "ts": "TS 38.413 §9.3.1.34"
-      },
-      {
-        "ten": "Served GUAMI List",
-        "giai_thich": "Danh sách các định danh toàn cầu duy nhất của AMF (GUAMI) mà node này phục vụ.",
-        "ts": "TS 38.413 §9.3.2.3"
+        "giai_thich": "Tên định danh dạng chuỗi của nút mạng AMF quản lý.",
+        "ts": "TS 38.413 §9.3.3.21",
+        "presence": "M"
       },
       {
         "ten": "Relative AMF Capacity",
-        "giai_thich": "Hệ số năng lực xử lý tương đối của AMF phục vụ cân bằng tải trong AMF Set.",
-        "ts": "TS 38.413 §9.3.1.35"
+        "giai_thich": "Trọng số năng lực phục vụ tương đối (0..255) phục vụ cân bằng tải giữa các AMF.",
+        "ts": "TS 38.413 §9.3.1.32",
+        "presence": "O"
+      },
+      {
+        "ten": "Served GUAMI List",
+        "giai_thich": "Danh sách các định danh GUAMI toàn cầu do AMF này đảm nhiệm.",
+        "ts": "TS 38.413 §9.3.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "PLMN Support List",
+        "giai_thich": "Danh sách các mạng PLMN cùng Slice Support mà AMF hỗ trợ phục vụ.",
+        "ts": "TS 38.413 §9.3.1.54",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF Name",
+        "giai_thich": "Tên định danh dạng chuỗi của nút mạng AMF quản lý.",
+        "ts": "TS 38.413 §9.3.3.21",
+        "presence": "M"
+      },
+      {
+        "ten": "Served GUAMI List",
+        "giai_thich": "Danh sách các định danh GUAMI toàn cầu do AMF này đảm nhiệm.",
+        "ts": "TS 38.413 §9.3.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "PLMN Support List",
+        "giai_thich": "Danh sách các mạng PLMN cùng Slice Support mà AMF hỗ trợ phục vụ.",
+        "ts": "TS 38.413 §9.3.1.54",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.6.2"
   },
   "22": {
     "stt": 22,
@@ -444,28 +761,59 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.6.1",
     "giai_thich": "Bản tin 5GS Registration Request do UE gửi lên AMF để bắt đầu thủ tục đăng ký mạng 5GS; mang định danh thuê bao (SUCI hoặc 5G-GUTI), năng lực bảo mật và loại đăng ký khởi tạo.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "5GS registration type",
         "giai_thich": "Loại thủ tục đăng ký: khởi tạo (initial), di động (mobility), hoặc định kỳ (periodic).",
-        "ts": "TS 24.501 §9.11.3.7"
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
       },
       {
         "ten": "ngKSI",
         "giai_thich": "Chỉ số định danh tập khóa bảo mật NAS hiện tại của UE hoặc no-key.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh di động của UE gồm SUCI (được che dấu) hoặc 5G-GUTI đã cấp.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       },
       {
         "ten": "UE security capability",
         "giai_thich": "Danh sách các thuật toán mã hóa (NEA) và toàn vẹn (NIA) mà UE hỗ trợ.",
-        "ts": "TS 24.501 §9.11.3.54"
+        "ts": "TS 24.501 §9.11.3.54",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration type",
+        "giai_thich": "Loại thủ tục đăng ký: khởi tạo (initial), di động (mobility), hoặc định kỳ (periodic).",
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số định danh tập khóa bảo mật NAS hiện tại của UE hoặc no-key.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh di động của UE gồm SUCI (được che dấu) hoặc 5G-GUTI đã cấp.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      },
+      {
+        "ten": "UE security capability",
+        "giai_thich": "Danh sách các thuật toán mã hóa (NEA) và toàn vẹn (NIA) mà UE hỗ trợ.",
+        "ts": "TS 24.501 §9.11.3.54",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.6.1"
   },
   "23": {
     "stt": 23,
@@ -475,28 +823,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.5.1",
     "giai_thich": "Bản tin NGAP InitialUEMessage do gNB gửi lên AMF qua giao diện N2 khi nhận bản tin NAS đầu tiên từ UE; gán định danh RAN UE NGAP ID và chuyển tiếp nguyên vẹn Registration Request trong trường NAS-PDU.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE duy nhất do trạm gNB phân bổ trên giao diện N2.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "NAS-PDU",
         "giai_thich": "Gói tin tầng NAS nhận từ UE được gNB đóng gói chuyển tiếp nguyên vẹn tới AMF.",
-        "ts": "TS 38.413 §9.3.3.4"
+        "ts": "TS 38.413 §9.3.3.4",
+        "presence": "M"
       },
       {
         "ten": "User Location Information",
         "giai_thich": "Thông tin vị trí địa lý của UE gồm Cell ID (NR CGI) và Tracking Area (TAI).",
-        "ts": "TS 38.413 §9.3.2.1"
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
       },
       {
         "ten": "RRC Establishment Cause",
         "giai_thich": "Lý do thiết lập kết nối mức RRC được sao chép từ Msg3.",
-        "ts": "TS 38.413 §9.3.1.22"
+        "ts": "TS 38.413 §9.3.1.22",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE duy nhất do trạm gNB phân bổ trên giao diện N2.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "NAS-PDU",
+        "giai_thich": "Gói tin tầng NAS nhận từ UE được gNB đóng gói chuyển tiếp nguyên vẹn tới AMF.",
+        "ts": "TS 38.413 §9.3.3.4",
+        "presence": "M"
+      },
+      {
+        "ten": "User Location Information",
+        "giai_thich": "Thông tin vị trí địa lý của UE gồm Cell ID (NR CGI) và Tracking Area (TAI).",
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RRC Establishment Cause",
+        "giai_thich": "Lý do thiết lập kết nối mức RRC được sao chép từ Msg3.",
+        "ts": "TS 38.413 §9.3.1.22",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.5.1"
   },
   "24": {
     "stt": 24,
@@ -506,13 +885,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.21",
     "giai_thich": "Bản tin 5GS Identity Request do AMF gửi tới UE để yêu cầu UE gửi lại định danh (như SUCI/IMSI hoặc IMEI/IMEISV) khi AMF không nhận diện được định danh tạm thời 5G-GUTI trước đó.",
+    "ie": [
+      {
+        "ten": "5GS identity type",
+        "giai_thich": "Loại định danh yêu cầu cung cấp gồm SUCI, 5G-GUTI, IMEI, IMEISV hoặc 5G-S-TMSI.",
+        "ts": "TS 24.501 §9.11.3.3",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GS identity type",
         "giai_thich": "Loại định danh yêu cầu cung cấp gồm SUCI, 5G-GUTI, IMEI, IMEISV hoặc 5G-S-TMSI.",
-        "ts": "TS 24.501 §9.11.3.3"
+        "ts": "TS 24.501 §9.11.3.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.21"
   },
   "25": {
     "stt": 25,
@@ -522,13 +911,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.22",
     "giai_thich": "Bản tin 5GS Identity Response do UE gửi trả lời AMF chứa định danh được yêu cầu; thường là SUCI được mã hóa bằng thuật toán ECIES bảo vệ danh tính thuê bao trên đường truyền vô tuyến.",
+    "ie": [
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Giá trị định danh cụ thể của thuê bao thỏa mãn yêu cầu của Identity Request.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Giá trị định danh cụ thể của thuê bao thỏa mãn yêu cầu của Identity Request.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.22"
   },
   "26": {
     "stt": 26,
@@ -538,18 +937,35 @@
     "dissector": "`http`",
     "ts": "TS 29.509 §5.2.2.2.2",
     "giai_thich": "Bản tin HTTP POST Nausf_UEAuthentication_Authenticate Request do AMF gửi tới AUSF qua giao diện SBI Nausf; truyền SUCI và tên mạng phục vụ Serving Network Name để bắt đầu xác thực 5G-AKA.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "supiOrSuci",
         "giai_thich": "Chuỗi định danh SUCI hoặc SUPI của thuê bao cần xác thực.",
-        "ts": "TS 29.509 §6.1.6.2.2"
+        "ts": "TS 29.509 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "servingNetworkName",
         "giai_thich": "Tên mạng phục vụ chuẩn hóa theo định dạng 5G:mncXXX.mccYYY.3gppnetwork.org.",
-        "ts": "TS 29.509 §6.1.6.2.2"
+        "ts": "TS 29.509 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "supiOrSuci",
+        "giai_thich": "Chuỗi định danh SUCI hoặc SUPI của thuê bao cần xác thực.",
+        "ts": "TS 29.509 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "servingNetworkName",
+        "giai_thich": "Tên mạng phục vụ chuẩn hóa theo định dạng 5G:mncXXX.mccYYY.3gppnetwork.org.",
+        "ts": "TS 29.509 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.509/s/5.2.2.2.2"
   },
   "27": {
     "stt": 27,
@@ -559,13 +975,23 @@
     "dissector": "`http`",
     "ts": "TS 29.503 §5.2.2.2.2",
     "giai_thich": "Bản tin HTTP POST Nudm_UEAuthentication_Get Request do AUSF gửi sang UDM/ARPF để yêu cầu sinh véc-tơ xác thực 5G-AKA dựa trên khóa bí mật K lưu trong SIM.",
+    "ie": [
+      {
+        "ten": "servingNetworkName",
+        "giai_thich": "Tên mạng phục vụ dùng để tính khóa trung gian K_AUSF và RES* trong hàm KDF.",
+        "ts": "TS 29.503 §6.3.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "servingNetworkName",
         "giai_thich": "Tên mạng phục vụ dùng để tính khóa trung gian K_AUSF và RES* trong hàm KDF.",
-        "ts": "TS 29.503 §6.3.6.2.2"
+        "ts": "TS 29.503 §6.3.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.503/s/5.2.2.2.2"
   },
   "28": {
     "stt": 28,
@@ -575,18 +1001,35 @@
     "dissector": "`http`",
     "ts": "TS 29.503 §5.2.2.2.3",
     "giai_thich": "Bản tin HTTP Response Nudm_UEAuthentication_Get Response do UDM trả về cho AUSF mang bộ véc-tơ xác thực 5G-AKA (RAND, AUTN, HXRES*, K_AUSF) sau khi chạy thuật toán Milenage và KDF.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "authType",
         "giai_thich": "Phương thức xác thực được lựa chọn (5G_AKA hoặc EAP_AKA_PRIME).",
-        "ts": "TS 29.503 §6.3.6.2.3"
+        "ts": "TS 29.503 §6.3.6.2.3",
+        "presence": "M"
       },
       {
         "ten": "5gAuthData",
         "giai_thich": "Dữ liệu xác thực gồm số ngẫu nhiên RAND, token AUTN và giá trị băm HXRES*.",
-        "ts": "TS 29.503 §6.3.6.2.3"
+        "ts": "TS 29.503 §6.3.6.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "authType",
+        "giai_thich": "Phương thức xác thực được lựa chọn (5G_AKA hoặc EAP_AKA_PRIME).",
+        "ts": "TS 29.503 §6.3.6.2.3",
+        "presence": "M"
+      },
+      {
+        "ten": "5gAuthData",
+        "giai_thich": "Dữ liệu xác thực gồm số ngẫu nhiên RAND, token AUTN và giá trị băm HXRES*.",
+        "ts": "TS 29.503 §6.3.6.2.3",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.503/s/5.2.2.2.3"
   },
   "29": {
     "stt": 29,
@@ -596,18 +1039,35 @@
     "dissector": "`http`",
     "ts": "TS 29.509 §5.2.2.2.3",
     "giai_thich": "Bản tin HTTP Response Nausf_UEAuthentication_Authenticate Response do AUSF gửi về AMF cung cấp RAND, AUTN và khóa K_SEAF dùng để phái sinh khóa AMF K_AMF.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "authType",
         "giai_thich": "Phương thức xác thực 5G-AKA.",
-        "ts": "TS 29.509 §6.1.6.2.3"
+        "ts": "TS 29.509 §6.1.6.2.3",
+        "presence": "M"
       },
       {
         "ten": "5gAuthData",
         "giai_thich": "Chứa số ngẫu nhiên RAND, mã xác thực mạng AUTN và liên kết resource URI.",
-        "ts": "TS 29.509 §6.1.6.2.3"
+        "ts": "TS 29.509 §6.1.6.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "authType",
+        "giai_thich": "Phương thức xác thực 5G-AKA.",
+        "ts": "TS 29.509 §6.1.6.2.3",
+        "presence": "M"
+      },
+      {
+        "ten": "5gAuthData",
+        "giai_thich": "Chứa số ngẫu nhiên RAND, mã xác thực mạng AUTN và liên kết resource URI.",
+        "ts": "TS 29.509 §6.1.6.2.3",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.509/s/5.2.2.2.3"
   },
   "30": {
     "stt": 30,
@@ -617,18 +1077,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.1",
     "giai_thich": "Bản tin 5GS Authentication Request do AMF gửi tới UE mang ngKSI và tham số ABBA; các tham số RAND và AUTN là tùy chọn (Presence=O theo Table 8.2.1.1.1) khi mạng yêu cầu UE xác thực SIM.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "ngKSI",
-        "giai_thich": "Chỉ số tập khóa nhận diện khóa K_AMF sẽ được kích hoạt sau xác thực.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "giai_thich": "Chỉ số tập khóa nhận dạng khóa bảo mật NAS K_amf.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "ABBA",
-        "giai_thich": "Tham số Anti-Bidding down Between Architectures chống tấn công hạ cấp thuật toán.",
-        "ts": "TS 24.501 §9.11.3.10"
+        "giai_thich": "Tham số Anti-Bidding down Between Architectures chống tấn công hạ cấp an ninh mạng.",
+        "ts": "TS 24.501 §9.11.3.10",
+        "presence": "M"
+      },
+      {
+        "ten": "RAND",
+        "giai_thich": "Số ngẫu nhiên thử thách từ mạng dùng để tạo khóa và tính kết quả xác thực.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "O"
+      },
+      {
+        "ten": "AUTN",
+        "giai_thich": "Mã xác thực mạng gồm SQN xor AK, AMF và MAC xác thực mạng với UE.",
+        "ts": "TS 24.501 §9.11.3.15",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số tập khóa nhận dạng khóa bảo mật NAS K_amf.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "ABBA",
+        "giai_thich": "Tham số Anti-Bidding down Between Architectures chống tấn công hạ cấp an ninh mạng.",
+        "ts": "TS 24.501 §9.11.3.10",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.1"
   },
   "31": {
     "stt": 31,
@@ -638,13 +1127,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.2",
     "giai_thich": "Bản tin 5GS Authentication Response do UE gửi trả AMF sau khi USIM kiểm tra AUTN thành công; mang giá trị tính toán phản hồi RES* độ dài 128 bit để mạng đối soát.",
+    "ie": [
+      {
+        "ten": "Authentication response parameter",
+        "giai_thich": "Giá trị phản hồi xác thực RES* độ dài 128 bit do USIM tính toán.",
+        "ts": "TS 24.501 §9.11.3.16",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Authentication response parameter",
         "giai_thich": "Giá trị phản hồi xác thực RES* độ dài 128 bit do USIM tính toán.",
-        "ts": "TS 24.501 §9.11.3.16"
+        "ts": "TS 24.501 §9.11.3.16",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.2"
   },
   "32": {
     "stt": 32,
@@ -654,13 +1153,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.4",
     "giai_thich": "Bản tin 5GS Authentication Failure (mã lỗi MAC failure) do UE gửi khi USIM phát hiện mã MAC tính từ AUTN không khớp, cảnh báo mạng đang bị giả mạo.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân lỗi từ chối xác thực #20 (MAC failure).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân lỗi từ chối xác thực #20 (MAC failure).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.4"
   },
   "33": {
     "stt": 33,
@@ -670,13 +1179,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.4",
     "giai_thich": "Bản tin 5GS Authentication Failure (mã lỗi Synch failure) do UE gửi kèm tham số AUTS khi số chuỗi SQN trong SIM bị lệch so với bộ đếm của mạng lõi để yêu cầu tái đồng bộ SQN.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân lỗi từ chối xác thực #21 (Synch failure).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân lỗi từ chối xác thực #21 (Synch failure).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.4"
   },
   "34": {
     "stt": 34,
@@ -686,13 +1205,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.5",
     "giai_thich": "Bản tin 5GS Authentication Reject do AMF phát tới UE khi việc kiểm tra RES* thất bại hoặc UDM báo thuê bao không hợp lệ, chấm dứt ngay thủ tục đăng ký mạng.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối xác thực của mạng 5GMM (thường là mã #9 Illegal UE).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân từ chối xác thực của mạng 5GMM (thường là mã #9 Illegal UE).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.5"
   },
   "35": {
     "stt": 35,
@@ -702,23 +1231,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.25",
     "giai_thich": "Bản tin NAS Security Mode Command do AMF gửi tới UE để thiết lập bối cảnh an toàn NAS; mang thuật toán mã hóa (5G-EA) và bảo vệ toàn vẹn (5G-IA) đã chọn; bắt buộc bảo vệ toàn vẹn.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Selected NAS security algorithms",
         "giai_thich": "Chỉ thị cặp thuật toán toàn vẹn và mã hóa NAS do mạng phê duyệt.",
-        "ts": "TS 24.501 §9.11.3.34"
+        "ts": "TS 24.501 §9.11.3.34",
+        "presence": "M"
       },
       {
         "ten": "ngKSI",
         "giai_thich": "Chỉ số tập khóa xác định bộ khóa bảo mật NAS hiện hành.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "Replayed UE security capabilities",
         "giai_thich": "Năng lực bảo mật của UE được AMF phản hồi lại để chống tấn công can thiệp.",
-        "ts": "TS 24.501 §9.11.3.54"
+        "ts": "TS 24.501 §9.11.3.54",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Selected NAS security algorithms",
+        "giai_thich": "Chỉ thị cặp thuật toán toàn vẹn và mã hóa NAS do mạng phê duyệt.",
+        "ts": "TS 24.501 §9.11.3.34",
+        "presence": "M"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số tập khóa xác định bộ khóa bảo mật NAS hiện hành.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "Replayed UE security capabilities",
+        "giai_thich": "Năng lực bảo mật của UE được AMF phản hồi lại để chống tấn công can thiệp.",
+        "ts": "TS 24.501 §9.11.3.54",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.25"
   },
   "36": {
     "stt": 36,
@@ -728,13 +1281,16 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.26",
     "giai_thich": "Bản tin NAS Security Mode Complete do UE gửi trả lời AMF xác nhận đã bật thuật toán bảo mật NAS; bản tin được bảo vệ toàn vẹn bằng khóa K_NASint và có thể chở số IMEISV của máy.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "5GS mobile identity",
-        "giai_thich": "Mã định danh thiết bị IMEISV của UE được mã hóa truyền an toàn về AMF.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ten": "IMEISV",
+        "giai_thich": "Số nhận dạng thiết bị di động quốc tế kèm phiên bản phần mềm theo yêu cầu từ AMF.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": [],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.26"
   },
   "37": {
     "stt": 37,
@@ -744,13 +1300,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.27",
     "giai_thich": "Bản tin NAS Security Mode Reject do UE gửi trả về AMF khi việc kiểm tra mã toàn vẹn MAC trên Security Mode Command thất bại hoặc thuật toán không được hỗ trợ.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối chế độ bảo mật NAS (thường là #24 Security mode rejected).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân từ chối chế độ bảo mật NAS (thường là #24 Security mode rejected).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.27"
   },
   "38": {
     "stt": 38,
@@ -760,18 +1326,35 @@
     "dissector": "`http`",
     "ts": "TS 29.503 §5.3.2.2.2",
     "giai_thich": "Bản tin HTTP PUT Nudm_UECM_Registration do AMF gửi tới UDM để đăng ký AMF hiện tại đang phục vụ UE và nhận thông báo khi có sự kiện di động sang AMF khác.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "amfInstanceId",
         "giai_thich": "UUID định danh cá thể AMF đang phục vụ phiên đăng ký của thuê bao.",
-        "ts": "TS 29.503 §6.2.6.2.2"
+        "ts": "TS 29.503 §6.2.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "guami",
         "giai_thich": "Định danh toàn cầu duy nhất GUAMI của AMF đăng ký quyền quản lý kết nối.",
-        "ts": "TS 29.503 §6.2.6.2.2"
+        "ts": "TS 29.503 §6.2.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "amfInstanceId",
+        "giai_thich": "UUID định danh cá thể AMF đang phục vụ phiên đăng ký của thuê bao.",
+        "ts": "TS 29.503 §6.2.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "guami",
+        "giai_thich": "Định danh toàn cầu duy nhất GUAMI của AMF đăng ký quyền quản lý kết nối.",
+        "ts": "TS 29.503 §6.2.6.2.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.503/s/5.3.2.2.2"
   },
   "39": {
     "stt": 39,
@@ -781,13 +1364,23 @@
     "dissector": "`http`",
     "ts": "TS 29.503 §5.2.2.2",
     "giai_thich": "Bản tin HTTP GET Nudm_SDM_Get do AMF gửi truy vấn UDM để lấy hồ sơ dữ liệu thuê bao bao gồm danh sách phân đoạn mạng đăng ký (Subscribed S-NSSAI) và thông tin cấu hình AMBR.",
+    "ie": [
+      {
+        "ten": "supported-features",
+        "giai_thich": "Các tính năng dịch vụ quản lý dữ liệu thuê bao mà AMF hỗ trợ xử lý.",
+        "ts": "TS 29.503 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "supported-features",
         "giai_thich": "Các tính năng dịch vụ quản lý dữ liệu thuê bao mà AMF hỗ trợ xử lý.",
-        "ts": "TS 29.503 §6.1.6.2.2"
+        "ts": "TS 29.503 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.503/s/5.2.2.2"
   },
   "40": {
     "stt": 40,
@@ -797,13 +1390,23 @@
     "dissector": "`http`",
     "ts": "TS 29.503 §5.2.2.3",
     "giai_thich": "Bản tin HTTP POST Nudm_SDM_Subscribe do AMF gửi tới UDM để đăng ký nhận thông báo thay đổi hồ sơ dữ liệu thuê bao tự động khi người dùng thay đổi gói cước.",
+    "ie": [
+      {
+        "ten": "subscriptionData",
+        "giai_thich": "Đường dẫn callback URI và loại dữ liệu thuê bao mà AMF đăng ký lắng nghe.",
+        "ts": "TS 29.503 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "subscriptionData",
         "giai_thich": "Đường dẫn callback URI và loại dữ liệu thuê bao mà AMF đăng ký lắng nghe.",
-        "ts": "TS 29.503 §6.1.6.2.2"
+        "ts": "TS 29.503 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.503/s/5.2.2.3"
   },
   "41": {
     "stt": 41,
@@ -813,33 +1416,71 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.2.1",
     "giai_thich": "Bản tin NGAP InitialContextSetupRequest do AMF gửi sang gNB yêu cầu khởi tạo ngữ cảnh UE mức vô tuyến; mang khóa K_gNB cho bảo mật AS, năng lực bảo mật và danh sách kênh mang cần lập.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE duy nhất do AMF phân bổ trên liên kết N2.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh kết nối phía trạm gNB đối ứng với AMF UE NGAP ID.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "UE Aggregate Maximum Bit Rate",
         "giai_thich": "Băng thông tổng tối đa cho phép của UE trên hướng đường lên và đường xuống.",
-        "ts": "TS 38.413 §9.3.1.28"
+        "ts": "TS 38.413 §9.3.1.28",
+        "presence": "M"
       },
       {
         "ten": "UESecurityCapabilities",
         "giai_thich": "Danh sách các thuật toán mật mã mức AS (NR Encryption / Integrity) hỗ trợ.",
-        "ts": "TS 38.413 §9.3.1.86"
+        "ts": "TS 38.413 §9.3.1.86",
+        "presence": "M"
       },
       {
         "ten": "SecurityKey",
         "giai_thich": "Khóa bảo mật trạm gốc K_gNB dùng để phái sinh khóa bảo vệ tầng PDCP Uu.",
-        "ts": "TS 38.413 §9.3.1.87"
+        "ts": "TS 38.413 §9.3.1.87",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE duy nhất do AMF phân bổ trên liên kết N2.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh kết nối phía trạm gNB đối ứng với AMF UE NGAP ID.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "UE Aggregate Maximum Bit Rate",
+        "giai_thich": "Băng thông tổng tối đa cho phép của UE trên hướng đường lên và đường xuống.",
+        "ts": "TS 38.413 §9.3.1.28",
+        "presence": "M"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Danh sách các thuật toán mật mã mức AS (NR Encryption / Integrity) hỗ trợ.",
+        "ts": "TS 38.413 §9.3.1.86",
+        "presence": "M"
+      },
+      {
+        "ten": "SecurityKey",
+        "giai_thich": "Khóa bảo mật trạm gốc K_gNB dùng để phái sinh khóa bảo vệ tầng PDCP Uu.",
+        "ts": "TS 38.413 §9.3.1.87",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.2.1"
   },
   "42": {
     "stt": 42,
@@ -849,11 +1490,20 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 SecurityModeCommand",
     "giai_thich": "Bản tin RRC SecurityModeCommand do gNB gửi tới UE trên SRB1 để kích hoạt mã hóa và bảo vệ toàn vẹn tầng AS; mang thuật toán mật mã được gNB chọn lọc và bắt đầu kiểm soát toàn vẹn mức PDCP.",
+    "ie": [
+      {
+        "ten": "securityConfigSMC",
+        "giai_thich": "Cấu hình thuật toán bảo mật AS gồm cipheringAlgorithm và integrityProtAlgorithm.",
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "securityConfigSMC",
         "giai_thich": "Cấu hình thuật toán bảo mật AS gồm cipheringAlgorithm và integrityProtAlgorithm.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
       }
     ]
   },
@@ -865,11 +1515,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 SecurityModeComplete",
     "giai_thich": "Bản tin RRC SecurityModeComplete do UE gửi trả lời gNB trên SRB1 xác nhận tầng AS đã bật bảo vệ toàn vẹn và mã hóa thành công; được bảo vệ toàn vẹn bởi thuật toán NIA đã chọn.",
+    "ie": [
+      {
+        "ten": "criticalExtensions",
+        "giai_thich": "Cấu trúc mở rộng hoàn tất thủ tục thiết lập chế độ an toàn vô tuyến.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "criticalExtensions",
         "giai_thich": "Cấu trúc mở rộng hoàn tất thủ tục thiết lập chế độ an toàn vô tuyến.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -881,11 +1540,20 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 UECapabilityEnquiry",
     "giai_thich": "Bản tin RRC UECapabilityEnquiry gửi từ gNB sau khi kênh SRB1 đã bật bảo vệ an toàn; yêu cầu UE báo cáo năng lực chi tiết về các băng tần vô tuyến và tính năng NR hỗ trợ.",
+    "ie": [
+      {
+        "ten": "ue-CapabilityRAT-RequestList",
+        "giai_thich": "Danh sách các hệ thống vô tuyến (NR, E-UTRA, MR-DC) cần UE truy xuất năng lực.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "ue-CapabilityRAT-RequestList",
         "giai_thich": "Danh sách các hệ thống vô tuyến (NR, E-UTRA, MR-DC) cần UE truy xuất năng lực.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -897,13 +1565,15 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 UECapabilityInformation",
     "giai_thich": "Bản tin RRC UECapabilityInformation do UE gửi lên gNB chứa container dữ liệu năng lực phần cứng vô tuyến UE-NR-Capability gồm băng tần, MIMO, điều chế 256-QAM và tính năng đo kiểm.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "ue-CapabilityRAT-ContainerList",
         "giai_thich": "Danh sách các gói container chứa cấu trúc bit năng lực chuẩn hóa của thiết bị.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "46": {
     "stt": 46,
@@ -913,23 +1583,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.13.1",
     "giai_thich": "Bản tin NGAP UERadioCapabilityInfoIndication do gNB gửi lên AMF để lưu trữ vĩnh viễn năng lực vô tuyến của UE trong mạng lõi, tránh phải truy vấn lại UE ở các lần kết nối sau.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "UE Radio Capability",
         "giai_thich": "Chuỗi nhị phân đóng gói thông tin năng lực vô tuyến nhận từ UE.",
-        "ts": "TS 38.413 §9.3.1.74"
+        "ts": "TS 38.413 §9.3.1.74",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "UE Radio Capability",
+        "giai_thich": "Chuỗi nhị phân đóng gói thông tin năng lực vô tuyến nhận từ UE.",
+        "ts": "TS 38.413 §9.3.1.74",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.13.1"
   },
   "47": {
     "stt": 47,
@@ -939,23 +1633,35 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.7",
     "giai_thich": "Bản tin 5GS Registration Accept do AMF gửi tới UE báo hiệu đăng ký mạng thành công; cấp định danh 5G-GUTI chính thức, danh sách vùng theo dõi TAI List và thông tin phân đoạn NSSAI.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "5GS registration result",
-        "giai_thich": "Kết quả đăng ký mạng chỉ thị dịch vụ 3GPP access hoặc Non-3GPP access.",
-        "ts": "TS 24.501 §9.11.3.6"
+        "giai_thich": "Kết quả đăng ký mạng 5GS xác nhận quyền truy cập qua 3GPP hoặc non-3GPP.",
+        "ts": "TS 24.501 §9.11.3.6",
+        "presence": "M"
       },
       {
         "ten": "5G-GUTI",
-        "giai_thich": "Định danh toàn cầu duy nhất cấp phát cho UE sử dụng cho các thủ tục tiếp theo.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "giai_thich": "Định danh tạm thời toàn cầu phân bổ cho UE để bảo mật định danh thuê bao thực SUPI.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "O"
       },
       {
         "ten": "TAI list",
-        "giai_thich": "Danh sách các vùng theo dõi tracking area mà UE được phép di chuyển tự do không cần cập nhật.",
-        "ts": "TS 24.501 §9.11.3.9"
+        "giai_thich": "Danh sách các vùng theo dõi Tracking Area mà UE được phép đăng ký hoạt động.",
+        "ts": "TS 24.501 §9.11.3.9",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration result",
+        "giai_thich": "Kết quả đăng ký mạng 5GS xác nhận quyền truy cập qua 3GPP hoặc non-3GPP.",
+        "ts": "TS 24.501 §9.11.3.6",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.7"
   },
   "48": {
     "stt": 48,
@@ -965,13 +1671,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
     "giai_thich": "Bản tin RRCReconfiguration gửi từ gNB tới UE dùng để cấu hình lại thông số tài nguyên; ở giai đoạn này dùng để chở bản tin Registration Accept và thiết lập kênh mang báo hiệu SRB2.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "radioBearerConfig",
         "giai_thich": "Cấu hình kênh mang vô tuyến bổ sung (SRB2) phục vụ truyền tin NAS.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "49": {
     "stt": 49,
@@ -981,11 +1689,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
     "giai_thich": "Bản tin RRCReconfigurationComplete do UE gửi lên gNB trên SRB1 xác nhận thiết bị đã áp dụng thành công toàn bộ cấu hình tài nguyên mới của bản tin RRCReconfiguration.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số phiên giao dịch đối ứng với bản tin RRCReconfiguration trước đó.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số phiên giao dịch đối ứng với bản tin RRCReconfiguration trước đó.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -997,18 +1714,35 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.2.2",
     "giai_thich": "Bản tin NGAP InitialContextSetupResponse do gNB gửi trả AMF báo cáo đã hoàn tất thiết lập ngữ cảnh kết nối UE mức vô tuyến thành công.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.2.2"
   },
   "51": {
     "stt": 51,
@@ -1018,13 +1752,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.8",
     "giai_thich": "Bản tin 5GS Registration Complete do UE gửi lên AMF xác nhận đã nhận 5G-GUTI mới thành công; kết thúc trọn vẹn thủ tục đăng ký ban đầu vào mạng 5G SA.",
+    "ie": [
+      {
+        "ten": "5GS registration complete message identity",
+        "giai_thich": "Định danh kiểu bản tin hoàn tất thủ tục đăng ký mạng.",
+        "ts": "TS 24.501 §8.2.8",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GS registration complete message identity",
         "giai_thich": "Định danh kiểu bản tin hoàn tất thủ tục đăng ký mạng.",
-        "ts": "TS 24.501 §8.2.8"
+        "ts": "TS 24.501 §8.2.8",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.8"
   },
   "52": {
     "stt": 52,
@@ -1034,13 +1778,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.19",
     "giai_thich": "Bản tin 5GS Configuration Update Command do AMF chủ động gửi tới UE khi cần cập nhật thông tin vùng theo dõi, danh sách NSSAI hoặc yêu cầu xác thực lại thông tin thẻ SIM.",
+    "ie": [
+      {
+        "ten": "Configuration update indication",
+        "giai_thich": "Cờ chỉ thị UE có cần gửi bản tin phản hồi hoàn tất hay không.",
+        "ts": "TS 24.501 §9.11.3.18",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Configuration update indication",
         "giai_thich": "Cờ chỉ thị UE có cần gửi bản tin phản hồi hoàn tất hay không.",
-        "ts": "TS 24.501 §9.11.3.18"
+        "ts": "TS 24.501 §9.11.3.18",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.19"
   },
   "53": {
     "stt": 53,
@@ -1050,13 +1804,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.20",
     "giai_thich": "Bản tin 5GS Configuration Update Complete do UE gửi trả lời AMF xác nhận đã áp dụng thành công các thông số cấu hình mạng mới vừa cập nhật.",
+    "ie": [
+      {
+        "ten": "Configuration update complete message identity",
+        "giai_thich": "Mã nhận diện bản tin hoàn tất cập nhật cấu hình thiết bị.",
+        "ts": "TS 24.501 §8.2.20",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Configuration update complete message identity",
         "giai_thich": "Mã nhận diện bản tin hoàn tất cập nhật cấu hình thiết bị.",
-        "ts": "TS 24.501 §8.2.20"
+        "ts": "TS 24.501 §8.2.20",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.20"
   },
   "54": {
     "stt": 54,
@@ -1066,12 +1830,22 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 33.501 Phụ lục C.4",
     "giai_thich": "Sự kiện mật mã tính toán mã hóa SUCI Profile A tại UE sử dụng hệ mật đường cong Elliptic Curve Curve25519 để che giấu SUPI bảo vệ danh tính thuê bao trên sóng vô tuyến.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số thuật toán gồm khóa công khai của mạng lõi HN Public Key và cặp khóa tạm thời Ephemeral Key.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Các tham số thuật toán gồm khóa công khai của mạng lõi HN Public Key và cặp khóa tạm thời Ephemeral Key.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -1083,12 +1857,22 @@
     "dissector": "`không có trong pcap`",
     "ts": "TS 33.501 Phụ lục C.4",
     "giai_thich": "Sự kiện mật mã giải mã SUCI tại chức năng SIDF/UDM của mạng lõi để khôi phục số nhận dạng gốc SUPI (IMSI) từ bản tin mã hóa SUCI bằng khóa riêng của nhà mạng.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Khóa riêng Home Network Private Key và véc-tơ dẫn xuất KDF Profile A.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Khóa riêng Home Network Private Key và véc-tơ dẫn xuất KDF Profile A.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -1100,33 +1884,71 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.1",
     "giai_thich": "Bản tin 5GSM PDU Session Establishment Request do UE gửi yêu cầu tạo phiên dữ liệu người dùng mới; chỉ định PDU Session ID, loại phiên (IPv4/IPv6/Ethernet) và chế độ duy trì SSC Mode.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh duy nhất của phiên kết nối PDU Session (1..15).",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Định danh phiên giao dịch thủ tục Procedure Transaction Identity gán cho yêu cầu.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       },
       {
         "ten": "PDU session type",
         "giai_thich": "Loại địa chỉ gói dữ liệu của phiên gồm IPv4, IPv6, IPv4v6, Unstructured hoặc Ethernet.",
-        "ts": "TS 24.501 §9.11.4.11"
+        "ts": "TS 24.501 §9.11.4.11",
+        "presence": "M"
       },
       {
         "ten": "SSC mode",
         "giai_thich": "Chế độ liên tục phiên và dịch vụ Session and Service Continuity (chế độ 1, 2 hoặc 3).",
-        "ts": "TS 24.501 §9.11.4.16"
+        "ts": "TS 24.501 §9.11.4.16",
+        "presence": "M"
       },
       {
         "ten": "5GSM capability",
         "giai_thich": "Năng lực quản lý phiên dữ liệu 5GSM mà UE hỗ trợ.",
-        "ts": "TS 24.501 §9.11.4.1"
+        "ts": "TS 24.501 §9.11.4.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh duy nhất của phiên kết nối PDU Session (1..15).",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Định danh phiên giao dịch thủ tục Procedure Transaction Identity gán cho yêu cầu.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU session type",
+        "giai_thich": "Loại địa chỉ gói dữ liệu của phiên gồm IPv4, IPv6, IPv4v6, Unstructured hoặc Ethernet.",
+        "ts": "TS 24.501 §9.11.4.11",
+        "presence": "M"
+      },
+      {
+        "ten": "SSC mode",
+        "giai_thich": "Chế độ liên tục phiên và dịch vụ Session and Service Continuity (chế độ 1, 2 hoặc 3).",
+        "ts": "TS 24.501 §9.11.4.16",
+        "presence": "M"
+      },
+      {
+        "ten": "5GSM capability",
+        "giai_thich": "Năng lực quản lý phiên dữ liệu 5GSM mà UE hỗ trợ.",
+        "ts": "TS 24.501 §9.11.4.1",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.1"
   },
   "57": {
     "stt": 57,
@@ -1136,23 +1958,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.10",
     "giai_thich": "Bản tin 5GMM UL NAS Transport do UE dùng để đóng gói và vận chuyển các bản tin quản lý phiên 5GSM (như PDU Session Establishment Request) qua kênh báo hiệu 5GMM tới AMF.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Payload container type",
         "giai_thich": "Chỉ thị loại nội dung mang theo là bản tin 5GSM hay SMS, LPP.",
-        "ts": "TS 24.501 §9.11.3.40"
+        "ts": "TS 24.501 §9.11.3.40",
+        "presence": "M"
       },
       {
         "ten": "Payload container",
         "giai_thich": "Khối dữ liệu chứa bản tin 5GSM được vận chuyển.",
-        "ts": "TS 24.501 §9.11.3.39"
+        "ts": "TS 24.501 §9.11.3.39",
+        "presence": "M"
       },
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU tương ứng với gói tin chuyển tiếp.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Payload container type",
+        "giai_thich": "Chỉ thị loại nội dung mang theo là bản tin 5GSM hay SMS, LPP.",
+        "ts": "TS 24.501 §9.11.3.40",
+        "presence": "M"
+      },
+      {
+        "ten": "Payload container",
+        "giai_thich": "Khối dữ liệu chứa bản tin 5GSM được vận chuyển.",
+        "ts": "TS 24.501 §9.11.3.39",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU tương ứng với gói tin chuyển tiếp.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.10"
   },
   "58": {
     "stt": 58,
@@ -1162,28 +2008,59 @@
     "dissector": "`http`",
     "ts": "TS 29.502 §5.2.2.2.1",
     "giai_thich": "Bản tin HTTP POST Nsmf_PDUSession_CreateSMContext Request do AMF gửi tới SMF qua giao diện Nsmf để yêu cầu tạo ngữ cảnh quản lý phiên dữ liệu mới cho thuê bao.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "supi",
         "giai_thich": "Định danh thuê bao vĩnh viễn SUPI của người dùng.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "pduSessionId",
         "giai_thich": "Định danh phiên PDU cần khởi tạo ngữ cảnh tại SMF.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "dnn",
         "giai_thich": "Tên mạng dữ liệu Data Network Name trỏ tới đích đến dịch vụ Internet hoặc IMS.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "sNssai",
         "giai_thich": "Thông tin phân đoạn mạng gồm Single Network Slice Selection Assistance Information.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "supi",
+        "giai_thich": "Định danh thuê bao vĩnh viễn SUPI của người dùng.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "pduSessionId",
+        "giai_thich": "Định danh phiên PDU cần khởi tạo ngữ cảnh tại SMF.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "dnn",
+        "giai_thich": "Tên mạng dữ liệu Data Network Name trỏ tới đích đến dịch vụ Internet hoặc IMS.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "sNssai",
+        "giai_thich": "Thông tin phân đoạn mạng gồm Single Network Slice Selection Assistance Information.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.502/s/5.2.2.2.1"
   },
   "59": {
     "stt": 59,
@@ -1193,13 +2070,23 @@
     "dissector": "`http`",
     "ts": "TS 29.502 §5.2.2.2.2",
     "giai_thich": "Bản tin HTTP Response Nsmf_PDUSession_CreateSMContext Response do SMF trả về cho AMF kèm URI định danh ngữ cảnh quản lý phiên SMContext vừa được khởi tạo thành công.",
+    "ie": [
+      {
+        "ten": "smContextRef",
+        "giai_thich": "Đường dẫn tham chiếu URI đại diện cho ngữ cảnh quản lý phiên tại SMF.",
+        "ts": "TS 29.502 §6.1.6.2.3",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "smContextRef",
         "giai_thich": "Đường dẫn tham chiếu URI đại diện cho ngữ cảnh quản lý phiên tại SMF.",
-        "ts": "TS 29.502 §6.1.6.2.3"
+        "ts": "TS 29.502 §6.1.6.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.502/s/5.2.2.2.2"
   },
   "60": {
     "stt": 60,
@@ -1209,23 +2096,47 @@
     "dissector": "`http`",
     "ts": "TS 29.512 §5.2.2.2.1",
     "giai_thich": "Bản tin HTTP POST Npcf_SMPolicyControl_Create Request do SMF gửi tới PCF qua giao diện Npcf để truy vấn và thiết lập các chính sách quản lý chất lượng dịch vụ PCC cho phiên PDU.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "supi",
         "giai_thich": "Định danh thuê bao duy nhất phục vụ truy vấn gói cước chính sách.",
-        "ts": "TS 29.512 §6.1.6.2.2"
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "pduSessionId",
         "giai_thich": "Chỉ số phiên PDU chịu sự điều phối của quy tắc QoS.",
-        "ts": "TS 29.512 §6.1.6.2.2"
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "dnn",
         "giai_thich": "Tên mạng dữ liệu tương ứng với luồng chính sách.",
-        "ts": "TS 29.512 §6.1.6.2.2"
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "supi",
+        "giai_thich": "Định danh thuê bao duy nhất phục vụ truy vấn gói cước chính sách.",
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "pduSessionId",
+        "giai_thich": "Chỉ số phiên PDU chịu sự điều phối của quy tắc QoS.",
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "dnn",
+        "giai_thich": "Tên mạng dữ liệu tương ứng với luồng chính sách.",
+        "ts": "TS 29.512 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.512/s/5.2.2.2.1"
   },
   "61": {
     "stt": 61,
@@ -1235,13 +2146,23 @@
     "dissector": "`http`",
     "ts": "TS 29.512 §5.2.2.2.2",
     "giai_thich": "Bản tin HTTP Response Npcf_SMPolicyControl_Create Response do PCF trả về cung cấp các quy tắc chính sách PCC Rule, mức ưu tiên 5QI, băng thông AMBR và quy tắc lọc gói.",
+    "ie": [
+      {
+        "ten": "sessRules",
+        "giai_thich": "Tập hợp các quy tắc quản lý phiên và mức độ đảm bảo dịch vụ QoS.",
+        "ts": "TS 29.512 §6.1.6.2.3",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "sessRules",
         "giai_thich": "Tập hợp các quy tắc quản lý phiên và mức độ đảm bảo dịch vụ QoS.",
-        "ts": "TS 29.512 §6.1.6.2.3"
+        "ts": "TS 29.512 §6.1.6.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.512/s/5.2.2.2.2"
   },
   "62": {
     "stt": 62,
@@ -1251,18 +2172,35 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.4.4.1",
     "giai_thich": "Bản tin PFCP Association Setup Request do SMF gửi sang UPF trên giao diện N4 để khởi tạo mối liên kết điều khiển giữa phần điều khiển (CP) và phần chuyển tiếp mặt phẳng người dùng (UP).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Node ID",
-        "giai_thich": "Địa chỉ IP hoặc tên FQDN định danh nút mạng gửi yêu cầu.",
-        "ts": "TS 29.244 §8.2.38"
+        "giai_thich": "Định danh duy nhất của nút mạng phát yêu cầu (địa chỉ IPv4/IPv6 hoặc FQDN).",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
       },
       {
         "ten": "Recovery Time Stamp",
-        "giai_thich": "Thời điểm khởi động lại của node dùng để nhận diện sự cố sập nguồn mạng.",
-        "ts": "TS 29.244 §8.2.27"
+        "giai_thich": "Thời điểm khởi động lại gần nhất của nút mạng nhằm phát hiện sự cố khởi động.",
+        "ts": "TS 29.244 §8.2.65",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh duy nhất của nút mạng phát yêu cầu (địa chỉ IPv4/IPv6 hoặc FQDN).",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
+      },
+      {
+        "ten": "Recovery Time Stamp",
+        "giai_thich": "Thời điểm khởi động lại gần nhất của nút mạng nhằm phát hiện sự cố khởi động.",
+        "ts": "TS 29.244 §8.2.65",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.4.4.1"
   },
   "63": {
     "stt": 63,
@@ -1272,23 +2210,47 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.4.4.2",
     "giai_thich": "Bản tin PFCP Association Setup Response do UPF trả lời SMF xác nhận chấp thuận liên kết N4 và công bố các tính năng phần cứng hỗ trợ (như số lượng phiên tối đa, hỗ trợ đo lường URR).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Node ID",
         "giai_thich": "Định danh nút mạng UPF.",
-        "ts": "TS 29.244 §8.2.38"
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân chỉ thị kết quả xử lý yêu cầu liên kết thành công.",
-        "ts": "TS 29.244 §8.2.1"
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
       },
       {
         "ten": "Recovery Time Stamp",
         "giai_thich": "Mốc thời gian khôi phục của nút UPF.",
-        "ts": "TS 29.244 §8.2.27"
+        "ts": "TS 29.244 §8.2.27",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh nút mạng UPF.",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân chỉ thị kết quả xử lý yêu cầu liên kết thành công.",
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
+      },
+      {
+        "ten": "Recovery Time Stamp",
+        "giai_thich": "Mốc thời gian khôi phục của nút UPF.",
+        "ts": "TS 29.244 §8.2.27",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.4.4.2"
   },
   "64": {
     "stt": 64,
@@ -1298,28 +2260,59 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.2.1",
     "giai_thich": "Bản tin PFCP Session Establishment Request do SMF gửi tới UPF để cài đặt luồng chuyển tiếp dữ liệu gói tin cho phiên PDU; mang các quy tắc nhận diện gói PDR, chuyển tiếp FAR và quản lý QoS QER.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Node ID",
         "giai_thich": "Định danh nút SMF gửi yêu cầu thiết lập phiên.",
-        "ts": "TS 29.244 §8.2.38"
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
       },
       {
         "ten": "CP F-SEID",
         "giai_thich": "Định danh điểm cuối phiên phía mặt phẳng điều khiển phân bổ bởi SMF.",
-        "ts": "TS 29.244 §8.2.3"
+        "ts": "TS 29.244 §8.2.3",
+        "presence": "M"
       },
       {
         "ten": "Create PDR",
         "giai_thich": "Quy tắc nhận diện gói tin Packet Detection Rule điều phối luồng uplink và downlink.",
-        "ts": "TS 29.244 §8.2.6"
+        "ts": "TS 29.244 §8.2.6",
+        "presence": "M"
       },
       {
         "ten": "Create FAR",
         "giai_thich": "Quy tắc hành động chuyển tiếp Forwarding Action Rule chỉ định đích chuyển gói.",
-        "ts": "TS 29.244 §8.2.7"
+        "ts": "TS 29.244 §8.2.7",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh nút SMF gửi yêu cầu thiết lập phiên.",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
+      },
+      {
+        "ten": "CP F-SEID",
+        "giai_thich": "Định danh điểm cuối phiên phía mặt phẳng điều khiển phân bổ bởi SMF.",
+        "ts": "TS 29.244 §8.2.3",
+        "presence": "M"
+      },
+      {
+        "ten": "Create PDR",
+        "giai_thich": "Quy tắc nhận diện gói tin Packet Detection Rule điều phối luồng uplink và downlink.",
+        "ts": "TS 29.244 §8.2.6",
+        "presence": "M"
+      },
+      {
+        "ten": "Create FAR",
+        "giai_thich": "Quy tắc hành động chuyển tiếp Forwarding Action Rule chỉ định đích chuyển gói.",
+        "ts": "TS 29.244 §8.2.7",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.2.1"
   },
   "65": {
     "stt": 65,
@@ -1329,23 +2322,47 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.3",
     "giai_thich": "Bản tin PFCP Session Establishment Response do UPF gửi về cho SMF xác nhận đã thiết lập đường hầm dữ liệu thành công; cấp định danh điểm cuối UP F-SEID và TEID đường lên N3 GTP-U.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Node ID",
         "giai_thich": "Định danh nút mạng UPF.",
-        "ts": "TS 29.244 §8.2.38"
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân xác nhận thiết lập phiên thành công (Request accepted).",
-        "ts": "TS 29.244 §8.2.1"
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
       },
       {
         "ten": "UP F-SEID",
         "giai_thich": "Định danh điểm cuối phiên phía UPF sử dụng cho các sửa đổi sau này.",
-        "ts": "TS 29.244 §8.2.3"
+        "ts": "TS 29.244 §8.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh nút mạng UPF.",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân xác nhận thiết lập phiên thành công (Request accepted).",
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
+      },
+      {
+        "ten": "UP F-SEID",
+        "giai_thich": "Định danh điểm cuối phiên phía UPF sử dụng cho các sửa đổi sau này.",
+        "ts": "TS 29.244 §8.2.3",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.3"
   },
   "66": {
     "stt": 66,
@@ -1355,18 +2372,35 @@
     "dissector": "`http`",
     "ts": "TS 29.518 §5.2.2.3",
     "giai_thich": "Bản tin HTTP POST Namf_Communication_N1N2MessageTransfer do SMF gọi sang AMF để yêu cầu chuyển thông điệp N1 (PDU Session Establishment Accept) và thông điệp N2 xuống trạm gNB.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "n1MessageContainer",
         "giai_thich": "Container chứa gói tin NAS chuyển giao tới UE.",
-        "ts": "TS 29.518 §6.1.6.2.2"
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
       },
       {
         "ten": "n2InfoContainer",
         "giai_thich": "Container chứa gói tin NGAP N2 Session Resource Setup Request chuyển giao tới gNB.",
-        "ts": "TS 29.518 §6.1.6.2.2"
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "n1MessageContainer",
+        "giai_thich": "Container chứa gói tin NAS chuyển giao tới UE.",
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "n2InfoContainer",
+        "giai_thich": "Container chứa gói tin NGAP N2 Session Resource Setup Request chuyển giao tới gNB.",
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.518/s/5.2.2.3"
   },
   "67": {
     "stt": 67,
@@ -1376,38 +2410,83 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.2",
     "giai_thich": "Bản tin 5GSM PDU Session Establishment Accept do SMF phát tới UE chấp thuận phiên kết nối; cấp địa chỉ IP (PDU Address), danh sách quy tắc QoS Rule và băng thông tối đa của phiên.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU được kích hoạt.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Định danh giao dịch thủ tục đối ứng với yêu cầu trước đó.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       },
       {
         "ten": "Selected PDU session type",
         "giai_thich": "Loại địa chỉ mạng được cấp phát cho phiên.",
-        "ts": "TS 24.501 §9.11.4.11"
+        "ts": "TS 24.501 §9.11.4.11",
+        "presence": "M"
       },
       {
         "ten": "Selected SSC mode",
         "giai_thich": "Chế độ duy trì phiên được lựa chọn.",
-        "ts": "TS 24.501 §9.11.4.16"
+        "ts": "TS 24.501 §9.11.4.16",
+        "presence": "M"
       },
       {
         "ten": "Authorized QoS rules",
         "giai_thich": "Các quy tắc QoS định tuyến lưu lượng lên các luồng QoS Flow tương ứng.",
-        "ts": "TS 24.501 §9.11.4.13"
+        "ts": "TS 24.501 §9.11.4.13",
+        "presence": "M"
       },
       {
         "ten": "Session-AMBR",
         "giai_thich": "Tốc độ bit tối đa gộp trên toàn phiên của thiết bị.",
-        "ts": "TS 24.501 §9.11.4.14"
+        "ts": "TS 24.501 §9.11.4.14",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU được kích hoạt.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Định danh giao dịch thủ tục đối ứng với yêu cầu trước đó.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      },
+      {
+        "ten": "Selected PDU session type",
+        "giai_thich": "Loại địa chỉ mạng được cấp phát cho phiên.",
+        "ts": "TS 24.501 §9.11.4.11",
+        "presence": "M"
+      },
+      {
+        "ten": "Selected SSC mode",
+        "giai_thich": "Chế độ duy trì phiên được lựa chọn.",
+        "ts": "TS 24.501 §9.11.4.16",
+        "presence": "M"
+      },
+      {
+        "ten": "Authorized QoS rules",
+        "giai_thich": "Các quy tắc QoS định tuyến lưu lượng lên các luồng QoS Flow tương ứng.",
+        "ts": "TS 24.501 §9.11.4.13",
+        "presence": "M"
+      },
+      {
+        "ten": "Session-AMBR",
+        "giai_thich": "Tốc độ bit tối đa gộp trên toàn phiên của thiết bị.",
+        "ts": "TS 24.501 §9.11.4.14",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.2"
   },
   "68": {
     "stt": 68,
@@ -1417,23 +2496,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.11",
     "giai_thich": "Bản tin 5GMM DL NAS Transport do AMF gửi tới UE để chuyển tiếp bản tin PDU Session Establishment Accept của tầng 5GSM qua kênh mang SRB an toàn.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Payload container type",
         "giai_thich": "Chỉ thị loại payload là thông điệp quản lý phiên 5GSM.",
-        "ts": "TS 24.501 §9.11.3.40"
+        "ts": "TS 24.501 §9.11.3.40",
+        "presence": "M"
       },
       {
         "ten": "Payload container",
         "giai_thich": "Khối dữ liệu chứa bản tin PDU Session Establishment Accept.",
-        "ts": "TS 24.501 §9.11.3.39"
+        "ts": "TS 24.501 §9.11.3.39",
+        "presence": "M"
       },
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU tương ứng.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Payload container type",
+        "giai_thich": "Chỉ thị loại payload là thông điệp quản lý phiên 5GSM.",
+        "ts": "TS 24.501 §9.11.3.40",
+        "presence": "M"
+      },
+      {
+        "ten": "Payload container",
+        "giai_thich": "Khối dữ liệu chứa bản tin PDU Session Establishment Accept.",
+        "ts": "TS 24.501 §9.11.3.39",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU tương ứng.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.11"
   },
   "69": {
     "stt": 69,
@@ -1443,23 +2546,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.1.1",
     "giai_thich": "Bản tin NGAP PDUSessionResourceSetupRequest do AMF gửi sang gNB yêu cầu cấp phát tài nguyên vô tuyến cho phiên PDU; mang thông tin địa chỉ UPF GTP-TEID đường lên và các tham số luồng QoS Flow.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF trên giao diện N2.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB trên giao diện N2.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource Setup List SU Req",
         "giai_thich": "Danh sách các phiên PDU cần cấp phát tài nguyên kèm địa chỉ GTP đường truyền.",
-        "ts": "TS 38.413 §9.3.4.1"
+        "ts": "TS 38.413 §9.3.4.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF trên giao diện N2.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB trên giao diện N2.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource Setup List SU Req",
+        "giai_thich": "Danh sách các phiên PDU cần cấp phát tài nguyên kèm địa chỉ GTP đường truyền.",
+        "ts": "TS 38.413 §9.3.4.1",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.1.1"
   },
   "70": {
     "stt": 70,
@@ -1469,13 +2596,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
     "giai_thich": "Bản tin RRCReconfiguration gửi tới UE để thiết lập kênh mang dữ liệu DRB1 và cấu hình thực thể SDAP ánh xạ chỉ số luồng QoS QFI 1 vào DRB1.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "radioBearerConfig",
         "giai_thich": "Cấu hình kênh mang dữ liệu vô tuyến DRB1 kèm thông số PDCP/RLC.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "71": {
     "stt": 71,
@@ -1485,11 +2614,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
     "giai_thich": "Bản tin RRCReconfigurationComplete do UE gửi lên gNB xác nhận đã thiết lập kênh mang DRB1 và thực thể SDAP thành công, sẵn sàng truyền dữ liệu người dùng.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số phiên nhận diện phản hồi của RRCReconfiguration.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số phiên nhận diện phản hồi của RRCReconfiguration.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -1501,23 +2639,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.1.2",
     "giai_thich": "Bản tin NGAP PDUSessionResourceSetupResponse do gNB gửi trả AMF báo cáo đã cấp phát tài nguyên vô tuyến thành công; cung cấp địa chỉ IP và GTP-TEID đường xuống của gNB trên giao diện N3.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource Setup List SU Res",
         "giai_thich": "Danh sách phiên PDU đã kích hoạt thành công kèm điểm cuối đường hầm N3 gNB.",
-        "ts": "TS 38.413 §9.3.4.2"
+        "ts": "TS 38.413 §9.3.4.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource Setup List SU Res",
+        "giai_thich": "Danh sách phiên PDU đã kích hoạt thành công kèm điểm cuối đường hầm N3 gNB.",
+        "ts": "TS 38.413 §9.3.4.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.1.2"
   },
   "73": {
     "stt": 73,
@@ -1527,13 +2689,23 @@
     "dissector": "`http`",
     "ts": "TS 23.502 §4.3.2.2.1",
     "giai_thich": "Bản tin HTTP POST Nsmf_PDUSession_UpdateSMContext Request do AMF gửi tới SMF để cập nhật thông tin điểm cuối đường hầm gNB (N3 Downlink TEID) vừa nhận được.",
+    "ie": [
+      {
+        "ten": "n2SmInfo",
+        "giai_thich": "Nội dung thông tin N2 SM chứa địa chỉ mạng và TEID đường xuống của trạm gNB.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "n2SmInfo",
         "giai_thich": "Nội dung thông tin N2 SM chứa địa chỉ mạng và TEID đường xuống của trạm gNB.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/23.502/s/4.3.2.2.1"
   },
   "74": {
     "stt": 74,
@@ -1543,13 +2715,23 @@
     "dissector": "`http`",
     "ts": "TS 29.502 §5.2.2.3",
     "giai_thich": "Bản tin HTTP Response Nsmf_PDUSession_UpdateSMContext Response do SMF trả về cho AMF xác nhận đã ghi nhận thông tin đường hầm trạm gốc thành công.",
+    "ie": [
+      {
+        "ten": "upCnxState",
+        "giai_thich": "Trạng thái kết nối mặt phẳng người dùng chỉ thị ACTIVATED.",
+        "ts": "TS 29.502 §6.1.6.2.3",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "upCnxState",
         "giai_thich": "Trạng thái kết nối mặt phẳng người dùng chỉ thị ACTIVATED.",
-        "ts": "TS 29.502 §6.1.6.2.3"
+        "ts": "TS 29.502 §6.1.6.2.3",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.502/s/5.2.2.3"
   },
   "75": {
     "stt": 75,
@@ -1559,13 +2741,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.4.1",
     "giai_thich": "Bản tin PFCP Session Modification Request do SMF gửi tới UPF để cập nhật quy tắc FAR chuyển tiếp dữ liệu đường xuống tới đúng địa chỉ IP và TEID của trạm gNB.",
+    "ie": [
+      {
+        "ten": "Update FAR",
+        "giai_thich": "Quy tắc cập nhật hành động chuyển tiếp đường xuống N3 với thông số Outer Header Creation.",
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Update FAR",
         "giai_thich": "Quy tắc cập nhật hành động chuyển tiếp đường xuống N3 với thông số Outer Header Creation.",
-        "ts": "TS 29.244 §8.2.25"
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.4.1"
   },
   "76": {
     "stt": 76,
@@ -1575,13 +2767,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.5",
     "giai_thich": "Bản tin PFCP Session Modification Response do UPF trả lời SMF xác nhận đã kích hoạt đường hầm chuyển tiếp gói tin hai chiều đường lên và đường xuống hoàn tất.",
+    "ie": [
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân xác nhận phiên đã cập nhật thành công (Request accepted).",
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân xác nhận phiên đã cập nhật thành công (Request accepted).",
-        "ts": "TS 29.244 §8.2.1"
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5"
   },
   "77": {
     "stt": 77,
@@ -1591,18 +2793,35 @@
     "dissector": "`gtp`",
     "ts": "TS 29.281 §5.1",
     "giai_thich": "Gói tin dữ liệu người dùng GTP-U User Data truyền tải trên giao diện N3 (UDP 2152); mang gói ICMP Echo Request đường lên kèm trường mở rộng PDU Session Container chỉ thị chỉ số QFI.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "TEID",
         "giai_thich": "Định danh đường hầm GTP đường lên của UPF.",
-        "ts": "TS 29.281 §5.1"
+        "ts": "TS 29.281 §5.1",
+        "presence": "M"
       },
       {
         "ten": "QFI",
         "giai_thich": "Chỉ số QoS Flow Identifier trong tiêu đề PDU Session Container.",
-        "ts": "TS 38.415 §5.5.2"
+        "ts": "TS 38.415 §5.5.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "TEID",
+        "giai_thich": "Định danh đường hầm GTP đường lên của UPF.",
+        "ts": "TS 29.281 §5.1",
+        "presence": "M"
+      },
+      {
+        "ten": "QFI",
+        "giai_thich": "Chỉ số QoS Flow Identifier trong tiêu đề PDU Session Container.",
+        "ts": "TS 38.415 §5.5.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.281/s/5.1"
   },
   "78": {
     "stt": 78,
@@ -1612,18 +2831,35 @@
     "dissector": "`gtp`",
     "ts": "TS 29.281 §5.1",
     "giai_thich": "Gói tin dữ liệu người dùng GTP-U User Data truyền tải trên giao diện N3; mang gói ICMP Echo Reply đường xuống từ UPF tới gNB kèm trường mở rộng tiêu đề PDU Session Container chỉ thị QFI.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "TEID",
         "giai_thich": "Định danh đường hầm GTP đường xuống của gNB.",
-        "ts": "TS 29.281 §5.1"
+        "ts": "TS 29.281 §5.1",
+        "presence": "M"
       },
       {
         "ten": "QFI",
         "giai_thich": "Chỉ số nhận diện luồng chất lượng dịch vụ QoS của gói tin phản hồi.",
-        "ts": "TS 38.415 §5.5.2"
+        "ts": "TS 38.415 §5.5.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "TEID",
+        "giai_thich": "Định danh đường hầm GTP đường xuống của gNB.",
+        "ts": "TS 29.281 §5.1",
+        "presence": "M"
+      },
+      {
+        "ten": "QFI",
+        "giai_thich": "Chỉ số nhận diện luồng chất lượng dịch vụ QoS của gói tin phản hồi.",
+        "ts": "TS 38.415 §5.5.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.281/s/5.1"
   },
   "79": {
     "stt": 79,
@@ -1633,23 +2869,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.9",
     "giai_thich": "Bản tin 5GSM PDU Session Modification Command do mạng phát xuống UE để thay đổi các quy tắc QoS hoặc tham số băng thông của phiên PDU đang hoạt động.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU cần sửa đổi cấu hình.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Chỉ số nhận diện giao dịch thủ tục mạng khởi xướng.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       },
       {
         "ten": "Authorized QoS rules",
         "giai_thich": "Tập hợp các quy tắc QoS sửa đổi cấp phát cho UE.",
-        "ts": "TS 24.501 §9.11.4.13"
+        "ts": "TS 24.501 §9.11.4.13",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU cần sửa đổi cấu hình.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số nhận diện giao dịch thủ tục mạng khởi xướng.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      },
+      {
+        "ten": "Authorized QoS rules",
+        "giai_thich": "Tập hợp các quy tắc QoS sửa đổi cấp phát cho UE.",
+        "ts": "TS 24.501 §9.11.4.13",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.9"
   },
   "80": {
     "stt": 80,
@@ -1659,18 +2919,35 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.10",
     "giai_thich": "Bản tin 5GSM PDU Session Modification Complete do UE gửi lên mạng xác nhận thiết bị đã áp dụng thành công các quy tắc QoS mới vừa sửa đổi.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU đã hoàn tất sửa đổi.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Chỉ số giao dịch nhận diện thủ tục hoàn thành.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU đã hoàn tất sửa đổi.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số giao dịch nhận diện thủ tục hoàn thành.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.10"
   },
   "81": {
     "stt": 81,
@@ -1680,23 +2957,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.12",
     "giai_thich": "Bản tin 5GSM PDU Session Release Request do UE gửi yêu cầu giải phóng phiên dữ liệu người dùng khi không còn nhu cầu truy cập dịch vụ.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU cần giải phóng.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Chỉ số nhận diện giao dịch giải phóng do UE tạo ra.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       },
       {
         "ten": "5GSM cause",
         "giai_thich": "Mã lý do giải phóng phiên dữ liệu (thường là #36 Regular deactivation).",
-        "ts": "TS 24.501 §9.11.4.2"
+        "ts": "TS 24.501 §9.11.4.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU cần giải phóng.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số nhận diện giao dịch giải phóng do UE tạo ra.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      },
+      {
+        "ten": "5GSM cause",
+        "giai_thich": "Mã lý do giải phóng phiên dữ liệu (thường là #36 Regular deactivation).",
+        "ts": "TS 24.501 §9.11.4.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.12"
   },
   "82": {
     "stt": 82,
@@ -1706,13 +3007,23 @@
     "dissector": "`http`",
     "ts": "TS 23.502 §4.3.4.2",
     "giai_thich": "Bản tin HTTP POST Nsmf_PDUSession_UpdateSMContext do AMF gửi sang SMF yêu cầu giải phóng ngữ cảnh phiên PDU và hủy liên kết tài nguyên tương ứng.",
+    "ie": [
+      {
+        "ten": "release",
+        "giai_thich": "Cờ chỉ thị giải phóng toàn bộ ngữ cảnh phiên PDU tại SMF.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "release",
         "giai_thich": "Cờ chỉ thị giải phóng toàn bộ ngữ cảnh phiên PDU tại SMF.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/23.502/s/4.3.4.2"
   },
   "83": {
     "stt": 83,
@@ -1722,13 +3033,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.6",
     "giai_thich": "Bản tin PFCP Session Deletion Request do SMF gửi tới UPF yêu cầu xóa bỏ hoàn toàn phiên dữ liệu và giải phóng các quy tắc PDR, FAR, QER tương ứng.",
+    "ie": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh nút SMF yêu cầu xóa phiên.",
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Node ID",
         "giai_thich": "Định danh nút SMF yêu cầu xóa phiên.",
-        "ts": "TS 29.244 §8.2.38"
+        "ts": "TS 29.244 §8.2.38",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.6"
   },
   "84": {
     "stt": 84,
@@ -1738,13 +3059,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.7",
     "giai_thich": "Bản tin PFCP Session Deletion Response do UPF trả lời SMF báo cáo đã xóa phiên dữ liệu và giải phóng toàn bộ tài nguyên đường hầm N3/N4 thành công.",
+    "ie": [
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân xác nhận phiên đã bị xóa thành công khỏi UPF.",
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân xác nhận phiên đã bị xóa thành công khỏi UPF.",
-        "ts": "TS 29.244 §8.2.1"
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.7"
   },
   "85": {
     "stt": 85,
@@ -1754,23 +3085,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.1.3",
     "giai_thich": "Bản tin NGAP PDUSessionResourceReleaseCommand do AMF gửi tới gNB chỉ thị giải phóng tài nguyên vô tuyến liên kết với phiên PDU vừa bị hủy.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource To Release List Rel Cmd",
         "giai_thich": "Danh sách các phiên PDU cần giải phóng tài nguyên vô tuyến.",
-        "ts": "TS 38.413 §9.3.4.7"
+        "ts": "TS 38.413 §9.3.4.7",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh ngữ cảnh kết nối UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource To Release List Rel Cmd",
+        "giai_thich": "Danh sách các phiên PDU cần giải phóng tài nguyên vô tuyến.",
+        "ts": "TS 38.413 §9.3.4.7",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.1.3"
   },
   "86": {
     "stt": 86,
@@ -1780,13 +3135,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
     "giai_thich": "Bản tin RRCReconfiguration gửi tới UE yêu cầu giải phóng kênh mang dữ liệu DRB1 và thực thể SDAP tương ứng với phiên PDU vừa hủy.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "radioBearerConfig",
         "giai_thich": "Cấu hình hủy bỏ thực thể kênh mang dữ liệu DRB khỏi ngăn xếp vô tuyến.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "87": {
     "stt": 87,
@@ -1796,11 +3153,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
     "giai_thich": "Bản tin RRCReconfigurationComplete do UE gửi lên gNB xác nhận đã giải phóng kênh mang dữ liệu DRB1 thành công khỏi tầng vô tuyến.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số phiên nhận diện giao dịch giải phóng kênh mang hoàn tất.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số phiên nhận diện giao dịch giải phóng kênh mang hoàn tất.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -1812,23 +3178,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.1.4",
     "giai_thich": "Bản tin NGAP PDUSessionResourceReleaseResponse do gNB gửi trả lời AMF xác nhận đã hoàn tất giải phóng tài nguyên vô tuyến của phiên PDU.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource Released List Rel Res",
         "giai_thich": "Danh sách các phiên PDU đã giải phóng thành công.",
-        "ts": "TS 38.413 §9.3.4.8"
+        "ts": "TS 38.413 §9.3.4.8",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource Released List Rel Res",
+        "giai_thich": "Danh sách các phiên PDU đã giải phóng thành công.",
+        "ts": "TS 38.413 §9.3.4.8",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.1.4"
   },
   "89": {
     "stt": 89,
@@ -1838,23 +3228,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.14",
     "giai_thich": "Bản tin 5GSM PDU Session Release Command do AMF gửi tới UE để xác nhận việc hủy bỏ phiên PDU; mang mã nguyên nhân giải phóng và kết thúc phiên dữ liệu.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU bị giải phóng.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Chỉ số nhận diện giao dịch thủ tục mạng.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       },
       {
         "ten": "5GSM cause",
         "giai_thich": "Nguyên nhân giải phóng phiên dữ liệu.",
-        "ts": "TS 24.501 §9.11.4.2"
+        "ts": "TS 24.501 §9.11.4.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU bị giải phóng.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số nhận diện giao dịch thủ tục mạng.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      },
+      {
+        "ten": "5GSM cause",
+        "giai_thich": "Nguyên nhân giải phóng phiên dữ liệu.",
+        "ts": "TS 24.501 §9.11.4.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.14"
   },
   "90": {
     "stt": 90,
@@ -1864,18 +3278,35 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.3.15",
     "giai_thich": "Bản tin 5GSM PDU Session Release Complete do UE gửi trả lời mạng báo cáo đã hủy phiên PDU và giải phóng tài nguyên địa chỉ IP thành công.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "PDU session ID",
         "giai_thich": "Định danh phiên PDU đã hoàn tất hủy bỏ.",
-        "ts": "TS 24.501 §9.11.3.41"
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
       },
       {
         "ten": "PTI",
         "giai_thich": "Chỉ số nhận diện giao dịch hoàn tất thủ tục.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session ID",
+        "giai_thich": "Định danh phiên PDU đã hoàn tất hủy bỏ.",
+        "ts": "TS 24.501 §9.11.3.41",
+        "presence": "M"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số nhận diện giao dịch hoàn tất thủ tục.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.15"
   },
   "91": {
     "stt": 91,
@@ -1885,28 +3316,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.2.4",
     "giai_thich": "Bản tin NGAP UEContextReleaseRequest do gNB gửi sang AMF yêu cầu giải phóng ngữ cảnh UE do thiết bị không hoạt động trong khoảng thời gian quy định (User Inactivity).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh kết nối UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh kết nối UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource List",
         "giai_thich": "Danh sách các phiên PDU đang gán cho kết nối cần giải phóng.",
-        "ts": "TS 38.413 §9.3.4.5"
+        "ts": "TS 38.413 §9.3.4.5",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Nguyên nhân yêu cầu giải phóng ngữ cảnh (User Inactivity).",
-        "ts": "TS 38.413 §9.3.1.2"
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh kết nối UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh kết nối UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource List",
+        "giai_thich": "Danh sách các phiên PDU đang gán cho kết nối cần giải phóng.",
+        "ts": "TS 38.413 §9.3.4.5",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân yêu cầu giải phóng ngữ cảnh (User Inactivity).",
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.2.4"
   },
   "92": {
     "stt": 92,
@@ -1916,18 +3378,35 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.2.5",
     "giai_thich": "Bản tin NGAP UEContextReleaseCommand do AMF gửi xuống gNB chỉ thị giải phóng kết nối vô tuyến của UE và chuyển trạng thái kết nối về CM-IDLE.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "UE NGAP ID pair",
         "giai_thich": "Cặp định danh gồm AMF UE NGAP ID và RAN UE NGAP ID.",
-        "ts": "TS 38.413 §9.3.3.3"
+        "ts": "TS 38.413 §9.3.3.3",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Nguyên nhân giải phóng do mạng chỉ định.",
-        "ts": "TS 38.413 §9.3.1.2"
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "UE NGAP ID pair",
+        "giai_thich": "Cặp định danh gồm AMF UE NGAP ID và RAN UE NGAP ID.",
+        "ts": "TS 38.413 §9.3.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân giải phóng do mạng chỉ định.",
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.2.5"
   },
   "93": {
     "stt": 93,
@@ -1937,11 +3416,20 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCRelease",
     "giai_thich": "Bản tin RRCRelease do gNB gửi xuống UE trên kênh SRB1 giải phóng kết nối vô tuyến RRC, điều khiển UE chuyển từ trạng thái RRC_CONNECTED về trạng thái RRC_IDLE.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số giao dịch của bản tin giải phóng kết nối.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số giao dịch của bản tin giải phóng kết nối.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -1953,18 +3441,35 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.2.6",
     "giai_thich": "Bản tin NGAP UEContextReleaseComplete do gNB gửi lên AMF xác nhận đã giải phóng toàn bộ ngữ cảnh kết nối vô tuyến của UE thành công.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF trên giao diện N2.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB trên giao diện N2.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF trên giao diện N2.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB trên giao diện N2.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.2.6"
   },
   "95": {
     "stt": 95,
@@ -1974,13 +3479,23 @@
     "dissector": "`http`",
     "ts": "TS 23.502 §4.2.6",
     "giai_thich": "Bản tin HTTP POST Nsmf_PDUSession_UpdateSMContext do AMF gửi SMF yêu cầu chuyển trạng thái kết nối mặt phẳng người dùng về DEACTIVATED khi UE chuyển sang trạng thái nghỉ.",
+    "ie": [
+      {
+        "ten": "upCnxState",
+        "giai_thich": "Trạng thái kết nối mặt phẳng người dùng chỉ thị DEACTIVATED.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "upCnxState",
         "giai_thich": "Trạng thái kết nối mặt phẳng người dùng chỉ thị DEACTIVATED.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/23.502/s/4.2.6"
   },
   "96": {
     "stt": 96,
@@ -1990,13 +3505,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.4.1",
     "giai_thich": "Bản tin PFCP Session Modification Request do SMF gửi sang UPF yêu cầu hủy đường hầm chuyển tiếp gói tin đường xuống N3 khi UE chuyển sang chế độ IDLE.",
+    "ie": [
+      {
+        "ten": "Update FAR",
+        "giai_thich": "Quy tắc cập nhật hành động chuyển tiếp sang chế độ đệm gói (BUFFER) khi có dữ liệu đến.",
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Update FAR",
         "giai_thich": "Quy tắc cập nhật hành động chuyển tiếp sang chế độ đệm gói (BUFFER) khi có dữ liệu đến.",
-        "ts": "TS 29.244 §8.2.25"
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.4.1"
   },
   "97": {
     "stt": 97,
@@ -2006,13 +3531,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.5",
     "giai_thich": "Bản tin PFCP Session Modification Response do UPF trả lời SMF xác nhận đã kích hoạt chế độ đệm gói tin đường xuống thành công.",
+    "ie": [
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân xác nhận cập nhật thành công (Request accepted).",
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân xác nhận cập nhật thành công (Request accepted).",
-        "ts": "TS 29.244 §8.2.1"
+        "ts": "TS 29.244 §8.2.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5"
   },
   "98": {
     "stt": 98,
@@ -2022,13 +3557,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCRelease",
     "giai_thich": "Bản tin RRCRelease mang cấu hình suspendConfig gửi xuống UE chỉ thị chuyển từ RRC_CONNECTED sang trạng thái RRC_INACTIVE; cấp định danh I-RNTI để khôi phục nhanh kết nối.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "suspendConfig",
         "giai_thich": "Cấu hình tạm ngưng chứa fullI-RNTI, shortI-RNTI, chu kỳ tìm gọi và timer t380.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "99": {
     "stt": 99,
@@ -2038,21 +3575,44 @@
     "dissector": "`nr-rrc.ul.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCResumeRequest",
     "giai_thich": "Bản tin RRCResumeRequest gửi từ UE trên SRB0 qua UL-CCCH1 xin khôi phục kết nối từ trạng thái RRC_INACTIVE; mang định danh fullI-RNTI và mã toàn vẹn resumeMAC-I tính từ khóa cũ.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "resumeIdentity",
         "giai_thich": "Định danh khôi phục I-RNTI đầy đủ 40 bit của UE.",
-        "ts": "TS 38.331 §6.3.3"
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
       },
       {
         "ten": "resumeMAC-I",
         "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục kết nối.",
-        "ts": "TS 38.331 §6.3.3"
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
       },
       {
         "ten": "resumeCause",
         "giai_thich": "Nguyên nhân khôi phục kết nối (mo-Signalling, mo-Data).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "resumeIdentity",
+        "giai_thich": "Định danh khôi phục I-RNTI đầy đủ 40 bit của UE.",
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "resumeMAC-I",
+        "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục kết nối.",
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "resumeCause",
+        "giai_thich": "Nguyên nhân khôi phục kết nối (mo-Signalling, mo-Data).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2064,13 +3624,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCResume",
     "giai_thich": "Bản tin RRCResume do gNB gửi xuống UE trên SRB1 qua DL-DCCH chấp thuận khôi phục kết nối; cung cấp cấu hình khôi phục kênh mang và đưa UE trở lại trạng thái RRC_CONNECTED.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "radioBearerConfig",
         "giai_thich": "Cấu hình khôi phục các kênh mang vô tuyến đã lưu trước đó.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "101": {
     "stt": 101,
@@ -2080,11 +3642,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCResumeComplete",
     "giai_thich": "Bản tin RRCResumeComplete do UE gửi lên gNB trên SRB1 xác nhận đã khôi phục lại cấu hình vô tuyến thành công từ trạng thái RRC_INACTIVE.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số phiên nhận diện phản hồi của RRCResume.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số phiên nhận diện phản hồi của RRCResume.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2096,21 +3667,44 @@
     "dissector": "`nr-rrc.ul.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCResumeRequest",
     "giai_thich": "Bản tin RRCResumeRequest gửi từ UE trên SRB0 qua UL-CCCH (24 bit ShortI-RNTI) để cập nhật vùng thông báo RAN Notification Area (RNA Update) khi di chuyển ra ngoài vùng đăng ký.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "resumeIdentity",
         "giai_thich": "Định danh rút gọn ShortI-RNTI-Value 24 bit của UE dùng trong RNA update.",
-        "ts": "TS 38.331 §6.3.3"
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
       },
       {
         "ten": "resumeMAC-I",
         "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục kết nối.",
-        "ts": "TS 38.331 §6.3.3"
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
       },
       {
         "ten": "resumeCause",
         "giai_thich": "Lý do khôi phục kết nối chỉ thị rna-Update.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "resumeIdentity",
+        "giai_thich": "Định danh rút gọn ShortI-RNTI-Value 24 bit của UE dùng trong RNA update.",
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "resumeMAC-I",
+        "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục kết nối.",
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "resumeCause",
+        "giai_thich": "Lý do khôi phục kết nối chỉ thị rna-Update.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2122,18 +3716,29 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.8.1",
     "giai_thich": "Bản tin PFCP Session Report Request do UPF gửi sang SMF thông báo có gói tin đường xuống tới khi UE đang ở trạng thái nghỉ (Downlink Data Notification).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Report Type",
-        "giai_thich": "Loại báo cáo sự kiện chỉ thị Downlink Data Report (DLDR).",
-        "ts": "TS 29.244 §8.2.21"
+        "giai_thich": "Loại báo cáo sự kiện phiên người dùng (Downlink Data Report hoặc Usage Report).",
+        "ts": "TS 29.244 §8.2.21",
+        "presence": "M"
       },
       {
         "ten": "Downlink Data Report",
-        "giai_thich": "Chứa định danh quy tắc PDR kích hoạt báo cáo dữ liệu đến.",
-        "ts": "TS 29.244 §8.2.83"
+        "giai_thich": "Báo cáo dữ liệu đường xuống xuất hiện khi có gói tin đầu tiên gửi tới UE đang Idle.",
+        "ts": "TS 29.244 §7.5.8.2",
+        "presence": "C"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Report Type",
+        "giai_thich": "Loại báo cáo sự kiện phiên người dùng (Downlink Data Report hoặc Usage Report).",
+        "ts": "TS 29.244 §8.2.21",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.8.1"
   },
   "104": {
     "stt": 104,
@@ -2143,13 +3748,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.9",
     "giai_thich": "Bản tin PFCP Session Report Response do SMF trả lời UPF xác nhận đã nhận thông báo dữ liệu đường xuống và chuẩn bị kích hoạt thủ tục tìm gọi Paging.",
+    "ie": [
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã nguyên nhân kết quả xử lý báo cáo phiên (Success hoặc Request Rejected).",
+        "ts": "TS 29.244 §8.2.4",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân chấp nhận báo cáo (Request accepted).",
-        "ts": "TS 29.244 §8.2.1"
+        "giai_thich": "Mã nguyên nhân kết quả xử lý báo cáo phiên (Success hoặc Request Rejected).",
+        "ts": "TS 29.244 §8.2.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.9"
   },
   "105": {
     "stt": 105,
@@ -2159,13 +3774,23 @@
     "dissector": "`http`",
     "ts": "TS 29.518 §5.2.2.3",
     "giai_thich": "Bản tin HTTP POST Namf_Communication_N1N2MessageTransfer do SMF gọi sang AMF yêu cầu kích hoạt thủ tục tìm gọi Paging tới UE trên toàn vùng đăng ký.",
+    "ie": [
+      {
+        "ten": "n1N2MsgTxfrFlag",
+        "giai_thich": "Cờ chỉ thị yêu cầu tìm gọi thiết bị khi UE đang ở trạng thái CM-IDLE.",
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "n1N2MsgTxfrFlag",
         "giai_thich": "Cờ chỉ thị yêu cầu tìm gọi thiết bị khi UE đang ở trạng thái CM-IDLE.",
-        "ts": "TS 29.518 §6.1.6.2.2"
+        "ts": "TS 29.518 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.518/s/5.2.2.3"
   },
   "106": {
     "stt": 106,
@@ -2175,23 +3800,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.4.1",
     "giai_thich": "Bản tin NGAP Paging do AMF phát xuống các trạm gNB trong vùng theo dõi TAI List để yêu cầu trạm gốc phát tín hiệu tìm gọi UE qua giao diện vô tuyến.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "UE Paging Identity",
         "giai_thich": "Định danh tìm gọi 5G-S-TMSI duy nhất của thiết bị trong AMF Set.",
-        "ts": "TS 38.413 §9.3.3.10"
+        "ts": "TS 38.413 §9.3.3.10",
+        "presence": "M"
       },
       {
         "ten": "Paging DRX",
         "giai_thich": "Chu kỳ nhận tin nhắn tìm gọi DRX để thiết bị tiết kiệm pin.",
-        "ts": "TS 38.413 §9.3.1.16"
+        "ts": "TS 38.413 §9.3.1.16",
+        "presence": "M"
       },
       {
         "ten": "TAI List",
         "giai_thich": "Danh sách các vùng theo dõi tracking area cần phát sóng tìm gọi.",
-        "ts": "TS 38.413 §9.3.3.8"
+        "ts": "TS 38.413 §9.3.3.8",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "UE Paging Identity",
+        "giai_thich": "Định danh tìm gọi 5G-S-TMSI duy nhất của thiết bị trong AMF Set.",
+        "ts": "TS 38.413 §9.3.3.10",
+        "presence": "M"
+      },
+      {
+        "ten": "Paging DRX",
+        "giai_thich": "Chu kỳ nhận tin nhắn tìm gọi DRX để thiết bị tiết kiệm pin.",
+        "ts": "TS 38.413 §9.3.1.16",
+        "presence": "M"
+      },
+      {
+        "ten": "TAI List",
+        "giai_thich": "Danh sách các vùng theo dõi tracking area cần phát sóng tìm gọi.",
+        "ts": "TS 38.413 §9.3.3.8",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.4.1"
   },
   "107": {
     "stt": 107,
@@ -2201,13 +3850,15 @@
     "dissector": "`nr-rrc.pcch`",
     "ts": "TS 38.331 §6.2.2 Paging",
     "giai_thich": "Bản tin RRC Paging do gNB phát qua kênh PCCH tới các UE đang ở trạng thái RRC_IDLE/INACTIVE trong khung Paging Occasion tương ứng.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "pagingRecordList",
         "giai_thich": "Danh sách các bản ghi tìm gọi chứa ue-Identity của các thuê bao cần gọi.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "108": {
     "stt": 108,
@@ -2217,23 +3868,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.16",
     "giai_thich": "Bản tin 5GS Service Request do UE gửi lên AMF khi có nhu cầu truyền dữ liệu người dùng đường lên hoặc phản hồi sau khi nhận tin nhắn tìm gọi Paging.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "ngKSI",
         "giai_thich": "Chỉ số tập khóa bảo mật NAS hiện hành của thiết bị.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "Service type",
         "giai_thich": "Loại dịch vụ yêu cầu: mobile originated data hoặc mobile terminated services.",
-        "ts": "TS 24.501 §9.11.3.50"
+        "ts": "TS 24.501 §9.11.3.50",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh 5G-S-TMSI của thuê bao.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số tập khóa bảo mật NAS hiện hành của thiết bị.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "Service type",
+        "giai_thich": "Loại dịch vụ yêu cầu: mobile originated data hoặc mobile terminated services.",
+        "ts": "TS 24.501 §9.11.3.50",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh 5G-S-TMSI của thuê bao.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.16"
   },
   "109": {
     "stt": 109,
@@ -2243,13 +3918,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.17",
     "giai_thich": "Bản tin 5GS Service Accept do AMF gửi trả UE xác nhận chấp nhận yêu cầu dịch vụ và thông báo trạng thái kích hoạt các phiên PDU Session tương ứng.",
+    "ie": [
+      {
+        "ten": "PDU session status",
+        "giai_thich": "Bản đồ bit chỉ thị trạng thái hoạt động của các phiên PDU của thiết bị.",
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "PDU session status",
         "giai_thich": "Bản đồ bit chỉ thị trạng thái hoạt động của các phiên PDU của thiết bị.",
-        "ts": "TS 24.501 §9.11.3.44"
+        "ts": "TS 24.501 §9.11.3.44",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.17"
   },
   "110": {
     "stt": 110,
@@ -2259,13 +3944,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.18.1",
     "giai_thich": "Bản tin 5GS Service Reject do AMF phát tới UE khi yêu cầu dịch vụ bị từ chối; mang mã lỗi chi tiết (như thuê bao không có quyền hoặc nghẽn mạng).",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân lỗi từ chối dịch vụ từ mạng lõi.",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân lỗi từ chối dịch vụ từ mạng lõi.",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.18.1"
   },
   "111": {
     "stt": 111,
@@ -2275,16 +3970,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.2",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A1 khi chất lượng tín hiệu ô phục vụ (Serving Cell) vượt lên trên một ngưỡng cấu hình định trước.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt báo cáo sự kiện.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultServingMO",
-        "giai_thich": "Kết quả đo lường mức RSRP/RSRQ thực tế của ô phục vụ.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2296,16 +4007,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.3",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A2 khi chất lượng ô phục vụ tụt xuống dưới ngưỡng cấu hình, báo hiệu nguy cơ cần chuyển vùng.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm kích hoạt sự kiện.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultServingMO",
-        "giai_thich": "Kết quả đo suy giảm công suất thu của ô phục vụ.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2317,16 +4044,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.4",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A3 khi ô lân cận tốt hơn ô phục vụ một giá trị bù dịch (offset), kích hoạt thủ tục chuyển giao Handover nội bộ NR.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm sự kiện A3.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Kết quả đo lường chi tiết của các ô lân cận ứng viên cho chuyển giao.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2338,16 +4081,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.5",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A4 khi chất lượng của một ô lân cận vượt qua ngưỡng tuyệt đối quy định trong cấu hình đo.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Kết quả đo công suất các ô lân cận đạt chuẩn.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2359,16 +4118,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.6",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A5 khi ô phục vụ xấu hơn ngưỡng 1 và đồng thời ô lân cận tốt hơn ngưỡng 2, chỉ thị chuyển giao khẩn cấp.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm sự kiện A5.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Danh sách các ô lân cận thỏa mãn điều kiện chuyển tiếp.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2380,16 +4155,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.7",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện A6 khi ô lân cận tốt hơn ô phụ SCell một độ lệch offset trong cấu hình tập hợp sóng mang Carrier Aggregation.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo lường tế bào phụ.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Kết quả đo lường ô lân cận tiềm năng thay thế SCell.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2401,16 +4192,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.8",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện B1 khi ô mạng thuộc hệ thống vô tuyến khác (inter-RAT, ví dụ LTE) vượt qua ngưỡng chất lượng cho trước.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm khác hệ thống.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Kết quả đo các ô mạng thuộc hệ thống E-UTRA lân cận.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2422,16 +4229,32 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §5.5.4.9",
     "giai_thich": "Bản tin RRC MeasurementReport báo cáo sự kiện B2 khi ô NR phục vụ xấu hơn ngưỡng 1 và ô LTE khác hệ thống tốt hơn ngưỡng 2, kích hoạt chuyển giao liên hệ thống.",
-    "ie_bat_buoc": [
+    "ie": [
       {
-        "ten": "measId",
-        "giai_thich": "Định danh cấu hình đo kiểm sự kiện B2.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measId",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       },
       {
-        "ten": "measResultNeighCells",
-        "giai_thich": "Kết quả đo ô LTE đủ điều kiện chuyển giao.",
-        "ts": "TS 38.331 §6.3.5"
+        "ten": "measResults.measResultServingMOList",
+        "giai_thich": "Kết quả đo kiểm chất lượng sóng của đối tượng đo kiểm ô phục vụ.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "measResults.measResultNeighCells",
+        "giai_thich": "Kết quả đo kiểm tín hiệu của danh sách các ô mạng lân cận kích hoạt sự kiện.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "measResults",
+        "giai_thich": "Định danh cấu hình đo kiểm đã kích hoạt sự kiện báo cáo.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2443,18 +4266,35 @@
     "dissector": "`xnap`",
     "ts": "TS 38.423 §9.1.1.1",
     "giai_thich": "Bản tin XnAP HandoverRequest do gNB nguồn gửi sang gNB đích qua giao diện Xn để yêu cầu chuẩn bị tài nguyên chuyển giao dựa trên giao diện Xn trực tiếp.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Source NG-RAN node to Target NG-RAN node Transparent Container",
         "giai_thich": "Container chứa thông tin ngữ cảnh RRC và bảo mật từ trạm nguồn.",
-        "ts": "TS 38.423 §9.2.3.23"
+        "ts": "TS 38.423 §9.2.3.23",
+        "presence": "M"
       },
       {
         "ten": "UE Context Information",
         "giai_thich": "Thông tin chi tiết về các kênh mang và luồng QoS của UE.",
-        "ts": "TS 38.423 §9.1.1.1"
+        "ts": "TS 38.423 §9.1.1.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Source NG-RAN node to Target NG-RAN node Transparent Container",
+        "giai_thich": "Container chứa thông tin ngữ cảnh RRC và bảo mật từ trạm nguồn.",
+        "ts": "TS 38.423 §9.2.3.23",
+        "presence": "M"
+      },
+      {
+        "ten": "UE Context Information",
+        "giai_thich": "Thông tin chi tiết về các kênh mang và luồng QoS của UE.",
+        "ts": "TS 38.423 §9.1.1.1",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.423/s/9.1.1.1"
   },
   "120": {
     "stt": 120,
@@ -2464,13 +4304,23 @@
     "dissector": "`xnap`",
     "ts": "TS 38.423 §9.1.1.2",
     "giai_thich": "Bản tin XnAP HandoverRequestAcknowledge do gNB đích gửi trả gNB nguồn xác nhận đã chuẩn bị xong tài nguyên và cung cấp lệnh chuyển giao RRCCommand cho UE.",
+    "ie": [
+      {
+        "ten": "Target NG-RAN node to Source NG-RAN node Transparent Container",
+        "giai_thich": "Container chứa bản tin RRCReconfiguration với reconfigurationWithSync.",
+        "ts": "TS 38.423 §9.2.3.24",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Target NG-RAN node to Source NG-RAN node Transparent Container",
         "giai_thich": "Container chứa bản tin RRCReconfiguration với reconfigurationWithSync.",
-        "ts": "TS 38.423 §9.2.3.24"
+        "ts": "TS 38.423 §9.2.3.24",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.423/s/9.1.1.2"
   },
   "121": {
     "stt": 121,
@@ -2480,11 +4330,26 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §5.3.5.5.2",
     "giai_thich": "Bản tin RRCReconfiguration mang cấu trúc reconfigurationWithSync chỉ thị UE thực hiện chuyển giao đồng bộ sang ô mạng trạm đích; chứa C-RNTI mới và cấu hình RACH đích.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Số định danh giao dịch RRC để đối soát yêu cầu và phản hồi cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      },
+      {
+        "ten": "masterCellGroup(CellGroupConfig).spCellConfig.reconfigurationWithSync",
+        "giai_thich": "Cấu hình đồng bộ hóa ô SpCell phục vụ thủ tục chuyển giao ô mạng handover trong cùng nhóm MCG.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "O"
+      }
+    ],
     "ie_bat_buoc": [
       {
-        "ten": "reconfigurationWithSync",
-        "giai_thich": "Cấu hình chuyển giao đồng bộ gồm C-RNTI mới, cấu hình RACH chuyên dụng và thông số cell đích.",
-        "ts": "TS 38.331 §5.3.5.5.2"
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Số định danh giao dịch RRC để đối soát yêu cầu và phản hồi cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2496,11 +4361,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
     "giai_thich": "Bản tin RRCReconfigurationComplete do UE gửi lên trạm gNB đích sau khi hoàn tất thủ tục truy cập ngẫu nhiên RACH thành công tại ô mạng mới.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số phiên nhận diện giao dịch hoàn tất cấu hình.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số phiên nhận diện giao dịch hoàn tất cấu hình.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2512,13 +4386,23 @@
     "dissector": "`xnap`",
     "ts": "TS 38.423 §9.1.1.4",
     "giai_thich": "Bản tin XnAP SNStatusTransfer do gNB nguồn gửi sang gNB đích để chuyển giao trạng thái số thứ tự gói tin PDCP (SN và HFN) nhằm đảm bảo không thất thoát dữ liệu.",
+    "ie": [
+      {
+        "ten": "DRB Subject to Status Transfer List",
+        "giai_thich": "Danh sách các kênh mang DRB cần chuyển giao trạng thái số đếm gói PDCP.",
+        "ts": "TS 38.423 §9.2.1.10",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "DRB Subject to Status Transfer List",
         "giai_thich": "Danh sách các kênh mang DRB cần chuyển giao trạng thái số đếm gói PDCP.",
-        "ts": "TS 38.423 §9.2.1.10"
+        "ts": "TS 38.423 §9.2.1.10",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.423/s/9.1.1.4"
   },
   "124": {
     "stt": 124,
@@ -2528,28 +4412,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.8",
     "giai_thich": "Bản tin NGAP PathSwitchRequest do gNB đích gửi lên AMF yêu cầu chuyển hướng luồng dữ liệu đường xuống N3 từ gNB nguồn sang gNB đích sau khi chuyển giao thành công.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE mới cấp phát tại trạm gNB đích.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource to be Switched in Downlink List",
         "giai_thich": "Danh sách các phiên PDU cần chuyển đường hầm đường xuống N3.",
-        "ts": "TS 38.413 §9.3.4.15"
+        "ts": "TS 38.413 §9.3.4.15",
+        "presence": "M"
       },
       {
         "ten": "User Location Information",
         "giai_thich": "Vị trí địa lý mới của UE tại trạm gNB đích.",
-        "ts": "TS 38.413 §9.3.2.1"
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE mới cấp phát tại trạm gNB đích.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource to be Switched in Downlink List",
+        "giai_thich": "Danh sách các phiên PDU cần chuyển đường hầm đường xuống N3.",
+        "ts": "TS 38.413 §9.3.4.15",
+        "presence": "M"
+      },
+      {
+        "ten": "User Location Information",
+        "giai_thich": "Vị trí địa lý mới của UE tại trạm gNB đích.",
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.8"
   },
   "125": {
     "stt": 125,
@@ -2559,13 +4474,23 @@
     "dissector": "`http`",
     "ts": "TS 23.502 §4.9.1.2",
     "giai_thich": "Bản tin HTTP POST Nsmf_PDUSession_UpdateSMContext do AMF gửi sang SMF yêu cầu chuyển đường hầm GTP N3 sang trạm gNB đích sau khi nhận PathSwitchRequest.",
+    "ie": [
+      {
+        "ten": "toSwitchedDlBuffering",
+        "giai_thich": "Chỉ thị cập nhật thông tin đường truyền mặt phẳng người dùng.",
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "toSwitchedDlBuffering",
         "giai_thich": "Chỉ thị cập nhật thông tin đường truyền mặt phẳng người dùng.",
-        "ts": "TS 29.502 §6.1.6.2.2"
+        "ts": "TS 29.502 §6.1.6.2.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/23.502/s/4.9.1.2"
   },
   "126": {
     "stt": 126,
@@ -2575,13 +4500,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.4.1",
     "giai_thich": "Bản tin PFCP Session Modification Request do SMF gửi sang UPF cập nhật quy tắc FAR chuyển tiếp dữ liệu đường xuống tới địa chỉ IP và TEID của trạm gNB đích.",
+    "ie": [
+      {
+        "ten": "Update FAR",
+        "giai_thich": "Quy tắc cập nhật địa chỉ IP và TEID trạm gNB đích cho luồng N3 downlink.",
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Update FAR",
         "giai_thich": "Quy tắc cập nhật địa chỉ IP và TEID trạm gNB đích cho luồng N3 downlink.",
-        "ts": "TS 29.244 §8.2.25"
+        "ts": "TS 29.244 §8.2.25",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.4.1"
   },
   "127": {
     "stt": 127,
@@ -2591,13 +4526,23 @@
     "dissector": "`pfcp`",
     "ts": "TS 29.244 §7.5.5",
     "giai_thich": "Bản tin PFCP Session Modification Response do UPF trả lời SMF xác nhận đã chuyển luồng dữ liệu N3 sang trạm gNB mới thành công.",
+    "ie": [
+      {
+        "ten": "Cause",
+        "giai_thich": "Mã kết quả phản hồi yêu cầu sửa đổi phiên truyền dữ liệu người dùng.",
+        "ts": "TS 29.244 §8.2.4",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "Cause",
-        "giai_thich": "Mã nguyên nhân chấp nhận yêu cầu cập nhật chuyển giao.",
-        "ts": "TS 29.244 §8.2.1"
+        "giai_thich": "Mã kết quả phản hồi yêu cầu sửa đổi phiên truyền dữ liệu người dùng.",
+        "ts": "TS 29.244 §8.2.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5"
   },
   "128": {
     "stt": 128,
@@ -2607,28 +4552,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.9",
     "giai_thich": "Bản tin NGAP PathSwitchRequestAcknowledge do AMF gửi trả gNB đích xác nhận mạng lõi đã hoàn tất chuyển đường truyền dữ liệu sang trạm mới.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB đích.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource Switched in Downlink List",
         "giai_thich": "Danh sách các phiên PDU đã chuyển hướng đường xuống thành công.",
-        "ts": "TS 38.413 §9.3.4.16"
+        "ts": "TS 38.413 §9.3.4.16",
+        "presence": "M"
       },
       {
         "ten": "Security Context",
         "giai_thich": "Bối cảnh an ninh cập nhật bộ đếm NCC để tính khóa K_gNB mới.",
-        "ts": "TS 38.413 §9.3.1.88"
+        "ts": "TS 38.413 §9.3.1.88",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB đích.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource Switched in Downlink List",
+        "giai_thich": "Danh sách các phiên PDU đã chuyển hướng đường xuống thành công.",
+        "ts": "TS 38.413 §9.3.4.16",
+        "presence": "M"
+      },
+      {
+        "ten": "Security Context",
+        "giai_thich": "Bối cảnh an ninh cập nhật bộ đếm NCC để tính khóa K_gNB mới.",
+        "ts": "TS 38.413 §9.3.1.88",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.9"
   },
   "129": {
     "stt": 129,
@@ -2638,18 +4614,35 @@
     "dissector": "`xnap`",
     "ts": "TS 38.423 §9.1.1.5",
     "giai_thich": "Bản tin XnAP UEContextRelease do gNB đích gửi sang gNB nguồn thông báo chuyển giao đã thành công hoàn toàn, yêu cầu trạm nguồn giải phóng ngữ cảnh UE cũ.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "Old NG-RAN node UE XnAP ID",
         "giai_thich": "Định danh UE tại trạm gốc nguồn.",
-        "ts": "TS 38.423 §9.2.1.4"
+        "ts": "TS 38.423 §9.2.1.4",
+        "presence": "M"
       },
       {
         "ten": "New NG-RAN node UE XnAP ID",
         "giai_thich": "Định danh UE tại trạm gốc đích.",
-        "ts": "TS 38.423 §9.2.1.5"
+        "ts": "TS 38.423 §9.2.1.5",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "Old NG-RAN node UE XnAP ID",
+        "giai_thich": "Định danh UE tại trạm gốc nguồn.",
+        "ts": "TS 38.423 §9.2.1.4",
+        "presence": "M"
+      },
+      {
+        "ten": "New NG-RAN node UE XnAP ID",
+        "giai_thich": "Định danh UE tại trạm gốc đích.",
+        "ts": "TS 38.423 §9.2.1.5",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.423/s/9.1.1.5"
   },
   "130": {
     "stt": 130,
@@ -2659,38 +4652,83 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.1",
     "giai_thich": "Bản tin NGAP HandoverRequired do gNB nguồn gửi lên AMF yêu cầu kích hoạt thủ tục chuyển giao qua mạng lõi (N2-based Handover) khi không có giao diện Xn trực tiếp.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB nguồn.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "Handover Type",
         "giai_thich": "Loại hình chuyển giao nội bộ NR hoặc liên hệ thống.",
-        "ts": "TS 38.413 §9.3.1.13"
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Nguyên nhân kích hoạt chuyển giao do sóng vô tuyến.",
-        "ts": "TS 38.413 §9.3.1.2"
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
       },
       {
         "ten": "Target ID",
         "giai_thich": "Định danh toàn cầu của trạm gốc mục tiêu tiếp nhận.",
-        "ts": "TS 38.413 §9.3.1.14"
+        "ts": "TS 38.413 §9.3.1.14",
+        "presence": "M"
       },
       {
         "ten": "Source to Target Transparent Container",
         "giai_thich": "Container chứa cấu hình RRC từ trạm nguồn gửi sang trạm đích.",
-        "ts": "TS 38.413 §9.3.1.24"
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB nguồn.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Loại hình chuyển giao nội bộ NR hoặc liên hệ thống.",
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân kích hoạt chuyển giao do sóng vô tuyến.",
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
+      },
+      {
+        "ten": "Target ID",
+        "giai_thich": "Định danh toàn cầu của trạm gốc mục tiêu tiếp nhận.",
+        "ts": "TS 38.413 §9.3.1.14",
+        "presence": "M"
+      },
+      {
+        "ten": "Source to Target Transparent Container",
+        "giai_thich": "Container chứa cấu hình RRC từ trạm nguồn gửi sang trạm đích.",
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.1"
   },
   "131": {
     "stt": 131,
@@ -2700,38 +4738,83 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.4",
     "giai_thich": "Bản tin NGAP HandoverRequest do AMF gửi sang trạm gNB đích yêu cầu chuẩn bị tài nguyên tiếp nhận UE trong thủ tục chuyển giao qua mạng lõi N2.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "Handover Type",
         "giai_thich": "Loại chuyển giao điều phối bởi mạng lõi.",
-        "ts": "TS 38.413 §9.3.1.13"
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Nguyên nhân chuyển giao mạng lõi tiếp nhận.",
-        "ts": "TS 38.413 §9.3.1.2"
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
       },
       {
         "ten": "UE Aggregate Maximum Bit Rate",
         "giai_thich": "Tốc độ tối đa cho phép của UE.",
-        "ts": "TS 38.413 §9.3.1.28"
+        "ts": "TS 38.413 §9.3.1.28",
+        "presence": "M"
       },
       {
         "ten": "Security Context",
         "giai_thich": "Bối cảnh an ninh chứa khóa K_gNB mới tính cho trạm đích.",
-        "ts": "TS 38.413 §9.3.1.88"
+        "ts": "TS 38.413 §9.3.1.88",
+        "presence": "M"
       },
       {
         "ten": "Source to Target Transparent Container",
         "giai_thich": "Container chuyển tiếp từ trạm nguồn sang trạm đích.",
-        "ts": "TS 38.413 §9.3.1.24"
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Loại chuyển giao điều phối bởi mạng lõi.",
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân chuyển giao mạng lõi tiếp nhận.",
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
+      },
+      {
+        "ten": "UE Aggregate Maximum Bit Rate",
+        "giai_thich": "Tốc độ tối đa cho phép của UE.",
+        "ts": "TS 38.413 §9.3.1.28",
+        "presence": "M"
+      },
+      {
+        "ten": "Security Context",
+        "giai_thich": "Bối cảnh an ninh chứa khóa K_gNB mới tính cho trạm đích.",
+        "ts": "TS 38.413 §9.3.1.88",
+        "presence": "M"
+      },
+      {
+        "ten": "Source to Target Transparent Container",
+        "giai_thich": "Container chuyển tiếp từ trạm nguồn sang trạm đích.",
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.4"
   },
   "132": {
     "stt": 132,
@@ -2741,28 +4824,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.5",
     "giai_thich": "Bản tin NGAP HandoverRequestAcknowledge do gNB đích trả lời AMF xác nhận đã cấp phát tài nguyên và cung cấp danh sách kênh mang PDU Session Resource Admitted List kèm lệnh chuyển giao.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE cấp phát tại trạm đích.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "PDU Session Resource Admitted List",
         "giai_thich": "Danh sách các phiên PDU được trạm đích chấp thuận tiếp nhận tài nguyên.",
-        "ts": "TS 38.413 §9.3.4.11"
+        "ts": "TS 38.413 §9.3.4.11",
+        "presence": "M"
       },
       {
         "ten": "Target to Source Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
-        "ts": "TS 38.413 §9.3.1.25"
+        "ts": "TS 38.413 §9.3.1.25",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE cấp phát tại trạm đích.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "PDU Session Resource Admitted List",
+        "giai_thich": "Danh sách các phiên PDU được trạm đích chấp thuận tiếp nhận tài nguyên.",
+        "ts": "TS 38.413 §9.3.4.11",
+        "presence": "M"
+      },
+      {
+        "ten": "Target to Source Transparent Container",
+        "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
+        "ts": "TS 38.413 §9.3.1.25",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.5"
   },
   "133": {
     "stt": 133,
@@ -2772,28 +4886,59 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.2",
     "giai_thich": "Bản tin NGAP HandoverCommand do AMF gửi xuống gNB nguồn chuyển tiếp lệnh chuyển giao từ trạm đích, yêu cầu gNB nguồn ra lệnh cho UE đổi sang cell mới.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB nguồn.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "Handover Type",
         "giai_thich": "Loại hình chuyển giao.",
-        "ts": "TS 38.413 §9.3.1.13"
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
       },
       {
         "ten": "Target to Source Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển tiếp gửi xuống UE.",
-        "ts": "TS 38.413 §9.3.1.25"
+        "ts": "TS 38.413 §9.3.1.25",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB nguồn.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Loại hình chuyển giao.",
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
+      },
+      {
+        "ten": "Target to Source Transparent Container",
+        "giai_thich": "Container chứa lệnh chuyển tiếp gửi xuống UE.",
+        "ts": "TS 38.413 §9.3.1.25",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.2"
   },
   "134": {
     "stt": 134,
@@ -2803,23 +4948,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.13",
     "giai_thich": "Bản tin NGAP UplinkRANStatusTransfer do gNB nguồn gửi lên AMF để chuyển tiếp trạng thái số đếm gói PDCP (SN và HFN) qua mạng lõi khi không có liên kết Xn.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB nguồn.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "RAN Status Transfer Transparent Container",
         "giai_thich": "Container đóng gói trạng thái số thứ tự PDCP của các kênh mang.",
-        "ts": "TS 38.413 §9.3.2.14"
+        "ts": "TS 38.413 §9.3.2.14",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB nguồn.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN Status Transfer Transparent Container",
+        "giai_thich": "Container đóng gói trạng thái số thứ tự PDCP của các kênh mang.",
+        "ts": "TS 38.413 §9.3.2.14",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.13"
   },
   "135": {
     "stt": 135,
@@ -2829,23 +4998,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.14",
     "giai_thich": "Bản tin NGAP DownlinkRANStatusTransfer do AMF chuyển tiếp tới gNB đích mang thông tin trạng thái số đếm gói PDCP nhận từ gNB nguồn.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB đích.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "RAN Status Transfer Transparent Container",
         "giai_thich": "Container chứa số đếm gói PDCP để trạm đích không phát trùng gói.",
-        "ts": "TS 38.413 §9.3.2.14"
+        "ts": "TS 38.413 §9.3.2.14",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB đích.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN Status Transfer Transparent Container",
+        "giai_thich": "Container chứa số đếm gói PDCP để trạm đích không phát trùng gói.",
+        "ts": "TS 38.413 §9.3.2.14",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.14"
   },
   "136": {
     "stt": 136,
@@ -2855,23 +5048,47 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.7",
     "giai_thich": "Bản tin NGAP HandoverNotify do gNB đích gửi lên AMF thông báo UE đã truy cập thành công vào ô mạng mới, kết thúc thủ tục chuyển giao N2.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE tại trạm gốc đích.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "User Location Information",
         "giai_thich": "Vị trí địa lý mới của UE tại cell đích.",
-        "ts": "TS 38.413 §9.3.2.1"
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE tại trạm gốc đích.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "User Location Information",
+        "giai_thich": "Vị trí địa lý mới của UE tại cell đích.",
+        "ts": "TS 38.413 §9.3.2.1",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.7"
   },
   "137": {
     "stt": 137,
@@ -2881,23 +5098,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.6 Registration request (mobility updating)",
     "giai_thich": "Bản tin 5GS Mobility Registration Update Request do UE gửi lên AMF khi di chuyển ra ngoài danh sách vùng theo dõi TAI List hiện hành để cập nhật vị trí mới.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "5GS registration type",
         "giai_thich": "Loại đăng ký chỉ thị mobility updating.",
-        "ts": "TS 24.501 §9.11.3.7"
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
       },
       {
         "ten": "ngKSI",
         "giai_thich": "Chỉ số tập khóa nhận diện bối cảnh an ninh hiện hành.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh 5G-GUTI hiện tại của thiết bị.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration type",
+        "giai_thich": "Loại đăng ký chỉ thị mobility updating.",
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số tập khóa nhận diện bối cảnh an ninh hiện hành.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh 5G-GUTI hiện tại của thiết bị.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.6"
   },
   "138": {
     "stt": 138,
@@ -2907,23 +5148,47 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.6 Registration request (periodic updating)",
     "giai_thich": "Bản tin 5GS Periodic Registration Update Request do UE phát lên mạng định kỳ theo timer T3512 để báo cáo thiết bị vẫn đang trực tuyến và duy trì trạng thái đăng ký.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "5GS registration type",
         "giai_thich": "Loại đăng ký chỉ thị periodic updating.",
-        "ts": "TS 24.501 §9.11.3.7"
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
       },
       {
         "ten": "ngKSI",
         "giai_thich": "Chỉ số tập khóa bảo mật NAS.",
-        "ts": "TS 24.501 §9.11.3.32"
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh 5G-GUTI của thuê bao.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration type",
+        "giai_thich": "Loại đăng ký chỉ thị periodic updating.",
+        "ts": "TS 24.501 §9.11.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số tập khóa bảo mật NAS.",
+        "ts": "TS 24.501 §9.11.3.32",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh 5G-GUTI của thuê bao.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.6"
   },
   "139": {
     "stt": 139,
@@ -2933,16 +5198,32 @@
     "dissector": "`nr-rrc.ul.ccch`",
     "ts": "TS 38.331 §6.2.2 RRCReestablishmentRequest",
     "giai_thich": "Bản tin RRCReestablishmentRequest do UE gửi lên gNB trên SRB0 sau khi phát hiện lỗi liên kết vô tuyến RLF (timer T310 quá hạn) để khôi phục lại kết nối RRC.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "ue-Identity",
         "giai_thich": "Định danh gồm c-RNTI cũ, physCellId của ô trước đó và mã xác thực shortMAC-I.",
-        "ts": "TS 38.331 §6.3.3"
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
       },
       {
         "ten": "reestablishmentCause",
         "giai_thich": "Nguyên nhân tái lập kết nối (reconfigurationFailure, handoverFailure, otherFailure).",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "ue-Identity",
+        "giai_thich": "Định danh gồm c-RNTI cũ, physCellId của ô trước đó và mã xác thực shortMAC-I.",
+        "ts": "TS 38.331 §6.3.3",
+        "presence": "M"
+      },
+      {
+        "ten": "reestablishmentCause",
+        "giai_thich": "Nguyên nhân tái lập kết nối (reconfigurationFailure, handoverFailure, otherFailure).",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2954,11 +5235,20 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReestablishment",
     "giai_thich": "Bản tin RRCReestablishment do gNB gửi xuống UE trên SRB1 chấp thuận yêu cầu tái lập kết nối; kích hoạt lại bảo mật AS và cấu hình lại kênh mang SRB1.",
+    "ie": [
+      {
+        "ten": "nextHopChainingCount",
+        "giai_thich": "Tham số NCC dùng để phái sinh khóa K_gNB mới cho kết nối tái lập.",
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "nextHopChainingCount",
         "giai_thich": "Tham số NCC dùng để phái sinh khóa K_gNB mới cho kết nối tái lập.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "M"
       }
     ]
   },
@@ -2970,11 +5260,20 @@
     "dissector": "`nr-rrc.ul.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCReestablishmentComplete",
     "giai_thich": "Bản tin RRCReestablishmentComplete do UE gửi lên gNB xác nhận đã hoàn tất tái lập kết nối vô tuyến và kích hoạt lại toàn bộ các kênh mang an toàn.",
+    "ie": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Chỉ số nhận diện giao dịch tái lập RRC hoàn tất.",
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "rrc-TransactionIdentifier",
         "giai_thich": "Chỉ số nhận diện giao dịch tái lập RRC hoàn tất.",
-        "ts": "TS 38.331 §6.2.2"
+        "ts": "TS 38.331 §6.2.2",
+        "presence": "M"
       }
     ]
   },
@@ -2986,13 +5285,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.9",
     "giai_thich": "Bản tin 5GS Registration Reject mang mã nguyên nhân Cause #3 (Illegal UE) do mạng phát tới thiết bị khi xác thực thất bại hoặc thẻ SIM không được phép đăng nhập.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối #3 (Illegal UE).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân từ chối #3 (Illegal UE).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.9"
   },
   "143": {
     "stt": 143,
@@ -3002,13 +5311,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.9",
     "giai_thich": "Bản tin 5GS Registration Reject mang mã nguyên nhân Cause #7 (5GS services not allowed) thông báo thuê bao không có quyền sử dụng dịch vụ mạng 5GS.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối #7 (5GS services not allowed).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân từ chối #7 (5GS services not allowed).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.9"
   },
   "144": {
     "stt": 144,
@@ -3018,13 +5337,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.9",
     "giai_thich": "Bản tin 5GS Registration Reject mang mã nguyên nhân Cause #11 (PLMN not allowed) do mạng gửi khi mạng di động hiện tại không nằm trong danh sách được phép chuyển vùng.",
+    "ie": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối #11 (PLMN not allowed).",
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GMM cause",
         "giai_thich": "Mã nguyên nhân từ chối #11 (PLMN not allowed).",
-        "ts": "TS 24.501 §9.11.3.2"
+        "ts": "TS 24.501 §9.11.3.2",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.9"
   },
   "145": {
     "stt": 145,
@@ -3034,18 +5363,35 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.12",
     "giai_thich": "Bản tin 5GS Deregistration Request (loại switch-off) do UE gửi khi người dùng chủ động tắt nguồn thiết bị; mạng không cần phản hồi bản tin Deregistration Accept.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "De-registration type",
         "giai_thich": "Loại hủy đăng ký chỉ thị switch-off và hướng khởi xướng.",
-        "ts": "TS 24.501 §9.11.3.20"
+        "ts": "TS 24.501 §9.11.3.20",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh 5G-GUTI của thiết bị tắt nguồn.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "De-registration type",
+        "giai_thich": "Loại hủy đăng ký chỉ thị switch-off và hướng khởi xướng.",
+        "ts": "TS 24.501 §9.11.3.20",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh 5G-GUTI của thiết bị tắt nguồn.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.12"
   },
   "146": {
     "stt": 146,
@@ -3055,18 +5401,35 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.12",
     "giai_thich": "Bản tin 5GS Deregistration Request (loại bình thường) do UE gửi yêu cầu ngắt kết nối mạng khi tắt chế độ dữ liệu; mạng cần phản hồi bằng Deregistration Accept.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "De-registration type",
         "giai_thich": "Loại hủy đăng ký bình thường không tắt nguồn (normal de-registration).",
-        "ts": "TS 24.501 §9.11.3.20"
+        "ts": "TS 24.501 §9.11.3.20",
+        "presence": "M"
       },
       {
         "ten": "5GS mobile identity",
         "giai_thich": "Định danh 5G-GUTI của thuê bao.",
-        "ts": "TS 24.501 §9.11.3.4"
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "De-registration type",
+        "giai_thich": "Loại hủy đăng ký bình thường không tắt nguồn (normal de-registration).",
+        "ts": "TS 24.501 §9.11.3.20",
+        "presence": "M"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh 5G-GUTI của thuê bao.",
+        "ts": "TS 24.501 §9.11.3.4",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.12"
   },
   "147": {
     "stt": 147,
@@ -3076,13 +5439,23 @@
     "dissector": "`nas-5gs`",
     "ts": "TS 24.501 §8.2.13",
     "giai_thich": "Bản tin 5GS Deregistration Accept do mạng gửi trả UE xác nhận đã xóa toàn bộ ngữ cảnh đăng ký của thuê bao khỏi mạng lõi 5GC.",
+    "ie": [
+      {
+        "ten": "5GS de-registration accept message identity",
+        "giai_thich": "Mã định danh bản tin xác nhận hủy đăng ký thành công.",
+        "ts": "TS 24.501 §8.2.13",
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "5GS de-registration accept message identity",
         "giai_thich": "Mã định danh bản tin xác nhận hủy đăng ký thành công.",
-        "ts": "TS 24.501 §8.2.13"
+        "ts": "TS 24.501 §8.2.13",
+        "presence": "M"
       }
-    ]
+    ],
+    "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.13"
   },
   "148": {
     "stt": 148,
@@ -3092,12 +5465,22 @@
     "dissector": "`sip`",
     "ts": "RFC 3261 §10.2",
     "giai_thich": "Bản tin SIP REGISTER ban đầu do UE gửi tới IMS P-CSCF để khởi tạo thủ tục đăng ký thuê bao dịch vụ thoại chất lượng cao qua mạng 5G (VoNR).",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề SIP gồm Request-URI, From, To, Contact, Call-ID, CSeq và Authorization.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề SIP gồm Request-URI, From, To, Contact, Call-ID, CSeq và Authorization.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -3109,12 +5492,22 @@
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.4.2",
     "giai_thich": "Bản tin SIP 401 Unauthorized do IMS Core gửi trả UE chứa thông điệp thách đố xác thực IMS-AKA (WWW-Authenticate mang chuỗi RAND và AUTN).",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề WWW-Authenticate chứa thách đố xác thực IMS-AKA nonce và opaque.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề WWW-Authenticate chứa thách đố xác thực IMS-AKA nonce và opaque.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -3126,12 +5519,22 @@
     "dissector": "`sip`",
     "ts": "RFC 3261 §10.2",
     "giai_thich": "Bản tin SIP REGISTER thứ hai do UE gửi tới IMS Core mang tiêu đề Authorization chứa chuỗi phản hồi xác thực RES tính từ thẻ SIM ISIM.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tiêu đề Authorization chứa giá trị tính toán phản hồi digest response.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề Authorization chứa giá trị tính toán phản hồi digest response.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -3143,12 +5546,22 @@
     "dissector": "`sip`",
     "ts": "RFC 3261 §21.2.1",
     "giai_thich": "Bản tin SIP 200 OK do IMS Core gửi trả UE xác nhận quá trình đăng ký IMS thành công; cho phép thiết bị bắt đầu thực hiện các cuộc gọi thoại VoNR.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Thời hạn đăng ký hợp lệ trong tiêu đề Contact và Service-Route.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Thời hạn đăng ký hợp lệ trong tiêu đề Contact và Service-Route.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -3160,12 +5573,22 @@
     "dissector": "`sip`",
     "ts": "RFC 3261 §13.2.1",
     "giai_thich": "Bản tin SIP INVITE do UE phát đi để thiết lập cuộc gọi thoại VoNR; mang mô tả phiên truyền thông SDP yêu cầu mạng cấp luồng dữ liệu chuyên dụng 5QI 1.",
+    "ie": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Nội dung mô tả phiên truyền thông SDP (codec thoại AMR-WB) và thông tin điểm cuối RTP.",
+        "ts": "",
+        "can_kiem": true,
+        "presence": "M"
+      }
+    ],
     "ie_bat_buoc": [
       {
         "ten": "parameters",
         "giai_thich": "Nội dung mô tả phiên truyền thông SDP (codec thoại AMR-WB) và thông tin điểm cuối RTP.",
         "ts": "",
-        "can_kiem": true
+        "can_kiem": true,
+        "presence": "M"
       }
     ]
   },
@@ -3177,13 +5600,15 @@
     "dissector": "`nr-rrc.dl.dcch`",
     "ts": "TS 38.331 §6.2.2 RRCRelease",
     "giai_thich": "Bản tin RRCRelease chứa trường redirectedCarrierInfo chỉ định tần số mạng 4G LTE để điều khiển UE chuyển vùng khẩn cấp xuống mạng 4G phục vụ cuộc gọi thoại (EPS Fallback).",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "redirectedCarrierInfo",
         "giai_thich": "Thông tin tần số sóng mang E-UTRA mục tiêu chuyển hướng thiết bị.",
-        "ts": "TS 38.331 §6.3.2"
+        "ts": "TS 38.331 §6.3.2",
+        "presence": "O"
       }
-    ]
+    ],
+    "ie_bat_buoc": []
   },
   "154": {
     "stt": 154,
@@ -3193,37 +5618,82 @@
     "dissector": "`ngap`",
     "ts": "TS 38.413 §9.2.3.1 Handover Required (EPS fallback)",
     "giai_thich": "Bản tin NGAP HandoverRequired to E-UTRA do gNB gửi lên AMF yêu cầu chuyển giao kết nối sang trạm 4G eNB phục vụ cuộc gọi thoại khi mạng 5G không hỗ trợ VoNR trực tiếp.",
-    "ie_bat_buoc": [
+    "ie": [
       {
         "ten": "AMF UE NGAP ID",
         "giai_thich": "Định danh UE phía AMF.",
-        "ts": "TS 38.413 §9.3.3.1"
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
       },
       {
         "ten": "RAN UE NGAP ID",
         "giai_thich": "Định danh UE phía gNB.",
-        "ts": "TS 38.413 §9.3.3.2"
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
       },
       {
         "ten": "Handover Type",
         "giai_thich": "Chỉ thị loại chuyển giao khác hệ thống sang E-UTRA.",
-        "ts": "TS 38.413 §9.3.1.13"
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
       },
       {
         "ten": "Cause",
         "giai_thich": "Lý do chuyển giao chỉ thị EPS Fallback.",
-        "ts": "TS 38.413 §9.3.1.2"
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
       },
       {
         "ten": "Target ID",
         "giai_thich": "Định danh trạm gốc 4G eNB mục tiêu.",
-        "ts": "TS 38.413 §9.3.1.14"
+        "ts": "TS 38.413 §9.3.1.14",
+        "presence": "M"
       },
       {
         "ten": "Source to Target Transparent Container",
         "giai_thich": "Container chứa thông tin ngữ cảnh RRC chuyển tiếp tới mạng 4G.",
-        "ts": "TS 38.413 §9.3.1.24"
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
       }
-    ]
+    ],
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF UE NGAP ID",
+        "giai_thich": "Định danh UE phía AMF.",
+        "ts": "TS 38.413 §9.3.3.1",
+        "presence": "M"
+      },
+      {
+        "ten": "RAN UE NGAP ID",
+        "giai_thich": "Định danh UE phía gNB.",
+        "ts": "TS 38.413 §9.3.3.2",
+        "presence": "M"
+      },
+      {
+        "ten": "Handover Type",
+        "giai_thich": "Chỉ thị loại chuyển giao khác hệ thống sang E-UTRA.",
+        "ts": "TS 38.413 §9.3.1.13",
+        "presence": "M"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Lý do chuyển giao chỉ thị EPS Fallback.",
+        "ts": "TS 38.413 §9.3.1.2",
+        "presence": "M"
+      },
+      {
+        "ten": "Target ID",
+        "giai_thich": "Định danh trạm gốc 4G eNB mục tiêu.",
+        "ts": "TS 38.413 §9.3.1.14",
+        "presence": "M"
+      },
+      {
+        "ten": "Source to Target Transparent Container",
+        "giai_thich": "Container chứa thông tin ngữ cảnh RRC chuyển tiếp tới mạng 4G.",
+        "ts": "TS 38.413 §9.3.1.24",
+        "presence": "M"
+      }
+    ],
+    "nguon": "https://itecspec.com/3gpp/38.413/s/9.2.3.1"
   }
 }
