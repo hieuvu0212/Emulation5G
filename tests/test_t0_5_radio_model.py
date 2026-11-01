@@ -287,3 +287,63 @@ def test_t02b_rsrp_regression_preserved():
     p_tx_re_enb = 46.0 - 10.0 * math.log10(100 * 12)  # 100 PRBs
     rsrp_enb_500m = p_tx_re_enb - pl_nlos
     assert abs(rsrp_enb_500m - (-109.10)) < 0.05, f"Expected -109.10 dBm for eNB at 500m, got {rsrp_enb_500m:.2f}"
+
+
+def test_measure_reads_config_parameters_and_clamps_rsrq():
+    """Verify that measure() dynamically reads noise_figure_db, load, and shadowing seed from cfg, and clamps RSRQ (Review 15 §5.3)."""
+    import copy
+    import yaml
+
+    with open("radio_config.yaml", "r", encoding="utf-8") as f:
+        base_cfg = yaml.safe_load(f)
+
+    # 1. noise_figure_db: 7 -> 9 dB decreases enb1 SINR by exactly 2.00 dB (kills O14)
+    m_base = measure("ue1", (600.0, 0.0), cfg=base_cfg)
+    cfg_nf9 = copy.deepcopy(base_cfg)
+    cfg_nf9["channel"]["noise_figure_db"] = 9.0
+    m_nf9 = measure("ue1", (600.0, 0.0), cfg=cfg_nf9)
+    delta_sinr_enb = m_base["enb1"]["sinr"] - m_nf9["enb1"]["sinr"]
+    assert abs(delta_sinr_enb - 2.00) < 0.01, f"Expected exactly 2.00 dB decrease in enb1 SINR, got {delta_sinr_enb:.4f}"
+
+    # 2. load: 1.0 -> 0.5 at x=600m matches hand-calculated S / (0.5*I + N0) (kills O13)
+    cfg_load05 = copy.deepcopy(base_cfg)
+    cfg_load05["channel"]["load"] = 0.5
+    m_load05 = measure("ue1", (600.0, 0.0), cfg=cfg_load05)
+    s_lin = 10.0 ** (m_base["gnb1"]["rsrp"] / 10.0)
+    i_lin = 10.0 ** (m_base["gnb2"]["rsrp"] / 10.0)
+    n0_lin = 10.0 ** (compute_noise_power_re(30.0, 7.0) / 10.0)
+    expected_sinr_load05 = 10.0 * math.log10(s_lin / (0.5 * i_lin + n0_lin))
+    assert abs(m_load05["gnb1"]["sinr"] - expected_sinr_load05) < 0.01
+    assert abs(m_load05["gnb1"]["sinr"] - m_base["gnb1"]["sinr"]) > 1.0
+
+    # 3. shadowing.seed: changing seed dynamically updates delta RSRP to match compute_shadowing (kills O15)
+    cfg_sh1 = copy.deepcopy(base_cfg)
+    cfg_sh1["channel"]["shadowing"]["enabled"] = True
+    cfg_sh1["channel"]["shadowing"]["seed"] = 12345
+    m_sh1 = measure("ue1", (600.0, 0.0), cfg=cfg_sh1)
+    sh_expected1 = compute_shadowing("ue1", "gnb1", base_seed=12345, los=False)
+    delta_rsrp1 = m_sh1["gnb1"]["rsrp"] - m_base["gnb1"]["rsrp"]
+    assert abs(delta_rsrp1 - sh_expected1) < 1e-4
+
+    cfg_sh2 = copy.deepcopy(base_cfg)
+    cfg_sh2["channel"]["shadowing"]["enabled"] = True
+    cfg_sh2["channel"]["shadowing"]["seed"] = 87654
+    m_sh2 = measure("ue1", (600.0, 0.0), cfg=cfg_sh2)
+    sh_expected2 = compute_shadowing("ue1", "gnb1", base_seed=87654, los=False)
+    delta_rsrp2 = m_sh2["gnb1"]["rsrp"] - m_base["gnb1"]["rsrp"]
+    assert abs(delta_rsrp2 - sh_expected2) < 1e-4
+    assert abs(delta_rsrp1 - delta_rsrp2) > 0.01
+
+    # 4. RSRQ clamping: at x=1190m, raw RSRQ < -43.0 dB is clamped to -43.0 dB (kills O12)
+    m_1190 = measure("ue1", (1190.0, 0.0), cfg=base_cfg)
+    assert m_1190["gnb1"]["rsrq"] == -43.0
+    raw_rsrq = compute_rsrq(
+        rsrp_dbm=compute_rsrp(1190.0),
+        rsrp_interferers_dbm=[compute_rsrp(10.0)],
+        n0_dbm=compute_noise_power_re(30.0, 7.0),
+        load=1.0,
+        clamp=False,
+    )
+    assert raw_rsrq < -43.0
+    assert m_1190["gnb1"]["rsrq"] != raw_rsrq
+
