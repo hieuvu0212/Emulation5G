@@ -304,6 +304,8 @@ class PdcpEntity:
             # Accept PDU
             self.last_rx_count = rx_count
             self._received_counts.add(rx_count)
+            if len(self._received_counts) > 2048:
+                self._received_counts.clear()
             return sdu
 
         else:
@@ -313,6 +315,9 @@ class PdcpEntity:
 
             header = pdu_bytes[:2]
             hdr_val = struct.unpack(">H", header)[0]
+            # 3GPP TS 38.323 §6.2.2.2 / §6.3.7: Bit 15 is D/C (1 = Data PDU, 0 = Control PDU)
+            if not (hdr_val & 0x8000):
+                raise PdcpError(f"Control PDU not supported (D/C=0, header={hdr_val:#06x})")
             sn = hdr_val & 0x0FFF
 
             rx_count = self._compute_rx_count(sn)
@@ -337,6 +342,8 @@ class PdcpEntity:
 
             self.last_rx_count = rx_count
             self._received_counts.add(rx_count)
+            if len(self._received_counts) > 2048:
+                self._received_counts.clear()
             return sdu
 
     def _compute_rx_count(self, sn: int) -> int:

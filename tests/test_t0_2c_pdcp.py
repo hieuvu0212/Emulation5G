@@ -6,8 +6,11 @@ References:
 - 3GPP TS 38.323: 5G NR PDCP Specification (SRB1, SRB2, DRB PDU processing, rollover, anti-replay).
 """
 
+import hashlib
+import hmac
 import os
 import random
+import struct
 import pytest
 
 from emu5g.crypto.kdf import (
@@ -20,8 +23,10 @@ from emu5g.crypto.kdf import (
 from emu5g.crypto.nea2 import compute_nea2
 from emu5g.crypto.nia2 import compute_nia2, verify_nia2
 from emu5g.protocols.pdcp import (
+    MAX_COUNT,
     PdcpDuplicateError,
     PdcpEntity,
+    PdcpError,
     PdcpIntegrityError,
 )
 
@@ -591,3 +596,134 @@ def test_pdcp_sn_rollover_hfn_increment_and_anti_replay():
 
     with pytest.raises(PdcpDuplicateError):
         rx.receive(pdu_0)
+
+
+# ==============================================================================
+# 7. Independent Anchoring & Conformance Tests (Review 14)
+# ==============================================================================
+
+def test_pdcp_srb1_anchored_pdu_count_0_ul():
+    """Verify SRB1 UL COUNT 0 PDU against independent reconstruction (header || NEA2(data || NIA2)). Kills L1, L2, L3."""
+    key_int = bytes.fromhex("0102030405060708090a0b0c0d0e0f10")
+    key_enc = bytes.fromhex("1112131415161718191a1b1c1d1e1f20")
+    tx = PdcpEntity(rb_id=1, entity_side="ue")
+    tx.set_security(key_int=key_int, key_enc=key_enc, enable_integrity=True, enable_ciphering=True)
+
+    data = b"RRCSetupRequest-PDU-Verification-Payload"
+    # Independent reconstruction:
+    hdr = struct.pack(">H", 0)  # SN = 0
+    # TS 38.323 §5.9: MAC-I over header + data with BEARER = rb_id - 1 = 0, DIRECTION = UL = 0
+    mac_i = compute_nia2(key_int, count=0, bearer=0, direction=0, message=hdr + data)
+    # TS 38.323 §5.8: Ciphering over data + MAC-I
+    ciphered = compute_nea2(key_enc, count=0, bearer=0, direction=0, data=data + mac_i)
+    expected_pdu = hdr + ciphered
+
+    pdu = tx.send(data)
+    assert pdu == expected_pdu, "PDU must match exact byte-for-byte specification"
+
+
+def test_pdcp_srb2_anchored_pdu_count_4097_dl():
+    """Verify SRB2 DL COUNT 4097 PDU anchors BEARER=1, DIRECTION=1, HFN=1. Kills L3, L6."""
+    key_int = bytes.fromhex("a1a2a3a4a5a6a7a8a9aaabacadaeafb0")
+    key_enc = bytes.fromhex("b1b2b3b4b5b6b7b8b9babbbcbdbebfb0")
+    tx = PdcpEntity(rb_id=2, entity_side="gnb")
+    tx.set_security(key_int=key_int, key_enc=key_enc, enable_integrity=True, enable_ciphering=True)
+
+    # COUNT 4097: HFN = 1, SN = 1
+    tx.tx_sn = 1
+    tx.tx_hfn = 1
+    assert tx.current_tx_count == 4097
+
+    data = b"RRCReconfiguration-SRB2-DL-Anchor-Test"
+    hdr = struct.pack(">H", 1)  # SN = 1
+    # TS 38.323: BEARER = rb_id - 1 = 1, DIRECTION = DL = 1, COUNT = 4097
+    mac_i = compute_nia2(key_int, count=4097, bearer=1, direction=1, message=hdr + data)
+    ciphered = compute_nea2(key_enc, count=4097, bearer=1, direction=1, data=data + mac_i)
+    expected_pdu = hdr + ciphered
+
+    pdu = tx.send(data)
+    assert pdu == expected_pdu, "SRB2 DL PDU must match independent reconstruction with BEARER=1, DIR=1, COUNT=4097"
+
+
+def test_pdcp_srb_unprotected_mac_i_all_zeros():
+    """TS 38.323 §6.3.4: MAC-I must be 0x00000000 when integrity is not configured. Kills L4."""
+    tx = PdcpEntity(rb_id=1, entity_side="ue")
+    tx.set_security(enable_integrity=False, enable_ciphering=False)
+    pdu = tx.send(b"UnprotectedSRBPayload")
+    assert pdu[-4:] == b"\x00\x00\x00\x00", f"Unprotected SRB MAC-I must be 00000000, got {pdu[-4:].hex()}"
+
+
+def test_pdcp_drb_dc_bit_and_control_pdu_rejection():
+    """TS 38.323 §6.2.2.2 / §6.3.7: DRB Data PDU sets D/C=1; DRB rejects Control PDU (D/C=0). Kills L9."""
+    # Transmit DRB Data PDU: bit 15 (D/C) must be 1
+    tx = PdcpEntity(rb_id=3, entity_side="ue")
+    pdu = tx.send(b"UserPlaneDataPayload")
+    assert pdu[0] & 0x80 != 0, "DRB Data PDU bit 15 (D/C) must be 1"
+
+    # Receive DRB Control PDU (D/C = 0): must be rejected with PdcpError
+    rx = PdcpEntity(rb_id=3, entity_side="gnb")
+    control_pdu = struct.pack(">H", 0x0005) + b"ctrl_status_report"
+    with pytest.raises(PdcpError):
+        rx.receive(control_pdu)
+
+
+def test_pdcp_tx_count_exhaustion_at_max_count():
+    """Reject transmission when COUNT reaches 2^32 - 1. Kills L5."""
+    tx = PdcpEntity(rb_id=1, entity_side="ue")
+    # Set to COUNT 2^32 - 2 (0xFFFFFFFE): SN = 4094, HFN = 0xFFFFF
+    tx.tx_sn = 4094
+    tx.tx_hfn = 0xFFFFF
+    assert tx.current_tx_count == 0xFFFFFFFE
+
+    # 2^32 - 2 succeeds
+    tx.send(b"last_valid")
+    assert tx.current_tx_count == 0xFFFFFFFF
+
+    # 2^32 - 1 must raise RuntimeError
+    with pytest.raises(RuntimeError):
+        tx.send(b"exhausted_overflow")
+
+
+def test_pdcp_forged_pdu_does_not_advance_rx_state():
+    """Forged PDU with invalid MAC-I must be rejected and must not advance Rx state. Kills L7."""
+    key_int = bytes.fromhex("11" * 16)
+    key_enc = bytes.fromhex("22" * 16)
+    tx = PdcpEntity(rb_id=1, entity_side="ue")
+    rx = PdcpEntity(rb_id=1, entity_side="gnb")
+    tx.set_security(key_int=key_int, key_enc=key_enc, enable_integrity=True, enable_ciphering=False)
+    rx.set_security(key_int=key_int, key_enc=key_enc, enable_integrity=True, enable_ciphering=False)
+
+    # Forged PDU with high SN = 1000 and forged MAC
+    forged_pdu = struct.pack(">H", 1000) + b"attack_payload" + b"\xba\xad\xca\xfe"
+    with pytest.raises(PdcpIntegrityError):
+        rx.receive(forged_pdu)
+
+    # Next legitimate PDU with SN = 0 must be accepted
+    valid_pdu_0 = tx.send(b"legitimate_message_0")
+    recovered = rx.receive(valid_pdu_0)
+    assert recovered == b"legitimate_message_0"
+
+
+def test_kdf_up_enc_up_int_independent_hmac_sha256():
+    """TS 33.501 Annex A.8: Verify derive_k_up_enc and derive_k_up_int against independent HMAC-SHA-256. Kills L14."""
+    k_gnb = bytes.fromhex("88" * 32)
+    alg_id = 2  # 128-NEA2 / 128-NIA2
+
+    # Independent construction according to TS 33.501 Annex A.8:
+    # S = FC || P0 || L0 || P1 || L1
+    # FC = 0x69
+    # K_UPenc: P0 = 0x05, L0 = 0x0001; P1 = alg_id, L1 = 0x0001
+    s_up_enc = bytes([0x69, 0x05, 0x00, 0x01, alg_id, 0x00, 0x01])
+    expected_k_up_enc = hmac.new(k_gnb, s_up_enc, hashlib.sha256).digest()[-16:]
+
+    # K_UPint: P0 = 0x06, L0 = 0x0001; P1 = alg_id, L1 = 0x0001
+    s_up_int = bytes([0x69, 0x06, 0x00, 0x01, alg_id, 0x00, 0x01])
+    expected_k_up_int = hmac.new(k_gnb, s_up_int, hashlib.sha256).digest()[-16:]
+
+    derived_enc = derive_k_up_enc(k_gnb, alg_id)
+    derived_int = derive_k_up_int(k_gnb, alg_id)
+
+    assert derived_enc == expected_k_up_enc, f"K_UPenc mismatch: {derived_enc.hex()} != {expected_k_up_enc.hex()}"
+    assert derived_int == expected_k_up_int, f"K_UPint mismatch: {derived_int.hex()} != {expected_k_up_int.hex()}"
+    assert derived_enc != derived_int, "K_UPenc and K_UPint must be distinct"
+
