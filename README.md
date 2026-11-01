@@ -15,12 +15,23 @@
 - **Đồng hồ ảo SimClock đa tiến trình:** Central Collector giữ Master Clock, phát nhịp `TICK` hai chiều qua TCP 9999 tới `LocalClock` của các NF. Khi người học dừng ở chế độ "Đi từng bước" để đọc cây giải mã, cổng chặn `gate_send` tạm dừng NF phát bản tin và SimClock tạm dừng đồng bộ, bảo đảm không bị nổ timer ngoài ý muốn; khi bấm "Tiếp", Collector cấp quyền `GRANT` cho đúng 1 bản tin kế tiếp.
 - **Mã hóa chuẩn 3GPP 100%:** Sử dụng ASN.1 PER cho NR/LTE RRC và NGAP/S1AP/XnAP/X2AP, TLV cho 5GS/EPS NAS, GTP-U cho N3, PFCP cho N4, và HTTP/1.1 RESTful JSON trên cổng 80 cho SBI.
 - **Bảo mật tính toán thật:** Triển khai thuật toán Milenage (3GPP TS 35.206/208 Test Sets 1..6) và hàm dẫn xuất khóa KDF (3GPP TS 33.501 Annex A); kế hoạch cài đặt bảo vệ toàn vẹn $128\text{-NIA2}$ (AES-CMAC) và mã hóa $128\text{-NEA2}$ (AES-CTR) trong các task kế tiếp (T0.3a, T2.3).
-- **Kiểm chứng chuyên nghiệp qua Wireshark / tshark:** Toàn bộ file `.pcapng` xuất ra đều được đóng gói theo bảng ánh xạ chuẩn duy nhất (Exported PDU linktype 252 cho RRC/NAS, SCTP kèm CRC32c little-endian cho NGAP/S1AP), thỏa mãn đồng thời 5 điều kiện kiểm chứng:
+- **Kiểm chứng chuyên nghiệp qua Wireshark / tshark:** Toàn bộ file `.pcapng` xuất ra đều được đóng gói theo bảng ánh xạ chuẩn duy nhất (Exported PDU linktype 252 cho RRC/NAS, SCTP kèm CRC32c little-endian cho NGAP/S1AP/XnAP/X2AP), thỏa mãn đồng thời 6 điều kiện kiểm chứng:
   1. `_ws.malformed == 0` (0 gói lỗi giải mã).
   2. `_ws.expert.severity >= 6291456 == 0` (0 cảnh báo từ mức Warning trở lên).
   3. `data && !gtp && !icmp && !http == 0` (0 gói rơi về dữ liệu thô).
   4. `frame.protocols` và `_ws.col.Info` khớp $100\%$ danh mục bản tin mong đợi.
   5. Tuyệt đối không có khung tin nào chỉ dừng lại ở `frame.protocols == "exported_pdu"`.
+  6. Kiểm tra độc lập bằng Wireshark xác nhận SCTP Checksum hợp lệ: `sctp.checksum.status == 0` cho 0 kết quả.
+
+### Mở trace bằng Wireshark GUI
+Để quan sát toàn bộ các bản tin mô phỏng và kiểm tra tính toàn vẹn của file trace `.pcapng` trong giao diện người dùng Wireshark GUI:
+1. **Kích hoạt bộ giải mã Heuristic cho MAC RAR:**
+   - Vào menu **Analyze -> Enabled Protocols...**
+   - Tìm và tích bật hai giao thức heuristic: `mac_nr_udp` và `mac_lte_udp`.
+2. **Cấu hình thuật toán kiểm tra Checksum SCTP:**
+   - Vào menu **Edit -> Preferences -> Protocols -> SCTP**
+   - Đảm bảo trường **Checksum type** được chọn là `CRC-32c`.
+
 - **Trực quan hóa sư phạm:** Sơ đồ tuần tự trực tiếp chuẩn tài liệu kỹ thuật (phông Times New Roman, chữ đen nền trắng, dải tiêu đề giai đoạn, phân màu theo giao diện), cây giải mã phân cấp chi tiết, hex dump, và giải thích tiếng Việt cho từng trường thông tin kèm mục tham chiếu chuẩn 3GPP.
 
 ---

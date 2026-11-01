@@ -304,6 +304,7 @@ class TraceClient:
         self._send_queue: queue.Queue = queue.Queue(maxsize=2000)
         self._worker_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        self.dropped_queue_full_count: int = 0
 
     def start(self) -> None:
         """Start client and background sending worker."""
@@ -339,6 +340,7 @@ class TraceClient:
             self._send_queue.put_nowait(event)
             return True
         except queue.Full:
+            self.dropped_queue_full_count += 1
             logger.warning("TraceClient queue full; dropping event %s", event.get("name"))
             return False
 
@@ -363,8 +365,14 @@ class TraceClient:
                 return False
 
     def _send_loop(self) -> None:
-        """Background thread sending queued events with auto-reconnection."""
+        """Background thread sending queued events with auto-reconnection.
+
+        Note: When reconnecting after socket failure, at most 1 in-flight
+        event may be duplicated.
+        """
         backoff = self.delay_min
+        pending_event = None
+
         while self._running:
             if self._sock is None:
                 if not self._connect():
@@ -373,20 +381,25 @@ class TraceClient:
                     continue
                 backoff = self.delay_min
 
-            try:
-                event = self._send_queue.get(timeout=0.05)
-            except queue.Empty:
-                continue
+            if pending_event is not None:
+                event = pending_event
+            else:
+                try:
+                    event = self._send_queue.get(timeout=0.05)
+                except queue.Empty:
+                    continue
 
-            if event is None:
-                break
+                if event is None:
+                    break
 
             data = (json.dumps(event) + "\n").encode("utf-8")
             with self._lock:
                 try:
                     assert self._sock is not None
                     self._sock.sendall(data)
+                    pending_event = None
                 except OSError:
+                    pending_event = event
                     if self._sock:
                         try:
                             self._sock.close()

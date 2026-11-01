@@ -10,12 +10,17 @@ PCAPNG formats:
 - 2-frame export for NAS after SMC (ciphered wire frame + plaintext with comment)
 """
 
+import logging
 import os
+import re
 import struct
 import threading
 import time
+import zlib
 from binascii import unhexlify
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+logger = logging.getLogger("emu5g.collector.pcapng")
 
 # Linktypes
 LINKTYPE_ETHERNET = 1
@@ -54,12 +59,33 @@ def resolve_ip(name: str, fallback_last_octet: int = 1) -> List[int]:
     key = name.strip().upper()
     if key in NF_IP_MAP:
         return list(NF_IP_MAP[key])
-    for k, ip in NF_IP_MAP.items():
-        if k in key:
-            return list(ip)
-    # Hash name into range 30..90
-    octet = 30 + (abs(hash(key)) % 60)
+    # Deterministic fallback via crc32 across seeds and processes
+    octet = 30 + (zlib.crc32(key.encode("utf-8")) % 60)
+    logger.warning("Unrecognized entity name '%s', using deterministic IP 127.0.0.%d", name, octet)
     return [127, 0, 0, octet]
+
+
+def _parse_l4_endpoint(ep: Any) -> Optional[Tuple[List[int], int]]:
+    """Parse and validate untrusted L4 endpoint string '127.0.0.x:port'."""
+    if not isinstance(ep, str):
+        return None
+    parts = ep.rsplit(":", 1)
+    if len(parts) != 2:
+        return None
+    ip_str, port_str = parts[0].strip(), parts[1].strip()
+    ip_parts = ip_str.split(".")
+    if len(ip_parts) != 4 or ip_parts[0] != "127" or ip_parts[1] != "0" or ip_parts[2] != "0":
+        return None
+    try:
+        octet = int(ip_parts[3])
+        if not (1 <= octet <= 254):
+            return None
+        port = int(port_str)
+        if not (1 <= port <= 65535):
+            return None
+        return ([127, 0, 0, octet], port)
+    except (ValueError, TypeError):
+        return None
 
 
 def _blk(block_type: int, body: bytes) -> bytes:
@@ -210,12 +236,34 @@ class PcapNGWriter:
         os.makedirs(os.path.dirname(os.path.abspath(self.file_path)), exist_ok=True)
         self.f = open(self.file_path, "wb")
         self._interfaces: Dict[int, int] = {}
+        self._tcp_flows: Dict[Tuple[str, int, str, int], int] = {}
 
         # 1. Section Header Block (SHB)
         # Magic: 0x1A2B3C4D, Major: 1, Minor: 0, Section Length: -1
         shb_body = struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)
         self.f.write(_blk(0x0A0D0D0A, shb_body))
         self.f.flush()
+
+    def _get_tcp_seq_ack(
+        self,
+        src_ip: List[int],
+        dst_ip: List[int],
+        sport: int,
+        dport: int,
+        payload_len: int,
+    ) -> Tuple[int, int]:
+        src_str = ".".join(str(b) for b in src_ip)
+        dst_str = ".".join(str(b) for b in dst_ip)
+        flow_key = (src_str, sport, dst_str, dport)
+        rev_key = (dst_str, dport, src_str, sport)
+
+        if flow_key not in self._tcp_flows:
+            self._tcp_flows[flow_key] = 100
+        seq = self._tcp_flows[flow_key]
+        ack = self._tcp_flows.get(rev_key, 1)
+
+        self._tcp_flows[flow_key] = (seq + payload_len) & 0xFFFFFFFF
+        return seq, ack
 
     def _get_or_create_if(self, linktype: int) -> int:
         """Return or declare Interface Description Block (IDB) for given linktype."""
@@ -295,19 +343,44 @@ class PcapNGWriter:
         except Exception:
             return 0
 
-        src_ip = resolve_ip(event.get("src", ""), fallback_last_octet=2)
-        dst_ip = resolve_ip(event.get("dst", ""), fallback_last_octet=5)
+        # L4 endpoint parsing and untrusted validation
+        l4 = event.get("l4")
+        src_port_override = None
+        dst_port_override = None
+        l4_ppid = None
 
-        # Extract L4 port overrides if provided
-        l4 = event.get("l4") or {}
-        l4_ppid = l4.get("ppid")
+        if isinstance(l4, dict):
+            if "src" in l4 and l4["src"]:
+                parsed = _parse_l4_endpoint(l4["src"])
+                if parsed is None:
+                    logger.warning("Invalid untrusted l4.src '%s', discarding event", l4["src"])
+                    return 0
+                src_ip, src_port_override = parsed
+            else:
+                src_ip = resolve_ip(event.get("src", ""), fallback_last_octet=2)
+
+            if "dst" in l4 and l4["dst"]:
+                parsed = _parse_l4_endpoint(l4["dst"])
+                if parsed is None:
+                    logger.warning("Invalid untrusted l4.dst '%s', discarding event", l4["dst"])
+                    return 0
+                dst_ip, dst_port_override = parsed
+            else:
+                dst_ip = resolve_ip(event.get("dst", ""), fallback_last_octet=5)
+            l4_ppid = l4.get("ppid")
+        else:
+            src_ip = resolve_ip(event.get("src", ""), fallback_last_octet=2)
+            dst_ip = resolve_ip(event.get("dst", ""), fallback_last_octet=5)
 
         # -------------------------------------------------------------
-        # Protocol Dispatch per PLAN §2.2
+        # Protocol Dispatch per PLAN §2.2 (strictly by proto)
         # -------------------------------------------------------------
         # A. RRC Protocols (NR RRC and LTE RRC)
         if proto in ("nr-rrc", "lte-rrc") or "rrc" in proto:
-            dissector = channel if channel else proto
+            if not channel:
+                logger.warning("RRC event '%s' missing channel parameter; discarding", name)
+                return 0
+            dissector = channel
             pdu_data = exported_pdu(dissector, raw_bytes)
             self.write_pkt(LINKTYPE_WIRESHARK_UPPER_PDU, pdu_data, ts_ms=ts_ms)
             return 1
@@ -339,91 +412,112 @@ class PcapNGWriter:
             return 1
 
         # C. MAC Layer (MAC-NR and MAC-LTE RAR)
-        if proto in ("mac", "mac-nr", "mac-lte") or "RAR" in name:
+        if proto in ("mac", "mac-nr", "mac-lte"):
             if "lte" in proto or "lte" in name.lower():
                 framed = mac_lte_rar_frame(raw_bytes)
             else:
                 framed = mac_nr_rar_frame(raw_bytes)
-            packet = udp(src_ip, dst_ip, 40000, 9999, framed)
+            sport = src_port_override or 40000
+            dport = dst_port_override or 9999
+            packet = udp(src_ip, dst_ip, sport, dport, framed)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # D. SCTP-based Application Protocols: NGAP (PPID 60), S1AP (18), XnAP (61), X2AP (27)
         if proto == "ngap" or iface == "N2":
             ppid = l4_ppid if l4_ppid is not None else 60
-            packet = sctp(src_ip, dst_ip, 38412, 38412, ppid, raw_bytes)
+            sport = src_port_override or 38412
+            dport = dst_port_override or 38412
+            packet = sctp(src_ip, dst_ip, sport, dport, ppid, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         if proto == "s1ap" or iface == "S1-MME":
             ppid = l4_ppid if l4_ppid is not None else 18
-            packet = sctp(src_ip, dst_ip, 36412, 36412, ppid, raw_bytes)
+            sport = src_port_override or 36412
+            dport = dst_port_override or 36412
+            packet = sctp(src_ip, dst_ip, sport, dport, ppid, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         if proto in ("xnap", "xn"):
             ppid = l4_ppid if l4_ppid is not None else 61
-            packet = sctp(src_ip, dst_ip, 38422, 38422, ppid, raw_bytes)
+            sport = src_port_override or 38422
+            dport = dst_port_override or 38422
+            packet = sctp(src_ip, dst_ip, sport, dport, ppid, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         if proto in ("x2ap", "x2"):
             ppid = l4_ppid if l4_ppid is not None else 27
-            packet = sctp(src_ip, dst_ip, 36422, 36422, ppid, raw_bytes)
+            sport = src_port_override or 36422
+            dport = dst_port_override or 36422
+            packet = sctp(src_ip, dst_ip, sport, dport, ppid, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # E. PFCP (UDP 8805)
         if proto == "pfcp" or iface == "N4":
-            packet = udp(src_ip, dst_ip, 8805, 8805, raw_bytes)
+            sport = src_port_override or 8805
+            dport = dst_port_override or 8805
+            packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # F. GTP-U (UDP 2152)
         if proto in ("gtpu", "gtp-u", "gtp"):
-            packet = udp(src_ip, dst_ip, 2152, 2152, raw_bytes)
+            sport = src_port_override or 2152
+            dport = dst_port_override or 2152
+            packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # G. GTPv2-C (UDP 2123)
         if proto in ("gtpv2", "gtpv2-c"):
-            packet = udp(src_ip, dst_ip, 2123, 2123, raw_bytes)
+            sport = src_port_override or 2123
+            dport = dst_port_override or 2123
+            packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # H. SBI (HTTP/1.1 over TCP 80)
         if proto in ("http", "sbi") or iface == "SBI":
-            # If payload already starts with HTTP, write directly
             if raw_bytes.startswith((b"GET ", b"POST ", b"PUT ", b"DELETE ", b"PATCH ", b"HTTP/1.")):
                 http_payload = raw_bytes
             else:
-                # Wrap JSON payload into standard HTTP POST
                 http_payload = (
                     b"POST /sbi-service/v1/resource HTTP/1.1\r\n"
                     b"Host: 127.0.0.8\r\n"
                     b"Content-Type: application/json\r\n"
                     b"Content-Length: " + str(len(raw_bytes)).encode() + b"\r\n\r\n" + raw_bytes
                 )
-            packet = tcp(src_ip, dst_ip, 50000, 80, 100, 1, 0x18, http_payload)
+            sport = src_port_override or (40000 + (zlib.crc32(f"{event.get('src')}:{event.get('dst')}:sbi".encode("utf-8")) % 20000))
+            dport = dst_port_override or 80
+            seq, ack = self._get_tcp_seq_ack(src_ip, dst_ip, sport, dport, len(http_payload))
+            packet = tcp(src_ip, dst_ip, sport, dport, seq, ack, 0x18, http_payload)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # I. Diameter (TCP 3868)
         if proto == "diameter":
-            packet = tcp(src_ip, dst_ip, 50000, 3868, 100, 1, 0x18, raw_bytes)
+            sport = src_port_override or (40000 + (zlib.crc32(f"{event.get('src')}:{event.get('dst')}:diameter".encode("utf-8")) % 20000))
+            dport = dst_port_override or 3868
+            seq, ack = self._get_tcp_seq_ack(src_ip, dst_ip, sport, dport, len(raw_bytes))
+            packet = tcp(src_ip, dst_ip, sport, dport, seq, ack, 0x18, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
         # J. SIP (UDP 5060)
         if proto == "sip":
-            packet = udp(src_ip, dst_ip, 5060, 5060, raw_bytes)
+            sport = src_port_override or 5060
+            dport = dst_port_override or 5060
+            packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1
 
-        # Default fallback: Exported PDU with proto as dissector name
-        pdu_data = exported_pdu(proto or "data", raw_bytes)
-        self.write_pkt(LINKTYPE_WIRESHARK_UPPER_PDU, pdu_data, ts_ms=ts_ms)
-        return 1
+        # Unrecognized protocol -> log warning and discard
+        logger.warning("Unrecognized protocol '%s' in TraceEvent '%s'; discarding", proto, name)
+        return 0
 
     def close(self) -> None:
         """Flush and close PCAPNG file."""

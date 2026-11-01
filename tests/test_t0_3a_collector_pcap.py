@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +24,7 @@ from emu5g.collector.pcapng import (
     ipv4,
     mac_lte_rar_frame,
     mac_nr_rar_frame,
+    resolve_ip,
     sctp,
     tcp,
     udp,
@@ -44,6 +46,22 @@ def get_free_port(host="127.0.0.100") -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind((host, 0))
         return s.getsockname()[1]
+
+
+def make_dia_packet() -> bytes:
+    """Construct a complete Diameter packet with mandatory AVPs."""
+    def make_avp(code: int, flags: int, data: bytes) -> bytes:
+        hdr = struct.pack(">II", code, (flags << 24) | (8 + len(data)))
+        pad = (-len(data)) % 4
+        return hdr + data + (b"\x00" * pad)
+
+    avp1 = make_avp(263, 0x40, b"session-01")
+    avp2 = make_avp(264, 0x40, b"pcf.node")
+    avp3 = make_avp(296, 0x40, b"realm.org")
+    avps = avp1 + avp2 + avp3
+    msg_len = 20 + len(avps)
+    dia_hdr = struct.pack(">I", (1 << 24) | msg_len) + struct.pack(">I", (0x80 << 24) | 258) + struct.pack(">III", 16777238, 1, 1)
+    return dia_hdr + avps
 
 
 def test_1_100_sequential_trace_events():
@@ -154,15 +172,30 @@ def test_3_malformed_json_oversized_line_recovery():
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.connect(("127.0.0.100", port))
 
-        # 1. Send 2 MiB oversized line without newline, then newline
-        s.sendall(b"X" * (2 * 1024 * 1024) + b"\n")
+        # 1. Send valid JSON line that is 1 MiB + 10 bytes long (kills N7)
+        oversized_valid_event = {
+            "run_id": "r3-oversized",
+            "ts_sim_ms": 1,
+            "src": "UE#1",
+            "dst": "gNB#1",
+            "iface": "Uu",
+            "proto": "nr-rrc",
+            "channel": "nr-rrc.bcch.bch",
+            "name": "OversizedValid",
+            "raw_hex": "4b6604",
+            "kind": "msg",
+            "padding": "A" * (1024 * 1024 + 10),
+        }
+        oversized_line = (json.dumps(oversized_valid_event) + "\n").encode("utf-8")
+        assert len(oversized_line) > 1024 * 1024
+        s.sendall(oversized_line)
         time.sleep(0.1)
 
         # 2. Send corrupted non-JSON line
         s.sendall(b"THIS_IS_NOT_A_VALID_JSON_OBJECT\n")
         time.sleep(0.05)
 
-        # 3. Send odd-length hex
+        # 3. Send odd-length hex (kills N2)
         bad_hex_event = {
             "run_id": "r3",
             "ts_sim_ms": 1,
@@ -191,10 +224,12 @@ def test_3_malformed_json_oversized_line_recovery():
             "kind": "msg",
         }
         s.sendall((json.dumps(valid_event) + "\n").encode("utf-8"))
-        time.sleep(0.2)
+        t0 = time.monotonic()
+        while len(collector.get_events()) < 1 and time.monotonic() - t0 < 3.0:
+            time.sleep(0.05)
         s.close()
 
-        # Collector should have discarded the 3 bad inputs and accepted the 1 valid event
+        # Collector should have discarded the 3 bad inputs and accepted ONLY the 1 valid event
         events = collector.get_events()
         assert len(events) == 1, f"Expected exactly 1 valid event, got {len(events)}"
         assert events[0]["seq"] == 1
@@ -222,159 +257,98 @@ def test_4_pcapng_six_tshark_conditions_and_coverage(tmp_path):
 
     # Pre-generate valid ASN.1 codec payloads
     msgs = _load_test_codecs()
+    dia_full = make_dia_packet()
+
+    # Define events for EVERY single row of PLAN §2.2
+    events = [
+        # 1. NR RRC MIB (BCCH-BCH)
+        {"run_id": "t4", "ts_sim_ms": 0, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.bcch.bch", "name": "NR MIB", "raw_hex": msgs["NR MIB"]["hex"], "kind": "msg"},
+        # 2. NR RRC SIB1 (BCCH-DL-SCH)
+        {"run_id": "t4", "ts_sim_ms": 10, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.bcch.dl.sch", "name": "NR SIB1", "raw_hex": msgs["NR SIB1"]["hex"], "kind": "msg"},
+        # 3. NR RRCSetupRequest (UL-CCCH)
+        {"run_id": "t4", "ts_sim_ms": 20, "src": "UE#1", "dst": "gNB#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.ul.ccch", "name": "NR RRCSetupRequest", "raw_hex": msgs["NR RRCSetupRequest"]["hex"], "kind": "msg"},
+        # 4. NR RRCReject (DL-CCCH)
+        {"run_id": "t4", "ts_sim_ms": 25, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.dl.ccch", "name": "NR RRCReject", "raw_hex": "0880", "kind": "msg"},
+        # 5. NR UECapabilityInformation (UL-DCCH)
+        {"run_id": "t4", "ts_sim_ms": 30, "src": "UE#1", "dst": "gNB#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.ul.dcch", "name": "NR UECapabilityInformation", "raw_hex": msgs["NR UECapabilityInformation"]["hex"], "kind": "msg"},
+        # 6. NR Paging (PCCH)
+        {"run_id": "t4", "ts_sim_ms": 35, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.pcch", "name": "NR Paging", "raw_hex": "2000000000000004", "kind": "msg"},
+        # 7. LTE SIB2 (BCCH-DL-SCH)
+        {"run_id": "t4", "ts_sim_ms": 40, "src": "eNB#1", "dst": "UE#1", "iface": "Uu", "proto": "lte-rrc", "channel": "lte-rrc.bcch.dl.sch", "name": "LTE SIB2", "raw_hex": msgs["LTE SIB2"]["hex"], "kind": "msg"},
+        # 8. LTE RRCConnectionRequest (UL-CCCH)
+        {"run_id": "t4", "ts_sim_ms": 45, "src": "UE#1", "dst": "eNB#1", "iface": "Uu", "proto": "lte-rrc", "channel": "lte-rrc.ul.ccch", "name": "LTE RRCConnectionRequest", "raw_hex": "5123456789a6", "kind": "msg"},
+        # 9. LTE RRCConnectionRelease (DL-DCCH)
+        {"run_id": "t4", "ts_sim_ms": 50, "src": "eNB#1", "dst": "UE#1", "iface": "Uu", "proto": "lte-rrc", "channel": "lte-rrc.dl.dcch", "name": "LTE RRCConnectionRelease", "raw_hex": "2802", "kind": "msg"},
+        # 10. 5GS Registration Request (Standalone NAS)
+        {"run_id": "t4", "ts_sim_ms": 55, "src": "UE#1", "dst": "AMF", "iface": "N1", "proto": "nas-5gs", "channel": None, "name": "5GS Registration Request", "raw_hex": msgs["5GS Registration Request"]["hex"], "kind": "msg"},
+        # 11. EPS Attach Complete (Standalone EPS NAS)
+        {"run_id": "t4", "ts_sim_ms": 60, "src": "UE#1", "dst": "MME", "iface": "S1-NAS", "proto": "nas-eps", "channel": None, "name": "EPS Attach Complete", "raw_hex": "074300035200c2", "kind": "msg"},
+        # 12. MAC-NR RAR (mac_nr_udp framing)
+        {"run_id": "t4", "ts_sim_ms": 65, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "mac-nr", "name": "MAC-NR RAR", "raw_hex": (bytes([0x57]) + bytes.fromhex("00800a1b2c4601")).hex(), "kind": "msg"},
+        # 13. MAC-LTE RAR (mac_lte_udp framing)
+        {"run_id": "t4", "ts_sim_ms": 70, "src": "eNB#1", "dst": "UE#1", "iface": "Uu", "proto": "mac-lte", "name": "MAC-LTE RAR", "raw_hex": (bytes([0x40 | 23]) + bytes.fromhex("00a0123446ab")).hex(), "kind": "msg"},
+        # 14. NGAP InitialUEMessage (NO l4: verify default PPID 60)
+        {"run_id": "t4", "ts_sim_ms": 75, "src": "gNB#1", "dst": "AMF", "iface": "N2", "proto": "ngap", "name": "NGAP InitialUEMessage", "raw_hex": msgs["NGAP InitialUEMessage"]["hex"], "kind": "msg"},
+        # 15. S1AP InitialContextSetupRequest (NO l4: verify default PPID 18)
+        {"run_id": "t4", "ts_sim_ms": 80, "src": "MME", "dst": "eNB#1", "iface": "S1-MME", "proto": "s1ap", "name": "S1AP InitialContextSetupRequest", "raw_hex": msgs["S1AP InitialContextSetupRequest"]["hex"], "kind": "msg"},
+        # 16. XnAP ResetRequest (NO l4: verify default PPID 61)
+        {"run_id": "t4", "ts_sim_ms": 85, "src": "gNB#1", "dst": "gNB#2", "iface": "Xn", "proto": "xnap", "name": "XnAP ResetRequest", "raw_hex": "00070003000000", "kind": "msg"},
+        # 17. X2AP ResetRequest (NO l4: verify default PPID 27)
+        {"run_id": "t4", "ts_sim_ms": 90, "src": "eNB#1", "dst": "eNB", "iface": "X2", "proto": "x2ap", "name": "X2AP ResetRequest", "raw_hex": "00070003000000", "kind": "msg"},
+        # 18. PFCP Association Setup Request (UDP 8805)
+        {"run_id": "t4", "ts_sim_ms": 95, "src": "SMF", "dst": "UPF", "iface": "N4", "proto": "pfcp", "name": "PFCP Association Setup Request", "raw_hex": pfcp_assoc_setup_req([127, 0, 0, 4]).hex(), "kind": "msg"},
+        # 19. GTP-U with ICMP (UDP 2152)
+        {"run_id": "t4", "ts_sim_ms": 100, "src": "gNB#1", "dst": "UPF", "iface": "N3", "proto": "gtpu", "name": "GTP-U Ping Echo", "raw_hex": gtpu_gpdu(1, 1, True, icmp_echo([10, 45, 0, 2], [8, 8, 8, 8])).hex(), "kind": "msg"},
+        # 20. GTPv2-C Echo Request (UDP 2123)
+        {"run_id": "t4", "ts_sim_ms": 105, "src": "AMF", "dst": "MME", "iface": "N26", "proto": "gtpv2", "name": "GTPv2 Echo Request", "raw_hex": "4001000400000100", "kind": "msg"},
+        # 21 & 22: SBI 2 consecutive frames (TCP port 80, seq tracking)
+        {"run_id": "t4", "ts_sim_ms": 110, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http", "name": "SBI Request 1", "raw_hex": b"POST /nausf-auth/v1/ue-authentications HTTP/1.1\r\nHost: ausf\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}".hex(), "kind": "msg"},
+        {"run_id": "t4", "ts_sim_ms": 115, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http", "name": "SBI Request 2", "raw_hex": b"POST /nausf-auth/v1/ue-authentications HTTP/1.1\r\nHost: ausf\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"b\":2}".hex(), "kind": "msg"},
+        # 23. Diameter Gx RAR with 'RAR' in name (TCP port 3868)
+        {"run_id": "t4", "ts_sim_ms": 120, "src": "PCF", "dst": "PGW", "iface": "Gx", "proto": "diameter", "name": "Diameter Gx Re-Auth-Request (RAR)", "raw_hex": dia_full.hex(), "kind": "msg"},
+        # 24. SIP INVITE (UDP 5060)
+        {"run_id": "t4", "ts_sim_ms": 125, "src": "UE#1", "dst": "P-CSCF", "iface": "Gm", "proto": "sip", "name": "SIP INVITE", "raw_hex": b"INVITE sip:alice@127.0.0.25 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.11:5060;branch=z9hG4bK-123\r\nFrom: <sip:bob@127.0.0.11>;tag=123\r\nTo: <sip:alice@127.0.0.25>\r\nCall-ID: 123456@127.0.0.11\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n".hex(), "kind": "msg"},
+        # 25 & 26: NAS sau SMC (2 frames: wire encrypted + plaintext with comment 'plaintext')
+        {"run_id": "t4", "ts_sim_ms": 130, "src": "UE#1", "dst": "AMF", "iface": "N1", "proto": "nas-5gs", "name": "Registration Complete (SMC Secured)", "raw_hex": "7e02deadbeefcafe", "plain_hex": "7e0043000000", "kind": "msg"},
+        # 27: Msg1 PRACH (kind='phy', must be skipped -> 0 frames written)
+        {"run_id": "t4", "ts_sim_ms": 135, "src": "UE#1", "dst": "Air", "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.ul.ccch", "name": "PRACH Msg1", "raw_hex": "00", "kind": "phy"},
+    ]
 
     try:
         client = TraceClient(host="127.0.0.100", port=port)
         client.start()
+        for ev in events:
+            assert client.emit(ev)
 
-        # 1. NR RRC MIB
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 0, "src": "gNB#1", "dst": "UE#1",
-            "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.bcch.bch",
-            "name": "NR MIB", "raw_hex": msgs['NR MIB']['hex'], "kind": "msg"
-        })
-
-        # 2. NR RRC SIB1
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 10, "src": "gNB#1", "dst": "UE#1",
-            "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.bcch.dl.sch",
-            "name": "NR SIB1", "raw_hex": msgs['NR SIB1']['hex'], "kind": "msg"
-        })
-
-        # 3. NR RRCSetupRequest (UL-CCCH)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 20, "src": "UE#1", "dst": "gNB#1",
-            "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.ul.ccch",
-            "name": "NR RRCSetupRequest", "raw_hex": msgs['NR RRCSetupRequest']['hex'], "kind": "msg"
-        })
-
-        # 4. NR UECapabilityInformation (UL-DCCH)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 30, "src": "UE#1", "dst": "gNB#1",
-            "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.ul.dcch",
-            "name": "NR UECapabilityInformation", "raw_hex": msgs['NR UECapabilityInformation']['hex'], "kind": "msg"
-        })
-
-        # 5. 5GS Registration Request (Standalone NAS)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 40, "src": "UE#1", "dst": "AMF",
-            "iface": "N1", "proto": "nas-5gs", "channel": None,
-            "name": "5GS Registration Request", "raw_hex": msgs['5GS Registration Request']['hex'], "kind": "msg"
-        })
-
-        # 6. NGAP InitialUEMessage (SCTP PPID 60)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 50, "src": "gNB#1", "dst": "AMF",
-            "iface": "N2", "proto": "ngap", "channel": None,
-            "name": "NGAP InitialUEMessage", "raw_hex": msgs['NGAP InitialUEMessage']['hex'],
-            "kind": "msg", "l4": {"ppid": 60}
-        })
-
-        # 7. LTE SIB2 (LTE RRC Exported PDU)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 60, "src": "eNB#1", "dst": "UE#1",
-            "iface": "Uu", "proto": "lte-rrc", "channel": "lte-rrc.bcch.dl.sch",
-            "name": "LTE SIB2", "raw_hex": msgs['LTE SIB2']['hex'], "kind": "msg"
-        })
-
-        # 8. S1AP InitialContextSetupRequest (SCTP PPID 18)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 70, "src": "MME", "dst": "eNB#1",
-            "iface": "S1-MME", "proto": "s1ap", "channel": None,
-            "name": "S1AP InitialContextSetupRequest", "raw_hex": msgs['S1AP InitialContextSetupRequest']['hex'],
-            "kind": "msg", "l4": {"ppid": 18}
-        })
-
-        # 9. PFCP Association Setup Request (UDP 8805)
-        pfcp_raw = pfcp_assoc_setup_req([127, 0, 0, 4]).hex()
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 80, "src": "SMF", "dst": "UPF",
-            "iface": "N4", "proto": "pfcp", "channel": None,
-            "name": "PFCP Association Setup Request", "raw_hex": pfcp_raw, "kind": "msg"
-        })
-
-        # 10. GTP-U with ICMP (UDP 2152)
-        gtpu_raw = gtpu_gpdu(1, 1, True, icmp_echo([10, 45, 0, 2], [8, 8, 8, 8])).hex()
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 90, "src": "gNB#1", "dst": "UPF",
-            "iface": "N3", "proto": "gtpu", "channel": None,
-            "name": "GTP-U Ping Echo", "raw_hex": gtpu_raw, "kind": "msg"
-        })
-
-        # 11. SBI HTTP/1.1 JSON (TCP 80)
-        sbi_body = b'{"supiOrSuci":"suci-0-001-01-0-0-0-0000000001","servingNetworkName":"5G:mnc001.mcc001.3gppnetwork.org"}'
-        sbi_http = (
-            b"POST /nausf-auth/v1/ue-authentications HTTP/1.1\r\n"
-            b"Host: 127.0.0.8\r\n"
-            b"Content-Type: application/json\r\n"
-            b"Content-Length: " + str(len(sbi_body)).encode() + b"\r\n\r\n" + sbi_body
-        )
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 100, "src": "AMF", "dst": "AUSF",
-            "iface": "SBI", "proto": "http", "channel": None,
-            "name": "Nausf_UEAuthentication Request", "raw_hex": sbi_http.hex(), "kind": "msg"
-        })
-
-        # 12. MAC-NR RAR (UDP framing mac_nr_udp)
-        rar_nr_raw = (bytes([0x57]) + bytes.fromhex("00800a1b2c4601")).hex()
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 110, "src": "gNB#1", "dst": "UE#1",
-            "iface": "Uu", "proto": "mac-nr", "channel": None,
-            "name": "MAC-NR RAR", "raw_hex": rar_nr_raw, "kind": "msg"
-        })
-
-        # 13. MAC-LTE RAR (UDP framing mac_lte_udp)
-        rar_lte_raw = (bytes([0x40 | 23]) + bytes.fromhex("00a0123446ab")).hex()
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 120, "src": "eNB#1", "dst": "UE#1",
-            "iface": "Uu", "proto": "mac-lte", "channel": None,
-            "name": "MAC-LTE RAR", "raw_hex": rar_lte_raw, "kind": "msg"
-        })
-
-        # 14. NAS sau SMC (2 frames: ciphered frame + plaintext with comment 'plaintext')
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 130, "src": "UE#1", "dst": "AMF",
-            "iface": "N1", "proto": "nas-5gs", "channel": None,
-            "name": "Registration Complete (SMC Secured)",
-            "raw_hex": "7e02deadbeefcafe",  # Ciphered bytes on wire
-            "plain_hex": "7e0043000000",   # Plaintext
-            "kind": "msg"
-        })
-
-        # 15. Msg1 PRACH Preamble (kind='phy', should be SKIPPED)
-        client.emit({
-            "run_id": "test4", "ts_sim_ms": 140, "src": "UE#1", "dst": "Air",
-            "iface": "Uu", "proto": "nr-rrc", "channel": None,
-            "name": "PRACH Msg1", "raw_hex": "00", "kind": "phy"
-        })
-
-        time.sleep(0.5)
+        # Wait for all events to be written
+        time.sleep(1.0)
         client.close()
     finally:
         collector.stop()
 
-    # Total PCAPNG frames expected: 13 + 2 (from SMC) = 15 frames!
-    # (Msg1 skipped)
-
-    # Criteria 1: 0 Malformed packets
+    # Total PCAPNG frames expected: 26 frames (Msg1 skipped)
+    # -------------------------------------------------------------
+    # Six Tshark Verification Criteria (PLAN §2.3)
+    # -------------------------------------------------------------
+    # Condition 1: 0 Malformed packets
     res_mal = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", pcap_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
     assert res_mal.returncode == 0
     mal_lines = [l for l in res_mal.stdout.strip().splitlines() if l.strip()]
     assert len(mal_lines) == 0, f"Malformed packets found: {mal_lines}"
 
-    # Criteria 2: 0 Warnings (expert severity >= warning)
+    # Condition 2: 0 Warnings (expert severity >= warning)
     res_exp = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", pcap_path, "-Y", "_ws.expert.severity >= 6291456"], capture_output=True, text=True)
     assert res_exp.returncode == 0
     exp_lines = [l for l in res_exp.stdout.strip().splitlines() if l.strip()]
     assert len(exp_lines) == 0, f"Expert warnings found: {exp_lines}"
 
-    # Criteria 3: 0 Raw data fallback
+    # Condition 3: 0 Raw data fallback
     res_data = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", pcap_path, "-Y", "data && !gtp && !icmp && !http"], capture_output=True, text=True)
     assert res_data.returncode == 0
     data_lines = [l for l in res_data.stdout.strip().splitlines() if l.strip()]
     assert len(data_lines) == 0, f"Packets dropped to data: {data_lines}"
 
-    # Criteria 6: SCTP Checksum status == 0 yields 0 lines
+    # Condition 6: SCTP Checksum status == 0 yields 0 lines
     res_sctp = subprocess.run(
         [TSHARK, *HEURISTIC_FLAGS, "-o", "sctp.checksum:CRC-32c", "-r", pcap_path, "-Y", "sctp.checksum.status == 0"],
         capture_output=True, text=True
@@ -383,30 +357,104 @@ def test_4_pcapng_six_tshark_conditions_and_coverage(tmp_path):
     sctp_bad_lines = [l for l in res_sctp.stdout.strip().splitlines() if l.strip()]
     assert len(sctp_bad_lines) == 0, f"Bad SCTP CRC32c checksum detected: {sctp_bad_lines}"
 
-    # Criteria 4 & 5: Check frame protocols and no exported_pdu unparsed
+    # Condition 4 & 5: Exact frame dissection and Info string matching
     res_frames = subprocess.run(
-        [TSHARK, *HEURISTIC_FLAGS, "-r", pcap_path, "-T", "fields", "-e", "frame.number", "-e", "frame.protocols", "-e", "_ws.col.Info"],
+        [
+            TSHARK, *HEURISTIC_FLAGS, "-r", pcap_path, "-T", "fields",
+            "-e", "frame.number",
+            "-e", "frame.protocols",
+            "-e", "_ws.col.Info",
+            "-e", "sctp.data_payload_proto_id",
+            "-e", "frame.comment",
+            "-e", "frame.time_relative",
+        ],
         capture_output=True, text=True
     )
     assert res_frames.returncode == 0
     frame_lines = [l for l in res_frames.stdout.strip().splitlines() if l.strip()]
-    assert len(frame_lines) == 15, f"Expected 15 frames in PCAPNG, got {len(frame_lines)}"
+    assert len(frame_lines) == 26, f"Expected exactly 26 frames in PCAPNG, got {len(frame_lines)}"
 
-    for line in frame_lines:
+    EXPECTED_FRAMES = [
+        (1, "exported_pdu:nr-rrc", "MIB"),
+        (2, "exported_pdu:nr-rrc", "SIB1"),
+        (3, "exported_pdu:nr-rrc", "RRC Setup Request"),
+        (4, "exported_pdu:nr-rrc", "RRC Reject"),
+        (5, "exported_pdu:nr-rrc", "UE Capability Information"),
+        (6, "exported_pdu:nr-rrc", "Paging"),
+        (7, "exported_pdu:lte_rrc", "SystemInformation"),
+        (8, "exported_pdu:lte_rrc", "RRCConnectionRequest"),
+        (9, "exported_pdu:lte_rrc", "RRCConnectionRelease"),
+        (10, "exported_pdu:nas-5gs", "Registration request"),
+        (11, "exported_pdu:nas-eps", "Attach complete"),
+        (12, "eth:ethertype:ip:udp:mac-nr", "RAR"),
+        (13, "eth:ethertype:ip:udp:mac-lte", "RAR"),
+        (14, "eth:ethertype:ip:sctp:ngap", "InitialUEMessage"),
+        (15, "eth:ethertype:ip:sctp:s1ap", "InitialContextSetupRequest"),
+        (16, "eth:ethertype:ip:sctp:xnap", "SNodeAdditionRequest"),
+        (17, "eth:ethertype:ip:sctp:x2ap", "ResetRequest"),
+        (18, "eth:ethertype:ip:udp:pfcp", "PFCP Association Setup Request"),
+        (19, "eth:ethertype:ip:udp:gtp:ip:icmp:data", "Echo (ping) request"),
+        (20, "eth:ethertype:ip:udp:gtp:gtpv2", "Echo Request"),
+        (21, "eth:ethertype:ip:tcp:http:json", "POST /nausf-auth/v1/ue-authentications"),
+        (22, "eth:ethertype:ip:tcp:http:json", "POST /nausf-auth/v1/ue-authentications"),
+        (23, "eth:ethertype:ip:tcp:diameter", "Re-Auth Request"),
+        (24, "eth:ethertype:ip:udp:sip", "INVITE"),
+        (25, "exported_pdu:nas-5gs", ""),
+        (26, "exported_pdu:nas-5gs", "Registration complete"),
+    ]
+
+    for expected, line in zip(EXPECTED_FRAMES, frame_lines):
         parts = line.split("\t")
         fn = int(parts[0])
         proto = parts[1] if len(parts) > 1 else ""
-        assert proto != "exported_pdu", f"Frame {fn} failed to dissect beyond exported_pdu"
+        info = parts[2] if len(parts) > 2 else ""
+        sctp_ppid = parts[3] if len(parts) > 3 else ""
+        comment = parts[4] if len(parts) > 4 else ""
+        time_rel = parts[5] if len(parts) > 5 else ""
+
+        exp_fn, exp_proto, exp_info = expected
+        assert fn == exp_fn, f"Frame number mismatch: expected {exp_fn}, got {fn}"
+
+        # Condition 5: Must dissect beyond exported_pdu
+        assert proto != "exported_pdu", f"Frame {fn} failed to dissect beyond raw exported_pdu"
+
+        # Condition 4: frame.protocols and Info substring match
+        assert (exp_proto in proto or proto.startswith(exp_proto)), (
+            f"Frame {fn} protocol mismatch: expected '{exp_proto}' in '{proto}'"
+        )
+        if exp_info:
+            assert exp_info.lower() in info.lower(), (
+                f"Frame {fn} Info mismatch: expected '{exp_info}' in '{info}'"
+            )
+
+        # Verification of default PPIDs when l4 is omitted (kills N1, N12, N13)
+        if fn == 14:
+            assert sctp_ppid == "60", f"NGAP default PPID mismatch: expected 60, got {sctp_ppid}"
+        elif fn == 15:
+            assert sctp_ppid == "18", f"S1AP default PPID mismatch: expected 18, got {sctp_ppid}"
+        elif fn == 16:
+            assert sctp_ppid == "61", f"XnAP default PPID mismatch: expected 61, got {sctp_ppid}"
+        elif fn == 17:
+            assert sctp_ppid == "27", f"X2AP default PPID mismatch: expected 27, got {sctp_ppid}"
+
+        # Verification of comment on plain NAS frame (kills N4)
+        if fn == 26:
+            assert comment == "plaintext", f"Frame 26 comment mismatch: expected 'plaintext', got '{comment}'"
+
+        # Verification of time_relative (kills N5)
+        if fn in (25, 26):
+            assert float(time_rel) == pytest.approx(0.130, abs=1e-4), (
+                f"Frame {fn} time_relative mismatch: expected 0.130s, got {time_rel}"
+            )
 
 
 def test_5_adversarial_crc_break_and_heuristic_break_and_reconnection(tmp_path):
-    """Test 5: Adversarial break checks (CRC corruption, missing heuristic) and NF reconnection."""
+    """Test 5: Adversarial break checks (CRC corruption, missing heuristic) and SimClock reconnection."""
     assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
 
-    # 1. Part A: Corrupted SCTP CRC32c bit is caught by Condition 6
+    # 1. Part A: Corrupted SCTP CRC32c bit is caught by Condition 6 (kills N9)
     bad_pcap = str(tmp_path / "bad_crc.pcapng")
     w = PcapNGWriter(bad_pcap)
-    # SCTP with flipped CRC bit
     chunk = b"\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x3c" + b"B" * 16
     common = (38412).to_bytes(2, "big") + (38412).to_bytes(2, "big") + (0).to_bytes(4, "big")
     bad_crc = 0x12345678
@@ -421,7 +469,7 @@ def test_5_adversarial_crc_break_and_heuristic_break_and_reconnection(tmp_path):
     )
     assert len(res_bad_sctp.stdout.strip().splitlines()) >= 1, "Condition 6 failed to catch corrupted SCTP CRC!"
 
-    # 2. Part B: Missing heuristic flag causes RAR to drop to data and caught by Condition 3
+    # 2. Part B: Missing heuristic flag causes RAR to drop to data and caught by Condition 3 (kills N8)
     rar_pcap = str(tmp_path / "rar_test.pcapng")
     w_rar = PcapNGWriter(rar_pcap)
     rar_payload = mac_nr_rar_frame(bytes([0x57]) + bytes.fromhex("00800a1b2c4601"))
@@ -436,7 +484,7 @@ def test_5_adversarial_crc_break_and_heuristic_break_and_reconnection(tmp_path):
     )
     assert len(res_no_heur.stdout.strip().splitlines()) >= 1, "Condition 3 failed to catch data fallback without heuristic!"
 
-    # 3. Part C: NF Reconnection when collector stops and restarts (P27 & P28 behavior)
+    # 3. Part C: NF Reconnection when clock server stops and restarts
     clock_port = get_free_port()
     srv1 = SimClockServer(host="127.0.0.100", port=clock_port)
     srv1.start()
@@ -461,3 +509,143 @@ def test_5_adversarial_crc_break_and_heuristic_break_and_reconnection(tmp_path):
     assert not lc.is_fallback_mode(), "NF failed to exit fallback mode after server reconnected!"
     cl.close()
     srv2.stop()
+
+
+def test_6_trace_client_reconnection_and_no_event_loss():
+    """Test 6: TraceClient reconnects when collector restarts; all 15 events delivered (P69, kills N10)."""
+    port = get_free_port()
+    srv1 = CollectorServer(host="127.0.0.100", port=port)
+    srv1.start()
+
+    tc = TraceClient(host="127.0.0.100", port=port, reconnect_delay_min=0.05, reconnect_delay_max=0.2)
+    tc.start()
+
+    ev = lambda j: {
+        "run_id": "r-reconnect",
+        "ts_sim_ms": j,
+        "src": "AMF",
+        "dst": "SMF",
+        "iface": "N4",
+        "proto": "pfcp",
+        "name": f"e{j}",
+        "raw_hex": "00",
+        "kind": "msg",
+    }
+
+    # Send first 5 events (e0..e4)
+    for j in range(5):
+        assert tc.emit(ev(j))
+    time.sleep(0.3)
+
+    # Stop collector: client will face socket failure on next emit
+    srv1.stop()
+    time.sleep(0.2)
+
+    # Emit next 5 events (e5..e9) while collector is down
+    for j in range(5, 10):
+        assert tc.emit(ev(j))
+    time.sleep(0.3)
+
+    # Restart collector on same port
+    srv2 = CollectorServer(host="127.0.0.100", port=port)
+    srv2.start()
+    time.sleep(1.0)
+
+    # Emit last 5 events (e10..e14)
+    for j in range(10, 15):
+        assert tc.emit(ev(j))
+    time.sleep(0.8)
+
+    got = [e["name"] for e in srv1.get_events()] + [e["name"] for e in srv2.get_events()]
+    tc.close()
+    srv2.stop()
+
+    # All 15 distinct events must be received (at most 1 in-flight duplicate allowed)
+    for j in range(15):
+        assert f"e{j}" in got, f"Missing event e{j} after collector reconnect!"
+    assert 15 <= len(got) <= 16, f"Expected 15 or 16 received events, got {len(got)}"
+
+
+def test_7_max_clients_limit_65_connections():
+    """Test 7: 64 concurrent connections accepted; 65th connection is rejected/closed (kills N11)."""
+    port = get_free_port()
+    collector = CollectorServer(host="127.0.0.100", port=port, max_clients=64)
+    collector.start()
+
+    sockets = []
+    try:
+        # Open 64 connections
+        for _ in range(64):
+            s = socket.create_connection(("127.0.0.100", port), timeout=2.0)
+            sockets.append(s)
+
+        time.sleep(0.1)
+        with collector._clients_lock:
+            assert len(collector._clients) == 64, f"Expected 64 connected clients, got {len(collector._clients)}"
+
+        # Open 65th connection
+        s65 = socket.create_connection(("127.0.0.100", port), timeout=2.0)
+        time.sleep(0.2)
+
+        # In server, connection 65 must be rejected/closed
+        with collector._clients_lock:
+            assert len(collector._clients) == 64, "Collector accepted more than max_clients (64)!"
+
+        # s65 should be closed by server (recv returns 0 bytes or raises error)
+        s65.settimeout(0.5)
+        try:
+            data = s65.recv(1024)
+            assert data == b"", "65th connection was not closed by collector!"
+        except (OSError, ConnectionResetError):
+            pass
+        finally:
+            try:
+                s65.close()
+            except Exception:
+                pass
+
+        # Verify that the first of the 64 clients can still send valid events
+        ev = {
+            "run_id": "r7", "ts_sim_ms": 1, "src": "UE#1", "dst": "gNB#1",
+            "iface": "Uu", "proto": "nr-rrc", "channel": "nr-rrc.bcch.bch",
+            "name": "NR MIB", "raw_hex": "4b6604", "kind": "msg"
+        }
+        sockets[0].sendall((json.dumps(ev) + "\n").encode("utf-8"))
+        time.sleep(0.2)
+
+        events = collector.get_events()
+        assert len(events) == 1
+        assert events[0]["name"] == "NR MIB"
+    finally:
+        for s in sockets:
+            try:
+                s.close()
+            except Exception:
+                pass
+        collector.stop()
+
+
+def test_8_deterministic_pcapng_across_pythonhashseed(tmp_path):
+    """Test 8: PCAPNG output is bit-for-bit deterministic regardless of PYTHONHASHSEED (P68)."""
+    pcap1 = str(tmp_path / "hash_seed_1.pcapng")
+    pcap2 = str(tmp_path / "hash_seed_2.pcapng")
+
+    script = (
+        "import sys\n"
+        "from emu5g.collector.pcapng import PcapNGWriter\n"
+        "pcap_path = sys.argv[1]\n"
+        "w = PcapNGWriter(pcap_path)\n"
+        "w.write_event({'run_id': 'r', 'ts_sim_ms': 10, 'src': 'NRF', 'dst': 'UDR', 'iface': 'SBI', 'proto': 'http', 'name': 'SBI Msg', 'raw_hex': '00', 'kind': 'msg'})\n"
+        "w.write_event({'run_id': 'r', 'ts_sim_ms': 20, 'src': 'UDR', 'dst': 'NRF', 'iface': 'SBI', 'proto': 'http', 'name': 'SBI Msg 2', 'raw_hex': '00', 'kind': 'msg'})\n"
+        "w.close()\n"
+    )
+
+    env1 = dict(os.environ, PYTHONHASHSEED="1")
+    env2 = dict(os.environ, PYTHONHASHSEED="2")
+
+    subprocess.run([sys.executable, "-c", script, pcap1], env=env1, check=True)
+    subprocess.run([sys.executable, "-c", script, pcap2], env=env2, check=True)
+
+    bytes1 = Path(pcap1).read_bytes()
+    bytes2 = Path(pcap2).read_bytes()
+    assert bytes1 == bytes2, "PCAPNG files generated under different PYTHONHASHSEED differ!"
