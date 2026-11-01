@@ -205,13 +205,13 @@
 - **Lý do:** UE bắt buộc phải thu nhận thông tin hệ thống từ MIB và SIB1, kiểm tra tiêu chuẩn $S_{rxlev} > 0$ thì mới được phép cắm trại (camp) vào cell và thực hiện RACH.
 - **Mô tả:** 
   - gNB#1 (`127.0.0.2`) phát định kỳ: MIB (`nr-rrc.bcch.bch`), SIB1 (`nr-rrc.bcch.dl.sch` mang `cellSelectionInfo` với `q-RxLevMin = -120 dBm`, TAC, PLMN `001/01`), SIB2 (chọn lại chung và serving freq), SIB3 (lân cận cùng tần), SIB4 (khác tần NR), SIB5 (sang E-UTRA).
-  - UE#1 (`127.0.0.11`) quét tần số NR-ARFCN, tính tiêu chuẩn $S_{rxlev} = Q_{rxlevmeas} - (Q_{rxlevmin} \times 2) - P_{compensation} > 0$. Ghi nhận trạng thái `Camped Normally`.
+  - UE#1 (`127.0.0.11`) quét tần số NR-ARFCN, tính tiêu chuẩn: `Srxlev = Qrxlevmeas − (Qrxlevmin + Qrxlevminoffset) − Pcompensation − Qoffsettemp` (TS 38.304 §5.2.3.2); `Qrxlevmin` (dBm) = giá trị trường `q-RxLevMin` × 2 (TS 38.331); chọn cell ban đầu: `Qrxlevminoffset = 0`, `Qoffsettemp = 0`, không có `p-Max` thì `Pcompensation = 0`; phù hợp khi `Srxlev > 0`. Ghi nhận trạng thái `Camped Normally`.
   - Từng bước tính toán tiêu chuẩn S được đẩy sự kiện dạng `calc` lên sơ đồ tuần tự.
 - **Nghiệm thu đo được:**
   - 100% bản tin MIB, SIB1..5 được mã hóa UPER chuẩn bằng `pycrate`.
   - Xuất trace pcapng thỏa mãn 4 tiêu chí tshark: 0 malformed, 0 warning, 0 data fallback; Wireshark nhận diện đúng các dissector `nr-rrc.bcch.bch` và `nr-rrc.bcch.dl.sch`.
   - Khi đặt $RSRP < -120\text{ dBm}$, UE từ chối cell và chuyển sang trạng thái `Any-Cell Selection`.
-- **Lệnh test:** `pytest tests/test_t0_6_broadcast_s_criterion.py -v` (kỳ vọng: 5 passed)
+- **Lệnh test:** `pytest tests/test_t0_6_broadcast_s_criterion.py -v` (kỳ vọng: 6 passed)
 
 ---
 
