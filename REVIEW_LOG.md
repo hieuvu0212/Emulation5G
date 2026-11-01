@@ -1721,3 +1721,240 @@ Xong là khi:
 Báo nghiệm thu: pytest tests/ -v (dán nguyên văn), 2 script trên (dán nguyên văn), git log -3, git status; README; REVIEW_REQUEST.md.
 Commit MỚI (không amend): "fix(clock): T0.2a theo Review 6" (không push). Dừng chờ review.
 ```
+
+
+---
+---
+
+# Review 7: Nghiệm thu lại Task T0.2a (sau Review 6)
+
+Ngày: 2026-11-01. Commit `51ba646 fix(clock): T0.2a theo Review 6` là commit mới, không amend, chưa push (`git ls-remote` vẫn `74f19d8`). Working tree sạch, trừ 2 script mới của reviewer.
+
+## Kết luận: **CHƯA ĐẠT**, nhưng đã gần đạt
+
+**Phần đã sửa đúng (đã đo lại):**
+- Cả 14 phép đo P1–P14 của Review 6 đều đạt.
+- 15/15 đột biến cũ bị bắt.
+- 28/28 test xanh.
+
+**Phần còn thiếu:** đo các đường code **mới** viết thêm thì thấy:
+1. **API `await gate_send` (là API mà PLAN §8.3 mục 3 bảo NF dùng) vẫn còn lỗi "GRANT A thả cả B"** (P15). Bản sync đã được sửa; bản async thì chưa.
+2. **Hint rỗng (giá trị mặc định) và hint trùng** vẫn dùng chung một Event, nên được thả nhầm hoặc treo đến hết thời gian chờ (P16, P17).
+3. **`grant()` gặp callback ném lỗi**: ngoại lệ lan ra ngoài, và đồng hồ **thoát pause luôn**, nên chế độ từng bước bị hỏng (P19).
+4. **Test chỉ bắt 3/14 đột biến mới**: các phần sửa của T02-2, T02-4, T02-7 và phần lớn T02-3 không có test bảo vệ. Hiện chỉ có script của reviewer đo chúng. Lần sửa sau làm hỏng lại thì `pytest` vẫn xanh.
+
+Ngoài ra còn 3 điểm mức Trung bình (P18, P20, P21) và vài chỗ lệch tài liệu.
+
+---
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 28 passed
+& $P review\t02a_probes.py 2>$null | Select-String '^\['        # P1..P14 (Review 6)
+& $P review\t02b_probes_new.py 2>&1 | Select-String '^\['       # P15..P21 (mới, ~15 s)
+& $P review\t02a_mutations.py                                   # D1..D15 (Review 6)
+& $P review\t02b_mutations_new.py                               # E1..E14 (mới, ~4.5 phút)
+```
+
+Hai bộ đột biến chạy **lần lượt**, không chạy song song, để tránh sai số thời gian trong test d và test e.
+
+---
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo | Kết quả |
+|---|---|---|
+| Test | `pytest tests/ -q` | `28 passed in 18.79s` (12 của T0.1 + 16 của T0.2a) |
+| Phép đo Review 6 | `t02a_probes.py` | đạt cả 14: P1 tỉ lệ 0.998; P2 thấy 5000; P3 giữ 1000; P5 +10 và +1; P6 `True` sau 0.00 s; P7 A=True, B=False, server còn `['B']`; P8, P9 luồng sống, giờ tăng; P10 timer fallback chạy 1 lần; P11 `fallback=False`, local 1020 = master 1020; P12 `now_ms=200`; P13 `True` sau 0.00 s; P14 `True` |
+| Đột biến Review 6 | `t02a_mutations.py` | `Tổng: test bắt được 15/15 đột biến` |
+| T02-1 (luồng dispatch) | E1 (đưa `on_tick` về lại luồng nhận) | test bắt được |
+| T02-3 tự GRANT | E6 (chế độ thường không tự GRANT) | bắt được |
+| T02-3 giữ pause sau grant | E8 | bắt được |
+| PLAN §8.2 | diff | `advance_by` đã là hàm đồng bộ |
+| TASKS T0.2a | diff | đã ghi pause ≥ 8 s kèm lý do, và 2 lệnh của reviewer |
+| Không amend | `git reflog` | `51ba646 commit:` là commit mới |
+| Script của reviewer | đọc `review/t02a_*.py` trong commit | vẫn nguyên nội dung reviewer viết (nhãn P5 cũ vẫn còn) |
+
+---
+
+## 3. Số đo mới (`review/t02b_probes_new.py`)
+
+```text
+[P15] async gate_send A, B; chỉ grant A -> A=True, B=True, server còn chờ ['B']
+[P16] 2 yêu cầu cùng hint 'A', grant 'A' 2 lần -> kết quả [False, True]
+[P17] hint rỗng + hint X, chỉ grant X -> {'X': True, 'rong': True}, server còn chờ ["''"]
+[P18] callback chờ GRANT 1.5 s -> now_ms() ở luồng khác bị chặn 1.50 s
+[P19] grant chạy callback lỗi -> ngoại lệ ra ngoài: RuntimeError; is_paused=False; now_ms 11 -> 311 sau 0.3 s
+[P20] TICK 100, im 3.6 s (fallback=True), rồi TICK 110,120 -> fallback=True, local now_ms=882
+[P21] master ở 3510 ms; call_later(1000) trước TICK đầu -> chạy sau 0.00 s thật (kỳ vọng ~1.0)
+```
+
+Ghi chú về P21: con số "3510 ms" là giờ của master tại lúc in kết quả. Lúc gọi `call_later`, master đang ở khoảng 2000 ms.
+
+Giải thích từng dòng, đối chiếu code:
+- **P15**: `_recv_loop` (`simclock.py:683-686`) gặp **bất kỳ** `GRANT` nào cũng resolve `_async_grant_fut`, tức future của lần gọi `gate_send` gần nhất (B).
+- **P16**: `_pending_grants[seq_hint] = ev` (`:702`) ghi đè Event của yêu cầu A thứ nhất. Đến `finally` (`:722`) thì xóa luôn key. Kết quả: một yêu cầu chờ đến hết thời gian rồi trả `False`, dù server đã GRANT đủ 2 lần.
+- **P17**: hint rỗng thì chờ trên `_grant_event` chung, mà `_grant_event.set()` (`:682`) chạy với mọi GRANT.
+- **P18**: `on_tick` gọi callback trong khi vẫn giữ `self._lock` (`:283-304`).
+  - Đo được: `now_ms()` và `is_fallback_mode()` ở luồng khác bị chặn suốt thời gian callback chờ GRANT. Một `gate_send` khác từ luồng chính của NF cũng bị chặn ngay ở dòng `:692`.
+  - **Suy ra từ code, chưa đo**: watchdog cũng bị chặn. Vì vậy nếu collector chết trong lúc callback đang chờ, fallback chỉ bật sau khi `gate_send` hết hạn chờ (10 s), và lúc đó `gate_send` trả `False`.
+- **P19**: `grant()` (`:438-442`) sửa thẳng `clock._paused` mà không có `try/finally` và không giữ lock của clock. Ngoài ra nó gọi callback trong khi vẫn giữ `_req_lock`.
+- **P20**: điều kiện thoát fallback là `t_ms >= self.now_ms()` (`:285`). Khi collector chỉ "đứng hình" (ticker bị chặn) thì giờ master cũng đứng theo, nên TICK về sau luôn nhỏ hơn giờ fallback cục bộ. Hệ quả: NF **không bao giờ** đồng bộ lại, và không có log nào báo việc này.
+- **P21**: trước TICK đầu tiên, `now_ms()=0`, nên `call_later(1000)` ra hạn 1000, trong khi master đã ở khoảng 2000. Timer chạy ngay ở TICK đầu tiên.
+
+## 4. Đột biến mới (`review/t02b_mutations_new.py`): **3/14**
+
+```text
+  [BẮT ĐƯỢC] E1 T02-1 bỏ luồng dispatch: on_tick chạy trong luồng nhận  -> 1 failed, 14 passed in 19.25s
+  [LỌT    ] E2 T02-2 LocalClock không bắt lỗi callback                 -> 16 passed in 18.75s
+  [LỌT    ] E3 T02-2 ticker master không bắt lỗi                       -> 16 passed in 18.79s
+  [LỌT    ] E4 T02-2 TICK hỏng làm chết luồng nhận                     -> 16 passed in 18.72s
+  [LỌT    ] E5 T02-2 bỏ giới hạn 1024 byte phía client                 -> 16 passed in 18.76s
+  [BẮT ĐƯỢC] E6 T02-3 chế độ thường không tự GRANT                      -> 1 failed, 14 passed in 19.32s
+  [LỌT    ] E7 T02-3 tự GRANT bỏ qua step_mode                         -> 16 passed in 18.91s
+  [BẮT ĐƯỢC] E8 T02-3 grant không khôi phục pause                       -> 1 failed, 13 passed in 18.11s
+  [LỌT    ] E9 T02-3 bỏ kiểm regex seq_hint (sync)                     -> 16 passed in 18.78s
+  [LỌT    ] E10 T02-3 fallback không bỏ qua cổng (sync)                -> 16 passed in 18.76s
+  [LỌT    ] E11 T02-4 watchdog vũ trang ngay khi tạo                   -> 16 passed in 18.70s
+  [LỌT    ] E12 T02-4 fallback không chạy timer                        -> 16 passed in 18.70s
+  [LỌT    ] E13 T02-4 không bao giờ thoát fallback                     -> 16 passed in 18.70s
+  [LỌT    ] E14 T02-7 ticker không bù trễ (sleep cố định)              -> 16 passed in 19.11s
+  Tổng: test bắt được 3/14 đột biến
+```
+
+`step_mode=True` và `advance_to_next_timer()` không có test nào gọi tới (`grep` trong `tests/` ra 0 dòng).
+
+---
+
+## 5. Phải sửa (xếp theo mức nguy hiểm)
+
+| # | Mức | Vấn đề | Nguồn | Tự kiểm lại |
+|---|---|---|---|---|
+| T02-8 | **Cao** | `await gate_send`: GRANT A thả cả B (P15). Hint rỗng hoặc hint trùng thì thả nhầm hoặc treo (P16, P17). Đây là phần còn sót của T02-3(c) | PLAN §8.3 mục 3 ("`await gate_send(seq_hint)`", "cho đúng yêu cầu đang chờ"); SPEC §5 mục 5 | P15: A=True, B=False; P16: `[True, True]`; P17: `rong=False` |
+| T02-9 | **TB–Cao** | `grant()` gặp callback lỗi: ngoại lệ lan ra ngoài, và đồng hồ thoát pause (P19). Nó sửa `_paused` khi không giữ lock (có thể đua với ticker), và gọi callback trong khi giữ `_req_lock` | PLAN §8.4 ("chế độ từng bước, đồng hồ ảo bị tạm dừng hoàn toàn") | P19: không ngoại lệ, `is_paused=True`, `now_ms` không đổi sau 0.3 s |
+| T02-10 | **TB** | Test chỉ bắt 3/14 đột biến mới (mục 4). Các phần sửa T02-2, T02-4, T02-7 và `step_mode` không có test bảo vệ | Quy tắc nghiệm thu: phần sửa phải có test | `t02b_mutations_new.py` ra 14/14 |
+| T02-11 | TB | Callback timer chạy trong khi giữ lock của `LocalClock`. Callback chờ GRANT thì `now_ms()`, `is_fallback_mode()`, mọi `gate_send` khác và cả watchdog đều bị chặn (P18). T02-1 đã yêu cầu "gọi callback khi KHÔNG giữ lock" | Review 6 T02-1 | P18: chặn < 0.05 s |
+| T02-12 | TB | Fallback gần như không bao giờ thoát được trong thực tế (P20), và cũng không có log | PLAN §8.3 mục 4 (bản mới: "tự động thoát fallback và tái đồng bộ") | P20: `fallback=False` sau TICK 110, giờ cục bộ không đi lùi |
+| T02-13 | TB–Thấp | `call_later`/`call_at` trước TICK đầu tiên dùng gốc 0, sai so với giờ master (P21) | Review 6 T02-4 (Bẫy dữ liệu) | P21: báo lỗi rõ ràng, hoặc chạy sau ~1.0 s |
+| T02-14 | Thấp | (a) TASKS T0.2a ghi "kỳ vọng: 15 passed", thực tế file có **16** test; (b) docstring `simclock.py:4` dẫn "SPEC.md §5.4: Simulation Time…" nhưng SPEC không có mục này (ý đúng là SPEC §5 mục 4, "NF tắt đột ngột"); (c) PLAN §8.3 mục 3 đã sửa theo đề xuất của Review 6, nhưng **reviewer không thấy người dùng xác nhận** (câu hỏi ở cuối Review 6 chưa có trả lời trong phiên này). Người dùng cần xác nhận, nếu không thì phải trả về bản cũ | — | đọc lại |
+
+---
+
+## 6. Hướng dẫn sửa
+
+### T02-8. Gom cổng phát về một bảng chờ theo id duy nhất
+- **Vấn đề:** P15, P16, P17.
+- **File cần sửa:** `emu5g/common/simclock.py` (`SimClockClient`).
+- **Cách code:**
+  - Mỗi lần gọi `gate_send` hoặc `gate_send_sync` tự sinh một id duy nhất, ví dụ `f"{seq_hint or 'req'}.{n}"` với `n = next(itertools.count())`, rồi gửi `SEND_REQ <id>`. Collector vẫn thấy `seq_hint` để hiển thị.
+  - Dùng **một** bảng `dict[id] -> waiter`, trong đó waiter là `threading.Event` hoặc `(loop, Future)`.
+  - `GRANT <id>` chỉ đánh thức đúng waiter của id đó. Bỏ hẳn `_grant_event` và `_async_grant_fut`.
+  - Nhánh `"" in _pending_grants` ở dòng `:674` là code chết, xóa đi.
+- **Bẫy bảo mật:** id vẫn phải khớp `^[A-Za-z0-9_.-]{1,64}$`. Phần đuôi `.n` phải được tính vào giới hạn 64 ký tự.
+- **Bẫy dữ liệu và lỗi:**
+  - Server có thể đang chạy với client cũ gửi `GRANT` trần (không kèm id). Bản client mới thì bỏ qua dòng đó và log WARNING.
+  - Waiter phải được xóa trong `finally`, kể cả khi hết thời gian chờ.
+  - Future phải được set qua `loop.call_soon_threadsafe` của **đúng loop đã tạo ra nó** (lưu loop vào waiter, đừng dùng `self._async_loop` chung).
+- **Cách test:**
+  - async A, B: grant A thì B vẫn chờ.
+  - 2 yêu cầu cùng hint, grant 2 lần: cả hai `True`.
+  - hint rỗng + hint X, grant X: hint rỗng vẫn chờ.
+  - Dùng `server.step_mode=True` thay cho `pause()`.
+- **Xong là khi nào:** P15 `A=True, B=False`; P16 `[True, True]`; P17 `X=True, rong=False`.
+
+### T02-9. `grant()` an toàn
+- **Vấn đề:** P19.
+- **File cần sửa:** `simclock.py` (`SimClockServer.grant`, `SimClock.advance_by`).
+- **Cách code:**
+  - Trong `_req_lock`, chỉ lấy yêu cầu ra khỏi hàng đợi. Sau đó **nhả lock** rồi mới gửi `GRANT` và gọi `self.clock.step(delta_ms)`. `step` đã giữ lock của clock và có `try/finally`.
+  - Trong `SimClock.advance_by`, bọc từng callback bằng `try/except Exception: logger.exception(...)`, giống `LocalClock`.
+  - Không đụng `clock._paused` từ bên ngoài lớp `SimClock`.
+- **Bẫy bảo mật:** không có.
+- **Bẫy dữ liệu và lỗi:**
+  - Sau khi callback lỗi, `_now_ms` vẫn phải tới `target`, và các timer còn lại vẫn chạy.
+  - Đột biến D14 hiện dò chuỗi `if delta_ms > 0:\n self.clock.advance_by(delta_ms)`. Nếu đổi sang `step()` thì ghi rõ trong REVIEW_REQUEST, reviewer sẽ cập nhật script.
+- **Cách test:** đặt `call_later(1, boom)`, ở chế độ từng bước gọi `grant(delta_ms=5)`. Kỳ vọng: không có ngoại lệ, `now_ms` +5, `is_paused()` vẫn `True`, và sau 0.3 s `now_ms` không đổi.
+- **Xong là khi nào:** P19 đạt như cột "Tự kiểm lại".
+
+### T02-10. Test bảo vệ các phần đã sửa
+- **File cần sửa:** `tests/test_t0_2a_simclock.py`. Không sửa `review/*`.
+- **Cách code** (mỗi test giết một đột biến; ưu tiên gọi trực tiếp `on_tick` hoặc dùng socket giả để test nhanh):
+  - E2: callback ném lỗi, timer kế tiếp vẫn chạy.
+  - E3: `SimClockServer` có callback lỗi, sau 0.3 s giờ vẫn tăng.
+  - E4: socket giả gửi `TICK abc` rồi `TICK 200`, kỳ vọng `now_ms==200`.
+  - E5: gửi 2000 byte không có `\n`, kỳ vọng client ngắt kết nối và log WARNING.
+  - E7: `step_mode=True` mà không pause thì vẫn xếp hàng chờ.
+  - E9: hint `"a\nGRANT"` phải báo `ValueError`.
+  - E10: đặt fallback (gọi `_trigger_fallback()`), `gate_send_sync` trả `True` và không gửi gì.
+  - E11: `LocalClock` không nhận TICK nào trong 3.5 s thì `fallback=False`.
+  - E12: đang fallback, timer +200 ms chạy trong ≤ 0.5 s.
+  - E13: thoát fallback theo T02-12.
+  - E14: chạy server 3 s, tỉ lệ giờ ảo/giờ thật ≥ 0.98.
+- **Bẫy dữ liệu và lỗi:**
+  - Để test chạy nhanh, cho `LocalClock(timeout_s=…)` nhận giá trị nhỏ (ví dụ 0.3 s). Riêng test e vẫn giữ 3.0 s đúng chuẩn.
+  - Test tỉ lệ nhịp phải có biên an toàn cho máy bận (≥ 0.98, không phải ≥ 0.99).
+- **Xong là khi nào:** `t02b_mutations_new.py` ra **14/14**, `t02a_mutations.py` vẫn 15/15, và tổng thời gian `pytest` < 40 s.
+
+### T02-11. Callback không giữ lock
+- **File cần sửa:** `simclock.py` (`LocalClock.on_tick`, `_watchdog_loop`).
+- **Cách code:** viết hàm `_pop_due(target)`. Hàm này lấy (trong lock) timer đầu tiên đã đến hạn, đặt `_now_ms = max(_now_ms, expiry)`, rồi trả timer ra. Vòng lặp bên ngoài gọi callback khi **không** giữ lock, rồi lặp lại cho tới khi hết timer đến hạn. Cuối cùng, trong lock, đặt `_now_ms = max(_now_ms, target)`. Cả `on_tick` lẫn nhánh fallback đều dùng hàm này.
+- **Bẫy dữ liệu và lỗi:**
+  - Fallback được chạy timer từ watchdog, còn chế độ thường thì từ luồng dispatch. Hai luồng có thể cùng chạy timer, nên cần một `_fire_lock` riêng (khác `_lock`) để chỉ một luồng được chạy timer tại một thời điểm.
+  - Thứ tự timer cùng hạn vẫn theo `seq` (D7 phải vẫn bị bắt).
+- **Cách test:** P18 thành test: callback chờ GRANT 1 s, luồng khác gọi `now_ms()` phải xong trong < 0.05 s.
+- **Xong là khi nào:** P18 < 0.05 s; D6, D7, D8, E1, E2 vẫn bị bắt.
+
+### T02-12. Thoát fallback mà giờ không đi lùi
+- **File cần sửa:** `simclock.py` (`LocalClock.on_tick`).
+- **Cách code:**
+  - Khi đang fallback mà nhận TICK trên kết nối còn sống: thoát fallback, đặt `_now_ms = max(now_ms_fallback, t_ms)` và log INFO kèm hai giá trị đó.
+  - Các TICK sau có `t_ms ≤ _now_ms` thì giữ nguyên giờ, không đi lùi. Giờ cục bộ "đợi" master đuổi kịp.
+  - Nếu `t_ms` nhỏ hơn thì log WARNING một lần, ghi độ lệch (ms).
+- **Bẫy dữ liệu và lỗi:** độ lệch này phải hiện được trong trace sau này (ghi vào log là đủ cho T0.2a).
+- **Cách test:** socket giả gửi `TICK 100`, im 0.4 s (với `timeout_s=0.3`), rồi gửi `TICK 110`. Kỳ vọng `fallback=False`, `now_ms` ≥ giá trị trước đó, có log INFO.
+- **Xong là khi nào:** P20 cho `fallback=False`, và giờ cục bộ không giảm.
+
+### T02-13. Timer trước khi đồng bộ
+- **Cách code:** khi `_synced=False`, `call_at`/`call_later` báo `RuntimeError("LocalClock chưa nhận TICK đầu tiên")`. Hoặc: ghi lại `delay_ms` và chỉ tính hạn khi nhận TICK đầu tiên. Chọn một cách và ghi vào docstring.
+- **Bẫy dữ liệu và lỗi:** test cũ nào đang gọi `call_at` trực tiếp trên `LocalClock` mới tạo (D6, D7, D8) thì phải gọi `on_tick(0)` trước.
+- **Xong là khi nào:** P21 báo lỗi rõ ràng, hoặc timer chạy sau khoảng 1.0 s.
+
+### T02-14. Tài liệu
+- TASKS T0.2a: "kỳ vọng: N passed", với N là số đếm thật. Thêm 2 lệnh `t02b_*`.
+- Docstring `simclock.py:4`: đổi thành "SPEC.md §5 mục 4 (NF tắt đột ngột)".
+- PLAN §8.3 mục 3: giữ bản đã sửa **chỉ khi** người dùng xác nhận; nếu không thì trả về bản cũ.
+
+---
+
+## 7. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 7". Kết luận: T0.2a CHƯA ĐẠT nhưng gần đạt: P1..P14 đạt, 15/15 đột biến cũ bắt được,
+28 passed. Còn lỗi ở đường code mới, và test chỉ bắt 3/14 đột biến mới (review/t02b_mutations_new.py).
+Không push, không sửa file trong review/.
+
+Sửa trong emu5g/common/simclock.py + tests/test_t0_2a_simclock.py (chi tiết ở Review 7 mục 6):
+T02-8  (Cao) Cổng phát: mỗi lần gate_send/gate_send_sync tự sinh id duy nhất (hint.n), một dict id -> waiter
+       (Event hoặc (loop, Future)); GRANT <id> chỉ thả đúng waiter đó. Bỏ _grant_event và _async_grant_fut.
+       Hiện await gate_send: GRANT A thả cả B (P15); hint trùng (P16) và hint rỗng (P17) cũng sai.
+T02-9  grant(): lấy yêu cầu ra trong _req_lock, nhả lock rồi mới gửi GRANT và gọi clock.step(delta_ms);
+       không sửa clock._paused từ ngoài; SimClock.advance_by bọc try/except từng callback.
+       (Hiện callback lỗi làm grant() ném ra ngoài và đồng hồ thoát pause, P19.)
+T02-10 Thêm test giết E2..E5, E7, E9..E14 (danh sách ở mục 6); timeout_s nhỏ cho test nhanh; pytest < 40 s.
+T02-11 LocalClock gọi callback khi KHÔNG giữ _lock (_pop_due + _fire_lock riêng); P18 < 0.05 s.
+T02-12 Đang fallback mà nhận TICK: thoát fallback, _now_ms = max(giờ fallback, t_ms), log INFO; không đi lùi (P20).
+T02-13 call_at/call_later trước TICK đầu: RuntimeError, hoặc hoãn tính hạn tới TICK đầu (P21). Ghi vào docstring.
+T02-14 TASKS T0.2a ghi đúng số test (hiện file có 16, TASKS ghi 15) + 2 lệnh t02b_*; docstring simclock.py:4 đổi
+       "SPEC §5.4" thành "SPEC §5 mục 4". PLAN §8.3 mục 3: chỉ giữ bản mới nếu người dùng xác nhận.
+
+Xong là khi:
+  review/.venv/Scripts/python.exe review/t02b_mutations_new.py -> 14/14 ; review/t02a_mutations.py -> 15/15
+  review/.venv/Scripts/python.exe review/t02b_probes_new.py    -> P15 A=True,B=False; P16 [True, True]; P17 rong=False;
+      P18 < 0.05 s; P19 không ngoại lệ, is_paused=True, now_ms đứng yên; P20 fallback=False; P21 lỗi rõ hoặc ~1.0 s
+  review/.venv/Scripts/python.exe review/t02a_probes.py        -> P1..P14 vẫn đạt
+  Đổi chuỗi mà đột biến dò (vd. D14 khi chuyển sang step()) thì ghi rõ trong REVIEW_REQUEST.
+Báo nghiệm thu: pytest tests/ -v, 4 script trên (dán nguyên văn), git log -3, git status; README; REVIEW_REQUEST.md.
+Commit MỚI (không amend): "fix(clock): T0.2a theo Review 7" (không push). Dừng chờ review.
+```

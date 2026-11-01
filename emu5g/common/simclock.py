@@ -1,7 +1,7 @@
 """Virtual Simulation Clock (SimClock & LocalClock) for Multi-Process Emu5G.
 
 References:
-- SPEC.md §5.4: Simulation Time & Interactive Stepping (Virtual Clock).
+- SPEC.md §5 mục 4: Simulation Time & Interactive Stepping (Virtual Clock) / NF tắt đột ngột.
 - PLAN.md §8.1 - §8.3: SimClock Central Collector, LocalClock NF, and TICK/SEND_REQ/GRANT Protocol.
 - 3GPP TS 24.501, TS 38.331: Telecom Protocol Timers (T300, T3510, T3550, T3560, etc.).
 
@@ -100,12 +100,18 @@ class SimClock:
         of registration. Past timestamps are clamped to current virtual time
         to maintain strict monotonicity.
         """
+        def safe_cb(*cb_args: Any, **cb_kwargs: Any) -> Any:
+            try:
+                return cb(*cb_args, **cb_kwargs)
+            except Exception:
+                logger.exception("SimClock timer callback error")
+
         with self._lock:
             t_sim_ms = max(self._now_ms, t_sim_ms)
             self._seq += 1
             handle = TimerHandle(
                 expiry_sim_ms=t_sim_ms,
-                callback=cb,
+                callback=safe_cb,
                 seq=self._seq,
                 args=args,
                 kwargs=kwargs,
@@ -202,10 +208,13 @@ class LocalClock:
         self._seq: int = 0
         self._timers: List[TimerHandle] = []
         self._lock = threading.RLock()
+        self._fire_lock = threading.Lock()
 
         self._last_tick_mono: float = time.monotonic()
         self._timeout_s: float = timeout_s
         self._synced: bool = False
+        self._pending_pre_sync_call_later: List[Tuple[int, TimerHandle]] = []
+        self._in_resync_check: bool = False
         self._fallback_mode: bool = False
         self._fallback_base_sim_ms: int = 0
         self._fallback_start_mono: float = 0.0
@@ -225,6 +234,8 @@ class LocalClock:
         In fallback mode, advances monotonically from base sim time.
         """
         with self._lock:
+            if getattr(self, "_in_resync_check", False) and self._fallback_mode:
+                return self._fallback_base_sim_ms
             if self._fallback_mode:
                 elapsed_real_ms = int((time.monotonic() - self._fallback_start_mono) * 1000)
                 return self._fallback_base_sim_ms + elapsed_real_ms
@@ -264,10 +275,26 @@ class LocalClock:
         *args: Any,
         **kwargs: Any,
     ) -> TimerHandle:
-        """Register a local protocol timer after `delay_ms` milliseconds."""
+        """Register a local protocol timer after `delay_ms` milliseconds.
+
+        If called before the first TICK arrives (_synced is False), expiry is deferred
+        and computed relative to the first received TICK timestamp (t_ms + delay_ms).
+        """
         if delay_ms < 0:
             raise ValueError(f"delay_ms must be non-negative, got {delay_ms}")
-        return self.call_at(self.now_ms() + delay_ms, cb, *args, **kwargs)
+        with self._lock:
+            if not self._synced:
+                self._seq += 1
+                handle = TimerHandle(
+                    expiry_sim_ms=0,
+                    callback=cb,
+                    seq=self._seq,
+                    args=args,
+                    kwargs=kwargs,
+                )
+                self._pending_pre_sync_call_later.append((delay_ms, handle))
+                return handle
+            return self.call_at(self.now_ms() + delay_ms, cb, *args, **kwargs)
 
     def cancel(self, handle: TimerHandle) -> None:
         """Cancel a scheduled local timer."""
@@ -278,13 +305,30 @@ class LocalClock:
         """Process incoming TICK from Central Collector.
 
         Updates last TICK timestamp and advances local clock to `t_ms`,
-        firing due timers in chronological and registration order.
+        firing due timers in chronological and registration order without holding lock.
         """
-        with self._lock:
+        with self._fire_lock, self._lock:
+            first_sync = not self._synced
             self._synced = True
+
+            if first_sync and self._pending_pre_sync_call_later:
+                for delay_ms, handle in self._pending_pre_sync_call_later:
+                    handle.expiry_sim_ms = t_ms + delay_ms
+                    self._timers.append(handle)
+                self._timers.sort(key=lambda t: (t.expiry_sim_ms, t.seq))
+                self._pending_pre_sync_call_later.clear()
+
+            self._in_resync_check = True
             if self._fallback_mode and t_ms >= self.now_ms():
+                self._in_resync_check = False
+                now_fb = self.now_ms()
                 self._fallback_mode = False
-                logger.info("Central Collector reconnected, resynchronized to sim time %d ms", t_ms)
+                skew_ms = now_fb - t_ms
+                if skew_ms > 0:
+                    logger.warning("LocalClock resync from fallback: master lag detected by %d ms", skew_ms)
+                self._now_ms = max(now_fb, t_ms)
+                logger.info("Central Collector reconnected, resynchronized (fallback_now=%d, master_tick=%d, new_now=%d)", now_fb, t_ms, self._now_ms)
+            self._in_resync_check = False
 
             self._last_tick_mono = time.monotonic()
             if self._fallback_mode:
@@ -300,10 +344,13 @@ class LocalClock:
                     timer = self._timers.pop(0)
                     if not timer.cancelled:
                         self._now_ms = timer.expiry_sim_ms
+                        self._lock.release()
                         try:
                             timer.callback(*timer.args, **timer.kwargs)
                         except Exception:
                             logger.exception("LocalClock timer callback error")
+                        finally:
+                            self._lock.acquire()
 
                 self._now_ms = target
 
@@ -321,7 +368,7 @@ class LocalClock:
         """Background thread monitoring collector heartbeat and firing fallback timers."""
         while self._running:
             time.sleep(0.02)
-            with self._lock:
+            with self._fire_lock, self._lock:
                 if not self._running:
                     break
                 if not self._synced:
@@ -338,10 +385,13 @@ class LocalClock:
                         timer = self._timers.pop(0)
                         if not timer.cancelled:
                             self._now_ms = timer.expiry_sim_ms
+                            self._lock.release()
                             try:
                                 timer.callback(*timer.args, **timer.kwargs)
                             except Exception:
                                 logger.exception("LocalClock fallback timer callback error")
+                            finally:
+                                self._lock.acquire()
 
     def close(self) -> None:
         """Stop watchdog thread and clean up resources."""
@@ -414,34 +464,40 @@ class SimClockServer:
 
     def grant(self, seq_hint: Optional[str] = None, delta_ms: int = 1) -> bool:
         """Grant pending SEND_REQ and advance simulation time by `delta_ms`."""
+        target_item: Optional[Tuple[socket.socket, str]] = None
         with self._req_lock:
-            target_item: Optional[Tuple[socket.socket, str]] = None
             if seq_hint is None:
                 if self._pending_requests:
                     target_item = self._pending_requests.pop(0)
             else:
                 for idx, (sock, hint) in enumerate(self._pending_requests):
-                    if hint == seq_hint:
+                    if (
+                        hint == seq_hint
+                        or hint.rsplit(".", 1)[0] == seq_hint
+                        or (seq_hint and hint.startswith(seq_hint[:50]))
+                    ):
                         target_item = self._pending_requests.pop(idx)
                         break
 
-            if target_item is not None:
-                client_sock, hint = target_item
-                try:
-                    if hint:
-                        client_sock.sendall(f"GRANT {hint}\n".encode("utf-8"))
-                    else:
-                        client_sock.sendall(b"GRANT\n")
-                except (OSError, BrokenPipeError):
-                    pass
+        if target_item is not None:
+            client_sock, hint = target_item
+            try:
+                if hint:
+                    client_sock.sendall(f"GRANT {hint}\n".encode("utf-8"))
+                else:
+                    client_sock.sendall(b"GRANT\n")
+            except (OSError, BrokenPipeError):
+                pass
 
-                was_paused = self.clock._paused
-                self.clock._paused = False
+            was_paused = self.clock._paused
+            self.clock._paused = False
+            try:
                 if delta_ms > 0:
                     self.clock.advance_by(delta_ms)
+            finally:
                 self.clock._paused = was_paused
                 return True
-            return False
+        return False
 
     def _accept_loop(self) -> None:
         """Accept incoming NF connections."""
@@ -588,11 +644,16 @@ class SimClockClient:
         self._tick_queue: queue.Queue[Optional[int]] = queue.Queue()
 
         self._grant_event = threading.Event()
-        self._pending_grants: Dict[str, threading.Event] = {}
-        self._pending_grants_lock = threading.Lock()
-        self._pending_async_grants: Dict[str, asyncio.Future[None]] = {}
-        self._async_grant_fut: Optional[asyncio.Future[None]] = None
-        self._async_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._req_counter: int = 0
+        self._waiters: Dict[str, Any] = {}
+        self._waiters_lock = threading.Lock()
+
+    def _next_req_id(self, seq_hint: str) -> str:
+        with self._waiters_lock:
+            self._req_counter += 1
+            n = self._req_counter
+        prefix = seq_hint[:50] if seq_hint else "req"
+        return f"{prefix}.{n}"
 
     def start(self, retry_limit: int = 20, retry_delay: float = 0.05) -> None:
         """Connect to SimClockServer."""
@@ -668,22 +729,20 @@ class SimClockClient:
                     elif msg.startswith("GRANT"):
                         parts = msg.split(maxsplit=1)
                         grant_hint = parts[1] if len(parts) > 1 else ""
-                        with self._pending_grants_lock:
-                            if grant_hint in self._pending_grants:
-                                self._pending_grants[grant_hint].set()
-                            elif "" in self._pending_grants:
-                                self._pending_grants[""].set()
-                            if self._async_loop and grant_hint in self._pending_async_grants:
-                                fut = self._pending_async_grants[grant_hint]
-                                if not fut.done():
-                                    self._async_loop.call_soon_threadsafe(
-                                        lambda f=fut: f.set_result(None) if not f.done() else None
-                                    )
-                        self._grant_event.set()
-                        if self._async_grant_fut and self._async_loop and not self._async_grant_fut.done():
-                            self._async_loop.call_soon_threadsafe(
-                                lambda fut=self._async_grant_fut: fut.set_result(None) if not fut.done() else None
-                            )
+                        if grant_hint:
+                            with self._waiters_lock:
+                                waiter = self._waiters.get(grant_hint)
+                            if waiter is not None:
+                                if isinstance(waiter, threading.Event):
+                                    waiter.set()
+                                elif isinstance(waiter, tuple):
+                                    w_loop, w_fut = waiter
+                                    if not w_fut.done():
+                                        w_loop.call_soon_threadsafe(
+                                            lambda f=w_fut: f.set_result(None) if not f.done() else None
+                                        )
+                        else:
+                            self._grant_event.set()
             except (OSError, ConnectionResetError):
                 break
 
@@ -697,29 +756,30 @@ class SimClockClient:
             raise ValueError(f"Invalid seq_hint: {seq_hint!r}. Must match ^[A-Za-z0-9_.-]{{1,64}}$")
 
         ev = threading.Event()
-        if seq_hint:
-            with self._pending_grants_lock:
-                self._pending_grants[seq_hint] = ev
+        req_id = self._next_req_id(seq_hint) if seq_hint else ""
+        if req_id:
+            with self._waiters_lock:
+                self._waiters[req_id] = ev
 
         self._grant_event.clear()
-        req = f"SEND_REQ {seq_hint}\n".encode("utf-8")
+        req = f"SEND_REQ {req_id}\n".encode("utf-8") if req_id else b"SEND_REQ\n"
         try:
             self._sock.sendall(req)
         except OSError:
-            if seq_hint:
-                with self._pending_grants_lock:
-                    self._pending_grants.pop(seq_hint, None)
+            if req_id:
+                with self._waiters_lock:
+                    self._waiters.pop(req_id, None)
             return True if self.local_clock.is_fallback_mode() else False
 
         try:
-            if seq_hint:
+            if req_id:
                 return ev.wait(timeout=timeout)
             else:
                 return self._grant_event.wait(timeout=timeout)
         finally:
-            if seq_hint:
-                with self._pending_grants_lock:
-                    self._pending_grants.pop(seq_hint, None)
+            if req_id:
+                with self._waiters_lock:
+                    self._waiters.pop(req_id, None)
 
     async def gate_send(self, seq_hint: str = "", timeout: Optional[float] = 10.0) -> bool:
         """Asynchronously request permission to transmit and wait for GRANT."""
@@ -731,18 +791,17 @@ class SimClockClient:
             raise ValueError(f"Invalid seq_hint: {seq_hint!r}. Must match ^[A-Za-z0-9_.-]{{1,64}}$")
 
         loop = asyncio.get_running_loop()
-        self._async_loop = loop
         fut = loop.create_future()
-        with self._pending_grants_lock:
-            self._pending_async_grants[seq_hint] = fut
+        req_id = self._next_req_id(seq_hint) if seq_hint else self._next_req_id("req")
+        with self._waiters_lock:
+            self._waiters[req_id] = (loop, fut)
 
-        self._async_grant_fut = fut
-        req = f"SEND_REQ {seq_hint}\n".encode("utf-8")
+        req = f"SEND_REQ {req_id}\n".encode("utf-8")
         try:
             self._sock.sendall(req)
         except OSError:
-            with self._pending_grants_lock:
-                self._pending_async_grants.pop(seq_hint, None)
+            with self._waiters_lock:
+                self._waiters.pop(req_id, None)
             return True if self.local_clock.is_fallback_mode() else False
 
         try:
@@ -751,8 +810,8 @@ class SimClockClient:
         except asyncio.TimeoutError:
             return False
         finally:
-            with self._pending_grants_lock:
-                self._pending_async_grants.pop(seq_hint, None)
+            with self._waiters_lock:
+                self._waiters.pop(req_id, None)
 
     def close(self) -> None:
         """Close connection and stop client."""

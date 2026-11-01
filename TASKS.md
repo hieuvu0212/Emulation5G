@@ -80,9 +80,11 @@
   - Giữ trạng thái pause $\ge 8\text{ s}$ đồng hồ thực (lý do: 8 s > 2 lần ngưỡng watchdog 3 s để đảm bảo test d không bị dính fallback ngoài ý muốn và kiểm tra nhịp heartbeat TICK ổn định): không có bất kỳ timer nào quá hạn (0 retransmissions).
   - Khi hủy pause và cho đồng hồ tiến bước vượt quá thời hạn: callback timer được kích hoạt theo đúng thứ tự thời gian đăng ký và đúng thời điểm `t_sim_ms` quy định.
 - **Lệnh test:**
-  - `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 15 passed)
+  - `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 30 passed)
   - `review/.venv/Scripts/python.exe review/t02a_probes.py` (tất cả P1..P14 đạt tiêu chuẩn)
+  - `review/.venv/Scripts/python.exe review/t02b_probes_new.py` (tất cả P15..P21 đạt tiêu chuẩn)
   - `review/.venv/Scripts/python.exe review/t02a_mutations.py` (bắt được 15/15 đột biến)
+  - `review/.venv/Scripts/python.exe review/t02b_mutations_new.py` (bắt được 14/14 đột biến)
 
 ---
 

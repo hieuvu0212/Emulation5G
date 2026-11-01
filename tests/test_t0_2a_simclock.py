@@ -381,7 +381,7 @@ def test_simclock_gate_send_and_grant_protocol():
         while not server._pending_requests and time.monotonic() - t_wait < 2.0:
             time.sleep(0.02)
         assert len(server._pending_requests) == 1
-        assert server._pending_requests[0][1] == "Msg1_RRCSetupRequest"
+        assert server._pending_requests[0][1].startswith("Msg1_RRCSetupRequest")
 
         # Client is currently blocked
         assert unblocked_event.is_set() is False
@@ -595,4 +595,312 @@ def test_call_later_and_monotonic_bounds():
 
     with pytest.raises(ValueError):
         clock.call_later(-50, lambda: None)
+
+
+# ==============================================================================
+# Unit tests killing mutations E2..E5, E7, E9..E14 (Review 7 / T02-10) & P15..P19
+# ==============================================================================
+
+def test_e2_localclock_callback_exception_handled():
+    """Kill E2: LocalClock catches callback exception and fires subsequent timer."""
+    lc = LocalClock(timeout_s=100.0)
+    ran = []
+
+    def boom():
+        raise RuntimeError("boom")
+
+    lc.call_at(100, boom)
+    lc.call_at(200, lambda: ran.append(2))
+    lc.on_tick(300)
+    assert ran == [2], f"Subsequent timer must execute even if earlier callback raised, ran={ran}"
+    lc.close()
+
+
+def test_e3_simclockserver_ticker_exception_handled():
+    """Kill E3: SimClockServer ticker loop catches exception and keeps ticking."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port, tick_interval_s=0.010)
+    server.start()
+
+    orig_advance = server.clock.advance_by
+    called = [False]
+
+    def flaky_advance(delta_ms: int) -> None:
+        if not called[0]:
+            called[0] = True
+            raise RuntimeError("ticker advance error")
+        return orig_advance(delta_ms)
+
+    server.clock.advance_by = flaky_advance
+
+    time.sleep(0.2)
+    try:
+        assert called[0] is True, "flaky_advance must have been called"
+        assert server.clock.now_ms() >= 50, f"Clock should continue advancing, got {server.clock.now_ms()}"
+        assert server._ticker_thread is not None and server._ticker_thread.is_alive(), "Ticker thread must stay alive"
+    finally:
+        server.stop()
+
+
+def test_e4_simclockclient_malformed_tick_handled():
+    """Kill E4: Malformed TICK does not crash client recv thread."""
+    port = get_free_port()
+    fake_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fake_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    fake_server.bind(("127.0.0.100", port))
+    fake_server.listen(1)
+
+    client = SimClockClient(host="127.0.0.100", port=port, local_clock=LocalClock(timeout_s=100.0))
+    client.start()
+    conn, _ = fake_server.accept()
+
+    try:
+        conn.sendall(b"TICK abc\nTICK 200\n")
+        time.sleep(0.1)
+        assert client.local_clock.now_ms() == 200, f"Client should parse TICK 200, got {client.local_clock.now_ms()}"
+        assert client._recv_thread is not None and client._recv_thread.is_alive(), "Recv thread must stay alive"
+    finally:
+        client.close()
+        conn.close()
+        fake_server.close()
+
+
+def test_e5_simclockclient_max_line_limit():
+    """Kill E5: Line > 1024 bytes without newline disconnects client."""
+    port = get_free_port()
+    fake_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fake_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    fake_server.bind(("127.0.0.100", port))
+    fake_server.listen(1)
+
+    client = SimClockClient(host="127.0.0.100", port=port, local_clock=LocalClock(timeout_s=100.0))
+    client.start()
+    conn, _ = fake_server.accept()
+
+    try:
+        conn.sendall(b"X" * 2000)
+        time.sleep(0.1)
+        assert client._recv_thread is not None
+        client._recv_thread.join(timeout=0.5)
+        assert not client._recv_thread.is_alive(), "Recv thread should terminate on >1024 bytes without newline"
+    finally:
+        client.close()
+        conn.close()
+        fake_server.close()
+
+
+def test_e7_step_mode_queues_when_not_paused():
+    """Kill E7: step_mode=True holds SEND_REQ even when clock is not paused."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.step_mode = True  # Not paused, but step_mode is active!
+    server.start()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    try:
+        ok = client.gate_send_sync("step_test", timeout=0.2)
+        assert ok is False, "In step_mode=True, server must not automatically grant"
+        with server._req_lock:
+            assert len(server._pending_requests) == 1, "Request must be queued in pending_requests"
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_e9_seq_hint_regex_validation():
+    """Kill E9: seq_hint regex validation raises ValueError on illegal characters."""
+    client = SimClockClient(host="127.0.0.100", port=9999)
+    client._running = True
+    client._sock = socket.socket()
+    try:
+        with pytest.raises(ValueError):
+            client.gate_send_sync("invalid hint with spaces")
+        with pytest.raises(ValueError):
+            client.gate_send_sync("a\nGRANT")
+    finally:
+        client.close()
+
+
+def test_e10_fallback_bypasses_gate_send_sync():
+    """Kill E10: fallback mode immediately returns True even when socket is connected."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    try:
+        client.local_clock._trigger_fallback()
+        assert client.local_clock.is_fallback_mode() is True
+        t0 = time.monotonic()
+        ok = client.gate_send_sync("fallback_bypass", timeout=1.0)
+        assert ok is True, "gate_send_sync must return True in fallback mode"
+        assert time.monotonic() - t0 < 0.1, "gate_send_sync must return immediately"
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_e11_watchdog_does_not_arm_before_first_sync():
+    """Kill E11: LocalClock watchdog does not trigger fallback before first TICK."""
+    lc = LocalClock(timeout_s=0.08)
+    time.sleep(0.18)
+    try:
+        assert lc.is_fallback_mode() is False, "Watchdog must not trigger fallback before first TICK"
+    finally:
+        lc.close()
+
+
+def test_e12_fallback_executes_scheduled_timers():
+    """Kill E12: Fallback mode fires scheduled protocol timers."""
+    lc = LocalClock(timeout_s=0.05)
+    lc.on_tick(100)
+    time.sleep(0.12)
+    assert lc.is_fallback_mode() is True
+
+    fired = []
+    lc.call_later(50, lambda: fired.append(lc.now_ms()))
+    time.sleep(0.15)
+    try:
+        assert len(fired) == 1, f"Fallback timer should fire, got {fired}"
+    finally:
+        lc.close()
+
+
+def test_e13_resynchronization_from_fallback():
+    """Kill E13: LocalClock exits fallback mode upon receiving TICK."""
+    lc = LocalClock(timeout_s=0.05)
+    lc.on_tick(100)
+    time.sleep(0.12)
+    assert lc.is_fallback_mode() is True
+
+    # Master resumes with TICK
+    lc.on_tick(110)
+    try:
+        assert lc.is_fallback_mode() is False, "LocalClock must exit fallback mode upon TICK"
+        assert lc.now_ms() >= 110, "Virtual time must not regress"
+    finally:
+        lc.close()
+
+
+def test_e14_ticker_deadline_compensation_rate():
+    """Kill E14: Ticker maintains ratio >= 0.98 of virtual to real time via deadline compensation."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port, tick_interval_s=0.010)
+    server.start()
+
+    t0 = time.monotonic()
+    time.sleep(1.5)
+    t_real = time.monotonic() - t0
+    t_sim = server.clock.now_ms()
+    server.stop()
+
+    ratio = (t_sim / 1000.0) / t_real
+    assert ratio >= 0.98, f"Drift compensation ratio must be >= 0.98, got {ratio:.4f} (sim={t_sim}ms, real={t_real:.3f}s)"
+
+
+def test_p15_async_gate_send_selective_grant():
+    """P15: async gate_send(A) and gate_send(B), grant(A) only releases A."""
+    import asyncio
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    async def run_async():
+        ta = asyncio.create_task(client.gate_send("A", timeout=0.5))
+        await asyncio.sleep(0.02)
+        tb = asyncio.create_task(client.gate_send("B", timeout=0.3))
+
+        t_wait = time.monotonic()
+        while len(server._pending_requests) < 2 and time.monotonic() - t_wait < 1.0:
+            await asyncio.sleep(0.02)
+
+        server.grant("A")
+        ra = await ta
+        rb = await tb
+        return ra, rb
+
+    try:
+        ra, rb = asyncio.run(run_async())
+        assert ra is True, "A must be granted"
+        assert rb is False, "B must NOT be released when granting A"
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_p18_localclock_now_ms_unblocked_during_timer_callback():
+    """P18: LocalClock now_ms() is unblocked (<0.05s) while timer callback is executing."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.step_mode = True
+    server.start()
+
+    client = SimClockClient(host="127.0.0.100", port=port, local_clock=LocalClock(timeout_s=3.0))
+    client.start()
+    time.sleep(0.05)
+
+    try:
+        client.local_clock.call_later(20, lambda: client.gate_send_sync("retx", timeout=1.0))
+        t_wait = time.monotonic()
+        while not server._pending_requests and time.monotonic() - t_wait < 1.0:
+            time.sleep(0.02)
+
+        t0 = time.monotonic()
+        curr = client.local_clock.now_ms()
+        dur = time.monotonic() - t0
+        assert dur < 0.05, f"now_ms() took {dur:.4f}s; must be < 0.05s while callback is waiting"
+
+        server.grant("retx")
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_p19_grant_callback_exception_preserves_pause():
+    """P19: Callback raising error during grant does not leak exception and clock stays paused."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    def boom():
+        raise RuntimeError("boom")
+
+    server.clock.call_later(1, boom)
+
+    t_client = threading.Thread(target=lambda: client.gate_send_sync("m", timeout=1.0), daemon=True)
+    t_client.start()
+
+    t_wait = time.monotonic()
+    while not server._pending_requests and time.monotonic() - t_wait < 1.0:
+        time.sleep(0.02)
+
+    try:
+        server.grant("m", delta_ms=5)
+    except Exception as e:
+        pytest.fail(f"grant() leaked exception: {e}")
+
+    t_client.join(timeout=1.0)
+    assert server.clock.is_paused() is True, "Clock must remain paused after grant"
+    sim_a = server.clock.now_ms()
+    time.sleep(0.15)
+    assert server.clock.now_ms() == sim_a, "Simulation time must not advance while paused"
+    client.close()
+    server.stop()
 
