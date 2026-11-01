@@ -1280,3 +1280,30 @@ def test_air_unicast_overwrites_source_id_and_msg3_rejected_from_gnb():
         u2.close()
         g.close()
         air.stop()
+
+
+
+def test_ue_relative_config_path_resolved_against_project_root(monkeypatch, tmp_path):
+    """Relative config_path passed to UeRachController must be resolved against PROJECT_ROOT,
+    not current working directory (T02b-25, kills K6).
+    """
+    import os
+    from emu5g.radio.air import PROJECT_ROOT, resolve_config_path
+    rel_path = os.path.join("tests", "dummy_rel_config.yaml")
+    full_path = os.path.join(PROJECT_ROOT, rel_path)
+    with open(full_path, "w", encoding="utf-8") as f:
+        f.write("rach:\n  preamble_trans_max: 7\n  ra_response_window_ms: 15\n")
+    try:
+        monkeypatch.chdir(tmp_path)
+        resolved = resolve_config_path(rel_path)
+        assert os.path.isabs(resolved), f"Resolved path must be absolute: {resolved}"
+        assert resolved == full_path, f"Resolved path must match PROJECT_ROOT/{rel_path}"
+
+        clk = LocalClock(timeout_s=1000.0)
+        clk.on_tick(0)
+        ue = UeRachController("ue_rel", FakeAir(), clk, pci=1, config_path=rel_path)
+        assert ue.preamble_trans_max == 7, f"UeRachController must load config from PROJECT_ROOT, got {ue.preamble_trans_max}"
+        clk.close()
+    finally:
+        if os.path.exists(full_path):
+            os.remove(full_path)

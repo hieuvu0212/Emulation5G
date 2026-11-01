@@ -106,7 +106,8 @@
   - `review/.venv/Scripts/python.exe review/t02e_mutations.py` (bắt được 12/12 đột biến)
   - `review/.venv/Scripts/python.exe review/t02f_mutations.py` (bắt được 14/14 đột biến)
   - `review/.venv/Scripts/python.exe review/t02g_mutations.py` (bắt được 12/12 đột biến)
-- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 37 passed; toàn bộ test suite đạt 89 passed)
+  - `review/.venv/Scripts/python.exe review/t02h_mutations.py` (bắt được 6/7 đột biến, K7 là đột biến tương đương)
+- **Lệnh test:** `pytest tests/test_t0_2b_air_rach.py -v` (kỳ vọng: 38 passed; toàn bộ test suite đạt 90 passed)
 
 ---
 
