@@ -74,12 +74,15 @@
 ### [T0.2a] [Story 0] Module Quản lý Đồng hồ Ảo Tập trung (SimClock)
 - **Phụ thuộc:** Không phụ thuộc (Mô-đun quản lý thời gian mô phỏng độc lập).
 - **Lý do:** Khi người học dùng chế độ "Đi từng bước" hoặc tạm dừng giao diện để đọc cây giải mã bản tin, các timer giao thức ($T3560, T3550, T3510, T300$) sẽ quá hạn nếu dùng đồng hồ thực (`asyncio.sleep`/`time.time`). Cần SimClock tập trung để tạm dừng thời gian mô phỏng khi người học dừng.
-- **Mô tả:** Xây dựng `emu5g/common/simclock.py` với lớp `SimClock` cung cấp API: `now_ms()`, `call_at(t_sim_ms, callback)`, `pause()`, `resume()`, `advance_by(delta_ms)`. Nghiêm cấm mọi tiến trình NF gọi trực tiếp `asyncio.sleep` cho timer giao thức 3GPP.
+- **Mô tả:** Xây dựng `emu5g/common/simclock.py` với lớp `SimClock` và `LocalClock` cung cấp API: `now_ms()`, `call_at(t_sim_ms, cb)`, `call_later(delay_ms, cb)`, `pause()`, `resume()`, `advance_by(delta_ms)`, `step(delta_ms)`, `grant()`, `gate_send_sync()`, `gate_send()`. Nghiêm cấm mọi tiến trình NF gọi trực tiếp `asyncio.sleep` cho timer giao thức 3GPP.
 - **Nghiệm thu đo được:**
   - Khi gọi `pause()`, đồng hồ ảo không tăng giá trị `now_ms()`.
-  - Giữ trạng thái pause trong 30 giây đồng hồ thực: không có bất kỳ timer nào quá hạn (0 retransmissions).
+  - Giữ trạng thái pause $\ge 8\text{ s}$ đồng hồ thực (lý do: 8 s > 2 lần ngưỡng watchdog 3 s để đảm bảo test d không bị dính fallback ngoài ý muốn và kiểm tra nhịp heartbeat TICK ổn định): không có bất kỳ timer nào quá hạn (0 retransmissions).
   - Khi hủy pause và cho đồng hồ tiến bước vượt quá thời hạn: callback timer được kích hoạt theo đúng thứ tự thời gian đăng ký và đúng thời điểm `t_sim_ms` quy định.
-- **Lệnh test:** `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 4 passed)
+- **Lệnh test:**
+  - `pytest tests/test_t0_2a_simclock.py -v` (kỳ vọng: 15 passed)
+  - `review/.venv/Scripts/python.exe review/t02a_probes.py` (tất cả P1..P14 đạt tiêu chuẩn)
+  - `review/.venv/Scripts/python.exe review/t02a_mutations.py` (bắt được 15/15 đột biến)
 
 ---
 

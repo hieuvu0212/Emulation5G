@@ -461,7 +461,7 @@ class SimClock:
     def resume(self) -> None:
         self._paused = False
 
-    async def advance_by(self, delta_ms: int) -> None:
+    def advance_by(self, delta_ms: int) -> None:
         if self._paused:
             return
         target = self._now_ms + delta_ms
@@ -485,12 +485,13 @@ Do mỗi Thực thể Mạng (NF) hoạt động trong một tiến trình riên
    - Khi nhận thông điệp `TICK {t_ms}` từ Collector, `LocalClock` cập nhật thời gian nội bộ `now_ms = t_ms` và kích hoạt lần lượt các callback timer 3GPP ($T300, T3510, T3550, T3560$) có thời hạn $\le t\_ms$.
    - Tuyệt đối không NF nào được tự ý tăng thời gian đồng hồ ảo.
 3. **Cơ chế Cổng phát tín hiệu (Gate Send):**
-   - Trước khi gửi một bản tin báo hiệu thực tế trên dây, NF gọi `await gate_send(ev)`.
-   - Trong chế độ từng bước, NF gửi `SEND_REQ {seq_hint}\n` tới Collector và tạm dừng.
-   - Khi người học bấm nút "Tiếp", Collector gửi thông điệp `GRANT\n` cho đúng NF đang chờ để giải phóng luồng phát bản tin, đồng thời phát lệnh tăng thời gian ảo `delta_ms` (mặc định tiến tới thời hạn của timer gần nhất đang chờ hoặc `+1 ms` nếu không có timer nào chờ) để kích hoạt xử lý kế tiếp.
+   - Trước khi gửi một bản tin báo hiệu thực tế trên dây, NF gọi `await gate_send(seq_hint)`.
+   - Ở chế độ chạy thông thường (`step_mode=False`), Collector tự động gửi ngay `GRANT {seq_hint}\n` để bản tin được phát đi thông suốt.
+   - Ở chế độ từng bước (`step_mode=True` hoặc đồng hồ đang `pause`), NF gửi `SEND_REQ {seq_hint}\n` tới Collector và tạm dừng chờ lệnh.
+   - Khi người học bấm nút "Tiếp", Collector gửi thông điệp `GRANT {seq_hint}\n` cho đúng yêu cầu đang chờ để giải phóng luồng phát bản tin, đồng thời phát lệnh tăng thời gian ảo `delta_ms` (mặc định `+1 ms` và được phép tiến giờ ngay cả khi đang pause). Người học có thể dùng lệnh riêng `advance_to_next_timer()` khi chủ động muốn nhảy tới hạn của timer kế tiếp.
 4. **Xử lý Ca biên khi Collector Gặp sự cố (Collector Crash Fallback bằng time.monotonic):**
-   - Mỗi NF giám sát trạng thái sống của Central Collector bằng đồng hồ thực tế: lưu mốc thời gian nhận `TICK` gần nhất bằng `time.monotonic()`.
-   - Nếu trong quá trình chạy, quá 3.0 giây thời gian thực (`time.monotonic() - last_tick_mono > 3.0`) mà NF không nhận được bất kỳ thông điệp `TICK` nào từ Collector hoặc kết nối TCP bị ngắt: NF phát hiện Collector gặp sự cố / bị tắt đột ngột, lập tức ghi log cảnh báo (`WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock`), chuyển `LocalClock` nội bộ sang tự tăng thời gian theo `time.monotonic()` để xử lý nốt các tác vụ cục bộ và giải phóng tài nguyên an toàn mà không bị treo tiến trình vĩnh viễn (đáp ứng trọn vẹn ca biên SPEC §5.4).
+   - Mỗi NF giám sát trạng thái sống của Central Collector bằng đồng hồ thực tế: lưu mốc thời gian nhận `TICK` gần nhất bằng `time.monotonic()`. Watchdog chỉ vũ trang sau khi nhận `TICK` đầu tiên từ Collector.
+   - Nếu trong quá trình chạy, quá 3.0 giây thời gian thực (`time.monotonic() - last_tick_mono > 3.0`) mà NF không nhận được bất kỳ thông điệp `TICK` nào từ Collector hoặc kết nối TCP bị ngắt: NF phát hiện Collector gặp sự cố / bị tắt đột ngột, lập tức ghi log cảnh báo (`WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock`), chuyển `LocalClock` nội bộ sang tự tăng thời gian theo `time.monotonic()` và chủ động quét chạy các timer hết hạn để xử lý nốt các tác vụ cục bộ và giải phóng tài nguyên an toàn mà không bị treo tiến trình vĩnh viễn (đáp ứng trọn vẹn ca biên SPEC §5.4). Khi Collector kết nối và gửi lại `TICK` có thời gian hợp lệ, LocalClock tự động thoát fallback và tái đồng bộ giờ ảo.
 
 ### 8.4 Ràng buộc Thực thi Nghiêm ngặt
 - **Tuyệt đối không dùng đồng hồ thực:** Không một Thực thể Mạng (NF) nào được phép gọi `asyncio.sleep()` hay `time.time()` cho các timer báo hiệu giao thức 3GPP ($T300$, $T301$, $T310$, $T311$, $T3510$, $T3512$, $T3550$, $T3560$, v.v.).

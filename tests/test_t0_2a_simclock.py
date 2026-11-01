@@ -356,6 +356,7 @@ def test_simclock_gate_send_and_grant_protocol():
 
     server = SimClockServer(host=host, port=port, tick_interval_s=0.010)
     server.start()
+    server.pause()  # Interactive stepping: hold requests until grant
 
     client = SimClockClient(host=host, port=port)
     client.start()
@@ -395,3 +396,203 @@ def test_simclock_gate_send_and_grant_protocol():
     finally:
         client.close()
         server.stop()
+
+
+# ==============================================================================
+# Unit tests killing mutations D4, D6, D7, D8, D13, D14, D15 (Review 6)
+# ==============================================================================
+
+def test_d4_simclock_exact_boundary():
+    """Kill D4: SimClock timer đúng hạn biên trễ 1 lượt."""
+    clock = SimClock(initial_ms=0)
+    ran: List[int] = []
+    clock.call_at(10000, lambda: ran.append(clock.now_ms()))
+    clock.advance_by(10000)
+    assert ran == [10000], f"Timer scheduled for 10000 should run when advanced to 10000, ran={ran}"
+    assert clock.now_ms() == 10000
+
+
+def test_d6_localclock_cancel():
+    """Kill D6: LocalClock bỏ kiểm cancelled."""
+    lc = LocalClock(timeout_s=100.0)
+    ran: List[int] = []
+    h = lc.call_at(100, lambda: ran.append(1))
+    lc.cancel(h)
+    lc.on_tick(200)
+    assert len(ran) == 0, f"Cancelled timer must not run, ran={ran}"
+    lc.close()
+
+
+def test_d7_localclock_same_expiry_fifo_order():
+    """Kill D7: LocalClock cùng hạn chạy theo thứ tự đăng ký."""
+    lc = LocalClock(timeout_s=100.0)
+    order: List[int] = []
+    lc.call_at(100, lambda: order.append(1))
+    lc.call_at(100, lambda: order.append(2))
+    lc.call_at(100, lambda: order.append(3))
+    lc.on_tick(150)
+    assert order == [1, 2, 3], f"Timers with same expiry must run in FIFO registration order, got {order}"
+    lc.close()
+
+
+def test_d8_localclock_exact_boundary_tick():
+    """Kill D8: LocalClock chạy timer trễ 1 TICK (on_tick 5990 vs 6000)."""
+    lc = LocalClock(timeout_s=100.0)
+    fired: List[int] = []
+    lc.call_at(6000, lambda: fired.append(lc.now_ms()))
+
+    lc.on_tick(5990)
+    assert len(fired) == 0, f"Timer at 6000 must NOT fire at tick 5990, fired={fired}"
+
+    lc.on_tick(6000)
+    assert len(fired) == 1, f"Timer at 6000 MUST fire at tick 6000, fired={fired}"
+    assert fired[0] == 6000
+    lc.close()
+
+
+def test_d13_grant_seq_hint_selective():
+    """Kill D13: grant bỏ qua seq_hint (luôn lấy đầu)."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port, sim_clock=SimClock())
+    server.pause()
+
+    dummy1 = socket.socket()
+    dummy2 = socket.socket()
+    try:
+        with server._req_lock:
+            server._pending_requests.append((dummy1, "hint_first"))
+            server._pending_requests.append((dummy2, "hint_second"))
+
+        # Grant specific second hint
+        ok = server.grant(seq_hint="hint_second", delta_ms=0)
+        assert ok is True
+
+        with server._req_lock:
+            assert len(server._pending_requests) == 1
+            assert server._pending_requests[0][1] == "hint_first", (
+                f"grant(hint_second) should leave hint_first in queue, but queue has: {server._pending_requests}"
+            )
+    finally:
+        dummy1.close()
+        dummy2.close()
+
+
+def test_d14_grant_advances_virtual_time():
+    """Kill D14: grant không tiến giờ."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port, sim_clock=SimClock(0))
+    server.pause()
+
+    dummy = socket.socket()
+    try:
+        with server._req_lock:
+            server._pending_requests.append((dummy, "test_hint"))
+
+        assert server.clock.now_ms() == 0
+        server.grant(seq_hint="test_hint", delta_ms=10)
+        assert server.clock.now_ms() == 10, (
+            f"grant(delta_ms=10) must advance clock to 10, got {server.clock.now_ms()}"
+        )
+    finally:
+        dummy.close()
+
+
+def test_d12_grant_sends_grant_when_no_hint():
+    """Kill D12: grant không gửi GRANT khi không có hint."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    res = []
+
+    def do_send():
+        ok = client.gate_send_sync("", timeout=2.0)
+        res.append(ok)
+
+    t1 = threading.Thread(target=do_send)
+    t1.start()
+    time.sleep(0.05)
+    assert server.grant(seq_hint=None) is True
+    t1.join(timeout=3.0)
+    assert res == [True], f"gate_send_sync without hint must receive GRANT, got {res}"
+    client.close()
+    server.stop()
+
+
+def test_d15_gate_send_sync_clears_old_grant():
+    """Kill D15: gate_send_sync không xóa GRANT cũ."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    try:
+        # First send (no hint) is granted
+        t1 = threading.Thread(target=lambda: client.gate_send_sync("", timeout=2.0))
+        t1.start()
+        time.sleep(0.05)
+        assert server.grant(seq_hint=None) is True
+        t1.join(timeout=2.0)
+
+        # Second send (no hint) is NOT granted by server -> must timeout and return False
+        res2 = client.gate_send_sync("", timeout=0.2)
+        assert res2 is False, "Second gate_send_sync must return False when not granted"
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_timer_callback_gate_send_sync_p13():
+    """T02-1 / P13: Timer callback calls gate_send_sync without deadlock."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+
+    client = SimClockClient(host="127.0.0.100", port=port, local_clock=LocalClock(timeout_s=3.0))
+    client.start()
+    time.sleep(0.05)
+
+    result = {}
+
+    def on_expiry():
+        t0 = time.monotonic()
+        ok = client.gate_send_sync("retx", timeout=2.0)
+        result["ok"] = ok
+        result["duration"] = time.monotonic() - t0
+
+    client.local_clock.call_at(client.local_clock.now_ms() + 50, on_expiry)
+    time.sleep(0.5)
+
+    try:
+        assert result.get("ok") is True, f"gate_send_sync from timer callback failed: {result}"
+        assert result.get("duration", 99) < 0.5, f"gate_send_sync took too long: {result}"
+    finally:
+        client.close()
+        server.stop()
+
+
+def test_call_later_and_monotonic_bounds():
+    """T02-5: call_later API and monotonic advance protection."""
+    clock = SimClock(1000)
+    seen = []
+    clock.call_later(200, lambda: seen.append(clock.now_ms()))
+    clock.advance_by(300)
+    assert seen == [1200]
+    assert clock.now_ms() == 1300
+
+    # Negative delta does not regress clock
+    clock.advance_by(-500)
+    assert clock.now_ms() == 1300
+
+    with pytest.raises(ValueError):
+        clock.call_later(-50, lambda: None)
+

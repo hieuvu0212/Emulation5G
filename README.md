@@ -1,7 +1,7 @@
 # Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE
 
 ## Trạng thái Dự án
-> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (đạt Review 5, 20/20 Test Sets TS 35.208, bắt 17/17 đột biến, hoàn thành sửa nhỏ T01-5/T01-6) và hoàn thành Task T0.2a (Module Đồng hồ ảo SimClock, LocalClock, và giao thức đồng bộ TICK/SEND_REQ/GRANT trên TCP 127.0.0.100:9999). Bộ kiểm thử `tests/` đạt 18/18 tests PASSED (gồm 12 tests T0.1 và 6 tests T0.2a với 2 tiến trình thật multiprocessing, pause >= 8s, cảnh báo tắt master trong <= 3.5s). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU TASK T0.2a.**
+> **TRẠNG THÁI HIỆN TẠI: Hoàn thành Task T0.1 (đạt Review 5, 20/20 Test Sets TS 35.208, bắt 17/17 đột biến) và hoàn thành khắc phục toàn diện Task T0.2a theo Review 6 (SimClock, LocalClock, TICK/SEND_REQ/GRANT). Bộ kiểm thử `tests/` đạt 28/28 tests PASSED (12 tests T0.1 và 16 tests T0.2a). Kiểm thử thực tế đạt 14/14 phép đo probes ngoài test (`review/t02a_probes.py`) và bắt 15/15 đột biến (`review/t02a_mutations.py`). DỪNG CHỜ REVIEWER CLAUDE NGHIỆM THU REVIEW 7.**
 
 ---
 
