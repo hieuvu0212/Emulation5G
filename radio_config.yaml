@@ -36,6 +36,7 @@ cells:
     tac: 1
     position: [0.0, 0.0]
     p_tx_dbm: 46.0
+    q_rxlevmin_dbm: -120
 
   gnb2:
     rat: "5G NR"
@@ -49,6 +50,7 @@ cells:
     tac: 2
     position: [1200.0, 0.0]
     p_tx_dbm: 46.0
+    q_rxlevmin_dbm: -120
 
   enb1:
     rat: "4G LTE"

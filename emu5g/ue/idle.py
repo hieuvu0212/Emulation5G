@@ -1,0 +1,203 @@
+"""UE Idle Mode and Cell Selection Controller (Task T0.6).
+
+Handles:
+- System information reception (MIB, SIB1) from Air or gNB.
+- Resilient untrusted data decoding (malformed packets logged with WARNING and discarded).
+- S-criterion cell selection evaluation per 3GPP TS 38.304 §5.2.3.2.
+- State machine: Camped Normally vs Any-Cell Selection (TS 38.304 §4.1 / §5.2.8).
+- Emission of TraceEvent (kind='calc') capturing step-by-step S-criterion evaluation.
+"""
+
+from binascii import unhexlify
+import logging
+from typing import Any, Callable, Dict, Optional, Tuple
+
+from emu5g.common.simclock import LocalClock
+from emu5g.rrc.cell_selection import (
+    STATE_ANY_CELL_SELECTION,
+    STATE_CAMPED_NORMALLY,
+    check_s_criterion,
+)
+from emu5g.rrc.nr_broadcast import decode_mib, decode_sib1, derive_full_sfn
+
+logger = logging.getLogger(__name__)
+
+MAX_BROADCAST_PAYLOAD_BYTES = 65536
+
+
+class UeIdleController:
+    """Manages UE Idle mode cell selection and S-criterion verification."""
+
+    def __init__(
+        self,
+        ue_id: str,
+        clock: LocalClock,
+        position: Tuple[float, float] = (0.0, 0.0),
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
+        self.ue_id = ue_id
+        self.clock = clock
+        self.position = position
+        self.trace_callback = trace_callback
+
+        self.state: str = STATE_ANY_CELL_SELECTION
+        self.camped_cell_id: Optional[str] = None
+        self.camped_pci: Optional[int] = None
+        self.last_srxlev: Optional[float] = None
+        self.latest_full_sfn: Optional[int] = None
+
+        # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, rsrp
+        self._cell_cache: Dict[str, Dict[str, Any]] = {}
+
+    def handle_broadcast_message(self, msg: Dict[str, Any]) -> bool:
+        """Process incoming broadcast message from Air.
+
+        Untrusted payload parsing:
+        - If raw_hex is corrupt or decode fails, logs WARNING and safely returns False.
+        - Validates size limit.
+
+        Returns:
+            True if message was valid and processed; False if discarded or malformed.
+        """
+        source_id = msg.get("source_id", "unknown")
+        raw_hex = msg.get("raw_hex", "")
+        proto = msg.get("proto", "")
+        channel = msg.get("channel", "")
+
+        if not raw_hex:
+            logger.warning(f"UE {self.ue_id}: Discarding empty broadcast from {source_id}")
+            return False
+
+        if len(raw_hex) > MAX_BROADCAST_PAYLOAD_BYTES * 2:
+            logger.warning(f"UE {self.ue_id}: Broadcast payload exceeds size limit from {source_id}")
+            return False
+
+        try:
+            raw_bytes = unhexlify(raw_hex)
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: Corrupted hex in broadcast from {source_id}: {e}")
+            return False
+
+        if source_id not in self._cell_cache:
+            self._cell_cache[source_id] = {
+                "cell_id": source_id,
+                "pci": msg.get("pci", 1),
+                "cell_barred": "notBarred",
+                "q_rxlevmin_field": None,
+                "rsrp_dbm": msg.get("rsrp_dbm", -140.0),
+            }
+        cache = self._cell_cache[source_id]
+        if "rsrp_dbm" in msg:
+            cache["rsrp_dbm"] = float(msg["rsrp_dbm"])
+        if "pci" in msg:
+            cache["pci"] = int(msg["pci"])
+
+        # Decode based on channel
+        if channel == "nr-rrc.bcch.bch" or "MIB" in msg.get("name", ""):
+            try:
+                mib_val = decode_mib(raw_bytes)
+                mib_inner = mib_val["message"][1]
+                sfn_msb = mib_inner["systemFrameNumber"][0]
+                cell_barred = mib_inner.get("cellBarred", "notBarred")
+                cache["sfn_msb"] = sfn_msb
+                cache["cell_barred"] = cell_barred
+
+                # Derive full SFN using 4 LSBs from virtual time
+                now_ms = self.clock.now_ms()
+                self.latest_full_sfn = derive_full_sfn(sfn_msb, now_ms)
+                logger.debug(
+                    f"UE {self.ue_id}: Received MIB from {source_id}: SFN MSB={sfn_msb}, "
+                    f"derived full SFN={self.latest_full_sfn}, cellBarred={cell_barred}"
+                )
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode MIB from {source_id}: {e}")
+                return False
+
+        elif channel == "nr-rrc.bcch.dl.sch" or "SIB1" in msg.get("name", ""):
+            try:
+                sib1_val = decode_sib1(raw_bytes)
+                sib1_inner = sib1_val["message"][1][1]
+                q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
+                cache["q_rxlevmin_field"] = q_rxlevmin
+                logger.debug(f"UE {self.ue_id}: Received SIB1 from {source_id}: q-RxLevMin={q_rxlevmin}")
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode SIB1 from {source_id}: {e}")
+                return False
+
+        # If both MIB (or default) and SIB1 are available, evaluate S-criterion
+        if cache.get("q_rxlevmin_field") is not None:
+            self.evaluate_cell(source_id)
+
+        return True
+
+    def evaluate_cell(
+        self,
+        cell_id: str,
+        rsrp_override: Optional[float] = None,
+        q_rxlevmin_override: Optional[int] = None,
+        cell_barred_override: Optional[str] = None,
+    ) -> Tuple[bool, float]:
+        """Evaluate S-criterion for a candidate cell and update UE state.
+
+        Args:
+            cell_id: Target cell identifier (e.g. 'gnb1').
+            rsrp_override: Optional explicit RSRP in dBm.
+            q_rxlevmin_override: Optional explicit q-RxLevMin field value.
+            cell_barred_override: Optional explicit cellBarred status.
+
+        Returns:
+            Tuple of (is_suitable: bool, s_rxlev: float).
+        """
+        cache = self._cell_cache.get(cell_id, {})
+        rsrp = rsrp_override if rsrp_override is not None else cache.get("rsrp_dbm", -140.0)
+        q_min = q_rxlevmin_override if q_rxlevmin_override is not None else cache.get("q_rxlevmin_field", -60)
+        barred = cell_barred_override if cell_barred_override is not None else cache.get("cell_barred", "notBarred")
+
+        suitable, s_rxlev, details = check_s_criterion(
+            rsrp_meas_dbm=rsrp,
+            q_rxlevmin_field=q_min,
+            cell_barred=barred,
+        )
+
+        details["ue_id"] = self.ue_id
+        details["cell_id"] = cell_id
+        details["ts_sim_ms"] = self.clock.now_ms()
+
+        # Emit TraceEvent for sequence diagram calculation visualization
+        if self.trace_callback:
+            trace_ev = {
+                "run_id": "rrc_s_crit",
+                "ts_sim_ms": self.clock.now_ms(),
+                "src": self.ue_id,
+                "dst": cell_id,
+                "iface": "Uu",
+                "proto": "nr-rrc",
+                "name": "S-Criterion Evaluation",
+                "kind": "calc",
+                "calc": details,
+            }
+            try:
+                self.trace_callback(trace_ev)
+            except Exception as e:
+                logger.error(f"Error in trace_callback: {e}")
+
+        self.last_srxlev = s_rxlev
+        if suitable:
+            self.state = STATE_CAMPED_NORMALLY
+            self.camped_cell_id = cell_id
+            self.camped_pci = cache.get("pci", 1)
+            logger.info(
+                f"UE {self.ue_id}: Cell {cell_id} suitable (Srxlev={s_rxlev:.2f} > 0, barred={barred}). "
+                f"State -> {STATE_CAMPED_NORMALLY}"
+            )
+        else:
+            if self.camped_cell_id == cell_id:
+                self.camped_cell_id = None
+                self.camped_pci = None
+            self.state = STATE_ANY_CELL_SELECTION
+            logger.info(
+                f"UE {self.ue_id}: Cell {cell_id} not suitable (Srxlev={s_rxlev:.2f}, barred={barred}). "
+                f"State -> {STATE_ANY_CELL_SELECTION}"
+            )
+
+        return suitable, s_rxlev
