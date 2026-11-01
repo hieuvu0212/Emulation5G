@@ -1177,3 +1177,87 @@ def test_p22_gate_send_sync_no_hint_single_grant():
     server.stop()
 
 
+def test_g6_naked_grant_does_not_release_sync_waiters():
+    """T02-21 / Kill G6: Fake server sends naked 'GRANT\\n', all sync waiters timeout and return False."""
+    port = get_free_port()
+    fake_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fake_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    fake_server.bind(("127.0.0.100", port))
+    fake_server.listen(1)
+
+    client = SimClockClient(host="127.0.0.100", port=port, local_clock=LocalClock(timeout_s=100.0))
+    client.start()
+    conn, _ = fake_server.accept()
+
+    res = []
+    def waiter():
+        res.append(client.gate_send_sync(seq_hint="req", timeout=0.25))
+
+    t1 = threading.Thread(target=waiter, daemon=True)
+    t2 = threading.Thread(target=waiter, daemon=True)
+    t1.start()
+    t2.start()
+
+    # Read the two SEND_REQ lines from client
+    time.sleep(0.05)
+    # Server sends naked GRANT (without req_id)
+    conn.sendall(b"GRANT\n")
+
+    t1.join(timeout=0.6)
+    t2.join(timeout=0.6)
+
+    try:
+        assert res == [False, False], f"Expected both waiters to timeout [False, False], got {res}"
+    finally:
+        client.close()
+        conn.close()
+        fake_server.close()
+
+
+def test_g8_grant_exact_full_id_releases_later_request():
+    """T02-22 / Kill G8: Granting exact full id of the second request releases second and leaves first."""
+    port = get_free_port()
+    server = SimClockServer(host="127.0.0.100", port=port)
+    server.start()
+    server.pause()
+
+    client = SimClockClient(host="127.0.0.100", port=port)
+    client.start()
+    time.sleep(0.05)
+
+    res = {}
+    def waiter(name: str, to: float):
+        res[name] = client.gate_send_sync(seq_hint="A", timeout=to)
+
+    t1 = threading.Thread(target=waiter, args=("first", 0.3), daemon=True)
+    t2 = threading.Thread(target=waiter, args=("second", 0.6), daemon=True)
+    t1.start()
+    time.sleep(0.03)
+    t2.start()
+
+    t0 = time.monotonic()
+    while len(server._pending_requests) < 2 and time.monotonic() - t0 < 1.0:
+        time.sleep(0.02)
+
+    with server._req_lock:
+        assert len(server._pending_requests) == 2
+        id_second = server._pending_requests[1][1]
+
+    # Grant specifically by full ID of the second request
+    ok = server.grant(seq_hint=id_second)
+    assert ok is True, f"server.grant({id_second}) must succeed"
+
+    t1.join(timeout=0.8)
+    t2.join(timeout=0.8)
+
+    try:
+        assert res.get("first") is False, f"First request should timeout (False), got {res.get('first')}"
+        assert res.get("second") is True, f"Second request should be granted (True), got {res.get('second')}"
+        with server._req_lock:
+            assert len(server._pending_requests) == 1, "First request should still be pending at server"
+    finally:
+        server.grant()
+        client.close()
+        server.stop()
+
+

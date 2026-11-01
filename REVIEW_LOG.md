@@ -2211,3 +2211,108 @@ Xong là khi:
 Báo nghiệm thu: pytest tests/ -v, 6 script trên (dán nguyên văn), git log -3, git status (chạy SAU khi commit);
 README; REVIEW_REQUEST.md. Commit MỚI (không amend): "fix(clock): T0.2a theo Review 8" (không push). Dừng chờ review.
 ```
+
+
+---
+---
+
+# Review 9: Nghiệm thu lại Task T0.2a (sau Review 8)
+
+Ngày: 2026-11-01. Có hai commit mới, không amend, chưa push:
+- `0211977 fix(clock): T0.2a theo Review 8` (code, test, TASKS, README, và script của reviewer);
+- `054dd3e docs: ho so nghiem thu T0.2a Review 8` (REVIEW_REQUEST, REVIEW_LOG).
+
+Phần Review 8 mà Antigravity commit vẫn đúng nguyên văn bản reviewer viết. Lần này `git log -3` và `git status` trong REVIEW_REQUEST được dán sau khi commit, khớp với thực tế.
+
+## Kết luận: **ĐẠT** (kèm 2 việc nhỏ chuyển sang task sau)
+
+Tất cả tiêu chí "Xong là khi" của Review 8 đều đạt khi reviewer chạy lại. Reviewer viết thêm bộ đột biến G để thay cho các đột biến cũ không còn áp được: test bắt được 7/9. Hai đột biến lọt (G6, G8) chỉ ra test còn thiếu, không phải code sai: code hiện tại xử lý đúng cả hai trường hợp.
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 50 passed
+& $P review\t02a_probes.py 2>$null | Select-String '^\['        # P1..P14
+& $P review\t02b_probes_new.py 2>$null | Select-String '^\['    # P15..P21
+& $P review\t02c_probes.py 2>$null | Select-String '^\['        # P22..P28
+& $P review\t02a_mutations.py                                   # D 12/15, 3 không áp được
+& $P review\t02b_mutations_new.py                               # E 12/14, 2 không áp được
+& $P review\t02c_mutations.py                                   # F 10/11, 1 không áp được
+& $P review\t02d_mutations.py                                   # G 7/9 (MỚI, Review 9)
+```
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo được | Đánh giá |
+|---|---|---|
+| pytest | 50 passed in 24.84 s (12 T0.1 + 38 T0.2a) | Đúng, dưới 40 s |
+| T02-15 sync không hint (P22) | `[False, True]`, server còn chờ 1 | Đúng |
+| T02-16 khớp hint (P23) | `{'A': True, 'AB': False}`, còn chờ `['AB.3']` | Đúng |
+| P17 sau khi bỏ `_grant_event` | `{'X': True, 'rong': False}`, còn chờ `'req.5'` | Đúng: yêu cầu không hint giờ cũng có id riêng |
+| T02-18 | `_paused` chỉ còn trong lớp SimClock; `_in_resync_check` không còn; `return` không còn nằm trong `finally` | Đúng (grep) |
+| T02-17 đột biến F | 10/11; F10 không áp được vì cờ đã bị xóa, G5 thay thế và bị bắt | Đúng |
+| D, E | 0 LỌT; D12, D14, D15, E8, E13 không áp được | Đúng; G1–G4 thay thế và đều bị bắt |
+| T02-19 | TASKS T0.2a và README ghi giới hạn "chưa hỗ trợ collector khởi động lại" (phương án B); P27 và P28 vẫn `fallback=True` như đã ghi | Đúng với phương án B |
+| T02-20 | git log và status dán sau khi commit; câu "safe_cb ở call_at" đã sửa | Đúng |
+| P1..P21, P24..P26 | đều đạt; nhịp TICK tỉ lệ 1.000 | Đúng |
+
+Kết quả bộ G (dán nguyên văn):
+
+```text
+  [BẮT ĐƯỢC] G1 (thay D12) grant() không gửi GRANT            -> 1 failed, 5 passed in 19.80s
+  [BẮT ĐƯỢC] G2 (thay D14) grant() không tiến giờ             -> 1 failed, 11 passed in 17.90s
+  [BẮT ĐƯỢC] G3 (thay E8) step() không khôi phục pause        -> 1 failed, 13 passed in 18.11s
+  [BẮT ĐƯỢC] G4 (thay E13) không bao giờ thoát fallback       -> 1 failed, 25 passed in 20.40s
+  [BẮT ĐƯỢC] G5 (thay F10) so TICK với giờ fallback hiện tại  -> 1 failed, 25 passed in 20.40s
+  [LỌT    ] G6 T02-15 GRANT trần thả mọi waiter sync         -> 38 passed in 24.74s
+  [BẮT ĐƯỢC] G7 T02-15 sync không hint gửi SEND_REQ không id  -> 1 failed, 12 passed in 19.99s
+  [LỌT    ] G8 T02-16 grant() bỏ khớp nguyên id              -> 38 passed in 24.77s
+  [BẮT ĐƯỢC] G9 T02-16 grant() bỏ khớp hint gốc               -> 1 failed, 5 passed in 17.80s
+  Tổng: test bắt được 7/9 đột biến
+```
+
+## 3. Việc còn lại (không chặn nghiệm thu)
+
+| # | Mức | Việc | Nguồn | Tự kiểm |
+|---|---|---|---|---|
+| T02-21 | Thấp | Chưa có test cho trường hợp server gửi `GRANT` trần (không id): client phải bỏ qua, không thả luồng nào. Server hiện tại không bao giờ gửi kiểu này, nên đây chỉ là chỗ hở trong test | PLAN §8.3 mục 3; Review 8 T02-15 | G6 bị bắt |
+| T02-22 | Thấp | Chưa có test cho `grant("<id đầy đủ>")`, ví dụ `grant("A.7")`. Test hiện tại chỉ grant theo hint gốc. Giao diện từng bước ở T0.3b sẽ cần grant theo id, vì danh sách chờ hiện ra dưới dạng id | PLAN §8.3 mục 3 | G8 bị bắt |
+| — | Ghi chú | Mốc sống `_last_tick_mono` chỉ được cập nhật trong luồng dispatch (đã nêu ở Review 8). P24 không tái hiện được lỗi. Nên chuyển việc cập nhật này sang `_recv_loop` khi làm T0.3a | — | — |
+
+**Hai quyết định đang chờ người dùng** (Antigravity tự ghi "theo quyết định của người dùng", nhưng trong phiên review người dùng chưa xác nhận):
+1. PLAN §8.3 mục 3: Antigravity đã sửa thành "GRANT mặc định +1 ms, `advance_to_next_timer()` là lệnh riêng".
+2. PLAN §8.3 mục 4: chọn phương án B, cùng câu đề xuất ở REVIEW_REQUEST mục 2.4 (kết nối lại để tới T0.3a).
+
+Khi người dùng duyệt, Antigravity sửa PLAN theo đúng câu đã duyệt.
+
+Việc còn treo từ Review 3: R3-1 (heuristic MAC) và R3-2 (kiểm CRC32c SCTP) phải làm xong trước khi nghiệm thu T0.3a.
+
+## 4. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 9". Kết luận: T0.2a ĐẠT (50 passed; P1..P28 đạt; D/E/F không LỌT;
+bộ mới review/t02d_mutations.py bắt 7/9). Không push, không sửa file trong review/.
+
+Bước 1, commit riêng "test(clock): T0.2a bổ sung theo Review 9" (không amend):
+T02-21 Thêm test: server giả gửi "GRANT\n" (không id) khi có 2 gate_send_sync đang chờ -> cả 2 trả False sau timeout
+       (giết G6).
+T02-22 Thêm test: 2 yêu cầu cùng hint "A" (id A.n, A.m), grant đúng id của yêu cầu SAU -> yêu cầu sau True,
+       yêu cầu trước False (giết G8).
+Xong là khi: review/.venv/Scripts/python.exe review/t02d_mutations.py -> 9/9; pytest tests/ vẫn xanh, < 40 s.
+
+Bước 2: chưa sửa PLAN §8.3 mục 3 và mục 4 cho tới khi người dùng duyệt (xem Review 9 mục 3).
+
+Bước 3: bắt đầu T0.2b (Air Process) theo TASKS.md, dùng LocalClock/gate_send của T0.2a cho mọi timer;
+không dùng asyncio.sleep/time.time cho timer giao thức (PLAN §8.4). Commit MỚI riêng cho T0.2b.
+Báo nghiệm thu T0.2b: pytest tests/ -v, các lệnh test trong TASKS T0.2b (dán nguyên văn), toàn bộ script t02*
+của review/ (vẫn phải đạt), git log -3, git status (chạy SAU khi commit), README, REVIEW_REQUEST.md. Dừng chờ review.
+```
+
+### Bổ sung Review 9: người dùng đã duyệt (2026-11-01)
+
+Người dùng trả lời trong phiên review: **"Duyệt cả hai"**.
+1. PLAN §8.3 mục 3, theo bản hiện có từ commit `51ba646`: GRANT mặc định +1 ms; `advance_to_next_timer()` là lệnh riêng. Giữ nguyên.
+2. PLAN §8.3 mục 4, phương án B: Antigravity thay câu cuối của mục 4 bằng đúng câu đề xuất ở REVIEW_REQUEST (Review 8) mục 2.4: chưa hỗ trợ Collector khởi động lại giữa chừng; NF giữ fallback tới khi tiến trình kết thúc; kết nối lại và đồng bộ kỷ nguyên mới để tới T0.3a. Khi sửa, đổi luôn "SPEC §5.4" trong mục 4 thành "SPEC §5 mục 4".
+
+Bước 2 của prompt Review 9 vì vậy đổi thành: sửa PLAN §8.3 mục 4 như trên, gộp vào commit "test(clock): ..." hoặc tách thành commit "docs(plan): §8.3 mục 4 phương án B".
