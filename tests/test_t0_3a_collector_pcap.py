@@ -649,3 +649,143 @@ def test_8_deterministic_pcapng_across_pythonhashseed(tmp_path):
     bytes1 = Path(pcap1).read_bytes()
     bytes2 = Path(pcap2).read_bytes()
     assert bytes1 == bytes2, "PCAPNG files generated under different PYTHONHASHSEED differ!"
+
+
+def test_9_untrusted_l4_validation_rrc_proto_and_tcp_ack(tmp_path):
+    """Test 9: Verify untrusted L4 validation, RRC channel requirement, unknown proto rejection, and TCP ACK in reverse direction."""
+    pcap = str(tmp_path / "test_9.pcapng")
+    writer = PcapNGWriter(pcap)
+
+    # 1. Untrusted L4 validation (kills O3): non-127.0.0.x IPs must be discarded
+    ev_o3_1 = {
+        "run_id": "r9", "ts_sim_ms": 1, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "BadIP1", "raw_hex": "00", "kind": "msg",
+        "l4": {"src": "10.0.0.1:80", "dst": "127.0.0.6:80"}
+    }
+    assert writer.write_event(ev_o3_1) == 0
+
+    ev_o3_2 = {
+        "run_id": "r9", "ts_sim_ms": 2, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "BadIP2", "raw_hex": "00", "kind": "msg",
+        "l4": {"src": "192.168.1.1:80", "dst": "127.0.0.6:80"}
+    }
+    assert writer.write_event(ev_o3_2) == 0
+
+    # 2. Untrusted L4 invalid port/format must be discarded, not fall back to name resolution (kills O4)
+    ev_o4_1 = {
+        "run_id": "r9", "ts_sim_ms": 3, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "BadPort", "raw_hex": "00", "kind": "msg",
+        "l4": {"src": "127.0.0.5:0", "dst": "127.0.0.6:80"}
+    }
+    assert writer.write_event(ev_o4_1) == 0
+
+    ev_o4_2 = {
+        "run_id": "r9", "ts_sim_ms": 4, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "BadOctet", "raw_hex": "00", "kind": "msg",
+        "l4": {"src": "127.0.0.300:80", "dst": "127.0.0.6:80"}
+    }
+    assert writer.write_event(ev_o4_2) == 0
+
+    ev_o4_3 = {
+        "run_id": "r9", "ts_sim_ms": 5, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "NotAnIP", "raw_hex": "00", "kind": "msg",
+        "l4": {"src": "garbage_endpoint", "dst": "127.0.0.6:80"}
+    }
+    assert writer.write_event(ev_o4_3) == 0
+
+    # 3. RRC without channel must be discarded (kills O7)
+    ev_o7_1 = {
+        "run_id": "r9", "ts_sim_ms": 6, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "nr-rrc",
+        "name": "RRCNoChannel", "raw_hex": "4b6604", "kind": "msg"
+    }
+    assert writer.write_event(ev_o7_1) == 0
+
+    ev_o7_2 = {
+        "run_id": "r9", "ts_sim_ms": 7, "src": "eNB#1", "dst": "UE#1", "iface": "Uu", "proto": "lte-rrc",
+        "channel": "", "name": "RRCBlankChannel", "raw_hex": "2802", "kind": "msg"
+    }
+    assert writer.write_event(ev_o7_2) == 0
+
+    # 4. Unrecognized protocol must be discarded (kills O8)
+    ev_o8 = {
+        "run_id": "r9", "ts_sim_ms": 8, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "unknown_proto_xyz",
+        "name": "UnknownProto", "raw_hex": "001122", "kind": "msg"
+    }
+    assert writer.write_event(ev_o8) == 0
+
+    # 5. TCP ack tracking in reverse direction for request-response (kills O6)
+    req_body = b'{"hello":"world"}'
+    req_payload = (
+        b"POST /service HTTP/1.1\r\nHost: ausf\r\nContent-Type: application/json\r\nContent-Length: "
+        + str(len(req_body)).encode()
+        + b"\r\n\r\n"
+        + req_body
+    )
+    resp_body = b'{"status":"ok"}'
+    resp_payload = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+        + str(len(resp_body)).encode()
+        + b"\r\n\r\n"
+        + resp_body
+    )
+
+    ev_req = {
+        "run_id": "r9", "ts_sim_ms": 10, "src": "AMF", "dst": "AUSF", "iface": "SBI", "proto": "http",
+        "name": "SBI Req", "raw_hex": req_payload.hex(), "kind": "msg"
+    }
+    ev_resp = {
+        "run_id": "r9", "ts_sim_ms": 20, "src": "AUSF", "dst": "AMF", "iface": "SBI", "proto": "http",
+        "name": "SBI Resp", "raw_hex": resp_payload.hex(), "kind": "msg"
+    }
+    assert writer.write_event(ev_req) == 1
+    assert writer.write_event(ev_resp) == 1
+
+    # 6. PHY event vs normal MAC event with "Preamble" in name (verifies Review 15 §4.3 & P71)
+    ev_mac = {
+        "run_id": "r9", "ts_sim_ms": 30, "src": "gNB#1", "dst": "UE#1", "iface": "Uu", "proto": "mac-nr",
+        "name": "Msg2 RAR cho Preamble 23", "raw_hex": (bytes([0x57]) + bytes.fromhex("00800a1b2c4601")).hex(),
+        "kind": "msg"
+    }
+    assert writer.write_event(ev_mac) == 1
+
+    ev_phy = {
+        "run_id": "r9", "ts_sim_ms": 40, "src": "UE#1", "dst": "Air", "iface": "Uu", "proto": "nr-rrc",
+        "channel": "nr-rrc.ul.ccch", "name": "Any Event", "raw_hex": "00", "kind": "phy"
+    }
+    assert writer.write_event(ev_phy) == 0
+
+    writer.close()
+
+    # Now verify TCP Ack in PCAP via raw parsing of EPBs in file
+    expected_ack = 100 + len(req_payload)
+    data = Path(pcap).read_bytes()
+    idx = 0
+    epb_packets = []
+    while idx < len(data):
+        blk_type, blk_len = struct.unpack_from("<II", data, idx)
+        if blk_type == 6:  # Enhanced Packet Block
+            caplen = struct.unpack_from("<I", data, idx + 20)[0]
+            pkt_bytes = data[idx + 28 : idx + 28 + caplen]
+            epb_packets.append(pkt_bytes)
+        idx += blk_len
+
+    assert len(epb_packets) == 3, f"Expected 3 packets (req, resp, mac), got {len(epb_packets)}"
+    resp_pkt = epb_packets[1]
+    # Ethernet (14) + IPv4 (20) -> TCP header starts at offset 34
+    tcp_hdr = resp_pkt[34:54]
+    resp_sport, resp_dport, resp_seq, resp_ack = struct.unpack("!HHII", tcp_hdr[:12])
+    assert resp_sport == 80, f"Expected resp_sport == 80, got {resp_sport}"
+    assert resp_ack == expected_ack, f"TCP ACK mismatch: expected {expected_ack}, got {resp_ack}"
+    assert resp_ack != 1, "TCP ACK did not track reverse flow (was 1)!"
+
+    # Also verify with tshark if available
+    if os.path.exists(TSHARK):
+        res = subprocess.run(
+            [TSHARK, "-r", pcap, "-Y", "frame.number == 2", "-T", "fields", "-e", "tcp.ack_raw", "-e", "tcp.stream", "-e", "tcp.srcport"],
+            capture_output=True, text=True, check=True
+        )
+        fields = res.stdout.strip().split("\t")
+        assert int(fields[0]) == expected_ack
+        assert fields[1] == "0", f"Expected stream 0, got {fields[1]}"
+        assert int(fields[2]) == 80
+

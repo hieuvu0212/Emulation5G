@@ -325,8 +325,8 @@ class PcapNGWriter:
         kind = event.get("kind", "msg")
         name = event.get("name", "")
 
-        # 1. Skip Msg1 PRACH Preamble (PHY/Radio Event) per PLAN §2.2
-        if kind == "phy" or "Preamble" in name or name == "PRACH Msg1" or name.startswith("Msg1"):
+        # 1. Skip PHY / Radio events per PLAN §2.2
+        if kind == "phy":
             return 0
 
         proto = event.get("proto", "").lower()
@@ -412,11 +412,14 @@ class PcapNGWriter:
             return 1
 
         # C. MAC Layer (MAC-NR and MAC-LTE RAR)
-        if proto in ("mac", "mac-nr", "mac-lte"):
-            if "lte" in proto or "lte" in name.lower():
+        if proto in ("mac-nr", "mac-lte", "mac"):
+            if proto == "mac-lte":
                 framed = mac_lte_rar_frame(raw_bytes)
-            else:
+            elif proto == "mac-nr":
                 framed = mac_nr_rar_frame(raw_bytes)
+            else:
+                logger.warning("Ambiguous MAC protocol '%s' in TraceEvent '%s'; discarding", proto, name)
+                return 0
             sport = src_port_override or 40000
             dport = dst_port_override or 9999
             packet = udp(src_ip, dst_ip, sport, dport, framed)
@@ -491,8 +494,19 @@ class PcapNGWriter:
                     b"Content-Type: application/json\r\n"
                     b"Content-Length: " + str(len(raw_bytes)).encode() + b"\r\n\r\n" + raw_bytes
                 )
-            sport = src_port_override or (40000 + (zlib.crc32(f"{event.get('src')}:{event.get('dst')}:sbi".encode("utf-8")) % 20000))
-            dport = dst_port_override or 80
+            is_response = http_payload.startswith(b"HTTP/1.")
+            src_name = event.get("src", "")
+            dst_name = event.get("dst", "")
+            if is_response:
+                client_name, server_name = dst_name, src_name
+                client_port = 40000 + (zlib.crc32(f"{client_name}:{server_name}:sbi".encode("utf-8")) % 20000)
+                sport = src_port_override or 80
+                dport = dst_port_override or client_port
+            else:
+                client_name, server_name = src_name, dst_name
+                client_port = 40000 + (zlib.crc32(f"{client_name}:{server_name}:sbi".encode("utf-8")) % 20000)
+                sport = src_port_override or client_port
+                dport = dst_port_override or 80
             seq, ack = self._get_tcp_seq_ack(src_ip, dst_ip, sport, dport, len(http_payload))
             packet = tcp(src_ip, dst_ip, sport, dport, seq, ack, 0x18, http_payload)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
@@ -500,8 +514,19 @@ class PcapNGWriter:
 
         # I. Diameter (TCP 3868)
         if proto == "diameter":
-            sport = src_port_override or (40000 + (zlib.crc32(f"{event.get('src')}:{event.get('dst')}:diameter".encode("utf-8")) % 20000))
-            dport = dst_port_override or 3868
+            is_request = bool(raw_bytes[4] & 0x80) if len(raw_bytes) >= 5 else True
+            src_name = event.get("src", "")
+            dst_name = event.get("dst", "")
+            if not is_request:
+                client_name, server_name = dst_name, src_name
+                client_port = 40000 + (zlib.crc32(f"{client_name}:{server_name}:diameter".encode("utf-8")) % 20000)
+                sport = src_port_override or 3868
+                dport = dst_port_override or client_port
+            else:
+                client_name, server_name = src_name, dst_name
+                client_port = 40000 + (zlib.crc32(f"{client_name}:{server_name}:diameter".encode("utf-8")) % 20000)
+                sport = src_port_override or client_port
+                dport = dst_port_override or 3868
             seq, ack = self._get_tcp_seq_ack(src_ip, dst_ip, sport, dport, len(raw_bytes))
             packet = tcp(src_ip, dst_ip, sport, dport, seq, ack, 0x18, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
