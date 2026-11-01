@@ -5,7 +5,9 @@ for Band n41 (fc = 2.55 GHz).
 """
 
 import math
-from typing import Tuple
+import random
+from typing import List, Optional, Tuple
+import zlib
 
 # Default constants matching 3GPP TR 38.901 and PLAN §4
 FC_GHZ_N41 = 2.55
@@ -110,3 +112,110 @@ def is_signal_detectable(
     cell selection criteria (S_rxlev) is evaluated exclusively by UE.
     """
     return rsrp_dbm >= sensitivity_threshold_dbm
+
+
+def compute_noise_power_re(
+    scs_khz: float = 30.0,
+    noise_figure_db: float = 7.0,
+) -> float:
+    """Calculate thermal noise power per Resource Element (N0_RE) in dBm.
+
+    Formula:
+        N0_RE = -174.0 + 10 * log10(SCS_Hz) + NF
+    For 30 kHz (NR): -174 + 44.77 + 7 = -122.23 dBm.
+    For 15 kHz (LTE): -174 + 41.76 + 7 = -125.24 dBm.
+    """
+    scs_hz = scs_khz * 1000.0
+    return -174.0 + 10.0 * math.log10(scs_hz) + noise_figure_db
+
+
+def compute_shadowing(
+    ue_id: str,
+    cell_id: str,
+    base_seed: int = 20261031,
+    los: bool = False,
+    sigma_los_db: float = 4.0,
+    sigma_nlos_db: float = 6.0,
+) -> float:
+    """Generate deterministic log-normal shadowing loss in dB.
+
+    Uses independent pseudo-random seed per UE-cell pair:
+        seed = base_seed ^ (crc32(ue_id + "|" + cell_id) & 0xFFFFFFFF)
+    Distribution: Gaussian with zero mean and standard deviation sigma.
+    """
+    sigma = sigma_los_db if los else sigma_nlos_db
+    key_bytes = f"{ue_id}|{cell_id}".encode("utf-8")
+    pair_seed = (base_seed ^ (zlib.crc32(key_bytes) & 0xFFFFFFFF)) & 0xFFFFFFFF
+    rng = random.Random(pair_seed)
+    return rng.gauss(0.0, sigma)
+
+
+def is_co_channel(
+    fc1_ghz: float,
+    fc2_ghz: float,
+    threshold_mhz: float = 10.0,
+) -> bool:
+    """Check if two carrier frequencies fall into the same channel / band.
+
+    Cells on different frequencies (e.g. 1.835 GHz LTE vs 2.55 GHz NR) do not interfere.
+    """
+    return abs(fc1_ghz - fc2_ghz) * 1000.0 < threshold_mhz
+
+
+def compute_sinr(
+    rsrp_serving_dbm: float,
+    rsrp_interferers_dbm: List[float],
+    n0_dbm: float,
+) -> float:
+    """Calculate Signal to Interference plus Noise Ratio (SINR) in dB.
+
+    Calculated in linear power (mW) domain:
+        S = 10^(RSRP_serving / 10)
+        I = sum( 10^(RSRP_interferer_i / 10) )
+        N0 = 10^(N0_dbm / 10)
+        SINR_linear = S / (I + N0)
+        SINR_dB = 10 * log10(SINR_linear)
+    """
+    s_mw = 10.0 ** (rsrp_serving_dbm / 10.0)
+    i_mw = sum(10.0 ** (p / 10.0) for p in rsrp_interferers_dbm)
+    n0_mw = 10.0 ** (n0_dbm / 10.0)
+    sinr_linear = s_mw / (i_mw + n0_mw)
+    return 10.0 * math.log10(sinr_linear)
+
+
+def compute_rsrq(
+    rsrp_dbm: float,
+    rsrp_interferers_dbm: List[float],
+    n0_dbm: float,
+    load: float = 1.0,
+    clamp: bool = False,
+) -> float:
+    """Calculate Reference Signal Received Quality (RSRQ) in dB.
+
+    Follows 3GPP TS 38.215 §5.1.3:
+        RSRQ = N * RSRP / RSSI
+    Under full load assumption (load = 1.0):
+        RSSI across N PRBs (each with 12 REs) is:
+        RSSI = 12 * N * (S + sum(I) + N0)
+        RSRQ_linear = S / (12 * (S + sum(I) + N0))
+        RSRQ_dB = RSRP - 10*log10(12) - 10*log10(S_mW + I_mW + N0_mW)
+
+    Note: When there is zero interference and negligible noise (S >> I + N0),
+    RSRQ approaches -10 * log10(12) = -10.79 dB.
+
+    If clamp is True, clamps result to 3GPP TS 38.133 valid reporting range [-43.0, 20.0] dB.
+    """
+    s_mw = 10.0 ** (rsrp_dbm / 10.0)
+    i_mw = sum(10.0 ** (p / 10.0) for p in rsrp_interferers_dbm)
+    n0_mw = 10.0 ** (n0_dbm / 10.0)
+
+    # RSSI per RE across bandwidth under load factor
+    # When load = 1.0, all REs are loaded with data/signal + noise
+    rssi_per_re_mw = s_mw + i_mw * load + n0_mw
+    rsrq_linear = s_mw / (12.0 * rssi_per_re_mw)
+    rsrq_db = 10.0 * math.log10(rsrq_linear)
+
+    if clamp:
+        return max(-43.0, min(20.0, rsrq_db))
+    return rsrq_db
+

@@ -6,6 +6,13 @@ channel:
   h_bs_m: 25.0
   h_ut_m: 1.5
   sensitivity_threshold_rsrp_dbm: -140.0
+  noise_figure_db: 7.0
+  load: 1.0
+  shadowing:
+    enabled: false
+    sigma_los_db: 4.0
+    sigma_nlos_db: 6.0
+    seed: 20261031
   # Derived values (informative):
   # d_bp_prime_m: 408.00
   # p_tx_re_dbm: 10.84656
