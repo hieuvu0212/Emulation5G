@@ -60,7 +60,7 @@ Quy tắc nghiệm thu Review 2:
 | 43 | RRC SecurityModeComplete | Uu | NR RRC | `nr-rrc.ul.dcch` | TS 38.331 §6.2.2 SecurityModeComplete | chưa có (chờ T0.0a) | Story 2 |
 | 44 | UECapabilityEnquiry (Truy vấn sau khi AS an toàn) | Uu | NR RRC | `nr-rrc.dl.dcch` | TS 38.331 §6.2.2 UECapabilityEnquiry | chưa có (chờ T0.0a) | Story 2 |
 | 45 | UECapabilityInformation (Báo cáo năng lực vô tuyến)| Uu | NR RRC | `nr-rrc.ul.dcch` | TS 38.331 §6.2.2 UECapabilityInformation | chưa có (chờ T0.0a) | Story 2 |
-| 46 | NGAP UERadioCapabilityInfoIndication | N2 | NGAP | `ngap` | TS 38.413 §9.2.14.1 | chưa có (chờ T0.0a) | Story 2 |
+| 46 | NGAP UERadioCapabilityInfoIndication | N2 | NGAP | `ngap` | TS 38.413 §9.2.13.1 | chưa có (chờ T0.0a) | Story 2 |
 | 47 | Registration Accept (5GS NAS PDU) | N1 | 5GS NAS | `nas-5gs` | TS 24.501 §8.2.7 | chưa có (chờ T0.0a) | Story 2 |
 | 48 | RRCReconfiguration (chở Registration Accept, SRB2)| Uu | NR RRC | `nr-rrc.dl.dcch` | TS 38.331 §6.2.2 RRCReconfiguration | chưa có (chờ T0.0a) | Story 2 |
 | 49 | RRCReconfigurationComplete | Uu | NR RRC | `nr-rrc.ul.dcch` | TS 38.331 §6.2.2 RRCReconfigurationComplete| chưa có (chờ T0.0a) | Story 2 |
@@ -107,10 +107,10 @@ Quy tắc nghiệm thu Review 2:
 | 89 | 5GSM PDU Session Release Command | N1 | 5GS NAS | `nas-5gs` | TS 24.501 §8.3.15 | chưa có (chờ T0.0a) | Story 3 |
 | 90 | 5GSM PDU Session Release Complete | N1 | 5GS NAS | `nas-5gs` | TS 24.501 §8.3.16 | chưa có (chờ T0.0a) | Story 3 |
 | **S4** | **Trạng thái Nghỉ, Đánh thức và Phân trang (Idle, Inactive, Service Request & Paging)** | | | | | | |
-| 91 | NGAP UEContextReleaseRequest (Inactivity) | N2 | NGAP | `ngap` | TS 38.413 §9.2.4.1 | chưa có (chờ T0.0a) | Story 4 |
-| 92 | NGAP UEContextReleaseCommand | N2 | NGAP | `ngap` | TS 38.413 §9.2.4.2 | chưa có (chờ T0.0a) | Story 4 |
+| 91 | NGAP UEContextReleaseRequest (Inactivity) | N2 | NGAP | `ngap` | TS 38.413 §9.2.2.4 | chưa có (chờ T0.0a) | Story 4 |
+| 92 | NGAP UEContextReleaseCommand | N2 | NGAP | `ngap` | TS 38.413 §9.2.2.5 | chưa có (chờ T0.0a) | Story 4 |
 | 93 | RRCRelease (Chuyển về CM-IDLE) | Uu | NR RRC | `nr-rrc.dl.dcch` | TS 38.331 §6.2.2 RRCRelease | chưa có (chờ T0.0a) | Story 4 |
-| 94 | NGAP UEContextReleaseComplete | N2 | NGAP | `ngap` | TS 38.413 §9.2.4.3 | chưa có (chờ T0.0a) | Story 4 |
+| 94 | NGAP UEContextReleaseComplete | N2 | NGAP | `ngap` | TS 38.413 §9.2.2.6 | chưa có (chờ T0.0a) | Story 4 |
 | 95 | Nsmf_PDUSession_UpdateSMContext (Deactivate UP) | SBI | HTTP | `http` | TS 23.502 §4.2.6 | chưa có (chờ T0.0a) | Story 4 |
 | 96 | PFCP Session Modification Request (Deactivate N3 Tunnel)| N4 | PFCP | `pfcp` | TS 29.244 §7.5.4.1 | chưa có (chờ T0.0a) | Story 4 |
 | 97 | PFCP Session Modification Response | N4 | PFCP | `pfcp` | TS 29.244 §7.5.4.2 | chưa có (chờ T0.0a) | Story 4 |

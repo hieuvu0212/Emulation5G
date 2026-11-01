@@ -1,0 +1,3204 @@
+{
+  "1": {
+    "stt": 1,
+    "ten": "PSS - Primary Synchronization Signal (Sự kiện PHY)",
+    "giao_dien": "Uu",
+    "giao_thuc": "PHY Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.211 §7.4.2.2",
+    "giai_thich": "Bản tin PSS - Primary Synchronization Signal (Sự kiện PHY) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "2": {
+    "stt": 2,
+    "ten": "SSS - Secondary Synchronization Signal (Sự kiện PHY)",
+    "giao_dien": "Uu",
+    "giao_thuc": "PHY Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.211 §7.4.2.3",
+    "giai_thich": "Bản tin SSS - Secondary Synchronization Signal (Sự kiện PHY) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "3": {
+    "stt": 3,
+    "ten": "PBCH - Physical Broadcast Channel DMRS và Payload",
+    "giao_dien": "Uu",
+    "giao_thuc": "PHY Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.211 §7.4.3",
+    "giai_thich": "Bản tin PBCH - Physical Broadcast Channel DMRS và Payload được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "4": {
+    "stt": 4,
+    "ten": "MasterInformationBlock (MIB)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.bch`",
+    "ts": "TS 38.331 §6.2.2 MIB",
+    "giai_thich": "Bản tin MasterInformationBlock (MIB) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "systemFrameNumber",
+        "giai_thich": "6 bit MSB của số thứ tự khung hệ thống SFN (0..1023).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "subCarrierSpacingCommon",
+        "giai_thich": "Khoảng cách sóng mang con (SCS) cho SIB1 (15 hoặc 30 kHz ở FR1).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "ssb-SubcarrierOffset",
+        "giai_thich": "Độ dịch tần số tính theo sóng mang con giữa SSB và lưới RB chung (k_SSB).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "dmrs-TypeA-Position",
+        "giai_thich": "Vị trí symbol đầu tiên của DMRS loại A trên khe (pos2 hoặc pos3).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "pdcch-ConfigSIB1",
+        "giai_thich": "Cấu hình CORESET#0 và SearchSpace#0 để lập lịch thu SIB1.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "cellBarred",
+        "giai_thich": "Cờ chỉ thị ô bị chặn (barred) hay cho phép UE truy nhập (notBarred).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "intraFreqReselection",
+        "giai_thich": "Cho phép chọn lại ô cùng tần số khi ô hiện tại bị chặn.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "5": {
+    "stt": 5,
+    "ten": "SystemInformationBlockType1 (SIB1)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.dl.sch`",
+    "ts": "TS 38.331 §6.2.2 SIB1",
+    "giai_thich": "Bản tin SystemInformationBlockType1 (SIB1) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "cellSelectionInfo",
+        "giai_thich": "Thông tin chọn ô chứa ngưỡng mức thu tối thiểu q-RxLevMin.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "cellAccessRelatedInfo",
+        "giai_thich": "Thông tin truy nhập mạng gồm danh sách PLMN và mã nhận dạng ô cellIdentity.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "si-SchedulingInfo",
+        "giai_thich": "Lịch phát và cửa sổ thu nhận các khối SIB khác.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "servingCellConfigCommon",
+        "giai_thich": "Cấu hình tài nguyên vô tuyến chung cho đường xuống và đường lên của ô.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "6": {
+    "stt": 6,
+    "ten": "SIB2 (Thông tin chọn lại chung và tần số phục vụ)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.dl.sch`",
+    "ts": "TS 38.331 §6.3.1 SIB2",
+    "giai_thich": "Bản tin SIB2 (Thông tin chọn lại chung và tần số phục vụ) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "cellReselectionInfoCommon",
+        "giai_thich": "Tham số chọn lại ô chung bao gồm q-Hyst.",
+        "ts": "TS 38.331 §6.3.1"
+      },
+      {
+        "ten": "cellReselectionServingFreqInfo",
+        "giai_thich": "Ngưỡng đánh giá chọn lại ô của tần số phục vụ s-NonIntraSearchP.",
+        "ts": "TS 38.331 §6.3.1"
+      }
+    ]
+  },
+  "7": {
+    "stt": 7,
+    "ten": "SIB3 (Danh sách cell lân cận cùng tần số)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.dl.sch`",
+    "ts": "TS 38.331 §6.3.1 SIB3",
+    "giai_thich": "Bản tin SIB3 (Danh sách cell lân cận cùng tần số) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "intraFreqNeighCellList",
+        "giai_thich": "Danh sách các ô lân cận cùng tần số phục vụ đo đạc chọn lại.",
+        "ts": "TS 38.331 §6.3.1"
+      }
+    ]
+  },
+  "8": {
+    "stt": 8,
+    "ten": "SIB4 (Thông tin chọn lại cell khác tần số NR)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.dl.sch`",
+    "ts": "TS 38.331 §6.3.1 SIB4",
+    "giai_thich": "Bản tin SIB4 (Thông tin chọn lại cell khác tần số NR) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "interFreqCarrierFreqList",
+        "giai_thich": "Danh sách các tần số sóng mang NR khác tần số phục vụ chọn lại ô.",
+        "ts": "TS 38.331 §6.3.1"
+      }
+    ]
+  },
+  "9": {
+    "stt": 9,
+    "ten": "SIB5 (Thông tin chọn lại cell sang hệ thống E-UTRA)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.bcch.dl.sch`",
+    "ts": "TS 38.331 §6.3.1 SIB5",
+    "giai_thich": "Bản tin SIB5 (Thông tin chọn lại cell sang hệ thống E-UTRA) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "carrierFreqListEUTRA",
+        "giai_thich": "Danh sách các tần số sóng mang E-UTRA (4G) phục vụ chuyển đổi công nghệ.",
+        "ts": "TS 38.331 §6.3.1"
+      }
+    ]
+  },
+  "10": {
+    "stt": 10,
+    "ten": "RRCSystemInfoRequest",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCSystemInfoRequest",
+    "giai_thich": "Bản tin RRCSystemInfoRequest được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin RRCSystemInfoRequest.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "11": {
+    "stt": 11,
+    "ten": "Sự kiện tính toán Tiêu chuẩn S (S-Criterion)",
+    "giao_dien": "Uu",
+    "giao_thuc": "Math Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.304 §5.2.3.2",
+    "giai_thich": "Bản tin Sự kiện tính toán Tiêu chuẩn S (S-Criterion) được truyền trên giao diện Uu sử dụng giao thức Math Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "12": {
+    "stt": 12,
+    "ten": "Sự kiện tính toán Tiêu chuẩn R (R-Criterion)",
+    "giao_dien": "Uu",
+    "giao_thuc": "Math Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.304 §5.2.4.6",
+    "giai_thich": "Bản tin Sự kiện tính toán Tiêu chuẩn R (R-Criterion) được truyền trên giao diện Uu sử dụng giao thức Math Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "13": {
+    "stt": 13,
+    "ten": "Msg1: PRACH Preamble (Tín hiệu vô tuyến)",
+    "giao_dien": "Uu",
+    "giao_thuc": "PHY Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 38.211 §6.3.3",
+    "giai_thich": "Bản tin Msg1: PRACH Preamble (Tín hiệu vô tuyến) được truyền trên giao diện Uu sử dụng giao thức PHY Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "14": {
+    "stt": 14,
+    "ten": "Msg2: MAC RAR (Random Access Response)",
+    "giao_dien": "Uu",
+    "giao_thuc": "MAC",
+    "dissector": "`mac-nr`",
+    "ts": "TS 38.321 §6.1.5",
+    "giai_thich": "Bản tin Msg2: MAC RAR (Random Access Response) được truyền trên giao diện Uu sử dụng giao thức MAC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "RAPID",
+        "giai_thich": "Chỉ số preamble truy nhập ngẫu nhiên (Random Access Preamble Identifier).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "Timing Advance Command",
+        "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên (12 bit).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "UL Grant",
+        "giai_thich": "Tài nguyên cấp phát đường lên cho Msg3 (27 bit).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "Temporary C-RNTI",
+        "giai_thich": "Định danh tạm thời cấp cho UE phục vụ trao đổi Msg3 và Msg4.",
+        "ts": "TS 38.321 §6.1.5"
+      }
+    ]
+  },
+  "15": {
+    "stt": 15,
+    "ten": "Msg3: RRCSetupRequest",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCSetupRequest",
+    "giai_thich": "Bản tin Msg3: RRCSetupRequest được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "ue-Identity",
+        "giai_thich": "Định danh ngẫu nhiên (randomValue 39 bit) hoặc ng-5G-S-TMSI-Part1 của UE.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "establishmentCause",
+        "giai_thich": "Nguyên nhân thiết lập kết nối RRC (mo-Signalling, mo-Data, emergency).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "spare",
+        "giai_thich": "1 bit dự phòng theo chuẩn ASN.1.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "16": {
+    "stt": 16,
+    "ten": "Msg4: RRCSetup",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCSetup",
+    "giai_thich": "Bản tin Msg4: RRCSetup được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Số định danh phiên giao dịch RRC (0..3).",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "radioBearerConfig",
+        "giai_thich": "Cấu hình kênh truyền vô tuyến SRB1.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "masterCellGroup",
+        "giai_thich": "Cấu hình nhóm ô chính SpCellConfig và tài nguyên MAC/RLC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "17": {
+    "stt": 17,
+    "ten": "Contention Resolution MAC CE",
+    "giao_dien": "Uu",
+    "giao_thuc": "MAC",
+    "dissector": "`mac-nr`",
+    "ts": "TS 38.321 §6.1.3.4",
+    "giai_thich": "Bản tin Contention Resolution MAC CE được truyền trên giao diện Uu sử dụng giao thức MAC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "RAPID",
+        "giai_thich": "Chỉ số preamble truy nhập ngẫu nhiên (Random Access Preamble Identifier).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "Timing Advance Command",
+        "giai_thich": "Lệnh điều chỉnh đồng bộ thời gian đường lên (12 bit).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "UL Grant",
+        "giai_thich": "Tài nguyên cấp phát đường lên cho Msg3 (27 bit).",
+        "ts": "TS 38.321 §6.1.5"
+      },
+      {
+        "ten": "Temporary C-RNTI",
+        "giai_thich": "Định danh tạm thời cấp cho UE phục vụ trao đổi Msg3 và Msg4.",
+        "ts": "TS 38.321 §6.1.5"
+      }
+    ]
+  },
+  "18": {
+    "stt": 18,
+    "ten": "RRCSetupComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCSetupComplete",
+    "giai_thich": "Bản tin RRCSetupComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Số định danh phiên giao dịch RRC phản hồi RRCSetup.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "selectedPLMN-Identity",
+        "giai_thich": "Chỉ số PLMN được UE lựa chọn từ danh sách trong SIB1.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "dedicatedNAS-Message",
+        "giai_thich": "Bản tin NAS gửi kèm chở gói Registration Request lên mạng lõi.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "19": {
+    "stt": 19,
+    "ten": "RRCReject",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCReject",
+    "giai_thich": "Bản tin RRCReject được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "waitRange",
+        "giai_thich": "Thời gian chờ (1..16 giây) trước khi UE được thử lại RACH.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "20": {
+    "stt": 20,
+    "ten": "NGSetupRequest",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.6.1",
+    "giai_thich": "Bản tin NGSetupRequest được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "GlobalRANNodeID",
+        "giai_thich": "Định danh toàn cầu của trạm gNB gồm PLMN ID và gNB ID.",
+        "ts": "TS 38.413 §9.2.6.1"
+      },
+      {
+        "ten": "SupportedTAList",
+        "giai_thich": "Danh sách các vùng theo dõi TAC được trạm hỗ trợ.",
+        "ts": "TS 38.413 §9.2.6.1"
+      },
+      {
+        "ten": "PagingDRX",
+        "giai_thich": "Chu kỳ thu nhận phân trang mặc định của trạm phát.",
+        "ts": "TS 38.413 §9.2.6.1"
+      }
+    ]
+  },
+  "21": {
+    "stt": 21,
+    "ten": "NGSetupResponse",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.6.2",
+    "giai_thich": "Bản tin NGSetupResponse được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMFName",
+        "giai_thich": "Tên định danh cấu hình của nút mạng AMF.",
+        "ts": "TS 38.413 §9.2.6.2"
+      },
+      {
+        "ten": "ServedGUAMIList",
+        "giai_thich": "Danh sách các định danh toàn cầu GUAMI do AMF quản lý.",
+        "ts": "TS 38.413 §9.2.6.2"
+      },
+      {
+        "ten": "RelativeAMFCapacity",
+        "giai_thich": "Trọng số năng lực phục vụ của AMF dùng cân bằng tải.",
+        "ts": "TS 38.413 §9.2.6.2"
+      },
+      {
+        "ten": "PLMNSupportList",
+        "giai_thich": "Danh sách các mạng PLMN được AMF hỗ trợ phục vụ.",
+        "ts": "TS 38.413 §9.2.6.2"
+      }
+    ]
+  },
+  "22": {
+    "stt": 22,
+    "ten": "Registration Request (5GS NAS PDU)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.6.1",
+    "giai_thich": "Bản tin Registration Request (5GS NAS PDU) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration type",
+        "giai_thich": "Loại đăng ký ban đầu (initial) hoặc cập nhật vùng di động (mobility).",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số bộ khóa an ninh NAS thế hệ mới.",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh thuê bao dạng SUCI hoặc 5G-GUTI.",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "UE security capability",
+        "giai_thich": "Danh sách các thuật toán mật mã và toàn vẹn NAS mà UE hỗ trợ.",
+        "ts": "TS 24.501 §8.2.6.1"
+      }
+    ]
+  },
+  "23": {
+    "stt": 23,
+    "ten": "NGAP InitialUEMessage (mang Registration Request)",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.5.1",
+    "giai_thich": "Bản tin NGAP InitialUEMessage (mang Registration Request) được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration type",
+        "giai_thich": "Loại đăng ký ban đầu (initial) hoặc cập nhật vùng di động (mobility).",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số bộ khóa an ninh NAS thế hệ mới.",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh thuê bao dạng SUCI hoặc 5G-GUTI.",
+        "ts": "TS 24.501 §8.2.6.1"
+      },
+      {
+        "ten": "UE security capability",
+        "giai_thich": "Danh sách các thuật toán mật mã và toàn vẹn NAS mà UE hỗ trợ.",
+        "ts": "TS 24.501 §8.2.6.1"
+      }
+    ]
+  },
+  "24": {
+    "stt": 24,
+    "ten": "Identity Request",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.18",
+    "giai_thich": "Bản tin Identity Request được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Identity type",
+        "giai_thich": "Loại định danh yêu cầu cung cấp (SUCI, 5G-GUTI, IMEI, IMEISV).",
+        "ts": "TS 24.501 §8.2.18"
+      }
+    ]
+  },
+  "25": {
+    "stt": 25,
+    "ten": "Identity Response",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.19",
+    "giai_thich": "Bản tin Identity Response được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Mobile identity",
+        "giai_thich": "Giá trị định danh thiết bị hoặc thuê bao do UE trả lời.",
+        "ts": "TS 24.501 §8.2.19"
+      }
+    ]
+  },
+  "26": {
+    "stt": 26,
+    "ten": "Nausf_UEAuthentication_Authenticate Request",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.509 §5.2.2.2.2",
+    "giai_thich": "Bản tin Nausf_UEAuthentication_Authenticate Request được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nausf_UEAuthentication_Authenticate Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "27": {
+    "stt": 27,
+    "ten": "Nudm_UEAuthentication_Get Request",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.503 §5.2.2.2.2",
+    "giai_thich": "Bản tin Nudm_UEAuthentication_Get Request được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nudm_UEAuthentication_Get Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "28": {
+    "stt": 28,
+    "ten": "Nudm_UEAuthentication_Get Response (Vector 5G-AKA)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.503 §5.2.2.2.3",
+    "giai_thich": "Bản tin Nudm_UEAuthentication_Get Response (Vector 5G-AKA) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nudm_UEAuthentication_Get Response (Vector 5G-AKA).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "29": {
+    "stt": 29,
+    "ten": "Nausf_UEAuthentication_Authenticate Response",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.509 §5.2.2.2.3",
+    "giai_thich": "Bản tin Nausf_UEAuthentication_Authenticate Response được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nausf_UEAuthentication_Authenticate Response.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "30": {
+    "stt": 30,
+    "ten": "Authentication Request (RAND, AUTN, ngKSI, ABBA)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.1",
+    "giai_thich": "Bản tin Authentication Request (RAND, AUTN, ngKSI, ABBA) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số phân bổ cho bộ khóa an ninh phái sinh từ phiên xác thực.",
+        "ts": "TS 24.501 §8.2.1"
+      },
+      {
+        "ten": "Authentication parameter RAND",
+        "giai_thich": "Số ngẫu nhiên thử thách 16 byte từ mạng.",
+        "ts": "TS 24.501 §8.2.1"
+      },
+      {
+        "ten": "Authentication parameter AUTN",
+        "giai_thich": "Token xác thực mạng 16 byte chứa SQN xor AK, AMF, và MAC.",
+        "ts": "TS 24.501 §8.2.1"
+      }
+    ]
+  },
+  "31": {
+    "stt": 31,
+    "ten": "Authentication Response (RES*)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.2",
+    "giai_thich": "Bản tin Authentication Response (RES*) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Authentication response parameter",
+        "giai_thich": "Giá trị băm phản hồi RES* (16 byte) do SIM tính toán.",
+        "ts": "TS 24.501 §8.2.2"
+      }
+    ]
+  },
+  "32": {
+    "stt": 32,
+    "ten": "Authentication Failure (Mã lỗi MAC failure)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.4",
+    "giai_thich": "Bản tin Authentication Failure (Mã lỗi MAC failure) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã lỗi xác thực (MAC failure hoặc Synch failure).",
+        "ts": "TS 24.501 §8.2.4"
+      }
+    ]
+  },
+  "33": {
+    "stt": 33,
+    "ten": "Authentication Failure (Mã lỗi Synch failure và AUTS)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.4",
+    "giai_thich": "Bản tin Authentication Failure (Mã lỗi Synch failure và AUTS) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã lỗi xác thực (MAC failure hoặc Synch failure).",
+        "ts": "TS 24.501 §8.2.4"
+      }
+    ]
+  },
+  "34": {
+    "stt": 34,
+    "ten": "Authentication Reject",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.5",
+    "giai_thich": "Bản tin Authentication Reject được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Authentication Reject.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "35": {
+    "stt": 35,
+    "ten": "NAS Security Mode Command",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.25",
+    "giai_thich": "Bản tin NAS Security Mode Command được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Selected NAS security algorithms",
+        "giai_thich": "Thuật toán mã hóa và kiểm tra toàn vẹn NAS được mạng lựa chọn.",
+        "ts": "TS 24.501 §8.2.25"
+      },
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số khóa an ninh NAS liên kết.",
+        "ts": "TS 24.501 §8.2.25"
+      },
+      {
+        "ten": "Replayed UE security capabilities",
+        "giai_thich": "Năng lực bảo mật của UE được gửi lại để chống tấn công hạ cấp.",
+        "ts": "TS 24.501 §8.2.25"
+      }
+    ]
+  },
+  "36": {
+    "stt": 36,
+    "ten": "NAS Security Mode Complete (mang IMEISV)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.26",
+    "giai_thich": "Bản tin NAS Security Mode Complete (mang IMEISV) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh IMEISV hoặc 5G-GUTI của thiết bị được bảo vệ an toàn.",
+        "ts": "TS 24.501 §8.2.26"
+      }
+    ]
+  },
+  "37": {
+    "stt": 37,
+    "ten": "NAS Security Mode Reject",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.27",
+    "giai_thich": "Bản tin NAS Security Mode Reject được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã lỗi từ chối lệnh bảo mật tầng NAS.",
+        "ts": "TS 24.501 §8.2.27"
+      }
+    ]
+  },
+  "38": {
+    "stt": 38,
+    "ten": "Nudm_UECM_Registration",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.503 §5.3.2.2.2",
+    "giai_thich": "Bản tin Nudm_UECM_Registration được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nudm_UECM_Registration.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "39": {
+    "stt": 39,
+    "ten": "Nudm_SDM_Get (Subscription Data)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.503 §5.2.2.2",
+    "giai_thich": "Bản tin Nudm_SDM_Get (Subscription Data) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nudm_SDM_Get (Subscription Data).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "40": {
+    "stt": 40,
+    "ten": "Nudm_SDM_Subscribe",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.503 §5.2.2.3",
+    "giai_thich": "Bản tin Nudm_SDM_Subscribe được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nudm_SDM_Subscribe.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "41": {
+    "stt": 41,
+    "ten": "NGAP InitialContextSetupRequest",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.2.1",
+    "giai_thich": "Bản tin NGAP InitialContextSetupRequest được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng do AMF cấp.",
+        "ts": "TS 38.413 §9.2.2.1"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng do gNB cấp.",
+        "ts": "TS 38.413 §9.2.2.1"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Năng lực bảo mật AS của UE phục vụ chọn thuật toán tại trạm.",
+        "ts": "TS 38.413 §9.2.2.1"
+      },
+      {
+        "ten": "SecurityKey",
+        "giai_thich": "Khóa an ninh tầng AS (K_gNB) dẫn xuất từ K_AMF.",
+        "ts": "TS 38.413 §9.2.2.1"
+      },
+      {
+        "ten": "AllowedNSSAI",
+        "giai_thich": "Danh sách các lát cắt mạng NSSAI được phép kích hoạt cho thuê bao.",
+        "ts": "TS 38.413 §9.2.2.1"
+      }
+    ]
+  },
+  "42": {
+    "stt": 42,
+    "ten": "RRC SecurityModeCommand (Kích hoạt bảo mật AS)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 SecurityModeCommand",
+    "giai_thich": "Bản tin RRC SecurityModeCommand (Kích hoạt bảo mật AS) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch bảo mật AS.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "securityConfigSMC",
+        "giai_thich": "Cấu hình thuật toán mã hóa và kiểm tra toàn vẹn tầng AS.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "43": {
+    "stt": 43,
+    "ten": "RRC SecurityModeComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 SecurityModeComplete",
+    "giai_thich": "Bản tin RRC SecurityModeComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh giao dịch kích hoạt an ninh AS thành công.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "44": {
+    "stt": 44,
+    "ten": "UECapabilityEnquiry (Truy vấn sau khi AS an toàn)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 UECapabilityEnquiry",
+    "giai_thich": "Bản tin UECapabilityEnquiry (Truy vấn sau khi AS an toàn) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên truy vấn năng lực UE.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "ue-CapabilityRAT-FilterList",
+        "giai_thich": "Danh sách bộ lọc công nghệ vô tuyến cần báo cáo (NR, E-UTRA).",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "45": {
+    "stt": 45,
+    "ten": "UECapabilityInformation (Báo cáo năng lực vô tuyến)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 UECapabilityInformation",
+    "giai_thich": "Bản tin UECapabilityInformation (Báo cáo năng lực vô tuyến) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên báo cáo năng lực vô tuyến.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "ue-CapabilityRAT-ContainerList",
+        "giai_thich": "Vùng chứa chi tiết cấu hình băng tần và tham số MIMO.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "46": {
+    "stt": 46,
+    "ten": "NGAP UERadioCapabilityInfoIndication",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.13.1",
+    "giai_thich": "Bản tin NGAP UERadioCapabilityInfoIndication được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.13.1"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.13.1"
+      },
+      {
+        "ten": "UERadioCapability",
+        "giai_thich": "Cấu trúc octet string chứa năng lực vô tuyến đầy đủ của UE.",
+        "ts": "TS 38.413 §9.2.13.1"
+      }
+    ]
+  },
+  "47": {
+    "stt": 47,
+    "ten": "Registration Accept (5GS NAS PDU)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.7",
+    "giai_thich": "Bản tin Registration Accept (5GS NAS PDU) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS registration result",
+        "giai_thich": "Kết quả đăng ký thành công dịch vụ 3GPP access.",
+        "ts": "TS 24.501 §8.2.7"
+      },
+      {
+        "ten": "5G-GUTI",
+        "giai_thich": "Định danh tạm thời toàn cầu mới do mạng phân bổ cho UE.",
+        "ts": "TS 24.501 §8.2.7"
+      }
+    ]
+  },
+  "48": {
+    "stt": 48,
+    "ten": "RRCReconfiguration (chở Registration Accept, SRB2)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
+    "giai_thich": "Bản tin RRCReconfiguration (chở Registration Accept, SRB2) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "49": {
+    "stt": 49,
+    "ten": "RRCReconfigurationComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
+    "giai_thich": "Bản tin RRCReconfigurationComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC hoàn tất cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "50": {
+    "stt": 50,
+    "ten": "NGAP InitialContextSetupResponse",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.2.2",
+    "giai_thich": "Bản tin NGAP InitialContextSetupResponse được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.2.2"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.2.2"
+      }
+    ]
+  },
+  "51": {
+    "stt": 51,
+    "ten": "Registration Complete",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.8",
+    "giai_thich": "Bản tin Registration Complete được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS mobile identity",
+        "giai_thich": "Định danh xác nhận nhận thành công 5G-GUTI mới.",
+        "ts": "TS 24.501 §8.2.8"
+      }
+    ]
+  },
+  "52": {
+    "stt": 52,
+    "ten": "Configuration Update Command",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.20",
+    "giai_thich": "Bản tin Configuration Update Command được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Configuration Update Command.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "53": {
+    "stt": 53,
+    "ten": "Configuration Update Complete",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.21",
+    "giai_thich": "Bản tin Configuration Update Complete được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Configuration Update Complete.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "54": {
+    "stt": 54,
+    "ten": "SUCI ECIES Profile A Tính toán Mã hóa (UE)",
+    "giao_dien": "Uu",
+    "giao_thuc": "Crypto Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 33.501 Phụ lục C.4",
+    "giai_thich": "Bản tin SUCI ECIES Profile A Tính toán Mã hóa (UE) được truyền trên giao diện Uu sử dụng giao thức Crypto Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "55": {
+    "stt": 55,
+    "ten": "SUCI ECIES Profile A Giải che Định danh (UDM)",
+    "giao_dien": "SBI",
+    "giao_thuc": "Crypto Event",
+    "dissector": "`không có trong pcap`",
+    "ts": "TS 33.501 Phụ lục C.4",
+    "giai_thich": "Bản tin SUCI ECIES Profile A Giải che Định danh (UDM) được truyền trên giao diện SBI sử dụng giao thức Crypto Event nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "56": {
+    "stt": 56,
+    "ten": "PDU Session Establishment Request (5GSM PDU)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.1",
+    "giai_thich": "Bản tin PDU Session Establishment Request (5GSM PDU) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên PDU do UE khởi tạo (1..15).",
+        "ts": "TS 24.501 §8.3.1"
+      },
+      {
+        "ten": "PTI",
+        "giai_thich": "Chỉ số phiên giao dịch thủ tục (Procedure Transaction Identity).",
+        "ts": "TS 24.501 §8.3.1"
+      },
+      {
+        "ten": "PDU session type",
+        "giai_thich": "Loại phiên PDU yêu cầu (IPv4, IPv6, IPv4v6, Unstructured, Ethernet).",
+        "ts": "TS 24.501 §8.3.1"
+      }
+    ]
+  },
+  "57": {
+    "stt": 57,
+    "ten": "UL NAS Transport (mang PDU Session Establishment Req)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.10",
+    "giai_thich": "Bản tin UL NAS Transport (mang PDU Session Establishment Req) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin UL NAS Transport (mang PDU Session Establishment Req).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "58": {
+    "stt": 58,
+    "ten": "Nsmf_PDUSession_CreateSMContext Request",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.502 §5.2.2.2.1",
+    "giai_thich": "Bản tin Nsmf_PDUSession_CreateSMContext Request được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_CreateSMContext Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "59": {
+    "stt": 59,
+    "ten": "Nsmf_PDUSession_CreateSMContext Response",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.502 §5.2.2.2.2",
+    "giai_thich": "Bản tin Nsmf_PDUSession_CreateSMContext Response được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_CreateSMContext Response.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "60": {
+    "stt": 60,
+    "ten": "Npcf_SMPolicyControl_Create Request",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.512 §5.2.2.2.1",
+    "giai_thich": "Bản tin Npcf_SMPolicyControl_Create Request được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Npcf_SMPolicyControl_Create Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "61": {
+    "stt": 61,
+    "ten": "Npcf_SMPolicyControl_Create Response",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.512 §5.2.2.2.2",
+    "giai_thich": "Bản tin Npcf_SMPolicyControl_Create Response được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Npcf_SMPolicyControl_Create Response.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "62": {
+    "stt": 62,
+    "ten": "PFCP Association Setup Request",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.4.4.1",
+    "giai_thich": "Bản tin PFCP Association Setup Request được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "63": {
+    "stt": 63,
+    "ten": "PFCP Association Setup Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.4.4.2",
+    "giai_thich": "Bản tin PFCP Association Setup Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "64": {
+    "stt": 64,
+    "ten": "PFCP Session Establishment Request (PDR, FAR, QER)",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.2.1",
+    "giai_thich": "Bản tin PFCP Session Establishment Request (PDR, FAR, QER) được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "65": {
+    "stt": 65,
+    "ten": "PFCP Session Establishment Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.2.2",
+    "giai_thich": "Bản tin PFCP Session Establishment Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "66": {
+    "stt": 66,
+    "ten": "Namf_Communication_N1N2MessageTransfer",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.518 §5.2.2.3",
+    "giai_thich": "Bản tin Namf_Communication_N1N2MessageTransfer được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Namf_Communication_N1N2MessageTransfer.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "67": {
+    "stt": 67,
+    "ten": "PDU Session Establishment Accept (5GSM PDU)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.2",
+    "giai_thich": "Bản tin PDU Session Establishment Accept (5GSM PDU) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu được chấp nhận.",
+        "ts": "TS 24.501 §8.3.2"
+      },
+      {
+        "ten": "Selected PDU session type",
+        "giai_thich": "Loại phiên IP được cấp phát thực tế.",
+        "ts": "TS 24.501 §8.3.2"
+      },
+      {
+        "ten": "Selected SSC mode",
+        "giai_thich": "Chế độ liên tục phiên và dịch vụ SSC (Mode 1, 2, hoặc 3).",
+        "ts": "TS 24.501 §8.3.2"
+      },
+      {
+        "ten": "QoS flow descriptions",
+        "giai_thich": "Mô tả tham số luồng chất lượng dịch vụ QoS và chỉ số QFI.",
+        "ts": "TS 24.501 §8.3.2"
+      }
+    ]
+  },
+  "68": {
+    "stt": 68,
+    "ten": "DL NAS Transport (5GMM mang PDU Session Est Accept)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.11",
+    "giai_thich": "Bản tin DL NAS Transport (5GMM mang PDU Session Est Accept) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin DL NAS Transport (5GMM mang PDU Session Est Accept).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "69": {
+    "stt": 69,
+    "ten": "NGAP PDUSessionResourceSetupRequest",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.1.1",
+    "giai_thich": "Bản tin NGAP PDUSessionResourceSetupRequest được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.1.1"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.1.1"
+      },
+      {
+        "ten": "PDUSessionResourceSetupListSUReq",
+        "giai_thich": "Danh sách các phiên PDU cần cấp phát tài nguyên gồm thông số đường hầm GTP UPF.",
+        "ts": "TS 38.413 §9.2.1.1"
+      }
+    ]
+  },
+  "70": {
+    "stt": 70,
+    "ten": "RRCReconfiguration (Thiết lập DRB1 và SDAP QFI 1)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
+    "giai_thich": "Bản tin RRCReconfiguration (Thiết lập DRB1 và SDAP QFI 1) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "71": {
+    "stt": 71,
+    "ten": "RRCReconfigurationComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
+    "giai_thich": "Bản tin RRCReconfigurationComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC hoàn tất cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "72": {
+    "stt": 72,
+    "ten": "NGAP PDUSessionResourceSetupResponse",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.1.2",
+    "giai_thich": "Bản tin NGAP PDUSessionResourceSetupResponse được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.1.2"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.1.2"
+      },
+      {
+        "ten": "PDUSessionResourceSetupListSURes",
+        "giai_thich": "Danh sách phiên PDU thiết lập thành công gồm thông số đường hầm GTP gNB.",
+        "ts": "TS 38.413 §9.2.1.2"
+      }
+    ]
+  },
+  "73": {
+    "stt": 73,
+    "ten": "Nsmf_PDUSession_UpdateSMContext Request (Bước 15)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 23.502 §4.3.2.2.1",
+    "giai_thich": "Bản tin Nsmf_PDUSession_UpdateSMContext Request (Bước 15) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_UpdateSMContext Request (Bước 15).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "74": {
+    "stt": 74,
+    "ten": "Nsmf_PDUSession_UpdateSMContext Response",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.502 §5.2.2.3",
+    "giai_thich": "Bản tin Nsmf_PDUSession_UpdateSMContext Response được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_UpdateSMContext Response.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "75": {
+    "stt": 75,
+    "ten": "PFCP Session Modification Request (Cập nhật AN DL Tunnel)",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.1",
+    "giai_thich": "Bản tin PFCP Session Modification Request (Cập nhật AN DL Tunnel) được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "76": {
+    "stt": 76,
+    "ten": "PFCP Session Modification Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.2",
+    "giai_thich": "Bản tin PFCP Session Modification Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "77": {
+    "stt": 77,
+    "ten": "GTP-U User Data (ICMP Echo Request + QFI Ext Hdr)",
+    "giao_dien": "N3",
+    "giao_thuc": "GTP-U",
+    "dissector": "`gtp`",
+    "ts": "TS 29.281 §5.1",
+    "giai_thich": "Bản tin GTP-U User Data (ICMP Echo Request + QFI Ext Hdr) được truyền trên giao diện N3 sử dụng giao thức GTP-U nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin GTP-U User Data (ICMP Echo Request + QFI Ext Hdr).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "78": {
+    "stt": 78,
+    "ten": "GTP-U User Data (ICMP Echo Reply + QFI Ext Hdr)",
+    "giao_dien": "N3",
+    "giao_thuc": "GTP-U",
+    "dissector": "`gtp`",
+    "ts": "TS 29.281 §5.1",
+    "giai_thich": "Bản tin GTP-U User Data (ICMP Echo Reply + QFI Ext Hdr) được truyền trên giao diện N3 sử dụng giao thức GTP-U nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin GTP-U User Data (ICMP Echo Reply + QFI Ext Hdr).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "79": {
+    "stt": 79,
+    "ten": "PDU Session Modification Command",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.7",
+    "giai_thich": "Bản tin PDU Session Modification Command được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu PDU cần sửa đổi.",
+        "ts": "TS 24.501 §8.3.7"
+      }
+    ]
+  },
+  "80": {
+    "stt": 80,
+    "ten": "PDU Session Modification Complete",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.8",
+    "giai_thich": "Bản tin PDU Session Modification Complete được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu PDU cần sửa đổi.",
+        "ts": "TS 24.501 §8.3.7"
+      }
+    ]
+  },
+  "81": {
+    "stt": 81,
+    "ten": "5GSM PDU Session Release Request",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.14",
+    "giai_thich": "Bản tin 5GSM PDU Session Release Request được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu PDU cần giải phóng.",
+        "ts": "TS 24.501 §8.3.15"
+      },
+      {
+        "ten": "5GSM cause",
+        "giai_thich": "Nguyên nhân giải phóng phiên dữ liệu.",
+        "ts": "TS 24.501 §8.3.15"
+      }
+    ]
+  },
+  "82": {
+    "stt": 82,
+    "ten": "Nsmf_PDUSession_UpdateSMContext (Release SMContext)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 23.502 §4.3.4.2",
+    "giai_thich": "Bản tin Nsmf_PDUSession_UpdateSMContext (Release SMContext) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_UpdateSMContext (Release SMContext).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "83": {
+    "stt": 83,
+    "ten": "PFCP Session Deletion Request",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.6.1",
+    "giai_thich": "Bản tin PFCP Session Deletion Request được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "84": {
+    "stt": 84,
+    "ten": "PFCP Session Deletion Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.6.2",
+    "giai_thich": "Bản tin PFCP Session Deletion Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "85": {
+    "stt": 85,
+    "ten": "NGAP PDUSessionResourceReleaseCommand",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.1.4",
+    "giai_thich": "Bản tin NGAP PDUSessionResourceReleaseCommand được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP PDUSessionResourceReleaseCommand.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "86": {
+    "stt": 86,
+    "ten": "RRCReconfiguration (Giải phóng DRB)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfiguration",
+    "giai_thich": "Bản tin RRCReconfiguration (Giải phóng DRB) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "87": {
+    "stt": 87,
+    "ten": "RRCReconfigurationComplete (Xác nhận giải phóng)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
+    "giai_thich": "Bản tin RRCReconfigurationComplete (Xác nhận giải phóng) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC hoàn tất cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "88": {
+    "stt": 88,
+    "ten": "NGAP PDUSessionResourceReleaseResponse",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.1.5",
+    "giai_thich": "Bản tin NGAP PDUSessionResourceReleaseResponse được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP PDUSessionResourceReleaseResponse.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "89": {
+    "stt": 89,
+    "ten": "5GSM PDU Session Release Command",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.15",
+    "giai_thich": "Bản tin 5GSM PDU Session Release Command được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu PDU cần giải phóng.",
+        "ts": "TS 24.501 §8.3.15"
+      },
+      {
+        "ten": "5GSM cause",
+        "giai_thich": "Nguyên nhân giải phóng phiên dữ liệu.",
+        "ts": "TS 24.501 §8.3.15"
+      }
+    ]
+  },
+  "90": {
+    "stt": 90,
+    "ten": "5GSM PDU Session Release Complete",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.3.16",
+    "giai_thich": "Bản tin 5GSM PDU Session Release Complete được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "PDU session identity",
+        "giai_thich": "Định danh phiên dữ liệu PDU cần giải phóng.",
+        "ts": "TS 24.501 §8.3.15"
+      },
+      {
+        "ten": "5GSM cause",
+        "giai_thich": "Nguyên nhân giải phóng phiên dữ liệu.",
+        "ts": "TS 24.501 §8.3.15"
+      }
+    ]
+  },
+  "91": {
+    "stt": 91,
+    "ten": "NGAP UEContextReleaseRequest (Inactivity)",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.2.4",
+    "giai_thich": "Bản tin NGAP UEContextReleaseRequest (Inactivity) được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.2.4"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.2.4"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân yêu cầu giải phóng ngữ cảnh (ví dụ: User Inactivity).",
+        "ts": "TS 38.413 §9.2.2.4"
+      }
+    ]
+  },
+  "92": {
+    "stt": 92,
+    "ten": "NGAP UEContextReleaseCommand",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.2.5",
+    "giai_thich": "Bản tin NGAP UEContextReleaseCommand được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "UENGAPIDs",
+        "giai_thich": "Cặp định danh UE NGAP phía AMF và gNB.",
+        "ts": "TS 38.413 §9.2.2.5"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Lý do giải phóng ngữ cảnh kết nối UE.",
+        "ts": "TS 38.413 §9.2.2.5"
+      }
+    ]
+  },
+  "93": {
+    "stt": 93,
+    "ten": "RRCRelease (Chuyển về CM-IDLE)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCRelease",
+    "giai_thich": "Bản tin RRCRelease (Chuyển về CM-IDLE) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch giải phóng kết nối.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "94": {
+    "stt": 94,
+    "ten": "NGAP UEContextReleaseComplete",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.2.6",
+    "giai_thich": "Bản tin NGAP UEContextReleaseComplete được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.2.6"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh phiên người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.2.6"
+      }
+    ]
+  },
+  "95": {
+    "stt": 95,
+    "ten": "Nsmf_PDUSession_UpdateSMContext (Deactivate UP)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 23.502 §4.2.6",
+    "giai_thich": "Bản tin Nsmf_PDUSession_UpdateSMContext (Deactivate UP) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_UpdateSMContext (Deactivate UP).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "96": {
+    "stt": 96,
+    "ten": "PFCP Session Modification Request (Deactivate N3 Tunnel)",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.1",
+    "giai_thich": "Bản tin PFCP Session Modification Request (Deactivate N3 Tunnel) được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "97": {
+    "stt": 97,
+    "ten": "PFCP Session Modification Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.2",
+    "giai_thich": "Bản tin PFCP Session Modification Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "98": {
+    "stt": 98,
+    "ten": "RRCRelease (mang suspendConfig chuyển về RRC_INACTIVE)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCRelease",
+    "giai_thich": "Bản tin RRCRelease (mang suspendConfig chuyển về RRC_INACTIVE) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch giải phóng kết nối.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "99": {
+    "stt": 99,
+    "ten": "RRCResumeRequest (Khôi phục kết nối)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCResumeRequest",
+    "giai_thich": "Bản tin RRCResumeRequest (Khôi phục kết nối) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "resumeIdentity",
+        "giai_thich": "I-RNTI định danh ngữ cảnh UE lưu tại mạng.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "resumeMAC-I",
+        "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "resumeCause",
+        "giai_thich": "Nguyên nhân kích hoạt khôi phục kết nối RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "100": {
+    "stt": 100,
+    "ten": "RRCResume",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCResume",
+    "giai_thich": "Bản tin RRCResume được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC khôi phục kết nối.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "101": {
+    "stt": 101,
+    "ten": "RRCResumeComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCResumeComplete",
+    "giai_thich": "Bản tin RRCResumeComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh giao dịch xác nhận khôi phục kết nối thành công.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "102": {
+    "stt": 102,
+    "ten": "RRCResumeRequest (mang resumeCause rna-Update)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCResumeRequest",
+    "giai_thich": "Bản tin RRCResumeRequest (mang resumeCause rna-Update) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "resumeIdentity",
+        "giai_thich": "I-RNTI định danh ngữ cảnh UE lưu tại mạng.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "resumeMAC-I",
+        "giai_thich": "Mã xác thực toàn vẹn 16 bit bảo vệ bản tin khôi phục.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "resumeCause",
+        "giai_thich": "Nguyên nhân kích hoạt khôi phục kết nối RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "103": {
+    "stt": 103,
+    "ten": "PFCP Session Report Request (Downlink Data Notification)",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.8.1",
+    "giai_thich": "Bản tin PFCP Session Report Request (Downlink Data Notification) được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "104": {
+    "stt": 104,
+    "ten": "PFCP Session Report Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.8.2",
+    "giai_thich": "Bản tin PFCP Session Report Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "105": {
+    "stt": 105,
+    "ten": "Namf_Communication_N1N2MessageTransfer (Paging)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 29.518 §5.2.2.3",
+    "giai_thich": "Bản tin Namf_Communication_N1N2MessageTransfer (Paging) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Namf_Communication_N1N2MessageTransfer (Paging).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "106": {
+    "stt": 106,
+    "ten": "NGAP Paging",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.7.1",
+    "giai_thich": "Bản tin NGAP Paging được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "UEPagingIdentity",
+        "giai_thich": "Định danh phân trang của UE (5G-S-TMSI).",
+        "ts": "TS 38.413 §9.2.7.1"
+      },
+      {
+        "ten": "TAIListForPaging",
+        "giai_thich": "Danh sách vùng theo dõi phát quảng bá bản tin phân trang.",
+        "ts": "TS 38.413 §9.2.7.1"
+      }
+    ]
+  },
+  "107": {
+    "stt": 107,
+    "ten": "RRC Paging",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.pcch`",
+    "ts": "TS 38.331 §6.2.2 Paging",
+    "giai_thich": "Bản tin RRC Paging được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin RRC Paging.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "108": {
+    "stt": 108,
+    "ten": "Service Request (Service type = mobile terminated services)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.16",
+    "giai_thich": "Bản tin Service Request (Service type = mobile terminated services) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "ngKSI",
+        "giai_thich": "Chỉ số khóa an ninh NAS sử dụng cho yêu cầu dịch vụ.",
+        "ts": "TS 24.501 §8.2.16"
+      },
+      {
+        "ten": "Service type",
+        "giai_thich": "Mục đích yêu cầu dịch vụ (signalling, data, emergency services fallback).",
+        "ts": "TS 24.501 §8.2.16"
+      },
+      {
+        "ten": "5G-S-TMSI",
+        "giai_thich": "Định danh tạm thời rút gọn của UE trong mạng 5G.",
+        "ts": "TS 24.501 §8.2.16"
+      }
+    ]
+  },
+  "109": {
+    "stt": 109,
+    "ten": "Service Accept",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.17",
+    "giai_thich": "Bản tin Service Accept được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GS update result",
+        "giai_thich": "Kết quả xử lý yêu cầu kết nối dịch vụ.",
+        "ts": "TS 24.501 §8.2.17"
+      }
+    ]
+  },
+  "110": {
+    "stt": 110,
+    "ten": "Service Reject",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.18.1",
+    "giai_thich": "Bản tin Service Reject được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối yêu cầu dịch vụ.",
+        "ts": "TS 24.501 §8.2.15"
+      }
+    ]
+  },
+  "111": {
+    "stt": 111,
+    "ten": "MeasurementReport (Sự kiện A1: Phục vụ tốt hơn ngưỡng)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.2",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A1: Phục vụ tốt hơn ngưỡng) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "112": {
+    "stt": 112,
+    "ten": "MeasurementReport (Sự kiện A2: Phục vụ xấu hơn ngưỡng)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.3",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A2: Phục vụ xấu hơn ngưỡng) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "113": {
+    "stt": 113,
+    "ten": "MeasurementReport (Sự kiện A3: Lân cận tốt hơn phục vụ)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.4",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A3: Lân cận tốt hơn phục vụ) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "114": {
+    "stt": 114,
+    "ten": "MeasurementReport (Sự kiện A4: Lân cận tốt hơn ngưỡng)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.5",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A4: Lân cận tốt hơn ngưỡng) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "115": {
+    "stt": 115,
+    "ten": "MeasurementReport (Sự kiện A5: Phục vụ xấu và lân cận tốt)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.6",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A5: Phục vụ xấu và lân cận tốt) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "116": {
+    "stt": 116,
+    "ten": "MeasurementReport (Sự kiện A6: Lân cận tốt hơn SCell)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.7",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện A6: Lân cận tốt hơn SCell) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "117": {
+    "stt": 117,
+    "ten": "MeasurementReport (Sự kiện B1: Khác hệ thống tốt hơn)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.8",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện B1: Khác hệ thống tốt hơn) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "118": {
+    "stt": 118,
+    "ten": "MeasurementReport (Sự kiện B2: Phục vụ xấu và khác hệ thống tốt)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §5.5.4.9",
+    "giai_thich": "Bản tin MeasurementReport (Sự kiện B2: Phục vụ xấu và khác hệ thống tốt) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Các tham số đầu vào của sự kiện tính toán vật lý hoặc mật mã.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "119": {
+    "stt": 119,
+    "ten": "XnAP HandoverRequest",
+    "giao_dien": "Xn",
+    "giao_thuc": "XnAP",
+    "dissector": "`xnap`",
+    "ts": "TS 38.423 §9.1.1.1",
+    "giai_thich": "Bản tin XnAP HandoverRequest được truyền trên giao diện Xn sử dụng giao thức XnAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin XnAP HandoverRequest.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "120": {
+    "stt": 120,
+    "ten": "XnAP HandoverRequestAcknowledge",
+    "giao_dien": "Xn",
+    "giao_thuc": "XnAP",
+    "dissector": "`xnap`",
+    "ts": "TS 38.423 §9.1.1.2",
+    "giai_thich": "Bản tin XnAP HandoverRequestAcknowledge được truyền trên giao diện Xn sử dụng giao thức XnAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin XnAP HandoverRequestAcknowledge.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "121": {
+    "stt": 121,
+    "ten": "RRCReconfiguration (chứa reconfigurationWithSync)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §5.3.5.5.2",
+    "giai_thich": "Bản tin RRCReconfiguration (chứa reconfigurationWithSync) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "122": {
+    "stt": 122,
+    "ten": "RRCReconfigurationComplete (Gửi tới target gNB)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReconfigurationComplete",
+    "giai_thich": "Bản tin RRCReconfigurationComplete (Gửi tới target gNB) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch RRC hoàn tất cấu hình lại.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "123": {
+    "stt": 123,
+    "ten": "XnAP SNStatusTransfer",
+    "giao_dien": "Xn",
+    "giao_thuc": "XnAP",
+    "dissector": "`xnap`",
+    "ts": "TS 38.423 §9.1.1.3",
+    "giai_thich": "Bản tin XnAP SNStatusTransfer được truyền trên giao diện Xn sử dụng giao thức XnAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin XnAP SNStatusTransfer.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "124": {
+    "stt": 124,
+    "ten": "NGAP PathSwitchRequest",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.15",
+    "giai_thich": "Bản tin NGAP PathSwitchRequest được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP PathSwitchRequest.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "125": {
+    "stt": 125,
+    "ten": "Nsmf_PDUSession_UpdateSMContext (Path Switch)",
+    "giao_dien": "SBI",
+    "giao_thuc": "HTTP",
+    "dissector": "`http`",
+    "ts": "TS 23.502 §4.9.1.2",
+    "giai_thich": "Bản tin Nsmf_PDUSession_UpdateSMContext (Path Switch) được truyền trên giao diện SBI sử dụng giao thức HTTP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Nsmf_PDUSession_UpdateSMContext (Path Switch).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "126": {
+    "stt": 126,
+    "ten": "PFCP Session Modification Request (Switch N3 Downlink)",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.1",
+    "giai_thich": "Bản tin PFCP Session Modification Request (Switch N3 Downlink) được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "127": {
+    "stt": 127,
+    "ten": "PFCP Session Modification Response",
+    "giao_dien": "N4",
+    "giao_thuc": "PFCP",
+    "dissector": "`pfcp`",
+    "ts": "TS 29.244 §7.5.4.2",
+    "giai_thich": "Bản tin PFCP Session Modification Response được truyền trên giao diện N4 sử dụng giao thức PFCP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Node ID",
+        "giai_thich": "Định danh địa chỉ IP hoặc FQDN của nút mạng PFCP (SMF hoặc UPF).",
+        "ts": "TS 29.244 §7.4.4.1"
+      },
+      {
+        "ten": "F-SEID",
+        "giai_thich": "Định danh phiên kết hợp FQDN-SEID phân định phiên truyền dẫn.",
+        "ts": "TS 29.244 §7.5.2.1"
+      }
+    ]
+  },
+  "128": {
+    "stt": 128,
+    "ten": "NGAP PathSwitchRequestAcknowledge",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.16",
+    "giai_thich": "Bản tin NGAP PathSwitchRequestAcknowledge được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP PathSwitchRequestAcknowledge.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "129": {
+    "stt": 129,
+    "ten": "XnAP UEContextRelease",
+    "giao_dien": "Xn",
+    "giao_thuc": "XnAP",
+    "dissector": "`xnap`",
+    "ts": "TS 38.423 §9.1.1.4",
+    "giai_thich": "Bản tin XnAP UEContextRelease được truyền trên giao diện Xn sử dụng giao thức XnAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin XnAP UEContextRelease.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "130": {
+    "stt": 130,
+    "ten": "NGAP HandoverRequired (N2-Handover)",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.1",
+    "giai_thich": "Bản tin NGAP HandoverRequired (N2-Handover) được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "HandoverType",
+        "giai_thich": "Kiểu chuyển giao (Intra5GS, 5GStoEPS).",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân kích hoạt chuyển giao (ví dụ: Better Cell).",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "TargetID",
+        "giai_thich": "Định danh trạm đích nhận chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "SourceToTarget-TransparentContainer",
+        "giai_thich": "Vùng chứa trong suốt cấu hình RRC chuyển từ trạm nguồn sang trạm đích.",
+        "ts": "TS 38.413 §9.2.3.1"
+      }
+    ]
+  },
+  "131": {
+    "stt": 131,
+    "ten": "NGAP HandoverRequest",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.2",
+    "giai_thich": "Bản tin NGAP HandoverRequest được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng do AMF cấp cho phiên mới.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "HandoverType",
+        "giai_thich": "Kiểu chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Lý do chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Năng lực bảo mật của UE.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "SecurityContext",
+        "giai_thich": "Ngữ cảnh an ninh và khóa chuyển tiếp.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "SourceToTarget-TransparentContainer",
+        "giai_thich": "Cấu hình vô tuyến nguồn để trạm đích chuẩn bị tài nguyên.",
+        "ts": "TS 38.413 §9.2.3.3"
+      }
+    ]
+  },
+  "132": {
+    "stt": 132,
+    "ten": "NGAP HandoverRequestAcknowledge",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.3",
+    "giai_thich": "Bản tin NGAP HandoverRequestAcknowledge được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng do AMF cấp cho phiên mới.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "HandoverType",
+        "giai_thich": "Kiểu chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Lý do chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Năng lực bảo mật của UE.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "SecurityContext",
+        "giai_thich": "Ngữ cảnh an ninh và khóa chuyển tiếp.",
+        "ts": "TS 38.413 §9.2.3.3"
+      },
+      {
+        "ten": "SourceToTarget-TransparentContainer",
+        "giai_thich": "Cấu hình vô tuyến nguồn để trạm đích chuẩn bị tài nguyên.",
+        "ts": "TS 38.413 §9.2.3.3"
+      }
+    ]
+  },
+  "133": {
+    "stt": 133,
+    "ten": "NGAP HandoverCommand",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.4",
+    "giai_thich": "Bản tin NGAP HandoverCommand được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.3.2"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.3.2"
+      },
+      {
+        "ten": "HandoverType",
+        "giai_thich": "Kiểu chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.2"
+      },
+      {
+        "ten": "TargetToSource-TransparentContainer",
+        "giai_thich": "Lệnh cấu hình lại RRC từ trạm đích gửi về trạm nguồn để phát xuống UE.",
+        "ts": "TS 38.413 §9.2.3.2"
+      }
+    ]
+  },
+  "134": {
+    "stt": 134,
+    "ten": "NGAP UplinkRANStatusTransfer",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.5",
+    "giai_thich": "Bản tin NGAP UplinkRANStatusTransfer được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP UplinkRANStatusTransfer.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "135": {
+    "stt": 135,
+    "ten": "NGAP DownlinkRANStatusTransfer",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.6",
+    "giai_thich": "Bản tin NGAP DownlinkRANStatusTransfer được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin NGAP DownlinkRANStatusTransfer.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "136": {
+    "stt": 136,
+    "ten": "NGAP HandoverNotify",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.7",
+    "giai_thich": "Bản tin NGAP HandoverNotify được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.3.7"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng trạm đích.",
+        "ts": "TS 38.413 §9.2.3.7"
+      },
+      {
+        "ten": "UserLocationInformation",
+        "giai_thich": "Vị trí ô mới của UE sau khi đồng bộ thành công sang trạm đích.",
+        "ts": "TS 38.413 §9.2.3.7"
+      }
+    ]
+  },
+  "137": {
+    "stt": 137,
+    "ten": "Mobility Registration Update Request",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.6.2",
+    "giai_thich": "Bản tin Mobility Registration Update Request được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Mobility Registration Update Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "138": {
+    "stt": 138,
+    "ten": "Periodic Registration Update Request",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.6.3",
+    "giai_thich": "Bản tin Periodic Registration Update Request được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Periodic Registration Update Request.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "139": {
+    "stt": 139,
+    "ten": "RRCReestablishmentRequest (RLF T310 quá hạn)",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.ccch`",
+    "ts": "TS 38.331 §6.2.2 RRCReestablishmentRequest",
+    "giai_thich": "Bản tin RRCReestablishmentRequest (RLF T310 quá hạn) được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "ue-Identity",
+        "giai_thich": "C-RNTI cũ và định danh vật lý ô PCI phục vụ tái thiết lập.",
+        "ts": "TS 38.331 §6.2.2"
+      },
+      {
+        "ten": "reestablishmentCause",
+        "giai_thich": "Nguyên nhân tái thiết lập kết nối (reconfigurationFailure, otherFailure).",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "140": {
+    "stt": 140,
+    "ten": "RRCReestablishment",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReestablishment",
+    "giai_thich": "Bản tin RRCReestablishment được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh giao dịch tái thiết lập kết nối RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "141": {
+    "stt": 141,
+    "ten": "RRCReestablishmentComplete",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.ul.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCReestablishmentComplete",
+    "giai_thich": "Bản tin RRCReestablishmentComplete được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh giao dịch tái thiết lập kết nối RRC.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "142": {
+    "stt": 142,
+    "ten": "Registration Reject (Mã nguyên nhân Cause #3)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.9",
+    "giai_thich": "Bản tin Registration Reject (Mã nguyên nhân Cause #3) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối đăng ký (ví dụ: Illegal UE, PLMN not allowed).",
+        "ts": "TS 24.501 §8.2.9"
+      }
+    ]
+  },
+  "143": {
+    "stt": 143,
+    "ten": "Registration Reject (Mã nguyên nhân Cause #7)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.9",
+    "giai_thich": "Bản tin Registration Reject (Mã nguyên nhân Cause #7) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối đăng ký (ví dụ: Illegal UE, PLMN not allowed).",
+        "ts": "TS 24.501 §8.2.9"
+      }
+    ]
+  },
+  "144": {
+    "stt": 144,
+    "ten": "Registration Reject (Mã nguyên nhân Cause #11)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.9",
+    "giai_thich": "Bản tin Registration Reject (Mã nguyên nhân Cause #11) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "5GMM cause",
+        "giai_thich": "Mã nguyên nhân từ chối đăng ký (ví dụ: Illegal UE, PLMN not allowed).",
+        "ts": "TS 24.501 §8.2.9"
+      }
+    ]
+  },
+  "145": {
+    "stt": 145,
+    "ten": "Deregistration Request (UE-originating switch-off)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.12",
+    "giai_thich": "Bản tin Deregistration Request (UE-originating switch-off) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Deregistration Request (UE-originating switch-off).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "146": {
+    "stt": 146,
+    "ten": "Deregistration Request (UE-originating normal)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.12",
+    "giai_thich": "Bản tin Deregistration Request (UE-originating normal) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Deregistration Request (UE-originating normal).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "147": {
+    "stt": 147,
+    "ten": "Deregistration Accept (Network-to-UE)",
+    "giao_dien": "N1",
+    "giao_thuc": "5GS NAS",
+    "dissector": "`nas-5gs`",
+    "ts": "TS 24.501 §8.2.13",
+    "giai_thich": "Bản tin Deregistration Accept (Network-to-UE) được truyền trên giao diện N1 sử dụng giao thức 5GS NAS nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "parameters",
+        "giai_thich": "Tham số bản tin Deregistration Accept (Network-to-UE).",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "148": {
+    "stt": 148,
+    "ten": "SIP REGISTER (VoNR IMS Registration Khởi tạo)",
+    "giao_dien": "N3",
+    "giao_thuc": "SIP",
+    "dissector": "`sip`",
+    "ts": "RFC 3261 §10.2",
+    "giai_thich": "Bản tin SIP REGISTER (VoNR IMS Registration Khởi tạo) được truyền trên giao diện N3 sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Via",
+        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "From",
+        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "To",
+        "giai_thich": "Định danh người nhận cuộc gọi.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "Call-ID",
+        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "CSeq",
+        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "149": {
+    "stt": 149,
+    "ten": "SIP 401 Unauthorized (Truy vấn IMS-AKA Challenge)",
+    "giao_dien": "N3",
+    "giao_thuc": "SIP",
+    "dissector": "`sip`",
+    "ts": "RFC 3261 §21.4.2",
+    "giai_thich": "Bản tin SIP 401 Unauthorized (Truy vấn IMS-AKA Challenge) được truyền trên giao diện N3 sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Via",
+        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "From",
+        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "To",
+        "giai_thich": "Định danh người nhận cuộc gọi.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "Call-ID",
+        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "CSeq",
+        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "150": {
+    "stt": 150,
+    "ten": "SIP REGISTER (Kèm IMS-AKA Response)",
+    "giao_dien": "N3",
+    "giao_thuc": "SIP",
+    "dissector": "`sip`",
+    "ts": "RFC 3261 §10.2",
+    "giai_thich": "Bản tin SIP REGISTER (Kèm IMS-AKA Response) được truyền trên giao diện N3 sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Via",
+        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "From",
+        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "To",
+        "giai_thich": "Định danh người nhận cuộc gọi.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "Call-ID",
+        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "CSeq",
+        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "151": {
+    "stt": 151,
+    "ten": "SIP 200 OK (IMS Registration Thành công)",
+    "giao_dien": "N3",
+    "giao_thuc": "SIP",
+    "dissector": "`sip`",
+    "ts": "RFC 3261 §21.2.1",
+    "giai_thich": "Bản tin SIP 200 OK (IMS Registration Thành công) được truyền trên giao diện N3 sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Via",
+        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "From",
+        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "To",
+        "giai_thich": "Định danh người nhận cuộc gọi.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "Call-ID",
+        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "CSeq",
+        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "152": {
+    "stt": 152,
+    "ten": "SIP INVITE (Khởi tạo cuộc gọi thoại VoNR 5QI 1)",
+    "giao_dien": "N3",
+    "giao_thuc": "SIP",
+    "dissector": "`sip`",
+    "ts": "RFC 3261 §13.2.1",
+    "giai_thich": "Bản tin SIP INVITE (Khởi tạo cuộc gọi thoại VoNR 5QI 1) được truyền trên giao diện N3 sử dụng giao thức SIP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "Via",
+        "giai_thich": "Địa chỉ định tuyến gói tin phản hồi của các proxy SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "From",
+        "giai_thich": "Định danh người gửi cuộc gọi hoặc đăng ký.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "To",
+        "giai_thich": "Định danh người nhận cuộc gọi.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "Call-ID",
+        "giai_thich": "Định danh duy nhất của phiên thiết lập cuộc gọi SIP.",
+        "ts": "",
+        "can_kiem": true
+      },
+      {
+        "ten": "CSeq",
+        "giai_thich": "Số thứ tự đơn điệu của lệnh SIP trong phiên.",
+        "ts": "",
+        "can_kiem": true
+      }
+    ]
+  },
+  "153": {
+    "stt": 153,
+    "ten": "EPS Fallback via RRCRelease với thông tin chuyển hướng",
+    "giao_dien": "Uu",
+    "giao_thuc": "NR RRC",
+    "dissector": "`nr-rrc.dl.dcch`",
+    "ts": "TS 38.331 §6.2.2 RRCRelease",
+    "giai_thich": "Bản tin EPS Fallback via RRCRelease với thông tin chuyển hướng được truyền trên giao diện Uu sử dụng giao thức NR RRC nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "rrc-TransactionIdentifier",
+        "giai_thich": "Định danh phiên giao dịch giải phóng kết nối.",
+        "ts": "TS 38.331 §6.2.2"
+      }
+    ]
+  },
+  "154": {
+    "stt": 154,
+    "ten": "EPS Fallback via NGAP HandoverRequired to E-UTRA",
+    "giao_dien": "N2",
+    "giao_thuc": "NGAP",
+    "dissector": "`ngap`",
+    "ts": "TS 38.413 §9.2.3.1.1",
+    "giai_thich": "Bản tin EPS Fallback via NGAP HandoverRequired to E-UTRA được truyền trên giao diện N2 sử dụng giao thức NGAP nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông.",
+    "ie_bat_buoc": [
+      {
+        "ten": "AMF-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía AMF.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "RAN-UE-NGAP-ID",
+        "giai_thich": "Định danh người dùng phía gNB.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "HandoverType",
+        "giai_thich": "Kiểu chuyển giao (Intra5GS, 5GStoEPS).",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "Cause",
+        "giai_thich": "Nguyên nhân kích hoạt chuyển giao (ví dụ: Better Cell).",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "TargetID",
+        "giai_thich": "Định danh trạm đích nhận chuyển giao.",
+        "ts": "TS 38.413 §9.2.3.1"
+      },
+      {
+        "ten": "SourceToTarget-TransparentContainer",
+        "giai_thich": "Vùng chứa trong suốt cấu hình RRC chuyển từ trạm nguồn sang trạm đích.",
+        "ts": "TS 38.413 §9.2.3.1"
+      }
+    ]
+  }
+}
