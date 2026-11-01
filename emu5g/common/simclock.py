@@ -316,15 +316,13 @@ class LocalClock:
                 self._pending_pre_sync_call_later.clear()
 
             if self._fallback_mode:
-                fb_base = self._fallback_base_sim_ms
                 now_fb = self.now_ms()
-                if t_ms >= fb_base:
-                    self._fallback_mode = False
-                    skew_ms = now_fb - t_ms
-                    if skew_ms > 0:
-                        logger.warning("LocalClock resync from fallback: master lag detected by %d ms", skew_ms)
-                    self._now_ms = max(now_fb, t_ms)
-                    logger.info("Central Collector reconnected, resynchronized (fallback_now=%d, master_tick=%d, new_now=%d)", now_fb, t_ms, self._now_ms)
+                self._fallback_mode = False
+                skew_ms = now_fb - t_ms
+                if skew_ms > 0:
+                    logger.warning("LocalClock resync from fallback: master lag detected by %d ms", skew_ms)
+                self._now_ms = max(now_fb, t_ms)
+                logger.info("Central Collector reconnected, resynchronized (fallback_now=%d, master_tick=%d, new_now=%d)", now_fb, t_ms, self._now_ms)
 
             self._last_tick_mono = time.monotonic()
             if self._fallback_mode:
@@ -686,17 +684,57 @@ class SimClockClient:
                 logger.exception("Error executing on_tick in dispatch loop")
 
     def _recv_loop(self) -> None:
-        """Receive TICK and GRANT messages from server."""
-        assert self._sock is not None
+        """Receive TICK and GRANT messages from server with automatic reconnection."""
         buf = b""
+        backoff = 0.1
+        max_backoff = 1.0
+
         while self._running:
+            # If socket is disconnected, try to reconnect
+            while self._running and self._sock is None:
+                end_time = time.monotonic() + backoff
+                while self._running and time.monotonic() < end_time:
+                    time.sleep(0.02)
+                if not self._running:
+                    break
+                try:
+                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    s.settimeout(0.5)
+                    s.connect((self.host, self.port))
+                    s.settimeout(None)
+                    self._sock = s
+                    backoff = 0.1
+                    buf = b""
+                    logger.info("SimClockClient reconnected to server at %s:%d", self.host, self.port)
+                    break
+                except (OSError, ConnectionRefusedError):
+                    backoff = min(backoff * 1.5, max_backoff)
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+
+            if not self._running or self._sock is None:
+                break
+
             try:
                 data = self._sock.recv(4096)
                 if not data:
-                    break
+                    try:
+                        self._sock.close()
+                    except Exception:
+                        pass
+                    self._sock = None
+                    continue
                 buf += data
                 if len(buf) > 1024 and b"\n" not in buf:
                     logger.warning("SimClockClient: server sent >1024 bytes without newline; disconnecting")
+                    try:
+                        self._sock.close()
+                    except Exception:
+                        pass
+                    self._sock = None
+                    self._running = False
                     break
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
@@ -727,7 +765,13 @@ class SimClockClient:
                         else:
                             logger.warning("SimClockClient: received naked GRANT without req_id, ignoring")
             except (OSError, ConnectionResetError):
-                break
+                if self._sock:
+                    try:
+                        self._sock.close()
+                    except Exception:
+                        pass
+                    self._sock = None
+                continue
 
     def gate_send_sync(self, seq_hint: str = "", timeout: Optional[float] = 10.0) -> bool:
         """Synchronously request permission to transmit and wait for GRANT."""

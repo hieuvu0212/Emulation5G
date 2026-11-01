@@ -446,34 +446,56 @@ def test_pcapng(msgs: dict):
     )
     writer.write_pkt(1, tcp([127, 0, 0, 5], [127, 0, 0, 8], 54321, 80, 100, 1, 0x18, sbi_http))
 
+    # 12. MAC-NR RAR (UDP Framing với heuristic mac_nr_udp)
+    rar_nr = bytes([0x57]) + bytes.fromhex("00800a1b2c4601")  # E=0 T=1 RAPID=23 + MAC RAR 7 byte
+    nr_pdu = b"mac-nr" + bytes([2, 1, 2]) + b"\x02" + (0x0010).to_bytes(2, "big") + b"\x01" + rar_nr
+    writer.write_pkt(1, udp([127, 0, 0, 2], [127, 0, 0, 11], 40000, 9999, nr_pdu))
+
+    # 13. MAC-LTE RAR (UDP Framing với heuristic mac_lte_udp)
+    rar_lte = bytes([0x40 | 23]) + bytes.fromhex("00a0123446ab")  # E=0 T=1 RAPID=23 + MAC RAR 6 byte
+    lte_pdu = b"mac-lte" + bytes([1, 1, 2]) + b"\x02" + (0x0002).to_bytes(2, "big") + b"\x01" + rar_lte
+    writer.write_pkt(1, udp([127, 0, 0, 20], [127, 0, 0, 11], 40000, 9999, lte_pdu))
+
     writer.close()
-    print(f"[OK ] Đã ghi 11 gói tin chuẩn vào {pcap_path}")
+    print(f"[OK ] Đã ghi 13 gói tin chuẩn vào {pcap_path}")
 
     # Chạy kiểm chứng tshark
     assert os.path.exists(TSHARK), f"Không tìm thấy tshark tại {TSHARK}"
+    HEURISTIC_FLAGS = ["--enable-heuristic", "mac_nr_udp", "--enable-heuristic", "mac_lte_udp"]
 
     # a. Kiểm tra gói Malformed
-    res_mal = subprocess.run([TSHARK, "-r", str(pcap_path), "-Y", "_ws.malformed"], capture_output=True, text=True)
+    res_mal = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", str(pcap_path), "-Y", "_ws.malformed"], capture_output=True, text=True)
     assert res_mal.returncode == 0
     mal_lines = [l for l in res_mal.stdout.strip().splitlines() if l.strip()]
     assert len(mal_lines) == 0, f"Có gói Malformed: {mal_lines}"
     print(f"[OK ] tshark _ws.malformed: 0 gói (PASS)")
 
     # b. Kiểm tra Expert Info >= Warning
-    res_exp = subprocess.run([TSHARK, "-r", str(pcap_path), "-Y", "_ws.expert.severity >= 6291456"], capture_output=True, text=True)
+    res_exp = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", str(pcap_path), "-Y", "_ws.expert.severity >= 6291456"], capture_output=True, text=True)
     assert res_exp.returncode == 0
     exp_lines = [l for l in res_exp.stdout.strip().splitlines() if l.strip()]
     assert len(exp_lines) == 0, f"Có cảnh báo expert: {exp_lines}"
     print(f"[OK ] tshark expert severity >= warning: 0 cảnh báo (PASS)")
 
     # c. Kiểm tra không gói nào rơi về "data" thuần túy
-    res_data = subprocess.run([TSHARK, "-r", str(pcap_path), "-Y", "data && !gtp && !icmp && !http"], capture_output=True, text=True)
+    res_data = subprocess.run([TSHARK, *HEURISTIC_FLAGS, "-r", str(pcap_path), "-Y", "data && !gtp && !icmp && !http"], capture_output=True, text=True)
     assert res_data.returncode == 0
     data_lines = [l for l in res_data.stdout.strip().splitlines() if l.strip()]
     assert len(data_lines) == 0, f"Có gói rơi về data thuần túy: {data_lines}"
     print(f"[OK ] tshark data fallback: 0 gói (PASS)")
 
-    # d. Kiểm tra chi tiết từng frame theo danh mục mong đợi (EXPECTED)
+    # d. Kiểm tra SCTP CRC32c Checksum hợp lệ (Điều kiện 6)
+    res_sctp = subprocess.run(
+        [TSHARK, *HEURISTIC_FLAGS, "-o", "sctp.checksum:CRC-32c", "-r", str(pcap_path), "-Y", "sctp.checksum.status == 0"],
+        capture_output=True,
+        text=True,
+    )
+    assert res_sctp.returncode == 0
+    sctp_bad_lines = [l for l in res_sctp.stdout.strip().splitlines() if l.strip()]
+    assert len(sctp_bad_lines) == 0, f"Có gói SCTP checksum sai (status == 0): {sctp_bad_lines}"
+    print(f"[OK ] tshark sctp.checksum:crc32c (status == 0): 0 gói (PASS)")
+
+    # e. Kiểm tra chi tiết từng frame theo danh mục mong đợi (EXPECTED)
     EXPECTED_FRAMES = [
         (1, "exported_pdu:nr-rrc", "MIB"),
         (2, "exported_pdu:nr-rrc", "SIB1"),
@@ -486,10 +508,12 @@ def test_pcapng(msgs: dict):
         (9, "eth:ethertype:ip:udp:pfcp", "PFCP Association Setup Request"),
         (10, "eth:ethertype:ip:udp:gtp:ip:icmp:data", "Echo (ping) request"),
         (11, "eth:ethertype:ip:tcp:http:json", "POST /nausf-auth/v1/ue-authentications"),
+        (12, "eth:ethertype:ip:udp:mac-nr", "RAR"),
+        (13, "eth:ethertype:ip:udp:mac-lte", "RAR"),
     ]
 
     res_frames = subprocess.run(
-        [TSHARK, "-r", str(pcap_path), "-T", "fields", "-e", "frame.number", "-e", "frame.protocols", "-e", "_ws.col.Info"],
+        [TSHARK, *HEURISTIC_FLAGS, "-r", str(pcap_path), "-T", "fields", "-e", "frame.number", "-e", "frame.protocols", "-e", "_ws.col.Info"],
         capture_output=True,
         text=True,
     )
@@ -516,7 +540,7 @@ def test_pcapng(msgs: dict):
         assert exp_info.lower() in info.lower(), (
             f"Frame {fn} Info không khớp: nhận '{info}', mong đợi chứa '{exp_info}'"
         )
-    print(f"[OK ] tshark frame protocols & info: 11/11 khung khớp chuẩn (PASS)")
+    print(f"[OK ] tshark frame protocols & info: 13/13 khung khớp chuẩn (PASS)")
 
     print("\nChi tiết các khung giải mã thành công trong feasibility.pcapng:")
     for line in raw_lines:
