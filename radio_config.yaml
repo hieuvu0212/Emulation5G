@@ -1,0 +1,50 @@
+# Emu5G Radio Configuration (Single Source of Truth)
+# Conforming to 3GPP TR 38.901 UMa (Band n41, fc = 2.55 GHz)
+
+channel:
+  fc_ghz: 2.55
+  h_bs_m: 25.0
+  h_ut_m: 1.5
+  sensitivity_threshold_rsrp_dbm: -140.0
+  d_bp_prime_m: 408.00
+  p_tx_re_dbm: 10.84656
+
+cells:
+  gnb1:
+    rat: "5G NR"
+    band: "n41"
+    fc_ghz: 2.55
+    nr_arfcn: 510000
+    bw_mhz: 100
+    prb: 273
+    scs_khz: 30
+    pci: 1
+    tac: 1
+    position: [0.0, 0.0]
+    p_tx_dbm: 46.0
+
+  gnb2:
+    rat: "5G NR"
+    band: "n41"
+    fc_ghz: 2.55
+    nr_arfcn: 510000
+    bw_mhz: 100
+    prb: 273
+    scs_khz: 30
+    pci: 2
+    tac: 2
+    position: [1200.0, 0.0]
+    p_tx_dbm: 46.0
+
+  enb1:
+    rat: "4G LTE"
+    band: "3"
+    fc_ghz: 1.835
+    earfcn: 1500
+    bw_mhz: 20
+    prb: 100
+    scs_khz: 15
+    pci: 101
+    tac: 1
+    position: [0.0, 0.0]
+    p_tx_dbm: 46.0
