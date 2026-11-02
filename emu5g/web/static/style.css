@@ -1,0 +1,106 @@
+/* Emu5G Technical Graphics Stylesheet per TASKS.md */
+body {
+    font-family: "Times New Roman", Times, serif;
+    background-color: #FFFFFF;
+    color: #222222;
+    margin: 0;
+    padding: 10px 20px;
+}
+
+h1, h2, h3 {
+    font-family: "Times New Roman", Times, serif;
+    font-weight: bold;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #DDDDDD;
+    padding-bottom: 10px;
+    margin-bottom: 15px;
+}
+
+.controls button {
+    font-family: "Times New Roman", Times, serif;
+    font-size: 15px;
+    padding: 6px 14px;
+    margin-right: 8px;
+    cursor: pointer;
+    border-radius: 4px;
+    border: 1px solid #999999;
+}
+
+.btn-primary {
+    background-color: #0066CC;
+    color: #FFFFFF;
+}
+
+.btn-secondary {
+    background-color: #F0F0F0;
+    color: #333333;
+}
+
+.main-container {
+    display: flex;
+    gap: 20px;
+}
+
+.diagram-panel {
+    flex: 2;
+    border: 1px solid #CCCCCC;
+    background: #FFFFFF;
+    padding: 15px;
+    min-height: 600px;
+    overflow-x: auto;
+}
+
+.inspector-panel {
+    flex: 1;
+    border: 1px solid #CCCCCC;
+    background: #FAFAFA;
+    padding: 15px;
+    min-height: 600px;
+}
+
+.field-group {
+    margin-bottom: 12px;
+}
+
+.field-group label {
+    font-weight: bold;
+    display: block;
+    margin-bottom: 4px;
+}
+
+.field-val {
+    padding: 6px 10px;
+    background: #FFFFFF;
+    border: 1px solid #DDDDDD;
+    border-radius: 3px;
+    font-size: 14px;
+}
+
+.explanation-box {
+    background: #F9F9F0;
+    border-left: 4px solid #0066CC;
+    font-style: italic;
+}
+
+.code-box {
+    background: #F4F4F4;
+    border: 1px solid #DDDDDD;
+    padding: 8px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    max-height: 200px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* Interface Colors according to TASKS.md */
+.iface-uu { color: #800080; border-color: #800080; } /* Purple */
+.iface-n2 { color: #0066CC; border-color: #0066CC; } /* Blue */
+.iface-sbi { color: #2E8B57; border-color: #2E8B57; } /* Green */
+.iface-n3-n4 { color: #FF8C00; border-color: #FF8C00; } /* Orange */

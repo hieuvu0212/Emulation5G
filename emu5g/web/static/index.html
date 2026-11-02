@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emu5G - 5G & 4G Protocol Emulation & Visualization Dashboard</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="header">
+        <h1>Emu5G Protocol Emulation & Real-time Visualization</h1>
+        <div class="controls">
+            <button id="btn-step" class="btn btn-primary">Tiếp (Step)</button>
+            <button id="btn-export-svg" class="btn btn-secondary" onclick="window.open('/export/svg', '_blank')">Xuất SVG</button>
+            <button id="btn-export-png" class="btn btn-secondary" onclick="window.open('/export/png', '_blank')">Xuất PNG</button>
+            <span id="connection-status" class="badge">Đang kết nối...</span>
+        </div>
+    </div>
+    <div class="main-container">
+        <div class="diagram-panel" id="diagram-panel">
+            <h2>Sơ đồ Tuần tự (Sequence Diagram)</h2>
+            <div id="diagram-container">
+                <!-- Dynamic SVG Sequence Diagram will be rendered here -->
+            </div>
+        </div>
+        <div class="inspector-panel" id="inspector-panel">
+            <h2>Chi tiết Bản tin (Message Inspector)</h2>
+            <div class="field-group">
+                <label>Tên bản tin:</label>
+                <div id="msg-name" class="field-val">-</div>
+            </div>
+            <div class="field-group">
+                <label>Giao diện (Interface):</label>
+                <div id="msg-iface" class="field-val">-</div>
+            </div>
+            <div class="field-group">
+                <label>Giao thức (Protocol):</label>
+                <div id="msg-proto" class="field-val">-</div>
+            </div>
+            <div class="field-group">
+                <label>Giải thích Tiếng Việt (Từ điển Chuẩn 3GPP):</label>
+                <div id="msg-explanation" class="field-val explanation-box">-</div>
+            </div>
+            <div class="field-group">
+                <label>Cây giải mã (Decode Tree):</label>
+                <pre id="msg-decode-tree" class="code-box">-</pre>
+            </div>
+            <div class="field-group">
+                <label>Hex thô (Raw Hex):</label>
+                <pre id="msg-raw-hex" class="code-box hex-box">-</pre>
+            </div>
+        </div>
+    </div>
+    <script src="/static/dashboard.js"></script>
+</body>
+</html>

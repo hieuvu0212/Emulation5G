@@ -165,7 +165,7 @@
   - Truy cập `http://127.0.0.100:8080` trả về HTTP 200, WebSocket kết nối thành công.
   - Khi bật chế độ từng bước, hệ thống dừng hoàn toàn trước mỗi bản tin; bấm "Next" thì đúng 1 bản tin kế tiếp xuất hiện trên sơ đồ.
   - Xuất file sơ đồ SVG và PNG có dung lượng $> 0\text{ bytes}$, kích thước đúng chuẩn $\ge 1200\times 800\text{ px}$.
-- **Lệnh test:** `pytest tests/test_t0_3b_web_dashboard.py -v` (kỳ vọng: 4 passed)
+- **Lệnh test:** `pytest tests/test_t0_3b_web_dashboard.py -v` (kỳ vọng: 7 passed)
 
 ---
 
