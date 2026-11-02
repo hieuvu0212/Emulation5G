@@ -1,6 +1,7 @@
 """Tests for Task T0.3a: Central Collector, PCAPNG Export, and 6 Tshark Criteria."""
 
 import json
+import logging
 import os
 import socket
 import struct
@@ -189,11 +190,9 @@ def test_3_malformed_json_oversized_line_recovery():
         oversized_line = (json.dumps(oversized_valid_event) + "\n").encode("utf-8")
         assert len(oversized_line) > 1024 * 1024
         s.sendall(oversized_line)
-        time.sleep(0.1)
 
         # 2. Send corrupted non-JSON line
         s.sendall(b"THIS_IS_NOT_A_VALID_JSON_OBJECT\n")
-        time.sleep(0.05)
 
         # 3. Send odd-length hex (kills N2)
         bad_hex_event = {
@@ -208,7 +207,6 @@ def test_3_malformed_json_oversized_line_recovery():
             "kind": "msg",
         }
         s.sendall((json.dumps(bad_hex_event) + "\n").encode("utf-8"))
-        time.sleep(0.05)
 
         # 4. Send valid event
         valid_event = {
@@ -321,7 +319,9 @@ def test_4_pcapng_six_tshark_conditions_and_coverage(tmp_path):
             assert client.emit(ev)
 
         # Wait for all events to be written
-        time.sleep(1.0)
+        deadline = time.monotonic() + 2.0
+        while len(collector.get_events()) < len(events) and time.monotonic() < deadline:
+            time.sleep(0.01)
         client.close()
     finally:
         collector.stop()
@@ -488,23 +488,28 @@ def test_5_adversarial_crc_break_and_heuristic_break_and_reconnection(tmp_path):
     clock_port = get_free_port()
     srv1 = SimClockServer(host="127.0.0.100", port=clock_port)
     srv1.start()
-    time.sleep(0.1)
 
-    lc = LocalClock(timeout_s=0.5)
+    lc = LocalClock(timeout_s=0.15)
     cl = SimClockClient(host="127.0.0.100", port=clock_port, local_clock=lc)
     cl.start()
-    time.sleep(0.1)
+    deadline = time.monotonic() + 1.0
+    while not lc._synced and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert not lc.is_fallback_mode()
 
     # Kill server -> NF switches to fallback
     srv1.stop()
-    time.sleep(0.7)
+    deadline = time.monotonic() + 1.5
+    while not lc.is_fallback_mode() and time.monotonic() < deadline:
+        time.sleep(0.02)
     assert lc.is_fallback_mode(), "NF failed to enter fallback mode when server stopped!"
 
     # Restart server on same port -> NF reconnects and exits fallback
     srv2 = SimClockServer(host="127.0.0.100", port=clock_port)
     srv2.start()
-    time.sleep(1.0)
+    deadline = time.monotonic() + 2.0
+    while lc.is_fallback_mode() and time.monotonic() < deadline:
+        time.sleep(0.02)
 
     assert not lc.is_fallback_mode(), "NF failed to exit fallback mode after server reconnected!"
     cl.close()
@@ -535,26 +540,30 @@ def test_6_trace_client_reconnection_and_no_event_loss():
     # Send first 5 events (e0..e4)
     for j in range(5):
         assert tc.emit(ev(j))
-    time.sleep(0.3)
+    deadline = time.monotonic() + 1.5
+    while len(srv1.get_events()) < 5 and time.monotonic() < deadline:
+        time.sleep(0.01)
 
     # Stop collector: client will face socket failure on next emit
     srv1.stop()
-    time.sleep(0.2)
+    time.sleep(0.05)
 
     # Emit next 5 events (e5..e9) while collector is down
     for j in range(5, 10):
         assert tc.emit(ev(j))
-    time.sleep(0.3)
+    time.sleep(0.05)
 
     # Restart collector on same port
     srv2 = CollectorServer(host="127.0.0.100", port=port)
     srv2.start()
-    time.sleep(1.0)
 
     # Emit last 5 events (e10..e14)
     for j in range(10, 15):
         assert tc.emit(ev(j))
-    time.sleep(0.8)
+
+    deadline = time.monotonic() + 3.0
+    while (len(srv1.get_events()) + len(srv2.get_events())) < 15 and time.monotonic() < deadline:
+        time.sleep(0.02)
 
     got = [e["name"] for e in srv1.get_events()] + [e["name"] for e in srv2.get_events()]
     tc.close()
@@ -579,20 +588,30 @@ def test_7_max_clients_limit_65_connections():
             s = socket.create_connection(("127.0.0.100", port), timeout=2.0)
             sockets.append(s)
 
-        time.sleep(0.1)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            with collector._clients_lock:
+                if len(collector._clients) == 64:
+                    break
+            time.sleep(0.01)
         with collector._clients_lock:
             assert len(collector._clients) == 64, f"Expected 64 connected clients, got {len(collector._clients)}"
 
         # Open 65th connection
         s65 = socket.create_connection(("127.0.0.100", port), timeout=2.0)
-        time.sleep(0.2)
+        s65.settimeout(0.5)
 
         # In server, connection 65 must be rejected/closed
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            with collector._clients_lock:
+                if len(collector._clients) == 64:
+                    break
+            time.sleep(0.01)
         with collector._clients_lock:
             assert len(collector._clients) == 64, "Collector accepted more than max_clients (64)!"
 
         # s65 should be closed by server (recv returns 0 bytes or raises error)
-        s65.settimeout(0.5)
         try:
             data = s65.recv(1024)
             assert data == b"", "65th connection was not closed by collector!"
@@ -611,7 +630,9 @@ def test_7_max_clients_limit_65_connections():
             "name": "NR MIB", "raw_hex": "4b6604", "kind": "msg"
         }
         sockets[0].sendall((json.dumps(ev) + "\n").encode("utf-8"))
-        time.sleep(0.2)
+        deadline = time.monotonic() + 1.0
+        while len(collector.get_events()) < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
 
         events = collector.get_events()
         assert len(events) == 1
@@ -788,4 +809,29 @@ def test_9_untrusted_l4_validation_rrc_proto_and_tcp_ack(tmp_path):
         assert int(fields[0]) == expected_ack
         assert fields[1] == "0", f"Expected stream 0, got {fields[1]}"
         assert int(fields[2]) == 80
+
+
+def test_10_ambiguous_mac_protocol_discarded_with_warning(tmp_path, caplog):
+    """Test 10: Event with proto='mac' without RAT (LTE or NR) is discarded with 0 frames written and warning logged (kills N14)."""
+    pcap = str(tmp_path / "mac_ambiguous.pcapng")
+    writer = PcapNGWriter(pcap)
+    ev_mac = {
+        "run_id": "r-mac-ambig",
+        "ts_sim_ms": 10,
+        "src": "gNB#1",
+        "dst": "UE#1",
+        "iface": "Uu",
+        "proto": "mac",
+        "name": "Msg2 RAR",
+        "raw_hex": "5700800a1b2c4601",
+        "kind": "msg",
+    }
+    with caplog.at_level(logging.WARNING):
+        count = writer.write_event(ev_mac)
+    writer.close()
+    assert count == 0, f"Expected 0 frames for ambiguous proto='mac', got {count}"
+    assert any("Ambiguous MAC protocol" in record.message for record in caplog.records), (
+        "Expected warning logged for ambiguous proto='mac'"
+    )
+
 

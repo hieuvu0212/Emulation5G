@@ -149,7 +149,7 @@
     - `tshark -r trace.pcapng -Y "data && !gtp && !icmp && !http"` $\rightarrow$ đúng 0 gói.
     - `frame.protocols` và `_ws.col.Info` khớp $100\%$ danh mục bản tin.
     - Không có bất kỳ khung nào chỉ dừng lại ở `frame.protocols == "exported_pdu"`.
-- **Lệnh test:** `pytest tests/test_t0_3a_collector_pcap.py -v` (kỳ vọng: 5 passed)
+- **Lệnh test:** `pytest tests/test_t0_3a_collector_pcap.py -v` (kỳ vọng: 10 passed)
 
 ---
 
