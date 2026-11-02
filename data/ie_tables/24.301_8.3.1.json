@@ -1,10 +1,9 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.1",
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.1.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "EPS bearer identity": "M",
-    "Procedure transaction identity": "M",
-    "Access point name": "O",
-    "PDN type": "M",
-    "ESM information transfer flag": "O"
+    "Protocol configuration options": "O",
+    "NBIFOM container": "O",
+    "Extended protocol configuration options": "O"
   }
 }

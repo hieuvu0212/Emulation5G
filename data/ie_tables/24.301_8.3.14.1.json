@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.14.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Access point name": "O",
+    "Protocol configuration options": "O",
+    "Extended protocol configuration options": "O"
+  }
+}

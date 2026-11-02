@@ -1,6 +1,12 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.22",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "Cause": "M"
+    "Cause": "M",
+    "Recovery": "O",
+    "Indication Flags": "CO",
+    "SGW's node level Load Control Information": "O",
+    "SGW's Overload Control Information": "O",
+    "Private Extension": "O"
   }
 }

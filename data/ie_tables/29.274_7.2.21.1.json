@@ -1,0 +1,12 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.21",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "List of RABs": "C",
+    "Originating Node": "CO",
+    "Indication Flags": "CO",
+    "Secondary RAT Usage Data Report": "CO",
+    "PSCell ID": "CO",
+    "Private Extension": "O"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.9.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "PDU session ID": "M",
+    "PTI": "M",
+    "5GSM cause": "O",
+    "Session AMBR": "O",
+    "RQ timer value": "O",
+    "Always-on PDU session indication": "O",
+    "Authorized QoS rules": "O",
+    "Mapped EPS bearer contexts": "O",
+    "Authorized QoS flow descriptions": "O",
+    "Extended protocol configuration options": "O",
+    "ATSSS container": "O",
+    "IP header compression configuration": "O",
+    "Port management information container": "O",
+    "Serving PLMN rate control": "O",
+    "Ethernet header compression configuration": "O",
+    "Received MBS container": "O",
+    "Service-level-AA container": "O",
+    "Alternative S-NSSAI": "O",
+    "N3QAI": "O",
+    "Protocol description": "O",
+    "ECN marking for L4S indication": "O"
+  }
+}

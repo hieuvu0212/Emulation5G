@@ -1,0 +1,21 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.272/s/7.2.5",
+  "bang": "<Authentication-Information-Request> ABNF Definition",
+  "ie": {
+    "Session-Id": "M",
+    "DRMP": "O",
+    "Vendor-Specific-Application-Id": "O",
+    "Auth-Session-State": "M",
+    "Origin-Host": "M",
+    "Origin-Realm": "M",
+    "Destination-Host": "O",
+    "Destination-Realm": "M",
+    "User-Name": "M",
+    "OC-Supported-Features": "O",
+    "Supported-Features": "O",
+    "Requested-EUTRAN-Authentication-Info": "O",
+    "Requested-UTRAN-GERAN-Authentication-Info": "O",
+    "Visited-PLMN-Id": "M",
+    "AIR-Flags": "O"
+  }
+}

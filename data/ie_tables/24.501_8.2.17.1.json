@@ -1,0 +1,14 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.17.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "PDU session status": "O",
+    "PDU session reactivation result": "O",
+    "PDU session reactivation result error cause": "O",
+    "EAP message": "O",
+    "T3448 value": "O",
+    "5GS additional request result": "O",
+    "Forbidden TAI(s) for the list of \"5GS forbidden tracking areas for roaming\"": "O",
+    "Forbidden TAI(s) for the list of \"5GS forbidden tracking areas for regional provision of service\"": "O"
+  }
+}

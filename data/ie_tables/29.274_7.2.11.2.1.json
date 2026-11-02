@@ -1,0 +1,14 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.11.2",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Cause": "M",
+    "Data Notification Delay": "C",
+    "Recovery": "C",
+    "DL low priority traffic Throttling": "O",
+    "IMSI": "CO",
+    "DL Buffering Duration": "CO",
+    "DL Buffering Suggested Packet Count": "O",
+    "Private Extension": "O"
+  }
+}

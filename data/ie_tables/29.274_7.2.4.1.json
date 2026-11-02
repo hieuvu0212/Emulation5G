@@ -1,0 +1,30 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.4",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Cause": "M",
+    "Bearer Contexts": "M",
+    "Recovery": "C",
+    "MME-FQ-CSID": "C",
+    "SGW-FQ-CSID": "C",
+    "ePDG-FQ-CSID": "C",
+    "TWAN-FQ-CSID": "C",
+    "Protocol Configuration Options (PCO)": "C",
+    "UE Time Zone": "O",
+    "User Location Information (ULI)": "CO",
+    "TWAN Identifier": "CO",
+    "MME/S4-SGSN's Overload Control Information": "O",
+    "SGW's Overload Control Information": "O",
+    "Presence Reporting Area Information": "CO",
+    "MME/S4-SGSN Identifier": "CO",
+    "TWAN/ePDG's Overload Control Information": "O",
+    "WLAN Location Information": "CO",
+    "WLAN Location Timestamp": "CO",
+    "UE Local IP Address": "CO",
+    "UE UDP Port": "CO",
+    "NBIFOM Container": "CO",
+    "UE TCP Port": "CO",
+    "PSCell ID": "CO",
+    "Private Extension": "O"
+  }
+}

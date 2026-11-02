@@ -1,8 +1,25 @@
 {
-  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.3",
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.3.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
     "Node ID": "M",
     "Cause": "M",
-    "UP F-SEID": "C"
+    "Offending IE": "C",
+    "UP F-SEID": "C",
+    "Created PDR": "C",
+    "Load Control Information": "O",
+    "Overload Control Information": "O",
+    "PGW-U/SGW-U /UPF FQ-CSID": "C",
+    "Failed Rule ID": "C",
+    "Created Traffic Endpoint": "C",
+    "Created Bridge/Router Info": "C",
+    "ATSSS Control Parameters": "C",
+    "RDS configuration information": "O",
+    "Partial Failure Information": "C",
+    "Created L2TP Session": "O",
+    "MBS Session N4mb Information": "C",
+    "MBS Session N4 Information": "C",
+    "TL-Container": "C",
+    "MoQ Information": "C"
   }
 }

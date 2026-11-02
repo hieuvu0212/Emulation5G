@@ -1,9 +1,5 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.13",
-  "ie": {
-    "ngKSI": "M",
-    "Service type": "M",
-    "5G-S-TMSI": "M",
-    "Uplink data status": "O"
-  }
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.13.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {}
 }

@@ -1,0 +1,22 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.272/s/7.2.6",
+  "bang": "<Authentication-Information-Answer> ABNF Definition",
+  "ie": {
+    "Session-Id": "M",
+    "DRMP": "O",
+    "Vendor-Specific-Application-Id": "O",
+    "Result-Code": "O",
+    "Experimental-Result": "O",
+    "Error-Diagnostic": "O",
+    "Auth-Session-State": "M",
+    "Origin-Host": "M",
+    "Origin-Realm": "M",
+    "OC-Supported-Features": "O",
+    "OC-OLR": "O",
+    "Load": "O",
+    "Supported-Features": "O",
+    "Authentication-Info": "O",
+    "UE-Usage-Type": "O",
+    "Failed-AVP": "O"
+  }
+}

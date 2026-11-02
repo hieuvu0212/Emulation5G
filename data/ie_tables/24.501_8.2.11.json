@@ -1,8 +1,13 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.11",
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.11.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
+    "Payload container type": "M",
     "Payload container": "M",
-    "PDU session ID": "O",
-    "5GMM cause": "O"
+    "PDU session ID": "C",
+    "Additional information": "O",
+    "5GMM cause": "O",
+    "Back-off timer value": "O",
+    "Lower bound timer value": "O"
   }
 }

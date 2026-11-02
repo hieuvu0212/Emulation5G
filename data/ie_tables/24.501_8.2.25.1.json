@@ -1,0 +1,16 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.25.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Selected NAS security algorithms": "M",
+    "ngKSI": "M",
+    "Replayed UE security capabilities": "M",
+    "IMEISV request": "O",
+    "Selected EPS NAS security algorithms": "O",
+    "Additional 5G security information": "O",
+    "EAP message": "O",
+    "ABBA": "O",
+    "Replayed S1 UE security capabilities": "O",
+    "AUN3 device security key": "O"
+  }
+}

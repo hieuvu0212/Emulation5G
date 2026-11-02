@@ -1,10 +1,19 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.10",
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.10.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
+    "Payload container type": "M",
     "Payload container": "M",
-    "PDU session ID": "O",
+    "PDU session ID": "C",
+    "Old PDU session ID": "O",
     "Request type": "O",
     "S-NSSAI": "O",
-    "DNN": "O"
+    "DNN": "O",
+    "Additional information": "O",
+    "MA PDU session information": "O",
+    "Release assistance indication": "O",
+    "Non-3GPP access path switching indication": "O",
+    "Alternative S-NSSAI": "O",
+    "Payload container information": "O"
   }
 }

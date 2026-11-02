@@ -1,5 +1,6 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.21",
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.21.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
     "5GS identity type": "M"
   }

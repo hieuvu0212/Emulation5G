@@ -1,0 +1,22 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.4.4.2",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Node ID": "M",
+    "Cause": "M",
+    "Recovery Time Stamp": "M",
+    "UP Function Features": "C",
+    "CP Function Features": "C",
+    "Alternative SMF IP Address": "O",
+    "SMF Set ID": "C",
+    "PFCPASRsp-Flags": "O",
+    "Clock Drift Control Information": "C",
+    "UE IP address Pool Information": "O",
+    "GTP-U Path QoS Control Information": "C",
+    "UPF Instance ID": "C",
+    "N6 Delay Measurement Control Information": "C",
+    "N6 Delay Measurement Protocols": "C",
+    "Operator Configurable UPF Capability": "O",
+    "Packet Inspection functionality": "O"
+  }
+}

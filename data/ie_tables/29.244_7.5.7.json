@@ -1,6 +1,17 @@
 {
-  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.7",
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.7.1",
+  "bang": "Table 7.5.3.1-5: for encoding.",
   "ie": {
-    "Cause": "M"
+    "Cause": "M",
+    "Offending IE": "C",
+    "Load Control Information": "O",
+    "Overload Control Information": "O",
+    "Usage Report": "C",
+    "Additional Usage Reports Information": "C",
+    "Packet Rate Status Report": "C",
+    "MBS Session N4 Information": "C",
+    "PFCPSDRsp-Flags": "C",
+    "TL-Container": "C",
+    "Session Report": "O"
   }
 }

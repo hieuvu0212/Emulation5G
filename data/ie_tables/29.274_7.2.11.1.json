@@ -1,7 +1,17 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.11.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "Cause": "M",
-    "Linked EPS Bearer ID": "C"
+    "Cause": "CO",
+    "EPS Bearer ID": "CO",
+    "Allocation/Retention Priority": "CO",
+    "IMSI": "CO",
+    "Sender F-TEID for Control Plane": "O",
+    "Indication Flags": "CO",
+    "SGW's node level Load Control Information": "O",
+    "SGW's Overload Control Information": "O",
+    "Paging and Service Information": "CO",
+    "DL Data Packets Size": "CO",
+    "Private Extension": "O"
   }
 }

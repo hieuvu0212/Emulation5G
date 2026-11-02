@@ -1,7 +1,26 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.9.2",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "Cause": "M",
-    "Bearer Contexts": "M"
+    "Linked EPS Bearer ID (LBI)": "C",
+    "EPS Bearer IDs": "C",
+    "Failed Bearer Contexts": "O",
+    "Procedure Transaction Id (PTI)": "C",
+    "Protocol Configuration Options (PCO)": "C",
+    "PGW-FQ-CSID": "C",
+    "SGW-FQ-CSID": "C",
+    "Cause": "C",
+    "Indication Flags": "CO",
+    "PGW's node level Load Control Information": "O",
+    "PGW's APN level Load Control Information": "O",
+    "SGW's node level Load Control Information": "O",
+    "PGW's Overload Control Information": "O",
+    "SGW's Overload Control Information": "O",
+    "NBIFOM Container": "CO",
+    "APN RATE Control Status": "CO",
+    "Extended Protocol Configuration Options (ePCO)": "CO",
+    "PGW Change Info": "CO",
+    "Sender F-TEID for Control Plane": "CO",
+    "Private Extension": "O"
   }
 }

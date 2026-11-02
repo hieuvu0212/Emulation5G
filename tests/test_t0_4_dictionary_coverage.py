@@ -49,8 +49,16 @@ def ap_id_names(const):
 
 
 def ap_ie_set(contents, name):
-    for tok in re.findall(r"[A-Za-z][A-Za-z0-9]+", name):
-        for cand in (tok + "IEs", tok + "_IEs"):
+    for tok in re.findall(r"[A-Za-z0-9_-]+", name):
+        base = tok.replace("-", "_")
+        for cand in (
+            tok + "IEs",
+            tok + "_IEs",
+            base + "IEs",
+            base + "_IEs",
+            tok.replace("eNB", "ENB") + "IEs",
+            base.replace("eNB", "ENB") + "IEs",
+        ):
             s = getattr(contents, cand, None)
             if s is not None and getattr(s, "_val", None) is not None:
                 return cand, s._val.root
@@ -647,9 +655,8 @@ def test_10_ie_ts_matches_toc_or_entry():
             kieu_norm = norm(ie.get("kieu", ""))
 
             match = (
-                ten_norm in t_norm
-                or t_norm in ten_norm
-                or (kieu_norm and (kieu_norm in t_norm or t_norm in kieu_norm))
+                (ten_norm == t_norm)
+                or (kieu_norm and kieu_norm == t_norm)
             )
             assert match, (
                 f"STT {entry['stt']} IE '{ie['ten']}' (kieu='{ie.get('kieu')}') title mismatch with TOC '{title}' "
@@ -663,7 +670,7 @@ def test_10_ie_ts_matches_toc_or_entry():
         val_list = list(vals)
         if len(val_list) > 1:
             compatible = all(
-                any(v1 in v2 or v2 in v1 for v2 in val_list if v1 != v2)
+                any(v1 == v2 for v2 in val_list if v1 != v2)
                 for v1 in val_list
             )
             assert compatible, (
@@ -672,7 +679,7 @@ def test_10_ie_ts_matches_toc_or_entry():
 
 
 def test_11_ap_pycrate_asn1_presence_match():
-    """Test 11 (Review 16 §5.1): AP (NGAP/S1AP/XnAP/X2AP) IEs strictly match pycrate ASN.1 presence and names."""
+    """Test 11 (Review 16 §5.1, Review 17 §5.3): AP (NGAP/S1AP/XnAP/X2AP) IEs strictly match pycrate ASN.1 presence and names."""
     d5 = load_dictionary_5g()
     d4 = load_dictionary_4g()
     all_entries = d5.all_entries() + d4.all_entries()
@@ -685,8 +692,7 @@ def test_11_ap_pycrate_asn1_presence_match():
         contents, const = AP_PROTO[proto]
         ids = ap_id_names(const)
         sname, root = ap_ie_set(contents, entry["ten"])
-        if root is None:
-            continue
+        assert root is not None, f"STT {entry['stt']} ({entry['ten']}) could not map to ASN.1 IEs set"
 
         table = {}
         for r in root:
@@ -694,29 +700,28 @@ def test_11_ap_pycrate_asn1_presence_match():
             table[norm(nm)] = (nm, PMAP.get(r["presence"], r["presence"]))
 
         # Check all present IEs match pycrate ASN.1
+        dict_asn1_norms = set()
         for ie in entry["ie"]:
-            if "." in ie["ten"]:
-                continue  # nested path
-            hit = table.get(norm(ie["ten"]))
-            if hit is not None:
-                assert ie["presence"] == hit[1], (
-                    f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' != expected '{hit[1]}'"
+            target_name = ie.get("asn1") or ie["ten"]
+            hit = table.get(norm(target_name))
+            assert hit is not None, (
+                f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' (asn1='{ie.get('asn1')}') not found in ASN.1 IEs"
+            )
+            assert ie["presence"] == hit[1], (
+                f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' != expected '{hit[1]}'"
+            )
+            dict_asn1_norms.add(norm(target_name))
+
+        # Check all mandatory ASN.1 IEs are present in dictionary
+        for mand_norm, (mand_name, mand_p) in table.items():
+            if mand_p == "M":
+                assert mand_norm in dict_asn1_norms, (
+                    f"STT {entry['stt']} ({entry['ten']}) missing mandatory ASN.1 IE '{mand_name}'"
                 )
-
-    # Specific AP mandatory IE presence checks (catches R2, R6)
-    e92 = lookup(92)
-    ies92 = {ie["ten"]: ie for ie in e92["ie"]}
-    assert "Cause" in ies92, "STT 92 missing mandatory IE 'Cause'"
-    assert ies92["Cause"]["presence"] == "M", "STT 92 'Cause' presence must be 'M'"
-
-    e259 = lookup(259)
-    ies259 = {ie["ten"]: ie for ie in e259["ie"]}
-    assert "MME UE S1AP ID" in ies259, "STT 259 missing mandatory IE 'MME UE S1AP ID'"
-    assert ies259["MME UE S1AP ID"]["presence"] == "M", "STT 259 'MME UE S1AP ID' presence must be 'M'"
 
 
 def test_12_non_ap_ie_tables_presence_match():
-    """Test 12 (Review 16 §5.1): NAS/PFCP/GTPv2/Diameter messages strictly match data/ie_tables/."""
+    """Test 12 (Review 16 §5.1, Review 17 §5.3): NAS/PFCP/GTPv2/Diameter messages strictly match data/ie_tables/."""
     import json
     tables = {}
     if os.path.isdir(TABLES_DIR):
@@ -735,22 +740,38 @@ def test_12_non_ap_ie_tables_presence_match():
             continue
 
         m = re.search(r"TS\s+(\d{2}\.\d{3})\s+§?([\d.A-Za-z_-]+)", entry["ts"])
-        if m:
-            spec, sec = m.group(1), m.group(2)
-            key = f"{spec}_{sec}"
-            if key in tables:
-                ref = tables[key].get("ie", {})
-                # Check presence of every IE defined in ref
-                for ie in entry["ie"]:
-                    if ie["ten"] in ref:
-                        assert ie["presence"] == ref[ie["ten"]], (
-                            f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' "
-                            f"!= expected '{ref[ie['ten']]}'"
-                        )
+        assert m is not None, f"STT {entry['stt']} ({entry['ten']}) invalid ts format '{entry['ts']}'"
+        spec, sec = m.group(1), m.group(2)
+        key = f"{spec}_{sec}"
+        assert key in tables, f"STT {entry['stt']} ({entry['ten']}) missing IE table for '{key}'"
 
-    # Specific non-AP mandatory checks (catches R3)
-    e201 = lookup(201)
-    ies201 = {ie["ten"]: ie for ie in e201["ie"]}
-    assert "TAI list" in ies201, "STT 201 missing mandatory IE 'TAI list'"
-    assert ies201["TAI list"]["presence"] == "M", "STT 201 'TAI list' presence must be 'M'"
+        ref = tables[key].get("ie", {})
+        dict_ies = {norm(ie["ten"]): ie for ie in entry["ie"]}
+
+        # Check that all dictionary IEs are present in reference table and have matching presence
+        for ie in entry["ie"]:
+            if "message identity" in ie["ten"].lower() or "message type" in ie["ten"].lower():
+                continue
+            hit_p = None
+            for rname, rp in ref.items():
+                if norm(ie["ten"]) == norm(rname) or (norm(ie["ten"]) in norm(rname) and len(norm(ie["ten"])) >= 4):
+                    hit_p = rp
+                    break
+            assert hit_p is not None, (
+                f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' not found in table {key}"
+            )
+            assert ie["presence"] == hit_p, (
+                f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' != expected '{hit_p}' in table {key}"
+            )
+
+        # Check that all mandatory (M) IEs in table are present in dictionary
+        for rname, rp in ref.items():
+            if rp == "M":
+                hit_dict = any(
+                    norm(rname) == norm(dname) or (norm(dname) in norm(rname) and len(norm(dname)) >= 4)
+                    for dname in dict_ies
+                )
+                assert hit_dict, (
+                    f"STT {entry['stt']} ({entry['ten']}) missing mandatory table IE '{rname}' from table {key}"
+                )
 

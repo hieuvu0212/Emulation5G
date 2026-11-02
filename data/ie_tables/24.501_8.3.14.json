@@ -1,8 +1,16 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.14",
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.14.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
     "PDU session ID": "M",
     "PTI": "M",
-    "5GSM cause": "M"
+    "5GSM cause": "M",
+    "Back-off timer value": "O",
+    "EAP message": "O",
+    "5GSM congestion re-attempt indicator": "O",
+    "Extended protocol configuration options": "O",
+    "Access type": "O",
+    "Service-level-AA container": "O",
+    "Alternative S-NSSAI": "O"
   }
 }

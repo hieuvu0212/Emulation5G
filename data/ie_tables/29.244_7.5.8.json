@@ -1,7 +1,20 @@
 {
-  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.8",
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.8.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
     "Report Type": "M",
-    "Downlink Data Report": "C"
+    "Downlink Data Report": "C",
+    "Usage Report": "C",
+    "Error Indication Report": "C",
+    "Load Control Information": "O",
+    "Overload Control Information": "O",
+    "Additional Usage Reports Information": "C",
+    "PFCPSRReq-Flags": "C",
+    "Old CP F-SEID": "C",
+    "SMF Change Reason": "O",
+    "Packet Rate Status Report": "C",
+    "TSC Management Information": "C",
+    "Session Report": "C",
+    "Cause": "O"
   }
 }

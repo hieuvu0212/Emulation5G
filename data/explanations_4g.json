@@ -826,7 +826,7 @@
       {
         "ten": "RRC Establishment Cause",
         "giai_thich": "Nguyên nhân thiết lập kết nối mức vô tuyến sao chép từ Msg3.",
-        "ts": "TS 36.413 §9.2.1.3",
+        "ts": "TS 36.413 §9.2.1.3a",
         "presence": "M"
       }
     ],
@@ -903,7 +903,8 @@
         "ten": "Mobile identity",
         "giai_thich": "Giá trị nhận dạng thuê bao IMSI hoặc số IMEI thiết bị.",
         "ts": "TS 24.301 §9.9.3.12",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EPS mobile identity"
       }
     ],
     "ie_bat_buoc": [
@@ -1064,16 +1065,10 @@
         "kieu": "Origin-Realm AVP"
       },
       {
-        "ten": "Auth-Application-Id",
-        "giai_thich": "Định danh ứng dụng Diameter S6a (16777251).",
-        "ts": "TS 29.272 §7.2.6",
-        "presence": "M"
-      },
-      {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý của Diameter (DIAMETER_SUCCESS 2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M",
+        "presence": "O",
         "kieu": "Result-Code AVP"
       }
     ],
@@ -1135,7 +1130,8 @@
         "ten": "NAS key set identifier",
         "giai_thich": "Chỉ số nhận dạng tập khóa nhận diện khóa eKSI tạo ra từ xác thực.",
         "ts": "TS 24.301 §9.9.3.21",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "NAS key set identifier"
       },
       {
         "ten": "Authentication parameter RAND",
@@ -1268,11 +1264,10 @@
     "giai_thich": "Bản tin EPS NAS Authentication Reject do MME phát tới UE khi việc kiểm tra RES thất bại, chấm dứt ngay thủ tục đăng ký mạng 4G của thuê bao.",
     "ie": [
       {
-        "ten": "EMM cause",
-        "giai_thich": "Mã nguyên nhân từ chối EMM (thường là mã #9 UE identity cannot be derived).",
-        "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M",
-        "kieu": "EMM cause"
+        "ten": "Authentication reject message identity",
+        "giai_thich": "Định danh bản tin Authentication Reject theo TS 24.301 §8.2.6.",
+        "ts": "TS 24.301 §8.2.6",
+        "presence": "M"
       }
     ],
     "ie_bat_buoc": [
@@ -1351,7 +1346,7 @@
     "ie": [
       {
         "ten": "NAS security mode complete message identity",
-        "giai_thich": "Định danh bản tin hoàn tất bật chế độ an toàn NAS.",
+        "giai_thich": "Định danh bản tin Security Mode Complete.",
         "ts": "TS 24.301 §8.2.21",
         "presence": "M"
       }
@@ -1405,7 +1400,7 @@
     "ie": [
       {
         "ten": "EPS session management message identity",
-        "giai_thich": "Định danh kiểu bản tin truy vấn thông tin quản lý phiên ESM.",
+        "giai_thich": "Định danh bản tin ESM Information Request.",
         "ts": "TS 24.301 §8.3.13",
         "presence": "M"
       }
@@ -1433,7 +1428,7 @@
         "ten": "Access point name",
         "giai_thich": "Chuỗi ký tự định danh tên điểm truy cập mạng dữ liệu gói APN.",
         "ts": "TS 24.301 §9.9.4.1",
-        "presence": "M"
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -1621,7 +1616,7 @@
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M",
+        "presence": "O",
         "kieu": "Result-Code AVP"
       }
     ],
@@ -1677,7 +1672,8 @@
         "ten": "IMSI",
         "giai_thich": "Định danh thuê bao di động quốc tế IMSI.",
         "ts": "TS 29.274 §8.3",
-        "presence": "M"
+        "presence": "C",
+        "kieu": "International Mobile Subscriber Identity (IMSI)"
       },
       {
         "ten": "Sender F-TEID for Control Plane",
@@ -1689,7 +1685,7 @@
         "ten": "Serving Network",
         "giai_thich": "Mã mạng phục vụ gồm MCC và MNC.",
         "ts": "TS 29.274 §8.18",
-        "presence": "M"
+        "presence": "C"
       },
       {
         "ten": "RAT Type",
@@ -1698,13 +1694,13 @@
         "presence": "M"
       },
       {
-        "ten": "APN",
+        "ten": "Access Point Name (APN)",
         "giai_thich": "Tên điểm truy cập mạng dữ liệu gói.",
         "ts": "TS 29.274 §7.2.1",
         "presence": "M"
       },
       {
-        "ten": "Bearer Context to be created",
+        "ten": "Bearer Contexts to be created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS và TFT.",
         "ts": "TS 29.274 §8.28",
         "presence": "M",
@@ -1771,10 +1767,10 @@
         "ten": "Sender F-TEID for Control Plane",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của SGW trên giao diện S11.",
         "ts": "TS 29.274 §7.2.2",
-        "presence": "M"
+        "presence": "C"
       },
       {
-        "ten": "Bearer Context created",
+        "ten": "Bearer Contexts created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
         "presence": "M",
@@ -1835,7 +1831,8 @@
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB cần thiết lập kèm địa chỉ GTP đường hầm SGW.",
         "ts": "TS 36.413 §9.1.4.1",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABToBeSetupListCtxtSUReq"
       },
       {
         "ten": "UE Security Capabilities",
@@ -2231,7 +2228,8 @@
         "ten": "E-RAB Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB đã thiết lập kèm điểm cuối S1-U eNB.",
         "ts": "TS 36.413 §9.1.4.3",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABSetupListCtxtSURes"
       }
     ],
     "ie_bat_buoc": [
@@ -2294,10 +2292,10 @@
     "giai_thich": "Bản tin EPS NAS Activate Default EPS Bearer Context Accept do UE gửi lồng trong Attach Complete để xác nhận đã tiếp nhận kênh mang dữ liệu mặc định thành công.",
     "ie": [
       {
-        "ten": "EPS QoS",
-        "giai_thich": "Chất lượng dịch vụ của kênh mang được UE chấp thuận.",
-        "ts": "TS 24.301 §8.3.4",
-        "presence": "M"
+        "ten": "Protocol configuration options",
+        "giai_thich": "Tùy chọn cấu hình giao thức mạng bên ngoài.",
+        "ts": "TS 24.301 §9.9.4.11",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -2345,10 +2343,10 @@
         "presence": "M"
       },
       {
-        "ten": "Bearer Context modified",
+        "ten": "Bearer Contexts modified",
         "giai_thich": "Ngữ cảnh kênh mang đã cập nhật thành công.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M",
+        "presence": "C",
         "kieu": "Bearer Context"
       }
     ],
@@ -2429,10 +2427,10 @@
     "giai_thich": "Bản tin GTPv2-C Release Access Bearers Request do MME gửi sang SGW yêu cầu xóa thông tin đường hầm S1-U của trạm eNB khi UE chuyển về trạng thái nghỉ ECM-IDLE.",
     "ie": [
       {
-        "ten": "Node Type",
+        "ten": "Originating Node",
         "giai_thich": "Loại nút mạng khởi xướng yêu cầu giải phóng (MME).",
         "ts": "TS 29.274 §7.2.21",
-        "presence": "M"
+        "presence": "CO"
       }
     ],
     "ie_bat_buoc": [
@@ -2484,7 +2482,8 @@
         "ten": "UE S1AP ID pair",
         "giai_thich": "Cặp định danh gồm MME UE S1AP ID và eNB UE S1AP ID.",
         "ts": "TS 36.413 §9.1.4.6",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "UE_S1AP_IDs"
       },
       {
         "ten": "Cause",
@@ -2585,13 +2584,14 @@
         "ten": "Cause",
         "giai_thich": "Mã nguyên nhân kích hoạt thông báo dữ liệu đường xuống.",
         "ts": "TS 29.274 §8.4",
-        "presence": "M"
+        "presence": "CO"
       },
       {
         "ten": "EPS Bearer ID",
         "giai_thich": "Định danh kênh mang dữ liệu có gói tin đang chờ gửi.",
         "ts": "TS 29.274 §8.8",
-        "presence": "M"
+        "presence": "CO",
+        "kieu": "EPS Bearer ID (EBI)"
       }
     ],
     "ie_bat_buoc": [
@@ -2649,14 +2649,30 @@
         "ten": "UE Paging Identity",
         "giai_thich": "Định danh tìm gọi S-TMSI của thiết bị cần kết nối.",
         "ts": "TS 36.413 §9.1.6",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "UEPagingID"
       },
       {
         "ten": "TAI List",
         "giai_thich": "Danh sách các vùng theo dõi cần phát sóng tìm gọi.",
         "ts": "TS 36.413 §9.2.3.16",
         "presence": "M",
-        "kieu": "TAI"
+        "kieu": "TAI",
+        "asn1": "TAIList"
+      },
+      {
+        "ten": "UEIdentityIndexValue",
+        "giai_thich": "Chỉ số băm định danh UE phục vụ chu kỳ lắng nghe paging DRX.",
+        "ts": "TS 36.413 §9.1.6",
+        "presence": "M",
+        "asn1": "UEIdentityIndexValue"
+      },
+      {
+        "ten": "CNDomain",
+        "giai_thich": "Miền mạng lõi phát bản tin tìm gọi (PS hoặc CS domain).",
+        "ts": "TS 36.413 §9.1.6",
+        "presence": "M",
+        "asn1": "CNDomain"
       }
     ],
     "ie_bat_buoc": [
@@ -2710,10 +2726,11 @@
         "presence": "M"
       },
       {
-        "ten": "Short MAC",
+        "ten": "Message authentication code (short)",
         "giai_thich": "Mã xác thực toàn vẹn 16 bit rút gọn bảo vệ yêu cầu dịch vụ.",
         "ts": "TS 24.301 §9.9.3.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Short MAC"
       }
     ],
     "ie_bat_buoc": [
@@ -2855,7 +2872,7 @@
         "ten": "T3412 value",
         "giai_thich": "Chu kỳ timer cập nhật vùng theo dõi định kỳ mới.",
         "ts": "TS 24.301 §8.2.26",
-        "presence": "M"
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -2885,7 +2902,7 @@
     "ie": [
       {
         "ten": "Tracking area update complete message identity",
-        "giai_thich": "Định danh bản tin hoàn tất cập nhật vùng theo dõi.",
+        "giai_thich": "Định danh bản tin Tracking Area Update Complete.",
         "ts": "TS 24.301 §8.2.27",
         "presence": "M"
       }
@@ -2913,13 +2930,14 @@
         "ten": "IMSI",
         "giai_thich": "Định danh thuê bao di động quốc tế của thiết bị.",
         "ts": "TS 29.274 §8.3",
-        "presence": "M"
+        "presence": "C",
+        "kieu": "International Mobile Subscriber Identity (IMSI)"
       },
       {
-        "ten": "S10 MME F-TEID",
+        "ten": "S3/S16/S10/N26 Address and TEID for Control Plane",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME mới trên giao diện S10.",
         "ts": "TS 29.274 §7.3.5",
-        "presence": "M"
+        "presence": "C"
       }
     ],
     "ie_bat_buoc": [
@@ -2954,7 +2972,7 @@
         "presence": "M"
       },
       {
-        "ten": "MM Context",
+        "ten": "MME/SGSN/AMF UE MM Context",
         "giai_thich": "Ngữ cảnh quản lý di động chứa khóa K_ASME và thông số an ninh.",
         "ts": "TS 29.274 §7.3.6",
         "presence": "C"
@@ -3016,6 +3034,12 @@
         "giai_thich": "Định danh GUTI của thiết bị tắt nguồn.",
         "ts": "TS 24.301 §9.9.3.12",
         "presence": "M"
+      },
+      {
+        "ten": "NAS key set identifier",
+        "giai_thich": "Thông tin bắt buộc NAS key set identifier theo chuẩn TS 24.301 §8.2.11.1.",
+        "ts": "TS 24.301 §8.2.11.1",
+        "presence": "M"
       }
     ],
     "ie_bat_buoc": [
@@ -3054,6 +3078,12 @@
         "giai_thich": "Định danh GUTI của thuê bao.",
         "ts": "TS 24.301 §9.9.3.12",
         "presence": "M"
+      },
+      {
+        "ten": "NAS key set identifier",
+        "giai_thich": "Thông tin bắt buộc NAS key set identifier theo chuẩn TS 24.301 §8.2.11.1.",
+        "ts": "TS 24.301 §8.2.11.1",
+        "presence": "M"
       }
     ],
     "ie_bat_buoc": [
@@ -3083,7 +3113,7 @@
     "ie": [
       {
         "ten": "Detach accept message identity",
-        "giai_thich": "Định danh bản tin chấp thuận ngắt kết nối.",
+        "giai_thich": "Định danh bản tin Detach Accept.",
         "ts": "TS 24.301 §8.2.10.1",
         "presence": "M"
       }
@@ -3190,13 +3220,21 @@
         "ten": "GUMMEI",
         "giai_thich": "Định danh toàn cầu của nút MME đang phục vụ thuê bao.",
         "ts": "TS 36.423 §9.2.16",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "GUMMEI_ID"
       },
       {
         "ten": "UE Context Information",
         "giai_thich": "Ngữ cảnh thuê bao chứa thông tin kênh mang E-RAB và bối cảnh an ninh AS.",
         "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
+      },
+      {
+        "ten": "UE_HistoryInformation",
+        "giai_thich": "Thông tin lịch sử di chuyển các ô LTE của thiết bị.",
+        "ts": "TS 36.423 §9.1.1.1",
+        "presence": "M",
+        "asn1": "UE_HistoryInformation"
       }
     ],
     "ie_bat_buoc": [
@@ -3407,7 +3445,8 @@
         "ten": "E-RAB to Be Switched in DL List",
         "giai_thich": "Danh sách kênh mang E-RAB cần chuyển hướng đường truyền GTP-U.",
         "ts": "TS 36.413 §9.1.5.8",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABToBeSwitchedDLList"
       },
       {
         "ten": "TAI",
@@ -3420,6 +3459,20 @@
         "giai_thich": "Định danh ô mạng toàn cầu của cell đích.",
         "ts": "TS 36.413 §9.2.1.38",
         "presence": "M"
+      },
+      {
+        "ten": "SourceMME_UE_S1AP_ID",
+        "giai_thich": "Định danh UE tại MME nguồn phục vụ định tuyến luồng điều khiển.",
+        "ts": "TS 36.413 §9.1.5.8",
+        "presence": "M",
+        "asn1": "SourceMME_UE_S1AP_ID"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Năng lực thuật toán mật mã và bảo toàn vẹn dữ liệu của UE.",
+        "ts": "TS 36.413 §9.1.5.8",
+        "presence": "M",
+        "asn1": "UESecurityCapabilities"
       }
     ],
     "ie_bat_buoc": [
@@ -3661,13 +3714,28 @@
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang cần thiết lập tại trạm đích.",
         "ts": "TS 36.413 §9.1.5.4",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABToBeSetupListHOReq"
       },
       {
         "ten": "Source to Target Transparent Container",
         "giai_thich": "Container chứa ngữ cảnh RRC trạm nguồn.",
         "ts": "TS 36.413 §9.2.1.56",
         "presence": "M"
+      },
+      {
+        "ten": "UESecurityCapabilities",
+        "giai_thich": "Khả năng bảo mật EEA/EIA của UE hỗ trợ trên mạng E-UTRAN.",
+        "ts": "TS 36.413 §9.1.5.4",
+        "presence": "M",
+        "asn1": "UESecurityCapabilities"
+      },
+      {
+        "ten": "SecurityContext",
+        "giai_thich": "Ngữ cảnh bảo mật gồm chỉ số khóa và tham số bảo mật phiên chuyển giao.",
+        "ts": "TS 36.413 §9.1.5.4",
+        "presence": "M",
+        "asn1": "SecurityContext"
       }
     ],
     "ie_bat_buoc": [
@@ -3735,7 +3803,8 @@
         "ten": "E-RABs Admitted List",
         "giai_thich": "Danh sách các kênh mang E-RAB được chấp thuận tiếp nhận.",
         "ts": "TS 36.413 §9.1.5.5",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABAdmittedList"
       },
       {
         "ten": "Target to Source Transparent Container",
@@ -3861,7 +3930,8 @@
         "ten": "eNB Status Transfer Transparent Container",
         "giai_thich": "Container đóng gói số đếm PDCP SN và HFN.",
         "ts": "TS 36.413 §9.2.1.31",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "eNB_StatusTransfer_TransparentContainer"
       }
     ],
     "ie_bat_buoc": [
@@ -4262,7 +4332,7 @@
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M",
+        "presence": "O",
         "kieu": "Result-Code AVP"
       }
     ],
@@ -4351,7 +4421,8 @@
         "ten": "Destination-Host",
         "giai_thich": "Tên định danh máy chủ PGW tiếp nhận.",
         "ts": "RFC 6733 §6.5",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Host AVP"
       },
       {
         "ten": "Re-Auth-Request-Type",
@@ -4364,7 +4435,7 @@
         "giai_thich": "Quy tắc cài đặt chính sách cước và mức QoS QCI 1 cho luồng thoại.",
         "ts": "TS 29.212 §5.3.2",
         "presence": "O",
-        "kieu": "Charging-Rule-Install AVP"
+        "kieu": "Charging-Rule-Install AVP (All access types)"
       }
     ],
     "ie_bat_buoc": [
@@ -4451,7 +4522,7 @@
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M",
+        "presence": "O",
         "kieu": "Result-Code AVP"
       }
     ],
@@ -4497,7 +4568,7 @@
     "giai_thich": "Bản tin GTPv2-C Create Bearer Request do PGW/SGW gửi sang MME yêu cầu thiết lập kênh mang chuyên dụng Dedicated Bearer (QCI 1) phục vụ truyền luồng âm thanh VoLTE.",
     "ie": [
       {
-        "ten": "Bearer Context to be created",
+        "ten": "Bearer Contexts",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS (QCI 1), TFT và S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
         "presence": "M",
@@ -4507,7 +4578,8 @@
         "ten": "Linked EPS Bearer ID",
         "giai_thich": "Định danh EPS Bearer mặc định liên kết với bearer chuyên dụng này.",
         "ts": "TS 24.301 §9.9.4.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Linked EPS bearer identity"
       }
     ],
     "ie_bat_buoc": [
@@ -4552,7 +4624,8 @@
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang thoại cần thiết lập kèm tham số QCI 1 và địa chỉ S1-U SGW.",
         "ts": "TS 36.413 §9.1.3.1",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABToBeSetupListBearerSUReq"
       }
     ],
     "ie_bat_buoc": [
@@ -4593,9 +4666,16 @@
         "presence": "M"
       },
       {
-        "ten": "Traffic flow aggregate",
+        "ten": "TFT",
         "giai_thich": "Bộ lọc luồng gói tin TFT định tuyến gói âm thanh RTP vào kênh mang.",
         "ts": "TS 24.301 §9.9.4.15",
+        "presence": "M",
+        "kieu": "Traffic flow aggregate description"
+      },
+      {
+        "ten": "Linked EPS bearer identity",
+        "giai_thich": "Thông tin bắt buộc Linked EPS bearer identity theo chuẩn TS 24.301 §8.3.3.",
+        "ts": "TS 24.301 §8.3.3",
         "presence": "M"
       }
     ],
@@ -4668,10 +4748,10 @@
     "giai_thich": "Bản tin EPS NAS Activate Dedicated EPS Bearer Context Accept do UE gửi trả lời mạng báo cáo đã kích hoạt kênh mang thoại chuyên dụng thành công.",
     "ie": [
       {
-        "ten": "EPS QoS",
-        "giai_thich": "Chất lượng dịch vụ kênh mang thoại được UE phê duyệt.",
-        "ts": "TS 24.301 §8.3.1",
-        "presence": "M"
+        "ten": "Protocol configuration options",
+        "giai_thich": "Tùy chọn cấu hình giao thức mạng bên ngoài.",
+        "ts": "TS 24.301 §9.9.4.11",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -4709,7 +4789,8 @@
         "ten": "E-RAB Setup List",
         "giai_thich": "Danh sách kênh mang thoại đã kích hoạt kèm điểm cuối S1-U eNB.",
         "ts": "TS 36.413 §9.1.3.2",
-        "presence": "O"
+        "presence": "O",
+        "asn1": "E_RABSetupListBearerSURes"
       }
     ],
     "ie_bat_buoc": [
@@ -4744,7 +4825,7 @@
         "presence": "M"
       },
       {
-        "ten": "Bearer Context created",
+        "ten": "Bearer Contexts",
         "giai_thich": "Ngữ cảnh kênh mang đã kích hoạt kèm S1-U eNB F-TEID.",
         "ts": "TS 29.274 §8.28",
         "presence": "M",
@@ -5063,7 +5144,8 @@
         "ten": "E-RAB to Be Released List",
         "giai_thich": "Danh sách kênh mang thoại cần giải phóng khỏi cấu hình trạm gốc.",
         "ts": "TS 36.413 §9.1.3.5",
-        "presence": "M"
+        "presence": "M",
+        "asn1": "E_RABToBeReleasedList"
       }
     ],
     "ie_bat_buoc": [
@@ -5127,7 +5209,7 @@
     "ie": [
       {
         "ten": "Deactivate EPS bearer context accept message identity",
-        "giai_thich": "Định danh bản tin chấp thuận giải phóng kênh mang.",
+        "giai_thich": "Định danh bản tin Deactivate EPS Bearer Context Accept.",
         "ts": "TS 24.301 §8.3.11",
         "presence": "M"
       }
@@ -5167,7 +5249,8 @@
         "ten": "E-RAB Release List",
         "giai_thich": "Danh sách kênh mang đã thu hồi tài nguyên thành công.",
         "ts": "TS 36.413 §9.1.3.6",
-        "presence": "O"
+        "presence": "O",
+        "asn1": "E_RABReleaseListBearerRelComp"
       }
     ],
     "ie_bat_buoc": [
@@ -5196,16 +5279,16 @@
     "giai_thich": "Bản tin GTPv2-C Delete Bearer Request do SGW gửi sang MME yêu cầu xóa kênh mang chuyên dụng trên giao diện S11.",
     "ie": [
       {
-        "ten": "Linked EPS Bearer ID",
+        "ten": "Linked EPS Bearer ID (LBI)",
         "giai_thich": "Định danh kênh mang mặc định liên kết của phiên.",
         "ts": "TS 29.274 §7.2.9.2",
-        "presence": "M"
+        "presence": "C"
       },
       {
         "ten": "EPS Bearer IDs",
         "giai_thich": "Danh sách các kênh mang chuyên dụng cần giải phóng.",
         "ts": "TS 29.274 §7.2.9.2",
-        "presence": "M"
+        "presence": "C"
       }
     ],
     "ie_bat_buoc": [

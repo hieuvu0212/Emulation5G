@@ -1,0 +1,26 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.3.5",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "IMSI": "C",
+    "GUTI": "C",
+    "Routeing Area Identity(RAI)": "C",
+    "Packet TMSI(P-TMSI)": "C",
+    "P-TMSI Signature": "C",
+    "Complete TAU request message": "C",
+    "S3/S16/S10/N26 Address and TEID for Control Plane": "C",
+    "UDP Source Port Number": "C",
+    "RAT Type": "C",
+    "Indication": "CO",
+    "Hop Counter": "O",
+    "Target PLMN ID": "CO",
+    "MME/S4-SGSN LDN": "O",
+    "SGSN node name": "CO",
+    "MME node name": "CO",
+    "SGSN Number": "O",
+    "SGSN Identifier": "O",
+    "MME Identifier": "O",
+    "CIoT Optimizations Support Indication": "CO",
+    "Private Extension": "O"
+  }
+}

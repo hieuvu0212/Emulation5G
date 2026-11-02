@@ -1,12 +1,34 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.212/s/5.6.4",
+  "bang": "<RA-Request> ABNF Definition",
   "ie": {
     "Session-Id": "M",
-    "Auth-Session-State": "M",
+    "DRMP": "O",
+    "Auth-Application-Id": "M",
     "Origin-Host": "M",
     "Origin-Realm": "M",
     "Destination-Realm": "M",
-    "Re-Auth-Type": "M",
-    "Charging-Rule-Install": "O"
+    "Destination-Host": "M",
+    "Re-Auth-Request-Type": "M",
+    "Session-Release-Cause": "O",
+    "Origin-State-Id": "O",
+    "OC-Supported-Features": "O",
+    "Event-Trigger": "O",
+    "Event-Report-Indication": "O",
+    "Charging-Rule-Remove": "O",
+    "Charging-Rule-Install": "O",
+    "Default-EPS-Bearer-QoS": "O",
+    "QoS-Information": "O",
+    "Default-QoS-Information": "O",
+    "Revalidation-Time": "O",
+    "Usage-Monitoring-Information": "O",
+    "PCSCF-Restoration-Indication": "O",
+    "Conditional-Policy-Information": "O",
+    "Removal-Of-Access": "O",
+    "IP-CAN-Type": "O",
+    "PRA-Install": "O",
+    "PRA-Remove": "O",
+    "CSG-Information-Reporting": "O",
+    "PC-Session-Recovery-Status": "O"
   }
 }

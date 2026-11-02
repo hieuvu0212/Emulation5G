@@ -1,8 +1,11 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.12",
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.12.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "5GS de-registration type": "M",
+    "De-registration type": "M",
     "ngKSI": "M",
-    "5GS mobile identity": "M"
+    "5GS mobile identity": "M",
+    "Unavailability information": "O",
+    "NAS message container": "O"
   }
 }

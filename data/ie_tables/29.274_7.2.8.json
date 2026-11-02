@@ -1,7 +1,33 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.8",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
     "Cause": "M",
-    "Bearer Contexts modified": "C"
+    "MSISDN": "C",
+    "Linked EPS Bearer ID": "C",
+    "APN Restriction": "C",
+    "Protocol Configuration Options (PCO)": "C",
+    "Bearer Contexts modified": "C",
+    "Bearer Contexts marked for removal": "C",
+    "Change Reporting Action": "C",
+    "CSG Information Reporting Action": "CO",
+    "H(e)NB Information Reporting": "CO",
+    "Charging Gateway Name": "C",
+    "Charging Gateway Address": "C",
+    "PGW-FQ-CSID": "C",
+    "SGW-FQ-CSID": "C",
+    "Recovery": "C",
+    "SGW LDN": "O",
+    "PGW LDN": "O",
+    "Indication Flags": "CO",
+    "Presence Reporting Area Action": "CO",
+    "PGW's node level Load Control Information": "O",
+    "PGW's APN level Load Control Information": "O",
+    "SGW's node level Load Control Information": "O",
+    "PGW's Overload Control Information": "O",
+    "SGW's Overload Control Information": "O",
+    "PDN Connection Charging ID": "CO",
+    "PGW Change Info": "CO",
+    "Private Extension": "O"
   }
 }

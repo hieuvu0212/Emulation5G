@@ -1,10 +1,19 @@
 {
-  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.3",
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.3.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
   "ie": {
-    "EPS bearer identity": "M",
-    "Procedure transaction identity": "M",
     "Linked EPS bearer identity": "M",
     "EPS QoS": "M",
-    "TFT": "M"
+    "TFT": "M",
+    "Transaction identifier": "O",
+    "Negotiated QoS": "O",
+    "Negotiated LLC SAPI": "O",
+    "Radio priority": "O",
+    "Packet flow Identifier": "O",
+    "Protocol configuration options": "O",
+    "WLAN offload indication": "O",
+    "NBIFOM container": "O",
+    "Extended protocol configuration options": "O",
+    "Extended EPS QoS": "O"
   }
 }

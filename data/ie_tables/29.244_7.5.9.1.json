@@ -1,0 +1,16 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.9.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Cause": "M",
+    "Offending IE": "C",
+    "Update BAR": "C",
+    "PFCPSRRsp-Flags": "C",
+    "CP F-SEID": "O",
+    "N4-u F-TEID": "O",
+    "Alternative SMF IP Address": "O",
+    "PGW-C/SMF FQ-CSID": "O",
+    "Group Id": "C",
+    "Node ID": "C"
+  }
+}

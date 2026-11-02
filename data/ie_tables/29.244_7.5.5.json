@@ -1,7 +1,23 @@
 {
-  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5",
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5.1",
+  "bang": "Table 7.5.3.1-5: for encoding.",
   "ie": {
     "Cause": "M",
-    "Offending IE": "C"
+    "Offending IE": "C",
+    "Created PDR": "C",
+    "Load Control Information": "O",
+    "Overload Control Information": "O",
+    "Usage Report": "C",
+    "Failed Rule ID": "C",
+    "Additional Usage Reports Information": "C",
+    "Created/Updated Traffic Endpoint": "C",
+    "TSC Management Information": "C",
+    "ATSSS Control Parameters": "C",
+    "Updated PDR": "C",
+    "Packet Rate Status Report": "C",
+    "Partial Failure Information": "C",
+    "MBS Session N4 Information": "C",
+    "TL-Container": "C",
+    "MoQ Information": "C"
   }
 }

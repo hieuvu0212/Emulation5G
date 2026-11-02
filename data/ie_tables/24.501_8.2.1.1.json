@@ -1,0 +1,11 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.1.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "ngKSI": "M",
+    "ABBA": "M",
+    "Authentication parameter RAND (5G authentication challenge)": "O",
+    "Authentication parameter AUTN (5G authentication challenge)": "O",
+    "EAP message": "O"
+  }
+}

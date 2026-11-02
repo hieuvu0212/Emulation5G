@@ -1,0 +1,27 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.1.1",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "PDU session ID": "M",
+    "PTI": "M",
+    "Integrity protection maximum data rate": "M",
+    "PDU session type": "O",
+    "SSC mode": "O",
+    "5GSM capability": "O",
+    "Maximum number of supported packet filters": "O",
+    "Always-on PDU session requested": "O",
+    "SM PDU DN request container": "O",
+    "Extended protocol configuration options": "O",
+    "IP header compression configuration": "O",
+    "DS-TT Ethernet port MAC address": "O",
+    "UE-DS-TT residence time": "O",
+    "Port management information container": "O",
+    "Ethernet header compression configuration": "O",
+    "Suggested interface identifier": "O",
+    "Service-level-AA container": "O",
+    "Requested MBS container": "O",
+    "PDU session pair ID": "O",
+    "RSN": "O",
+    "URSP rule enforcement reports": "O"
+  }
+}

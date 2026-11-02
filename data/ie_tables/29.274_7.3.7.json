@@ -1,0 +1,15 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.3.7",
+  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "ie": {
+    "Cause": "M",
+    "Indication flags": "C",
+    "Forwarding F-TEID": "CO",
+    "Bearer Contexts": "CO",
+    "SGSN Number": "CO",
+    "MME number for MT SMS": "CO",
+    "SGSN Identifier for MT SMS": "CO",
+    "MME Identifier for MT SMS": "CO",
+    "Private Extension": "O"
+  }
+}
