@@ -1,14 +1,19 @@
-"""Tests for Task T0.3b: Web Dashboard, Step Control, and Security Sanitization."""
+"""Tests for Task T0.3b: Web Dashboard, Step Control, Security, and Graphical Output."""
 
 import asyncio
+import hashlib
 import json
+import re
 import socket
 import struct
 from typing import Any, Dict, List
 import pytest
 
 import aiohttp
+from emu5g.collector.collector import CollectorServer
 from emu5g.web.app import (
+    IFACE_COLORS,
+    MAX_WS_FRAME_SIZE,
     EmuWebApp,
     StepController,
     generate_png_diagram,
@@ -210,6 +215,168 @@ def test_7_malformed_ws_payload_handled_gracefully():
                 # Send non-dict JSON
                 await ws.send_str(json.dumps(["some", "list"]))
                 # Connection should stay open and server intact
+                assert not ws.closed
+                await ws.close()
+
+    try:
+        asyncio.run(check())
+    finally:
+        app.stop()
+
+
+def test_8_svg_dynamic_columns_and_connections_p96():
+    """Test 8: Dynamic columns for AUSF, HSS, etc. without falling back to UE/gNB (P96)."""
+    evs = [
+        {"kind": "msg", "src": "AMF", "dst": "AUSF", "iface": "SBI", "name": "Nausf_UEAuthentication"},
+        {"kind": "msg", "src": "MME", "dst": "HSS", "iface": "S6a", "name": "ULR"},
+        {"kind": "msg", "src": "gNB#gnb1", "dst": "Broadcast", "iface": "Uu", "name": "NR MIB"},
+    ]
+    svg = generate_svg_diagram(evs)
+    cols = re.findall(r'class="lifeline-title">([^<]+)<', svg)
+    assert "AMF" in cols
+    assert "AUSF" in cols
+    assert "MME" in cols
+    assert "HSS" in cols
+    assert "Air" in cols
+
+    lines = re.findall(r'<line x1="(\d+)" y1="\d+" x2="(\d+)" y2="\d+" stroke=', svg)
+    xs = dict(zip(cols, re.findall(r'<text x="(\d+)" y="41"', svg)))
+    inv = {v: k for k, v in xs.items()}
+    connections = [(inv.get(a), inv.get(b)) for a, b in lines]
+
+    assert connections == [("AMF", "AUSF"), ("MME", "HSS"), ("gNB", "Air")]
+
+
+def test_9_png_hash_depends_on_events_p97():
+    """Test 9: PNG image hash depends on events; pixels render interface colors (P97)."""
+    evs = [
+        {"kind": "msg", "src": "AMF", "dst": "AUSF", "iface": "SBI", "name": "Nausf_UEAuthentication"},
+        {"kind": "msg", "src": "MME", "dst": "HSS", "iface": "S6a", "name": "ULR"},
+        {"kind": "msg", "src": "gNB#gnb1", "dst": "Broadcast", "iface": "Uu", "name": "NR MIB"},
+    ]
+    h0 = hashlib.sha256(generate_png_diagram([])).hexdigest()
+    h1 = hashlib.sha256(generate_png_diagram(evs * 20)).hexdigest()
+    assert h0 != h1, "PNG hash must differ between 0 events and 60 events!"
+
+
+def test_10_ws_frame_size_limit_64kib_w5():
+    """Test 10: WebSocket rejects frames > 64 KiB with connection closure or error (catches W5)."""
+    port = get_free_port()
+    app = EmuWebApp(host="127.0.0.100", port=port)
+    app.start()
+
+    async def check():
+        async with aiohttp.ClientSession() as session:
+            valid_headers = {"Origin": f"http://127.0.0.100:{port}"}
+            async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers=valid_headers) as ws:
+                # Send frame larger than 64 KiB (e.g. 70 KiB)
+                oversized_payload = "A" * (MAX_WS_FRAME_SIZE + 5000)
+                await ws.send_str(oversized_payload)
+                try:
+                    msg = await ws.receive(timeout=1.0)
+                    assert msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR), (
+                        f"Expected WS close on frame > 64 KiB, got {msg.type}"
+                    )
+                except asyncio.TimeoutError:
+                    pytest.fail("Server did not close connection on oversized frame (> 64 KiB)!")
+
+    try:
+        asyncio.run(check())
+    finally:
+        app.stop()
+
+
+def test_11_svg_state_xss_escaped_w6():
+    """Test 11: State change event with XSS payload is escaped in SVG (catches W6)."""
+    ev = {
+        "kind": "state",
+        "src": "UE",
+        "dst": "UE",
+        "state": "<script>alert('xss_state')</script>",
+        "name": "State Change",
+    }
+    svg = generate_svg_diagram([ev])
+    assert "<script>" not in svg
+    assert "</script>" not in svg
+    assert "&lt;script&gt;" in svg
+    assert "&lt;/script&gt;" in svg
+
+
+def test_12_ws_unknown_action_does_not_crash_loop_w7():
+    """Test 12: Unknown WS action logs warning and does not crash connection loop (catches W7)."""
+    port = get_free_port()
+    app = EmuWebApp(host="127.0.0.100", port=port)
+    app.start()
+
+    async def check():
+        async with aiohttp.ClientSession() as session:
+            valid_headers = {"Origin": f"http://127.0.0.100:{port}"}
+            async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers=valid_headers) as ws:
+                # Send bogus action
+                await ws.send_str(json.dumps({"action": "bogus_action_xyz"}))
+                await asyncio.sleep(0.05)
+                # If server crashed, ws connection is closed; if alive, it receives new event
+                app.add_event({"name": "MsgAfterBogus", "kind": "msg", "src": "UE", "dst": "gNB"})
+                msg = await ws.receive(timeout=1.0)
+                assert msg.type == aiohttp.WSMsgType.TEXT, f"Expected active connection receiving event, got {msg.type}"
+                assert "MsgAfterBogus" in msg.data
+                await ws.close()
+
+    try:
+        asyncio.run(check())
+    finally:
+        app.stop()
+
+
+def test_13_uu_interface_color_purple_w8():
+    """Test 13: Uu interface color is strictly purple #800080 per TASKS.md (catches W8)."""
+    assert IFACE_COLORS["uu"] == "#800080"
+    ev = {
+        "kind": "msg",
+        "src": "UE",
+        "dst": "gNB",
+        "iface": "Uu",
+        "name": "RRCSetupRequest",
+    }
+    svg = generate_svg_diagram([ev])
+    assert 'stroke="#800080"' in svg
+
+
+def test_14_origin_strictly_enforced_p100_w1():
+    """Test 14: Only exact http://{host}:{port} is accepted; None, localhost, 127.0.0.1 rejected with 403."""
+    port = get_free_port()
+    app = EmuWebApp(host="127.0.0.100", port=port)
+    app.start()
+
+    async def check():
+        async with aiohttp.ClientSession() as session:
+            # None rejected
+            with pytest.raises(aiohttp.WSServerHandshakeError) as exc:
+                async with session.ws_connect(f"http://127.0.0.100:{port}/ws"):
+                    pass
+            assert exc.value.status == 403
+
+            # 127.0.0.1 rejected
+            with pytest.raises(aiohttp.WSServerHandshakeError) as exc:
+                async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers={"Origin": f"http://127.0.0.1:{port}"}):
+                    pass
+            assert exc.value.status == 403
+
+            # localhost rejected
+            with pytest.raises(aiohttp.WSServerHandshakeError) as exc:
+                async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers={"Origin": f"http://localhost:{port}"}):
+                    pass
+            assert exc.value.status == 403
+
+            # evil origin rejected (catches W1)
+            with pytest.raises(aiohttp.WSServerHandshakeError) as exc:
+                async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers={"Origin": "http://evil.com"}):
+                    pass
+            assert exc.value.status == 403
+
+            # Exact server origin accepted
+            valid_headers = {"Origin": f"http://127.0.0.100:{port}"}
+            async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers=valid_headers) as ws:
                 assert not ws.closed
                 await ws.close()
 

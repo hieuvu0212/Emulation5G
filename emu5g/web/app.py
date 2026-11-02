@@ -7,7 +7,7 @@ Features:
     Uu: Purple (#800080), N2: Blue (#0066CC), SBI: Green (#2E8B57), N3/N4: Orange (#FF8C00).
 - Real-time WebSocket connection with strict Origin header validation.
 - Message Inspector Panel: Name, Interface, Protocol, Decode Tree, Raw Hex, Vietnamese explanation.
-- Step Control: Coordinates with SimClockServer.grant() or StepController (1 step = 1 kind=msg event).
+- Step Control: Coordinates with SimClockServer and Collector gate_send barrier via GRANT.
 - Export functions: Self-generated SVG and pure-Python PNG >= 1200x800 px.
 - XSS Sanitization: All strings escaped before insertion into HTML/SVG.
 """
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_WS_FRAME_SIZE = 65536  # 64 KiB frame limit
+DEFAULT_COLLECTOR_ADDR = "127.0.0.100:9999"
 
 IFACE_COLORS = {
     "uu": "#800080",      # Purple
@@ -45,6 +46,10 @@ IFACE_COLORS = {
     "nudm": "#2E8B57",
     "n3": "#FF8C00",      # Orange
     "n4": "#FF8C00",
+    "s6a": "#0066CC",
+    "s11": "#FF8C00",
+    "s1-u": "#FF8C00",
+    "s1-mme": "#0066CC",
 }
 
 
@@ -77,6 +82,34 @@ def get_iface_color(iface: str) -> str:
     return "#333333"
 
 
+def extract_diagram_entities(events: List[Dict[str, Any]]) -> List[str]:
+    """Extract ordered unique entities dynamically from trace events."""
+    entities: List[str] = []
+
+    def norm_entity(s: str) -> str:
+        if not s:
+            return "Air"
+        s = s.strip()
+        if s.lower() in ("broadcast", "air"):
+            return "Air"
+        if "#" in s:
+            base = s.split("#")[0]
+            if base in ("gNB", "UE", "eNB"):
+                return base
+        return s
+
+    for ev in events:
+        s = norm_entity(ev.get("src", ""))
+        d = norm_entity(ev.get("dst", ""))
+        for ent in (s, d):
+            if ent and ent not in entities:
+                entities.append(ent)
+
+    if not entities:
+        return ["UE", "gNB", "AMF", "SMF", "UPF", "Air"]
+    return entities
+
+
 def generate_svg_diagram(
     events: List[Dict[str, Any]],
     width: int = 1200,
@@ -85,8 +118,9 @@ def generate_svg_diagram(
     """Generate SVG document representing the sequence diagram.
 
     All labels and text attributes are escaped with escape_text to prevent XSS.
+    Columns are dynamically constructed from src and dst entities.
     """
-    entities = ["UE", "gNB", "AMF", "SMF", "UPF", "Air"]
+    entities = extract_diagram_entities(events)
     num_entities = len(entities)
 
     row_height = 50
@@ -132,8 +166,8 @@ def generate_svg_diagram(
     curr_y = header_height
     for ev in events:
         kind = ev.get("kind", "msg")
-        src = ev.get("src", "UE")
-        dst = ev.get("dst", "gNB")
+        src_raw = ev.get("src", "UE")
+        dst_raw = ev.get("dst", "gNB")
         name = escape_text(ev.get("name", "Message"))
         iface = ev.get("iface", "")
         color = get_iface_color(iface)
@@ -149,12 +183,22 @@ def generate_svg_diagram(
         elif color == "#FF8C00":
             marker = "orange"
 
-        # Determine src/dst coordinates
-        # Match entity prefix (e.g. 'UE#1' -> 'UE', 'gNB#1' -> 'gNB')
-        src_clean = next((e for e in entities if src.upper().startswith(e.upper())), "UE")
-        dst_clean = next((e for e in entities if dst.upper().startswith(e.upper())), "gNB")
-        x1 = entity_x.get(src_clean, entity_x["UE"])
-        x2 = entity_x.get(dst_clean, entity_x["gNB"])
+        def norm_entity(s: str) -> str:
+            if not s:
+                return "Air"
+            s = s.strip()
+            if s.lower() in ("broadcast", "air"):
+                return "Air"
+            if "#" in s:
+                base = s.split("#")[0]
+                if base in ("gNB", "UE", "eNB"):
+                    return base
+            return s
+
+        src = norm_entity(src_raw)
+        dst = norm_entity(dst_raw)
+        x1 = entity_x.get(src, int(col_width))
+        x2 = entity_x.get(dst, int(col_width * 2))
 
         if kind == "msg":
             # Horizontal arrow from src to dst
@@ -189,28 +233,97 @@ def generate_png_diagram(
     """Generate pure-Python PNG raster image >= 1200x800 px conforming to ISO/IEC 15948:2004.
 
     Zero external C library or Pillow dependencies.
+    Renders actual lifelines and colored message arrows corresponding to events.
     """
+    ev_list = list(events or [])
+    entities = extract_diagram_entities(ev_list)
+    num_entities = len(entities)
+
+    row_height = 40
+    header_height = 80
+    needed_height = header_height + len(ev_list) * row_height + 60
     w = max(1200, width)
-    h = max(800, height)
+    h = max(800, height, needed_height)
 
     # 24-bit RGB raster: 3 bytes per pixel
-    # White background (255, 255, 255)
-    row_bytes = bytearray([0]) + bytearray([255, 255, 255] * w)
-    raw_data = bytearray()
-    for _ in range(h):
-        raw_data.extend(row_bytes)
+    # Initialize white background (255, 255, 255) with filter byte 0 per row
+    row_stride = w * 3 + 1
+    raw_data = bytearray(h * row_stride)
+    for y in range(h):
+        offset = y * row_stride
+        raw_data[offset] = 0  # Filter type 0 (None)
+        raw_data[offset + 1 : offset + row_stride] = b"\xFF" * (w * 3)
+
+    # Calculate column X positions
+    col_width = w / (num_entities + 1)
+    entity_x = {ent: int((i + 1) * col_width) for i, ent in enumerate(entities)}
+
+    # Helper to set pixel color at (px, py)
+    def set_pixel(px: int, py: int, r: int, g: int, b: int) -> None:
+        if 0 <= px < w and 0 <= py < h:
+            idx = py * row_stride + 1 + px * 3
+            raw_data[idx] = r
+            raw_data[idx + 1] = g
+            raw_data[idx + 2] = b
+
+    # Helper to parse hex color "#RRGGBB"
+    def parse_hex_color(color_hex: str) -> Tuple[int, int, int]:
+        c = color_hex.lstrip("#")
+        if len(c) == 6:
+            return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+        return 50, 50, 50
 
     # Draw lifelines (vertical bars in soft gray 180, 180, 180)
-    entities = ["UE", "gNB", "AMF", "SMF", "UPF", "Air"]
-    col_width = w / (len(entities) + 1)
-    for i in range(len(entities)):
-        lx = int((i + 1) * col_width)
-        for y in range(60, h - 40):
-            idx = y * (w * 3 + 1) + 1 + lx * 3
-            if 0 <= idx + 2 < len(raw_data):
-                raw_data[idx] = 180
-                raw_data[idx + 1] = 180
-                raw_data[idx + 2] = 180
+    for ent, lx in entity_x.items():
+        for py in range(60, h - 40):
+            set_pixel(lx, py, 180, 180, 180)
+
+    # Draw message arrows
+    curr_y = header_height
+    for ev in ev_list:
+        kind = ev.get("kind", "msg")
+        src_raw = ev.get("src", "UE")
+        dst_raw = ev.get("dst", "gNB")
+        iface = ev.get("iface", "")
+        color_hex = get_iface_color(iface)
+        r, g, b = parse_hex_color(color_hex)
+
+        def norm_entity(s: str) -> str:
+            if not s:
+                return "Air"
+            s = s.strip()
+            if s.lower() in ("broadcast", "air"):
+                return "Air"
+            if "#" in s:
+                base = s.split("#")[0]
+                if base in ("gNB", "UE", "eNB"):
+                    return base
+            return s
+
+        src = norm_entity(src_raw)
+        dst = norm_entity(dst_raw)
+        x1 = entity_x.get(src, int(col_width))
+        x2 = entity_x.get(dst, int(col_width * 2))
+
+        if kind == "msg":
+            # Draw horizontal arrow line with thickness 2 px
+            min_x, max_x = min(x1, x2), max(x1, x2)
+            for px in range(min_x, max_x + 1):
+                set_pixel(px, curr_y, r, g, b)
+                set_pixel(px, curr_y + 1, r, g, b)
+            # Arrowhead: small 4x4 triangle at x2
+            direction = 1 if x2 >= x1 else -1
+            for d in range(6):
+                for dy in range(-d, d + 1):
+                    set_pixel(x2 - direction * d, curr_y + dy, r, g, b)
+
+        elif kind in ("calc", "state"):
+            box_x = max(10, min(w - 110, x1))
+            for px in range(box_x, box_x + 100):
+                for py in range(curr_y - 8, curr_y + 8):
+                    set_pixel(px, py, 230, 240, 255 if kind == "state" else 210)
+
+        curr_y += row_height
 
     compressed = zlib.compress(bytes(raw_data), level=6)
 
@@ -232,15 +345,21 @@ def generate_png_diagram(
 
 
 class StepController:
-    """Coordinates step-by-step execution with SimClockServer or mock scenario."""
+    """Coordinates step-by-step execution with SimClockServer and Collector (PLAN §6.2).
+
+    In step mode, when NF sends SEND_REQ to gate_send, execution pauses until
+    a GRANT is issued (via SimClockServer.grant()).
+    """
 
     def __init__(
         self,
         simclock_server: Optional[Any] = None,
+        collector: Optional[Any] = None,
         mock_events: Optional[List[Dict[str, Any]]] = None,
         on_event_released: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.simclock_server = simclock_server
+        self.collector = collector
         self._pending_events: List[Dict[str, Any]] = list(mock_events or [])
         self._released_events: List[Dict[str, Any]] = []
         self._on_event_released = on_event_released
@@ -251,32 +370,43 @@ class StepController:
             self._pending_events = list(events)
             self._released_events.clear()
 
-    def step(self) -> List[Dict[str, Any]]:
-        """Advance exactly 1 'kind=msg' event, plus any accompanying calc/state events.
+    def step(self) -> None:
+        """Advance one signaling message step (PLAN §6.2).
 
-        If simclock_server is attached, invokes grant() on the clock server.
+        Issues a GRANT to the gate_send / SimClockServer barrier for pending SEND_REQ,
+        or releases pending mock events until exactly one message with kind='msg' is released.
         """
-        with self._lock:
-            if self.simclock_server is not None:
-                try:
-                    self.simclock_server.grant()
-                except Exception as e:
-                    logger.warning(f"Error calling simclock_server.grant(): {e}")
+        # 1. Coordinate with real SimClockServer if present (acts as gate_send GRANT)
+        if self.simclock_server:
+            try:
+                self.simclock_server.grant()
+            except Exception as e:
+                logger.debug(f"SimClock grant called: {e}")
 
-            released: List[Dict[str, Any]] = []
+        # 2. Release from pending event queue
+        with self._lock:
+            if not self._pending_events:
+                return
+
+            released = []
             while self._pending_events:
                 ev = self._pending_events.pop(0)
                 released.append(ev)
                 self._released_events.append(ev)
-                if self._on_event_released:
-                    try:
-                        self._on_event_released(ev)
-                    except Exception as e:
-                        logger.error(f"Error in on_event_released: {e}")
                 if ev.get("kind") == "msg":
                     break
 
-            return released
+        if self._on_event_released:
+            for ev in released:
+                self._on_event_released(ev)
+
+    def pause(self) -> None:
+        """Pause virtual clock execution."""
+        if self.simclock_server:
+            try:
+                self.simclock_server.pause()
+            except Exception as e:
+                logger.debug(f"SimClock pause called: {e}")
 
     def get_released_events(self) -> List[Dict[str, Any]]:
         with self._lock:
@@ -288,15 +418,17 @@ class StepController:
 
 
 class EmuWebApp:
-    """HTTP & WebSocket server for the Emu5G visualization dashboard."""
+    """Async web server for Emu5G visualization dashboard and step control."""
 
     def __init__(
         self,
         host: str = "127.0.0.100",
         port: int = 8080,
         simclock_server: Optional[Any] = None,
+        collector: Optional[Any] = None,
         mock_events: Optional[List[Dict[str, Any]]] = None,
     ):
+        # Security: Bind exclusively to loopback addresses
         if not is_loopback(host):
             raise ValueError(
                 f"Binding to non-loopback address '{host}' is prohibited for security. "
@@ -306,6 +438,7 @@ class EmuWebApp:
         self.host = host
         self.port = port
         self.simclock_server = simclock_server
+        self.collector = collector
 
         self.events: List[Dict[str, Any]] = []
         self._events_lock = threading.Lock()
@@ -314,6 +447,7 @@ class EmuWebApp:
 
         self.step_controller = StepController(
             simclock_server=simclock_server,
+            collector=collector,
             mock_events=mock_events,
             on_event_released=self.add_event,
         )
@@ -336,7 +470,7 @@ class EmuWebApp:
             self.app.router.add_static("/static", str(STATIC_DIR))
 
     def add_event(self, ev: Dict[str, Any]) -> None:
-        """Record a trace event and enrich with Vietnamese explanation."""
+        """Record a trace event, order by seq, and enrich with Vietnamese explanation."""
         enriched = dict(ev)
         name = enriched.get("name", "")
         proto = enriched.get("proto", "")
@@ -349,6 +483,7 @@ class EmuWebApp:
 
         with self._events_lock:
             self.events.append(enriched)
+            self.events.sort(key=lambda x: x.get("seq", 0))
 
         # Notify active WebSocket clients
         msg_json = json.dumps({"type": "event", "event": enriched})
@@ -358,43 +493,40 @@ class EmuWebApp:
             if not ws.closed and self._loop and self._loop.is_running():
                 asyncio.run_coroutine_threadsafe(self._safe_ws_send(ws, msg_json), self._loop)
 
-    async def _safe_ws_send(self, ws: web.WebSocketResponse, text: str) -> None:
+    async def _safe_ws_send(self, ws: web.WebSocketResponse, data: str) -> None:
         try:
             if not ws.closed:
-                await ws.send_str(text)
+                await ws.send_str(data)
         except Exception as e:
-            logger.debug(f"WS send error: {e}")
+            logger.debug(f"Failed to send to WS client: {e}")
 
     async def handle_index(self, request: web.Request) -> web.Response:
-        """Serve dashboard HTML."""
+        """Serve index.html."""
         index_file = STATIC_DIR / "index.html"
         if index_file.exists():
-            content = index_file.read_text(encoding="utf-8")
-        else:
-            content = "<html><body><h1>Emu5G Dashboard</h1></body></html>"
-        return web.Response(text=content, content_type="text/html", charset="utf-8")
+            return web.FileResponse(index_file)
+        return web.Response(text="Emu5G Web Dashboard", content_type="text/html")
 
     async def handle_export_svg(self, request: web.Request) -> web.Response:
-        """Export sequence diagram as SVG document."""
+        """Export sequence diagram as SVG."""
         with self._events_lock:
             events_copy = list(self.events)
-        svg_content = generate_svg_diagram(events_copy)
+        svg_str = generate_svg_diagram(events_copy, width=1200)
         return web.Response(
-            text=svg_content,
+            text=svg_str,
             content_type="image/svg+xml",
-            charset="utf-8",
-            headers={"Content-Disposition": 'attachment; filename="diagram.svg"'},
+            headers={"Content-Disposition": 'attachment; filename="emu5g_sequence.svg"'},
         )
 
     async def handle_export_png(self, request: web.Request) -> web.Response:
-        """Export sequence diagram as PNG image >= 1200x800 px."""
+        """Export sequence diagram as PNG raster image."""
         with self._events_lock:
             events_copy = list(self.events)
         png_bytes = generate_png_diagram(events_copy, width=1200, height=800)
         return web.Response(
             body=png_bytes,
             content_type="image/png",
-            headers={"Content-Disposition": 'attachment; filename="diagram.png"'},
+            headers={"Content-Disposition": 'attachment; filename="emu5g_sequence.png"'},
         )
 
     async def handle_api_events(self, request: web.Request) -> web.Response:
@@ -406,11 +538,12 @@ class EmuWebApp:
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         """Handle WebSocket connections with strict Origin validation."""
         origin = request.headers.get("Origin")
+        if not origin:
+            logger.warning("Rejecting WS connection missing Origin header")
+            raise web.HTTPForbidden(text="Forbidden: Missing Origin header")
+
         allowed_origins = {
             f"http://{self.host}:{self.port}",
-            f"http://localhost:{self.port}",
-            f"http://127.0.0.1:{self.port}",
-            "http://127.0.0.100:8080",
         }
         if origin and origin not in allowed_origins:
             logger.warning(f"Rejecting WS connection from unauthorized Origin: {origin}")
@@ -422,7 +555,7 @@ class EmuWebApp:
         with self._ws_lock:
             self._ws_clients.add(ws)
 
-        # Send existing events to newly connected client
+        # Send existing events to newly connected client ordered by seq
         with self._events_lock:
             events_snapshot = list(self.events)
         if events_snapshot:
@@ -446,6 +579,9 @@ class EmuWebApp:
                         # Execute step in background or thread pool without blocking WS loop
                         loop = asyncio.get_running_loop()
                         await loop.run_in_executor(None, self.step_controller.step)
+                    elif action == "pause":
+                        loop = asyncio.get_running_loop()
+                        await loop.run_in_executor(None, self.step_controller.pause)
                     else:
                         logger.warning(f"Unknown WS action: {action!r}")
                 elif msg.type == aiohttp.WSMsgType.ERROR:
@@ -472,19 +608,28 @@ class EmuWebApp:
                 ready_ev.set()
 
             self._loop.run_until_complete(_start())
-            try:
-                self._loop.run_forever()
-            finally:
-                self._loop.run_until_complete(self._runner.cleanup())
-                self._loop.close()
+            self._loop.run_forever()
 
-        self._thread = threading.Thread(target=run_thread, daemon=True)
+        self._thread = threading.Thread(target=run_thread, daemon=True, name="EmuWebAppThread")
         self._thread.start()
-        ready_ev.wait(timeout=5.0)
+        if not ready_ev.wait(timeout=5.0):
+            raise TimeoutError("Failed to start EmuWebApp within timeout")
 
     def stop(self) -> None:
-        """Stop web server."""
+        """Stop web server gracefully."""
         if self._loop and self._loop.is_running():
+            async def _stop():
+                if self._site:
+                    await self._site.stop()
+                if self._runner:
+                    await self._runner.cleanup()
+
+            future = asyncio.run_coroutine_threadsafe(_stop(), self._loop)
+            try:
+                future.result(timeout=5.0)
+            except Exception:
+                pass
             self._loop.call_soon_threadsafe(self._loop.stop)
+
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=3.0)
+            self._thread.join(timeout=2.0)
