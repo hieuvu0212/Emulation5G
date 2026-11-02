@@ -6,10 +6,12 @@ Adheres to 3GPP TS 38.331 and PLAN §8.4 (using clock.call_at, no time.sleep).
 """
 
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
+import uuid
 import yaml
 
 from emu5g.common.simclock import LocalClock
+from emu5g.common.trace import make_trace_event
 from emu5g.rrc.nr_broadcast import (
     build_default_mib,
     build_default_sib1,
@@ -62,6 +64,7 @@ class GnbBroadcaster:
         cell_cfg: Optional[Dict[str, Any]] = None,
         broadcast_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        run_id: Optional[str] = None,
     ):
         self.cell_id = cell_id
         self.clock = clock
@@ -69,27 +72,48 @@ class GnbBroadcaster:
         self.tac = tac
         self.cell_identity = pci
         self.cell_barred = cell_barred
+        self.p_max_dbm = 23
+        self.neighbors: List[Dict[str, Any]] = []
+        self.run_id = run_id or str(uuid.uuid4())
 
         # Check cell_cfg or load from radio_config.yaml
+        cfg_all: Dict[str, Any] = {}
         if cell_cfg is None:
             try:
                 with open("radio_config.yaml", "r", encoding="utf-8") as f:
-                    cfg_all = yaml.safe_load(f)
+                    cfg_all = yaml.safe_load(f) or {}
                     cell_cfg = cfg_all.get("cells", {}).get(cell_id, {})
             except Exception:
                 cell_cfg = {}
+        else:
+            try:
+                with open("radio_config.yaml", "r", encoding="utf-8") as f:
+                    cfg_all = yaml.safe_load(f) or {}
+            except Exception:
+                cfg_all = {}
 
         if cell_cfg:
             if "pci" in cell_cfg:
                 self.pci = int(cell_cfg["pci"])
             if "tac" in cell_cfg:
                 self.tac = int(cell_cfg["tac"])
-            if "cell_id" in cell_cfg:
+            if "cell_identity" in cell_cfg:
+                self.cell_identity = int(cell_cfg["cell_identity"])
+            elif "cell_id" in cell_cfg:
                 self.cell_identity = int(cell_cfg["cell_id"])
             elif "cellIdentity" in cell_cfg:
                 self.cell_identity = int(cell_cfg["cellIdentity"])
             if "cell_barred" in cell_cfg:
                 self.cell_barred = str(cell_cfg["cell_barred"])
+            if "p_max_dbm" in cell_cfg:
+                self.p_max_dbm = int(cell_cfg["p_max_dbm"])
+            if "neighbors" in cell_cfg:
+                for n in cell_cfg.get("neighbors", []):
+                    target_cell = n.get("cell", "")
+                    target_pci = cfg_all.get("cells", {}).get(target_cell, {}).get("pci", 2)
+                    q_off_db = n.get("q_offset_db", 0)
+                    q_off_str = f"dB{int(q_off_db)}"
+                    self.neighbors.append({"physCellId": int(target_pci), "q-OffsetCell": q_off_str})
 
             if "q_rxlevmin_dbm" in cell_cfg:
                 dbm = cell_cfg["q_rxlevmin_dbm"]
@@ -146,24 +170,23 @@ class GnbBroadcaster:
         mib_bytes = encode_mib(mib_val)
         mib_hex = mib_bytes.hex()
 
-        event = {
-            "run_id": "sim_run",
-            "src": f"gNB#{self.cell_id}",
-            "dst": "Broadcast",
-            "iface": "Uu",
-            "msg_type": "BROADCAST",
-            "source_id": self.cell_id,
-            "pci": self.pci,
-            "proto": "nr-rrc",
-            "channel": "nr-rrc.bcch.bch",
-            "name": "NR MIB",
-            "raw_hex": mib_hex,
-            "kind": "msg",
-            "ts_sim_ms": current_time_ms,
-            "sfn_msb": sfn_msb,
-            "cell_barred": self.cell_barred,
-            "schema_version": 1,
-        }
+        event = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=current_time_ms,
+            src=self.cell_id,
+            dst="Broadcast",
+            kind="msg",
+            name="NR MIB",
+            proto="nr-rrc",
+            iface="Uu",
+            channel="nr-rrc.bcch.bch",
+            raw_hex=mib_hex,
+            msg_type="BROADCAST",
+            source_id=self.cell_id,
+            pci=self.pci,
+            sfn_msb=sfn_msb,
+            cell_barred=self.cell_barred,
+        )
 
         if self.broadcast_callback:
             try:
@@ -190,27 +213,27 @@ class GnbBroadcaster:
             q_rxlevmin=self.q_rxlevmin_field,
             tac=self.tac,
             cell_id=self.cell_identity,
+            p_max=self.p_max_dbm,
         )
         sib1_bytes = encode_sib1(sib1_val)
         sib1_hex = sib1_bytes.hex()
 
-        event = {
-            "run_id": "sim_run",
-            "src": f"gNB#{self.cell_id}",
-            "dst": "Broadcast",
-            "iface": "Uu",
-            "msg_type": "BROADCAST",
-            "source_id": self.cell_id,
-            "pci": self.pci,
-            "proto": "nr-rrc",
-            "channel": "nr-rrc.bcch.dl.sch",
-            "name": "NR SIB1",
-            "raw_hex": sib1_hex,
-            "kind": "msg",
-            "ts_sim_ms": current_time_ms,
-            "q_rxlevmin_field": self.q_rxlevmin_field,
-            "schema_version": 1,
-        }
+        event = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=current_time_ms,
+            src=self.cell_id,
+            dst="Broadcast",
+            kind="msg",
+            name="NR SIB1",
+            proto="nr-rrc",
+            iface="Uu",
+            channel="nr-rrc.bcch.dl.sch",
+            raw_hex=sib1_hex,
+            msg_type="BROADCAST",
+            source_id=self.cell_id,
+            pci=self.pci,
+            q_rxlevmin_field=self.q_rxlevmin_field,
+        )
 
         if self.broadcast_callback:
             try:
@@ -234,26 +257,25 @@ class GnbBroadcaster:
         self.si1_count += 1
 
         sib2_val = build_default_sib2(q_rxlevmin=self.q_rxlevmin_field)
-        sib3_val = build_default_sib3(neigh_pci=2, q_offset="dB0")
+        sib3_val = build_default_sib3(intra_freq_neigh_cell_list=self.neighbors if self.neighbors else None)
         si1_val = build_system_information([("sib2", sib2_val), ("sib3", sib3_val)])
         si1_bytes = encode_system_information(si1_val)
 
-        event = {
-            "run_id": "sim_run",
-            "src": f"gNB#{self.cell_id}",
-            "dst": "Broadcast",
-            "iface": "Uu",
-            "msg_type": "BROADCAST",
-            "source_id": self.cell_id,
-            "pci": self.pci,
-            "proto": "nr-rrc",
-            "channel": "nr-rrc.bcch.dl.sch",
-            "name": "SystemInformation",
-            "raw_hex": si1_bytes.hex(),
-            "kind": "msg",
-            "ts_sim_ms": current_time_ms,
-            "schema_version": 1,
-        }
+        event = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=current_time_ms,
+            src=self.cell_id,
+            dst="Broadcast",
+            kind="msg",
+            name="SystemInformation",
+            proto="nr-rrc",
+            iface="Uu",
+            channel="nr-rrc.bcch.dl.sch",
+            raw_hex=si1_bytes.hex(),
+            msg_type="BROADCAST",
+            source_id=self.cell_id,
+            pci=self.pci,
+        )
 
         if self.broadcast_callback:
             try:
@@ -281,22 +303,21 @@ class GnbBroadcaster:
         si2_val = build_system_information([("sib4", sib4_val), ("sib5", sib5_val)])
         si2_bytes = encode_system_information(si2_val)
 
-        event = {
-            "run_id": "sim_run",
-            "src": f"gNB#{self.cell_id}",
-            "dst": "Broadcast",
-            "iface": "Uu",
-            "msg_type": "BROADCAST",
-            "source_id": self.cell_id,
-            "pci": self.pci,
-            "proto": "nr-rrc",
-            "channel": "nr-rrc.bcch.dl.sch",
-            "name": "SystemInformation",
-            "raw_hex": si2_bytes.hex(),
-            "kind": "msg",
-            "ts_sim_ms": current_time_ms,
-            "schema_version": 1,
-        }
+        event = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=current_time_ms,
+            src=self.cell_id,
+            dst="Broadcast",
+            kind="msg",
+            name="SystemInformation",
+            proto="nr-rrc",
+            iface="Uu",
+            channel="nr-rrc.bcch.dl.sch",
+            raw_hex=si2_bytes.hex(),
+            msg_type="BROADCAST",
+            source_id=self.cell_id,
+            pci=self.pci,
+        )
 
         if self.broadcast_callback:
             try:

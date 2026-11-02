@@ -15,8 +15,10 @@ Implements:
 
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
+import uuid
 
 from emu5g.common.simclock import LocalClock, TimerHandle
+from emu5g.common.trace import make_trace_event
 from emu5g.radio.channel import measure
 from emu5g.rrc.cell_selection import check_s_criterion
 
@@ -92,7 +94,9 @@ class CellReselectionManager:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         radio_config_path: str = "radio_config.yaml",
         always_measure_neighbors: bool = True,
+        always_measure_intra_freq: bool = False,
         on_reselect: Optional[Callable[[str, int], None]] = None,
+        run_id: Optional[str] = None,
     ):
         self.ue_id = ue_id
         self.clock = clock
@@ -100,7 +104,9 @@ class CellReselectionManager:
         self.trace_callback = trace_callback
         self.radio_config_path = radio_config_path
         self.always_measure_neighbors = always_measure_neighbors
+        self.always_measure_intra_freq = always_measure_intra_freq
         self.on_reselect = on_reselect
+        self.run_id = run_id or str(uuid.uuid4())
 
         # Active timer state
         self.active_timer_target: Optional[str] = None
@@ -222,35 +228,36 @@ class CellReselectionManager:
 
             # Emit TraceEvent (kind='calc') per PLAN §5
             if self.trace_callback:
-                trace_ev = {
-                    "run_id": "rrc_reselection",
+                calc_details = {
+                    "ue_id": self.ue_id,
+                    "serving_cell": serving_cell_id,
+                    "target_cell": neigh_id,
+                    "Rs": round(rs, 2),
+                    "Rn": round(rn, 2),
+                    "Qmeas_s": round(rsrp_s, 2),
+                    "Qmeas_n": round(rsrp_n, 2),
+                    "Qhyst": round(q_hyst, 2),
+                    "Qoffset": round(q_offset, 2),
+                    "Qoffsettemp": 0.0,
+                    "neighbor_suitable": n_suitable,
+                    "Srxlev_n": round(s_rxlev_n, 2),
+                    "timer_start_ms": self.active_timer_start_ms,
+                    "Treselection_s": t_reselection_s,
+                    "time_camped_ms": (now_ms - camped_start_time_ms) if camped_start_time_ms is not None else 0,
                     "ts_sim_ms": now_ms,
-                    "src": self.ue_id,
-                    "dst": neigh_id,
-                    "iface": "Uu",
-                    "proto": "nr-rrc",
-                    "name": "R-Criterion Evaluation",
-                    "kind": "calc",
-                    "calc": {
-                        "ue_id": self.ue_id,
-                        "serving_cell": serving_cell_id,
-                        "target_cell": neigh_id,
-                        "Rs": round(rs, 2),
-                        "Rn": round(rn, 2),
-                        "Qmeas_s": round(rsrp_s, 2),
-                        "Qmeas_n": round(rsrp_n, 2),
-                        "Qhyst": round(q_hyst, 2),
-                        "Qoffset": round(q_offset, 2),
-                        "Qoffsettemp": 0.0,
-                        "neighbor_suitable": n_suitable,
-                        "Srxlev_n": round(s_rxlev_n, 2),
-                        "timer_start_ms": self.active_timer_start_ms,
-                        "Treselection_s": t_reselection_s,
-                        "time_camped_ms": (now_ms - camped_start_time_ms) if camped_start_time_ms is not None else 0,
-                        "ts_sim_ms": now_ms,
-                    },
-                    "schema_version": 1,
                 }
+                trace_ev = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=self.ue_id,
+                    dst=neigh_id,
+                    kind="calc",
+                    name="R-Criterion Evaluation",
+                    proto="nr-rrc",
+                    iface="Uu",
+                    ue=self.ue_id,
+                    calc=calc_details,
+                )
                 try:
                     self.trace_callback(trace_ev)
                 except Exception as e:

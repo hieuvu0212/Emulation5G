@@ -96,6 +96,7 @@ def build_default_sib1(
     tac: int = 1,
     cell_id: int = 1,
     cell_reserved: str = "notReserved",
+    p_max: Optional[int] = 23,
 ) -> Dict[str, Any]:
     """Construct SIB1 ASN.1 dictionary per TS 38.331 §6.2.2.
 
@@ -167,7 +168,7 @@ def build_default_sib1(
                         "carrierBandwidth": 273,
                     }
                 ],
-                "p-Max": 23,
+                "p-Max": p_max if p_max is not None else 23,
             },
             "initialUplinkBWP": {
                 "genericParameters": {
@@ -299,8 +300,11 @@ def build_default_sib2(
 def build_default_sib3(
     neigh_pci: int = 2,
     q_offset: str = "dB0",
+    intra_freq_neigh_cell_list: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Construct SIB3 ASN.1 dictionary per TS 38.331 §6.2.2."""
+    if intra_freq_neigh_cell_list is not None:
+        return {"intraFreqNeighCellList": intra_freq_neigh_cell_list}
     return {
         "intraFreqNeighCellList": [
             {

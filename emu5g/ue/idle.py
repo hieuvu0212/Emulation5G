@@ -11,8 +11,11 @@ Handles:
 from binascii import unhexlify
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
+import uuid
+import yaml
 
 from emu5g.common.simclock import LocalClock
+from emu5g.common.trace import make_trace_event
 from emu5g.radio.channel import measure
 from emu5g.rrc.cell_reselection import (
     CellReselectionManager,
@@ -30,6 +33,7 @@ from emu5g.rrc.nr_broadcast import decode_mib, decode_sib1, derive_full_sfn
 logger = logging.getLogger(__name__)
 
 MAX_BROADCAST_PAYLOAD_BYTES = 65536
+SELECTION_WINDOW_MS = 160
 
 
 class UeIdleController:
@@ -41,11 +45,24 @@ class UeIdleController:
         clock: LocalClock,
         position: Tuple[float, float] = (0.0, 0.0),
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        run_id: Optional[str] = None,
+        always_measure_intra_freq: bool = False,
+        always_measure_neighbors: bool = False,
     ):
         self.ue_id = ue_id
         self.clock = clock
         self.position = position
         self.trace_callback = trace_callback
+        self.run_id = run_id or str(uuid.uuid4())
+
+        self.power_class_dbm: float = 23.0
+        try:
+            with open("radio_config.yaml", "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+                if "ue" in cfg and "power_class_dbm" in cfg["ue"]:
+                    self.power_class_dbm = float(cfg["ue"]["power_class_dbm"])
+        except Exception:
+            pass
 
         self.state: str = STATE_ANY_CELL_SELECTION
         self.camped_cell_id: Optional[str] = None
@@ -53,6 +70,12 @@ class UeIdleController:
         self.camped_start_time_ms: Optional[int] = None
         self.last_srxlev: Optional[float] = None
         self.latest_full_sfn: Optional[int] = None
+
+        # Selection window (160 ms virtual time per Review 16 §5.2 / Review 17 §5.4)
+        self.SELECTION_WINDOW_MS = SELECTION_WINDOW_MS
+        self._selection_window_active: bool = False
+        self._selection_window_start_ms: Optional[int] = None
+        self._best_initial_srxlev: float = -999.0
 
         # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, sib2, sib3, rsrp
         self._cell_cache: Dict[str, Dict[str, Any]] = {}
@@ -64,6 +87,17 @@ class UeIdleController:
             get_position=lambda: self.position,
             trace_callback=self.trace_callback,
             on_reselect=self._on_cell_reselected,
+            run_id=self.run_id,
+            always_measure_intra_freq=always_measure_intra_freq or always_measure_neighbors,
+        )
+
+    def _on_initial_selection_window_expired(self) -> None:
+        """Callback when the initial 160 ms selection window expires."""
+        self._selection_window_active = False
+        self._best_initial_srxlev = -999.0
+        logger.info(
+            f"UE {self.ue_id}: Initial cell selection window closed. "
+            f"State={self.state}, Camped cell={self.camped_cell_id}"
         )
 
     def _on_cell_reselected(self, new_cell_id: str, new_pci: int) -> None:
@@ -79,19 +113,19 @@ class UeIdleController:
         )
         cb = self.trace_callback
         if cb is not None:
-            reselect_ev = {
-                "run_id": "rrc_reselection",
-                "ts_sim_ms": self.camped_start_time_ms,
-                "src": self.ue_id,
-                "dst": new_cell_id,
-                "iface": "Uu",
-                "proto": "nr-rrc",
-                "name": f"Cell Reselection to {new_cell_id}",
-                "kind": "state",
-                "state": STATE_CAMPED_NORMALLY,
-                "cell_id": new_cell_id,
-                "schema_version": 1,
-            }
+            reselect_ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=self.camped_start_time_ms,
+                src=self.ue_id,
+                dst=new_cell_id,
+                kind="state",
+                name=f"Cell Reselection to {new_cell_id}",
+                proto="nr-rrc",
+                iface="Uu",
+                ue=self.ue_id,
+                state=STATE_CAMPED_NORMALLY,
+                cell_id=new_cell_id,
+            )
             try:
                 cb(reselect_ev)
             except Exception as e:
@@ -109,10 +143,17 @@ class UeIdleController:
         Untrusted payload parsing:
         - If raw_hex is corrupt or decode fails, logs WARNING and safely returns False.
         - Validates size limit.
+        - Validates PCI in 0..1007.
+        - Classifies strictly by channel (nr-rrc.bcch.bch or nr-rrc.bcch.dl.sch).
 
         Returns:
             True if message was valid and processed; False if discarded or malformed.
         """
+        pci = msg.get("pci")
+        if not isinstance(pci, int) or not (0 <= pci <= 1007):
+            logger.warning(f"UE {self.ue_id}: Discarding broadcast message with invalid PCI: {pci!r}")
+            return False
+
         source_id = msg.get("source_id", "unknown")
         raw_hex = msg.get("raw_hex", "")
         proto = msg.get("proto", "")
@@ -135,14 +176,13 @@ class UeIdleController:
         if source_id not in self._cell_cache:
             self._cell_cache[source_id] = {
                 "cell_id": source_id,
-                "pci": msg.get("pci", 1),
+                "pci": pci,
                 "cell_barred": "notBarred",
                 "q_rxlevmin_field": None,
                 "rsrp_dbm": msg.get("rsrp_dbm", -140.0),
             }
         cache = self._cell_cache[source_id]
-        if "pci" in msg:
-            cache["pci"] = int(msg["pci"])
+        cache["pci"] = pci
 
         # Qrxlevmeas must come from channel.measure() according to UE position (P74)
         try:
@@ -156,8 +196,8 @@ class UeIdleController:
         except Exception as e:
             logger.warning(f"UE {self.ue_id}: Failed to measure channel for {source_id}: {e}")
 
-        # Decode based on channel
-        if channel == "nr-rrc.bcch.bch" or "MIB" in msg.get("name", ""):
+        # Decode based strictly on channel
+        if channel == "nr-rrc.bcch.bch":
             try:
                 mib_val = decode_mib(raw_bytes)
                 mib_inner = mib_val["message"][1]
@@ -177,7 +217,7 @@ class UeIdleController:
                 logger.warning(f"UE {self.ue_id}: Failed to decode MIB from {source_id}: {e}")
                 return False
 
-        elif channel == "nr-rrc.bcch.dl.sch" or "SIB" in msg.get("name", ""):
+        elif channel == "nr-rrc.bcch.dl.sch":
             try:
                 val = decode_sib1(raw_bytes)
                 choice_type = val["message"][1][0]
@@ -186,7 +226,16 @@ class UeIdleController:
                     q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
                     cache["q_rxlevmin_field"] = q_rxlevmin
                     cache["q_qualmin_db"] = sib1_inner["cellSelectionInfo"].get("q-QualMin")
-                    logger.debug(f"UE {self.ue_id}: Received SIB1 from {source_id}: q-RxLevMin={q_rxlevmin}")
+                    freq_ul = (
+                        sib1_inner.get("servingCellConfigCommon", {})
+                        .get("uplinkConfigCommon", {})
+                        .get("frequencyInfoUL", {})
+                    )
+                    cache["p-Max"] = freq_ul.get("p-Max")
+                    logger.debug(
+                        f"UE {self.ue_id}: Received SIB1 from {source_id}: "
+                        f"q-RxLevMin={q_rxlevmin}, p-Max={cache.get('p-Max')}"
+                    )
                 elif choice_type == "systemInformation":
                     si_inner = val["message"][1][1]
                     sib_list = si_inner.get("criticalExtensions", (None, {}))[1].get("sib-TypeAndInfo", [])
@@ -202,14 +251,26 @@ class UeIdleController:
             except Exception as e:
                 logger.warning(f"UE {self.ue_id}: Failed to decode SIB1 from {source_id}: {e}")
                 return False
+        else:
+            logger.warning(f"UE {self.ue_id}: Discarding message on unhandled channel: {channel!r}")
+            return False
 
         # If both MIB (or default) and SIB1 are available, evaluate S-criterion
         if cache.get("q_rxlevmin_field") is not None:
-            if self.state == STATE_CAMPED_NORMALLY:
+            if self.state == STATE_CAMPED_NORMALLY and not self._selection_window_active:
                 if source_id == self.camped_cell_id:
                     self.evaluate_cell(source_id)
                 self.evaluate_reselection()
             else:
+                # Initial cell selection window: wait up to SELECTION_WINDOW_MS to pick strongest
+                if not self._selection_window_active:
+                    self._selection_window_active = True
+                    self._selection_window_start_ms = self.clock.now_ms()
+                    self._best_initial_srxlev = -999.0
+                    self.clock.call_at(
+                        self._selection_window_start_ms + self.SELECTION_WINDOW_MS,
+                        self._on_initial_selection_window_expired,
+                    )
                 self.evaluate_cell(source_id)
 
         return True
@@ -239,10 +300,17 @@ class UeIdleController:
         rsrq = cache.get("rsrq_db")
         q_qual = cache.get("q_qualmin_db")
 
+        p_max_val = cache.get("p-Max")
+        if p_max_val is not None:
+            p_compensation = max(float(p_max_val) - float(self.power_class_dbm), 0.0)
+        else:
+            p_compensation = 0.0
+
         suitable, s_rxlev, details = check_s_criterion(
             rsrp_meas_dbm=rsrp,
             q_rxlevmin_field=q_min,
             cell_barred=barred,
+            p_compensation_db=p_compensation,
             rsrq_meas_db=rsrq,
             q_qualmin_db=q_qual,
         )
@@ -254,33 +322,43 @@ class UeIdleController:
         # Emit TraceEvent for sequence diagram calculation visualization
         if self.trace_callback:
             trace_ev = {
-                "run_id": "rrc_s_crit",
-                "ts_sim_ms": self.clock.now_ms(),
-                "src": self.ue_id,
-                "dst": cell_id,
-                "iface": "Uu",
-                "proto": "nr-rrc",
-                "name": "S-Criterion Evaluation",
-                "kind": "calc",
-                "calc": details,
-                "schema_version": 1,
+                **make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self.clock.now_ms(),
+                    src=self.ue_id,
+                    dst=cell_id,
+                    kind="calc",
+                    name="S-Criterion Evaluation",
+                    proto="nr-rrc",
+                    iface="Uu",
+                    ue=self.ue_id,
+                    calc=details,
+                )
             }
             try:
                 self.trace_callback(trace_ev)
             except Exception as e:
                 logger.error(f"Error in trace_callback: {e}")
 
+        old_state = self.state
         self.last_srxlev = s_rxlev
         if suitable:
-            if self.camped_cell_id != cell_id:
-                self.camped_start_time_ms = self.clock.now_ms()
-            self.state = STATE_CAMPED_NORMALLY
-            self.camped_cell_id = cell_id
-            self.camped_pci = cache.get("pci", 1)
-            logger.info(
-                f"UE {self.ue_id}: Cell {cell_id} suitable (Srxlev={s_rxlev:.2f} > 0, barred={barred}). "
-                f"State -> {STATE_CAMPED_NORMALLY}"
-            )
+            should_camp = True
+            if self._selection_window_active and self.camped_cell_id is not None and cell_id != self.camped_cell_id:
+                if s_rxlev <= self._best_initial_srxlev:
+                    should_camp = False
+
+            if should_camp:
+                if self.camped_cell_id != cell_id:
+                    self.camped_start_time_ms = self.clock.now_ms()
+                self.state = STATE_CAMPED_NORMALLY
+                self.camped_cell_id = cell_id
+                self.camped_pci = cache.get("pci", 1)
+                self._best_initial_srxlev = max(self._best_initial_srxlev, s_rxlev)
+                logger.info(
+                    f"UE {self.ue_id}: Cell {cell_id} suitable (Srxlev={s_rxlev:.2f} > 0, barred={barred}). "
+                    f"State -> {STATE_CAMPED_NORMALLY}"
+                )
         else:
             if self.camped_cell_id == cell_id:
                 self.camped_cell_id = None
@@ -293,6 +371,26 @@ class UeIdleController:
                 f"UE {self.ue_id}: Cell {cell_id} not suitable (Srxlev={s_rxlev:.2f}, barred={barred}). "
                 f"State -> {self.state}"
             )
+
+        if self.trace_callback and old_state != self.state:
+            state_ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=self.clock.now_ms(),
+                src=self.ue_id,
+                dst=cell_id,
+                kind="state",
+                name="RRC State Change",
+                proto="nr-rrc",
+                iface="Uu",
+                ue=self.ue_id,
+                state={"old_state": old_state, "new_state": self.state},
+            )
+            try:
+                self.trace_callback(state_ev)
+            except Exception as e:
+                logger.error(f"Error in trace_callback: {e}")
+
+        return suitable, s_rxlev
 
         return suitable, s_rxlev
 

@@ -23,6 +23,9 @@ rach:
   ra_response_window_ms: 10
   preamble_trans_max: 10
 
+ue:
+  power_class_dbm: 23
+
 cells:
   gnb1:
     rat: "5G NR"
@@ -34,6 +37,11 @@ cells:
     scs_khz: 30
     pci: 1
     tac: 1
+    cell_identity: 1
+    p_max_dbm: 23
+    neighbors:
+      - cell: gnb2
+        q_offset_db: 0
     position: [0.0, 0.0]
     p_tx_dbm: 46.0
     q_rxlevmin_dbm: -120
@@ -48,6 +56,11 @@ cells:
     scs_khz: 30
     pci: 2
     tac: 2
+    cell_identity: 2
+    p_max_dbm: 23
+    neighbors:
+      - cell: gnb1
+        q_offset_db: 0
     position: [1200.0, 0.0]
     p_tx_dbm: 46.0
     q_rxlevmin_dbm: -120

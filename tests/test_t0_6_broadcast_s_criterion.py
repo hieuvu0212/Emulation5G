@@ -518,3 +518,230 @@ def test_14_ue_camped_normally_ignores_second_cell_sib1():
     # State must remain Camped Normally on gnb1!
     assert ue.state == STATE_CAMPED_NORMALLY
     assert ue.camped_cell_id == "gnb1"
+
+
+def test_15_pcompensation_from_sib1_p_max(tmp_path):
+    """Test 15: SIB1 p-Max=26, PPowerClass=23 -> Pcompensation=3 dB, Srxlev reduced by 3 dB (P84)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    evs = []
+    ue = UeIdleController(ue_id="ue_p84", clock=clock, position=(50.0, 0.0), trace_callback=evs.append)
+
+    s1 = build_default_sib1(q_rxlevmin=-60)
+    s1["message"][1][1]["servingCellConfigCommon"]["uplinkConfigCommon"]["frequencyInfoUL"]["p-Max"] = 26
+    s1_hex = encode_sib1(s1).hex()
+    mib_hex = encode_mib(build_default_mib()).hex()
+
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
+
+    calcs = [e["calc"] for e in evs if e.get("kind") == "calc" and e.get("name") == "S-Criterion Evaluation"]
+    assert calcs, "Expected S-Criterion Evaluation calc event"
+    c = calcs[-1]
+    assert c["Pcompensation_db"] == 3.0
+    # Expected Srxlev = Qrxlevmeas - Qrxlevmin - Pcompensation
+    expected_srxlev = c["Qrxlevmeas_dbm"] - c["Qrxlevmin_dbm"] - 3.0
+    assert abs(c["Srxlev"] - expected_srxlev) < 0.01
+
+
+def test_16_pci_validation_discards_invalid(tmp_path):
+    """Test 16: PCI outside 0..1007 or non-integer discarded without raising exception (P85)."""
+    mib_hex = encode_mib(build_default_mib()).hex()
+    sib1_hex = encode_sib1(build_default_sib1()).hex()
+
+    for invalid_pci in (5000, -1, "abc"):
+        clock = LocalClock()
+        clock.on_tick(0)
+        ue = UeIdleController(ue_id="ue_p85", clock=clock, position=(50.0, 0.0))
+        ret_mib = ue.handle_broadcast_message({"source_id": "gnb1", "pci": invalid_pci, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+        ret_sib1 = ue.handle_broadcast_message({"source_id": "gnb1", "pci": invalid_pci, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": sib1_hex})
+        assert ret_mib is False
+        assert ret_sib1 is False
+        assert ue.state != STATE_CAMPED_NORMALLY
+        assert ue.camped_pci is None
+
+
+def test_17_channel_classification_strict(tmp_path):
+    """Test 17: Strict channel classification: messages on non-BCCH channels are discarded (P86)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_p86", clock=clock, position=(50.0, 0.0))
+
+    mib_hex = encode_mib(build_default_mib()).hex()
+    sib1_hex = encode_sib1(build_default_sib1()).hex()
+
+    r1 = ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.ul.ccch", "name": "NR MIB", "raw_hex": mib_hex})
+    r2 = ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.ul.dcch", "name": "fake SIB", "raw_hex": sib1_hex})
+    assert r1 is False
+    assert r2 is False
+    assert ue.state != STATE_CAMPED_NORMALLY
+    assert ue.camped_cell_id is None
+
+
+def test_18_initial_selection_strongest_cell_window(tmp_path):
+    """Test 18: Initial selection window picks the strongest suitable cell (P83)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_p83", clock=clock, position=(700.0, 0.0))
+
+    s1_gnb1 = encode_sib1(build_default_sib1(q_rxlevmin=-65, q_qualmin=-43)).hex()
+    s1_gnb2 = encode_sib1(build_default_sib1(q_rxlevmin=-65, q_qualmin=-43)).hex()
+    mib_hex = encode_mib(build_default_mib()).hex()
+
+    # Feed gnb1 then gnb2 at t=0
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb1})
+
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb2})
+
+    # At x=700 m, gnb2 (-116.3 dBm) is stronger than gnb1 (-122.0 dBm)
+    assert ue.state == STATE_CAMPED_NORMALLY
+    assert ue.camped_cell_id == "gnb2"
+
+
+def test_19_sib3_and_cell_identity_from_config(tmp_path):
+    """Test 19: Broadcaster reads cell_identity and neighbor list from config (P92)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    evs = []
+    b = GnbBroadcaster(cell_id="gnb2", clock=clock, broadcast_callback=evs.append)
+    b.start()
+    clock.on_tick(10)
+
+    # Decode SIB3
+    si_ev = [e for e in evs if e.get("name") == "SystemInformation"][0]
+    si = decode_system_information(bytes.fromhex(si_ev["raw_hex"]))
+    sibs = si["message"][1][1]["criticalExtensions"][1]["sib-TypeAndInfo"]
+    sib3 = next((s[1] for s in sibs if s[0] == "sib3"), None)
+    assert sib3 is not None
+    intra_list = sib3["intraFreqNeighCellList"]
+    assert any(n["physCellId"] == 1 for n in intra_list), "gnb2 should list neighbor gnb1 (PCI 1)"
+
+    # Decode SIB1
+    sib1_ev = [e for e in evs if e.get("name") == "NR SIB1"][0]
+    s1 = decode_sib1(bytes.fromhex(sib1_ev["raw_hex"]))
+    cid = s1["message"][1][1]["cellAccessRelatedInfo"]["plmn-IdentityInfoList"][0]["cellIdentity"]
+    assert cid == (2, 36) or cid[0] == 2
+
+
+def test_20_trace_events_plan_schema(tmp_path):
+    """Test 20: All TraceEvents have all 14 PLAN §5 schema keys, UUID run_id, gNB#/UE# src (P91)."""
+    import uuid
+    need = ['run_id', 'ts_sim_ms', 'src', 'dst', 'ue', 'iface', 'proto', 'channel', 'name', 'raw_hex', 'plain_hex', 'kind', 'l4', 'schema_version']
+    clock = LocalClock()
+    clock.on_tick(0)
+    evs = []
+    b = GnbBroadcaster(cell_id="gnb1", clock=clock, broadcast_callback=evs.append)
+    b.start()
+    clock.on_tick(10)
+
+    for e in evs:
+        for k in need:
+            assert k in e, f"Missing key '{k}' in event {e.get('name')}"
+        uuid.UUID(str(e["run_id"]))  # must be valid UUID
+        assert e["src"].startswith("gNB#") or e["src"].startswith("UE#")
+
+
+def test_21_mutations_s1_real_path_rsrq_below_qualmin():
+    """Test 21: Real path rejects cell when measured RSRQ < q-QualMin (catches S1)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    # At x=700 m, RSRQ is ~ -18.33 dB, while q_qualmin is -18 dB -> Squal < 0
+    ue = UeIdleController(ue_id="ue_s1", clock=clock, position=(700.0, 0.0))
+
+    s1_hex = encode_sib1(build_default_sib1(q_rxlevmin=-65, q_qualmin=-18)).hex()
+    mib_hex = encode_mib(build_default_mib()).hex()
+
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
+
+    assert ue.state != STATE_CAMPED_NORMALLY
+    assert ue.camped_cell_id is None
+
+
+def test_22_mutations_s3_si2_periodicity():
+    """Test 22: SI#2 is broadcast with 320 ms periodicity (catches S3)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    evs = []
+    b = GnbBroadcaster(cell_id="gnb1", clock=clock, broadcast_callback=evs.append)
+    b.start()
+
+    clock.on_tick(320)
+    si_at_320 = [e for e in evs if e.get("name") == "SystemInformation" and e.get("ts_sim_ms") == 320]
+    assert si_at_320, "SI#2 must be emitted at t=320 ms"
+
+
+def test_23_mutations_s4_q_rxlevmin_dbm_validation():
+    """Test 23: Broadcaster rejects odd or out-of-range q_rxlevmin_dbm (catches S4)."""
+    clock = LocalClock()
+    with pytest.raises(ValueError):
+        GnbBroadcaster(cell_id="gnb1", clock=clock, cell_cfg={"q_rxlevmin_dbm": -121})
+    with pytest.raises(ValueError):
+        GnbBroadcaster(cell_id="gnb1", clock=clock, cell_cfg={"q_rxlevmin_dbm": -150})
+    with pytest.raises(ValueError):
+        GnbBroadcaster(cell_id="gnb1", clock=clock, cell_cfg={"q_rxlevmin_dbm": -40})
+
+
+def test_24_mutations_s5_and_s6_and_s7():
+    """Test 24: ASN.1 lock concurrency (S5), ignore foreign SIB1 when camped (S6), Qqualminoffset (S7)."""
+    import threading
+
+    # S7: Qqualminoffset
+    ok_s7, _, _ = check_s_criterion(
+        rsrp_meas_dbm=-90.0,
+        q_rxlevmin_field=-60,
+        rsrq_meas_db=-17.5,
+        q_qualmin_db=-18.0,
+        q_qualminoffset_db=1.0,
+    )
+    assert ok_s7 is False, "Squal = -17.5 - (-18 + 1) = -0.5 <= 0 must reject cell"
+
+    # S6: Camped UE ignores foreign SIB1
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_s6", clock=clock, position=(50.0, 0.0))
+    mib_hex = encode_mib(build_default_mib()).hex()
+    s1_hex = encode_sib1(build_default_sib1()).hex()
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
+    assert ue.camped_cell_id == "gnb1"
+    # Advance past selection window
+    clock.on_tick(200)
+    # Move near gnb2
+    ue.set_position((1150.0, 0.0))
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
+    assert ue.camped_cell_id == "gnb1", "Camped UE must ignore foreign SIB1 until cell reselection"
+
+    # S5: Thread concurrency on pycrate (2 threads x 1000 with distinct parameters)
+    b1 = encode_sib1(build_default_sib1(q_rxlevmin=-60))
+    b2 = encode_sib1(build_default_sib1(q_rxlevmin=-65))
+    errs = []
+
+    def worker1():
+        for _ in range(1000):
+            try:
+                v = decode_sib1(b1)["message"][1][1]["cellSelectionInfo"]["q-RxLevMin"]
+                if v != -60:
+                    errs.append(f"Expected -60, got {v}")
+            except Exception as ex:
+                errs.append(str(ex))
+
+    def worker2():
+        for _ in range(1000):
+            try:
+                v = decode_sib1(b2)["message"][1][1]["cellSelectionInfo"]["q-RxLevMin"]
+                if v != -65:
+                    errs.append(f"Expected -65, got {v}")
+            except Exception as ex:
+                errs.append(str(ex))
+
+    t1 = threading.Thread(target=worker1)
+    t2 = threading.Thread(target=worker2)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert not errs, f"Concurrent pycrate access failed: {errs[:3]}"
