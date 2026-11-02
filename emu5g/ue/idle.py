@@ -14,6 +14,12 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from emu5g.common.simclock import LocalClock
 from emu5g.radio.channel import measure
+from emu5g.rrc.cell_reselection import (
+    CellReselectionManager,
+    calculate_r_criterion,
+    parse_q_hyst,
+    parse_q_offset,
+)
 from emu5g.rrc.cell_selection import (
     STATE_ANY_CELL_SELECTION,
     STATE_CAMPED_NORMALLY,
@@ -44,15 +50,57 @@ class UeIdleController:
         self.state: str = STATE_ANY_CELL_SELECTION
         self.camped_cell_id: Optional[str] = None
         self.camped_pci: Optional[int] = None
+        self.camped_start_time_ms: Optional[int] = None
         self.last_srxlev: Optional[float] = None
         self.latest_full_sfn: Optional[int] = None
 
-        # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, rsrp
+        # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, sib2, sib3, rsrp
         self._cell_cache: Dict[str, Dict[str, Any]] = {}
 
+        # Cell reselection manager per TS 38.304 §5.2.4.6
+        self.reselection_mgr = CellReselectionManager(
+            ue_id=self.ue_id,
+            clock=self.clock,
+            get_position=lambda: self.position,
+            trace_callback=self.trace_callback,
+            on_reselect=self._on_cell_reselected,
+        )
+
+    def _on_cell_reselected(self, new_cell_id: str, new_pci: int) -> None:
+        """Callback triggered when Treselection completes successfully."""
+        old_cell = self.camped_cell_id
+        self.camped_cell_id = new_cell_id
+        self.camped_pci = new_pci
+        self.camped_start_time_ms = self.clock.now_ms()
+        self.state = STATE_CAMPED_NORMALLY
+        logger.info(
+            f"UE {self.ue_id}: Cell Reselection complete: {old_cell} -> {new_cell_id} (PCI {new_pci}) "
+            f"at t={self.camped_start_time_ms} ms"
+        )
+        if self.trace_callback:
+            trace_ev = {
+                "run_id": "rrc_reselection",
+                "ts_sim_ms": self.camped_start_time_ms,
+                "src": self.ue_id,
+                "dst": new_cell_id,
+                "iface": "Uu",
+                "proto": "nr-rrc",
+                "name": f"Cell Reselection to {new_cell_id}",
+                "kind": "state",
+                "state": STATE_CAMPED_NORMALLY,
+                "cell_id": new_cell_id,
+                "schema_version": 1,
+            }
+            try:
+                self.trace_callback(trace_ev)
+            except Exception as e:
+                logger.error(f"Error in trace_callback: {e}")
+
     def set_position(self, pos: Tuple[float, float]) -> None:
-        """Update UE spatial coordinates in meters."""
+        """Update UE spatial coordinates in meters and re-evaluate reselection if camped."""
         self.position = pos
+        if self.state == STATE_CAMPED_NORMALLY:
+            self.evaluate_reselection()
 
     def handle_broadcast_message(self, msg: Dict[str, Any]) -> bool:
         """Process incoming broadcast message from Air.
@@ -128,16 +176,30 @@ class UeIdleController:
                 logger.warning(f"UE {self.ue_id}: Failed to decode MIB from {source_id}: {e}")
                 return False
 
-        elif channel == "nr-rrc.bcch.dl.sch" or "SIB1" in msg.get("name", ""):
+        elif channel == "nr-rrc.bcch.dl.sch" or "SIB" in msg.get("name", ""):
             try:
-                sib1_val = decode_sib1(raw_bytes)
-                sib1_inner = sib1_val["message"][1][1]
-                q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
-                cache["q_rxlevmin_field"] = q_rxlevmin
-                cache["q_qualmin_db"] = sib1_inner["cellSelectionInfo"].get("q-QualMin")
-                logger.debug(f"UE {self.ue_id}: Received SIB1 from {source_id}: q-RxLevMin={q_rxlevmin}")
+                val = decode_sib1(raw_bytes)
+                choice_type = val["message"][1][0]
+                if choice_type == "systemInformationBlockType1":
+                    sib1_inner = val["message"][1][1]
+                    q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
+                    cache["q_rxlevmin_field"] = q_rxlevmin
+                    cache["q_qualmin_db"] = sib1_inner["cellSelectionInfo"].get("q-QualMin")
+                    logger.debug(f"UE {self.ue_id}: Received SIB1 from {source_id}: q-RxLevMin={q_rxlevmin}")
+                elif choice_type == "systemInformation":
+                    si_inner = val["message"][1][1]
+                    sib_list = si_inner.get("criticalExtensions", (None, {}))[1].get("sib-TypeAndInfo", [])
+                    for item in sib_list:
+                        sib_name, sib_data = item[0], item[1]
+                        if sib_name == "sib2":
+                            cache["q_hyst"] = sib_data.get("cellReselectionInfoCommon", {}).get("q-Hyst", "dB2")
+                            cache["t_reselection_nr"] = sib_data.get("intraFreqCellReselectionInfo", {}).get("t-ReselectionNR", 1)
+                            cache["s_intrasearch_p"] = sib_data.get("intraFreqCellReselectionInfo", {}).get("s-IntraSearchP")
+                        elif sib_name == "sib3":
+                            cache["intra_freq_neigh_cell_list"] = sib_data.get("intraFreqNeighCellList", [])
+                    logger.debug(f"UE {self.ue_id}: Received SystemInformation from {source_id}")
             except Exception as e:
-                logger.warning(f"UE {self.ue_id}: Failed to decode SIB1 from {source_id}: {e}")
+                logger.warning(f"UE {self.ue_id}: Failed to decode SIB1/SI from {source_id}: {e}")
                 return False
 
         # If both MIB (or default) and SIB1 are available, evaluate S-criterion
@@ -145,6 +207,7 @@ class UeIdleController:
             if self.state == STATE_CAMPED_NORMALLY:
                 if source_id == self.camped_cell_id:
                     self.evaluate_cell(source_id)
+                self.evaluate_reselection()
             else:
                 self.evaluate_cell(source_id)
 
@@ -208,6 +271,8 @@ class UeIdleController:
 
         self.last_srxlev = s_rxlev
         if suitable:
+            if self.camped_cell_id != cell_id:
+                self.camped_start_time_ms = self.clock.now_ms()
             self.state = STATE_CAMPED_NORMALLY
             self.camped_cell_id = cell_id
             self.camped_pci = cache.get("pci", 1)
@@ -219,6 +284,7 @@ class UeIdleController:
             if self.camped_cell_id == cell_id:
                 self.camped_cell_id = None
                 self.camped_pci = None
+                self.camped_start_time_ms = None
                 self.state = STATE_ANY_CELL_SELECTION
             elif self.camped_cell_id is None:
                 self.state = STATE_ANY_CELL_SELECTION
@@ -228,3 +294,17 @@ class UeIdleController:
             )
 
         return suitable, s_rxlev
+
+    def evaluate_reselection(
+        self, measurements_override: Optional[Dict[str, float]] = None
+    ) -> Optional[str]:
+        """Evaluate cell reselection criteria per TS 38.304 §5.2.4.6."""
+        if self.state != STATE_CAMPED_NORMALLY or not self.camped_cell_id:
+            return None
+        return self.reselection_mgr.evaluate(
+            serving_cell_id=self.camped_cell_id,
+            cell_cache=self._cell_cache,
+            camped_start_time_ms=self.camped_start_time_ms,
+            measurements_override=measurements_override,
+        )
+

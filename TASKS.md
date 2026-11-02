@@ -225,7 +225,7 @@
 - **Nghiệm thu đo được:**
   - Khi UE di chuyển từ vị trí gần gNB#1 ($RSRP = -75\text{ dBm}$) sang gần gNB#2 ($RSRP = -70\text{ dBm}$), sau đúng $T_{\text{reselection}}$ (ví dụ: $1.0\text{ s}$ SimClock), UE chọn lại cell gNB#2.
   - Sơ đồ tuần tự hiển thị sự kiện tính toán $R_s$ và $R_n$.
-- **Lệnh test:** `pytest tests/test_t0_7_r_criterion.py -v` (kỳ vọng: 3 passed)
+- **Lệnh test:** `pytest tests/test_t0_7_r_criterion.py -v` (kỳ vọng: 8 passed)
 
 ---
 
