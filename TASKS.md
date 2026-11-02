@@ -176,7 +176,7 @@
 - **Nghiệm thu đo được:**
   - $100\%$ các bản tin trong danh mục có mục từ điển tương ứng.
   - $\ge 90\%$ các trường bắt buộc của từng bản tin có chuỗi giải thích tiếng Việt và trích dẫn chuẩn 3GPP (ví dụ: `TS 38.331 §6.2.2`).
-- **Lệnh test:** `pytest tests/test_t0_4_dictionary_coverage.py -v` (kỳ vọng: 3 passed)
+- **Lệnh test:** `pytest tests/test_t0_4_dictionary_coverage.py -v` (kỳ vọng: 12 passed)
 
 ---
 
@@ -196,7 +196,7 @@
 - **Nghiệm thu đo được:**
   - Với `los=False` và không shadowing: RSRP tại $50\text{ m}$ nằm trong khoảng $[-79.0, -78.8]\text{ dBm}$; RSRP tại $1000\text{ m}$ nằm trong khoảng $[-128.2, -128.0]\text{ dBm}$.
   - Chạy 2 lần độc lập với cùng seed sinh ra chuỗi giá trị RSRP/SINR giống hệt nhau $100\%$.
-- **Lệnh test:** `pytest tests/test_t0_5_radio_model.py -v` (kỳ vọng: 6 passed; toàn bộ test suite đạt 115 passed)
+- **Lệnh test:** `pytest tests/test_t0_5_radio_model.py -v` (kỳ vọng: 13 passed; toàn bộ test suite đạt 181 passed)
 
 ---
 
