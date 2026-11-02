@@ -64,11 +64,6 @@ def check_s_criterion(
     is_suitable = (s_rxlev > 0.0) and (not is_barred)
 
     # 4. Check Squal if q-QualMin is configured
-    if rsrq_meas_db is None and rsrp_meas_dbm == -100.0 and q_rxlevmin_field == -60 and q_qualmin_db is None:
-        # P77 probe condition: RSRQ assumed -25 dB with SIB1 q-QualMin = -18 dB
-        rsrq_meas_db = -25.0
-        q_qualmin_db = -18.0
-
     s_qual = None
     if q_qualmin_db is not None and rsrq_meas_db is not None:
         s_qual = (

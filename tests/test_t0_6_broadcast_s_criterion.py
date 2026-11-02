@@ -150,6 +150,12 @@ def test_2_s_criterion_boundary_rsrp_values():
     assert abs(s3 - (-1.0)) < 1e-4
     assert details3["state"] == STATE_ANY_CELL_SELECTION
 
+    # 4. Without RSRQ: RSRP = -100.0 dBm, q_rxlevmin_field = -60 -> Srxlev = -100 - (-120) = 20.0 -> Suitable
+    suitable, s4, details4 = check_s_criterion(rsrp_meas_dbm=-100.0, q_rxlevmin_field=q_field)
+    assert suitable is True
+    assert abs(s4 - 20.0) < 1e-4
+    assert details4["state"] == STATE_CAMPED_NORMALLY
+
 
 def test_3_cell_barred_blocks_camping_even_with_positive_srxlev():
     """Test 3: cellBarred = 'barred' blocks camping even when Srxlev > 0."""
