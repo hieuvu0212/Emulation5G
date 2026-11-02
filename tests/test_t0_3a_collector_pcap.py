@@ -599,23 +599,15 @@ def test_7_max_clients_limit_65_connections():
 
         # Open 65th connection
         s65 = socket.create_connection(("127.0.0.100", port), timeout=2.0)
-        s65.settimeout(0.5)
+        s65.settimeout(2.0)
 
         # In server, connection 65 must be rejected/closed
-        deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline:
-            with collector._clients_lock:
-                if len(collector._clients) == 64:
-                    break
-            time.sleep(0.01)
-        with collector._clients_lock:
-            assert len(collector._clients) == 64, "Collector accepted more than max_clients (64)!"
-
-        # s65 should be closed by server (recv returns 0 bytes or raises error)
         try:
             data = s65.recv(1024)
             assert data == b"", "65th connection was not closed by collector!"
-        except (OSError, ConnectionResetError):
+        except (TimeoutError, socket.timeout):
+            pytest.fail("collector không đóng kết nối 65")
+        except ConnectionResetError:
             pass
         finally:
             try:

@@ -235,14 +235,18 @@ def test_simclock_two_real_processes_pause_resume():
         assert ready_evt2.wait(timeout=5.0), "Worker 2 failed to signal ready"
 
         # Let the server tick briefly (~500 ms sim time)
-        time.sleep(0.5)
+        tick_deadline = time.monotonic() + 1.0
+        while server.clock.now_ms() < 500 and time.monotonic() < tick_deadline:
+            time.sleep(0.01)
 
         # PAUSE master clock
         server.pause()
         pause_start = time.monotonic()
 
         # Maintain pause for at least 8.0 seconds of real time
-        time.sleep(8.2)
+        pause_deadline = pause_start + 8.05
+        while time.monotonic() < pause_deadline:
+            time.sleep(0.05)
         pause_duration = time.monotonic() - pause_start
 
         # Signal workers to record their timer state during pause
