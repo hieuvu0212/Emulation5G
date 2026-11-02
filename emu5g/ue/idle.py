@@ -88,7 +88,8 @@ class UeIdleController:
             trace_callback=self.trace_callback,
             on_reselect=self._on_cell_reselected,
             run_id=self.run_id,
-            always_measure_intra_freq=always_measure_intra_freq or always_measure_neighbors,
+            always_measure_intra_freq=always_measure_intra_freq,
+            always_measure_neighbors=always_measure_neighbors,
         )
 
     def _on_initial_selection_window_expired(self) -> None:
@@ -365,8 +366,10 @@ class UeIdleController:
                 self.camped_pci = None
                 self.camped_start_time_ms = None
                 self.state = STATE_ANY_CELL_SELECTION
+                self.reselection_mgr.cancel_timer()
             elif self.camped_cell_id is None:
                 self.state = STATE_ANY_CELL_SELECTION
+                self.reselection_mgr.cancel_timer()
             logger.info(
                 f"UE {self.ue_id}: Cell {cell_id} not suitable (Srxlev={s_rxlev:.2f}, barred={barred}). "
                 f"State -> {self.state}"
