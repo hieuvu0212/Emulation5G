@@ -77,8 +77,9 @@ class UeIdleController:
             f"UE {self.ue_id}: Cell Reselection complete: {old_cell} -> {new_cell_id} (PCI {new_pci}) "
             f"at t={self.camped_start_time_ms} ms"
         )
-        if self.trace_callback:
-            trace_ev = {
+        cb = self.trace_callback
+        if cb is not None:
+            reselect_ev = {
                 "run_id": "rrc_reselection",
                 "ts_sim_ms": self.camped_start_time_ms,
                 "src": self.ue_id,
@@ -92,7 +93,7 @@ class UeIdleController:
                 "schema_version": 1,
             }
             try:
-                self.trace_callback(trace_ev)
+                cb(reselect_ev)
             except Exception as e:
                 logger.error(f"Error in trace_callback: {e}")
 
@@ -199,7 +200,7 @@ class UeIdleController:
                             cache["intra_freq_neigh_cell_list"] = sib_data.get("intraFreqNeighCellList", [])
                     logger.debug(f"UE {self.ue_id}: Received SystemInformation from {source_id}")
             except Exception as e:
-                logger.warning(f"UE {self.ue_id}: Failed to decode SIB1/SI from {source_id}: {e}")
+                logger.warning(f"UE {self.ue_id}: Failed to decode SIB1 from {source_id}: {e}")
                 return False
 
         # If both MIB (or default) and SIB1 are available, evaluate S-criterion
