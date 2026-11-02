@@ -211,7 +211,7 @@
   - 100% bản tin MIB, SIB1..5 được mã hóa UPER chuẩn bằng `pycrate`.
   - Xuất trace pcapng thỏa mãn 4 tiêu chí tshark: 0 malformed, 0 warning, 0 data fallback; Wireshark nhận diện đúng các dissector `nr-rrc.bcch.bch` và `nr-rrc.bcch.dl.sch`.
   - Khi đặt $RSRP < -120\text{ dBm}$, UE từ chối cell và chuyển sang trạng thái `Any-Cell Selection`.
-- **Lệnh test:** `pytest tests/test_t0_6_broadcast_s_criterion.py -v` (kỳ vọng: 6 passed)
+- **Lệnh test:** `pytest tests/test_t0_6_broadcast_s_criterion.py -v` (kỳ vọng: 14 passed)
 
 ---
 

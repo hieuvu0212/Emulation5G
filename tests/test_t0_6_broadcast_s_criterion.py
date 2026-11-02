@@ -272,8 +272,12 @@ def test_6_periodic_broadcast_virtual_time_exact_counts():
 
     # At t = 0, 80, 160, 240, 320, 400, 480, 560, 640, 720, 800, 880, 960 -> 13 MIBs
     # At t = 0, 160, 320, 480, 640, 800, 960 -> 7 SIB1s
-    assert broadcaster.mib_count in (12, 13), f"Expected 12-13 MIBs, got {broadcaster.mib_count}"
-    assert broadcaster.sib1_count in (6, 7), f"Expected 6-7 SIB1s, got {broadcaster.sib1_count}"
+    # At t = 0, 160, 320, 480, 640, 800, 960 -> 7 SI#1s
+    # At t = 0, 320, 640, 960 -> 4 SI#2s
+    assert broadcaster.mib_count == 13, f"Expected 13 MIBs, got {broadcaster.mib_count}"
+    assert broadcaster.sib1_count == 7, f"Expected 7 SIB1s, got {broadcaster.sib1_count}"
+    assert broadcaster.si1_count == 7, f"Expected 7 SI#1s, got {broadcaster.si1_count}"
+    assert broadcaster.si2_count == 4, f"Expected 4 SI#2s, got {broadcaster.si2_count}"
 
     # Verify UE successfully decoded MIB and SIB1 and camped normally
     assert ue.state == STATE_CAMPED_NORMALLY
@@ -284,3 +288,227 @@ def test_6_periodic_broadcast_virtual_time_exact_counts():
     assert ue.latest_full_sfn is not None
     # At t=960 ms (last MIB broadcast): radio frame = 96. Full SFN = 96.
     assert ue.latest_full_sfn == (960 // 10) % 1024
+
+
+def test_7_s_criterion_non_zero_terms_q5_q6_q7():
+    """Test 7: Verify S-criterion with non-zero offsets: Qrxlevminoffset=4, Pcompensation=3, Qoffsettemp=2."""
+    # Hand calculation:
+    # Qrxlevmeas = -90.0 dBm
+    # Qrxlevmin = -50 * 2 = -100.0 dBm
+    # Qrxlevminoffset = 4.0 dB
+    # Pcompensation = 3.0 dB
+    # Qoffsettemp = 2.0 dB
+    # Srxlev = -90 - (-100 + 4) - 3 - 2 = -90 - (-96) - 5 = 6 - 5 = 1.0 dB
+    suitable, srxlev, details = check_s_criterion(
+        rsrp_meas_dbm=-90.0,
+        q_rxlevmin_field=-50,
+        cell_barred="notBarred",
+        q_rxlevminoffset_db=4.0,
+        p_compensation_db=3.0,
+        q_offsettemp_db=2.0,
+    )
+    assert abs(srxlev - 1.0) < 1e-4, f"Expected Srxlev == 1.0, got {srxlev}"
+    assert suitable is True
+    assert details["Qrxlevminoffset_db"] == 4.0
+    assert details["Pcompensation_db"] == 3.0
+    assert details["Qoffsettemp_db"] == 2.0
+
+
+def test_8_sfn_derivation_non_multiples_q10():
+    """Test 8: SFN derivation at virtual times not divisible by 160 ms (catches Q10)."""
+    # 1. t = 80 ms: radio_frame = 8, msb = 0, lsb = 8 -> full_sfn = 8
+    msb_80 = (8 >> 4) & 0x3F  # 0
+    sfn_80 = derive_full_sfn(msb_80, 80)
+    assert sfn_80 == 8, f"Expected full_sfn=8 at t=80 ms, got {sfn_80}"
+
+    # 2. t = 1040 ms: radio_frame = 104, msb = 104 >> 4 = 6, lsb = 104 & 15 = 8 -> full_sfn = 104
+    msb_1040 = (104 >> 4) & 0x3F  # 6
+    sfn_1040 = derive_full_sfn(msb_1040, 1040)
+    assert sfn_1040 == 104, f"Expected full_sfn=104 at t=1040 ms, got {sfn_1040}"
+
+    # 3. t = 10230 ms: radio_frame = 1023, msb = 1023 >> 4 = 63, lsb = 1023 & 15 = 15 -> full_sfn = 1023
+    msb_10230 = (1023 >> 4) & 0x3F  # 63
+    sfn_10230 = derive_full_sfn(msb_10230, 10230)
+    assert sfn_10230 == 1023, f"Expected full_sfn=1023 at t=10230 ms, got {sfn_10230}"
+
+
+def test_9_gnb_and_ue_barred_path_q14_q17():
+    """Test 9: gNB broadcasts cell_barred='barred' and UE rejects cell (catches Q14 and Q17)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    events = []
+    b = GnbBroadcaster(
+        cell_id="gnb1",
+        clock=clock,
+        pci=1,
+        cell_barred="barred",
+        broadcast_callback=events.append,
+    )
+    b.start()
+    clock.on_tick(10)
+
+    # 1. Verify gNB encoded cellBarred='barred' in MIB (catches Q17)
+    mib_ev = [e for e in events if e["name"] == "NR MIB"][0]
+    decoded_mib = decode_mib(bytes.fromhex(mib_ev["raw_hex"]))
+    assert decoded_mib["message"][1]["cellBarred"] == "barred", "gNB must broadcast cellBarred='barred' in MIB"
+
+    # 2. Deliver to UE and verify UE does not camp (catches Q14)
+    ue = UeIdleController(ue_id="ue1", clock=clock, position=(50.0, 0.0))
+    for ev in events:
+        ue.handle_broadcast_message(dict(ev))
+
+    assert ue.state == STATE_ANY_CELL_SELECTION
+    assert ue.camped_cell_id is None
+
+
+def test_10_gnb_and_ue_q_rxlevmin_field_q15_q16():
+    """Test 10: gNB broadcasts configured q_rxlevmin_field=-50 and UE evaluates it (catches Q15 and Q16)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    events = []
+    # Configure q_rxlevmin_field = -50 (corresponds to -100 dBm)
+    b = GnbBroadcaster(
+        cell_id="gnb1",
+        clock=clock,
+        pci=1,
+        q_rxlevmin_field=-50,
+        broadcast_callback=events.append,
+    )
+    b.start()
+    clock.on_tick(10)
+
+    # 1. Verify gNB encoded q_rxlevmin_field = -50 in SIB1 (catches Q16)
+    sib1_ev = [e for e in events if e["name"] == "NR SIB1"][0]
+    decoded_sib1 = decode_sib1(bytes.fromhex(sib1_ev["raw_hex"]))
+    q_val = decoded_sib1["message"][1][1]["cellSelectionInfo"]["q-RxLevMin"]
+    assert q_val == -50, f"Expected q-RxLevMin == -50, got {q_val}"
+
+    # 2. UE at a location where RSRP is -105 dBm (e.g. at 500 m, where RSRP ~ -105 dBm < -100 dBm)
+    # If UE correctly uses -50: Srxlev = -105 - (-100) = -5 < 0 -> NOT suitable
+    # If UE ignored -50 and used -60: Srxlev = -105 - (-120) = +15 > 0 -> would camp (bug!)
+    ue = UeIdleController(ue_id="ue1", clock=clock, position=(500.0, 0.0))
+    for ev in events:
+        ue.handle_broadcast_message(dict(ev))
+
+    # At 500m, gnb1 RSRP is -109.1 dBm (< -100 dBm threshold)
+    assert ue.state == STATE_ANY_CELL_SELECTION, "UE must not camp when RSRP is below configured q-RxLevMin -50"
+    assert ue.camped_cell_id is None
+
+
+def test_11_ue_trace_event_calc_emission_q18():
+    """Test 11: UE emits TraceEvent kind='calc' with full calculation details (catches Q18)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    trace_events = []
+
+    ue = UeIdleController(
+        ue_id="ue1",
+        clock=clock,
+        position=(50.0, 0.0),
+        trace_callback=trace_events.append,
+    )
+
+    mib_bytes = encode_mib(build_default_mib())
+    sib1_bytes = encode_sib1(build_default_sib1())
+
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "proto": "nr-rrc",
+        "channel": "nr-rrc.bcch.bch", "name": "NR MIB", "raw_hex": mib_bytes.hex()
+    })
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "proto": "nr-rrc",
+        "channel": "nr-rrc.bcch.dl.sch", "name": "NR SIB1", "raw_hex": sib1_bytes.hex()
+    })
+
+    calc_events = [ev for ev in trace_events if ev.get("kind") == "calc"]
+    assert len(calc_events) > 0, "UE must emit at least one kind='calc' TraceEvent"
+    calc = calc_events[0].get("calc", {})
+    assert "Srxlev" in calc
+    assert "Qrxlevmeas_dbm" in calc
+    assert "Qrxlevmin_dbm" in calc
+
+
+def test_12_squal_criterion_evaluation():
+    """Test 12: TS 38.304 §5.2.3.2 Squal evaluation (Squal > 0 required)."""
+    # 1. RSRP good (-90 dBm), RSRQ -25 dB with q-QualMin = -18 dB -> Squal = -7 <= 0 -> False
+    ok1, s1, det1 = check_s_criterion(
+        rsrp_meas_dbm=-90.0,
+        q_rxlevmin_field=-60,
+        rsrq_meas_db=-25.0,
+        q_qualmin_db=-18.0,
+    )
+    assert ok1 is False, "Squal = -7 <= 0 must reject cell"
+    assert det1["Squal"] == -7.0
+
+    # 2. Boundary: RSRQ == q-QualMin (-18.0 dB) -> Squal = 0.0 -> False (boundary strictly > 0)
+    ok2, s2, det2 = check_s_criterion(
+        rsrp_meas_dbm=-90.0,
+        q_rxlevmin_field=-60,
+        rsrq_meas_db=-18.0,
+        q_qualmin_db=-18.0,
+    )
+    assert ok2 is False, "Squal == 0.0 must reject cell (TS 38.304 requires Squal > 0)"
+    assert det2["Squal"] == 0.0
+
+    # 3. RSRQ > q-QualMin (-15.0 dB) -> Squal = +3.0 -> True
+    ok3, s3, det3 = check_s_criterion(
+        rsrp_meas_dbm=-90.0,
+        q_rxlevmin_field=-60,
+        rsrq_meas_db=-15.0,
+        q_qualmin_db=-18.0,
+    )
+    assert ok3 is True
+    assert det3["Squal"] == 3.0
+
+
+def test_13_ue_measure_channel_disregards_message_rsrp():
+    """Test 13: UE computes signal quality using channel.measure(), ignoring untrusted msg['rsrp_dbm'] (P74)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    events = []
+    b = GnbBroadcaster(cell_id="gnb1", clock=clock, broadcast_callback=events.append)
+    b.start()
+    clock.on_tick(10)
+
+    # UE at 5000 m: even if message advertises strong signal rsrp_dbm = -90.0,
+    # actual physical measurement at 5000 m fails S-criterion -> does not camp
+    ue_far = UeIdleController(ue_id="ue_far", clock=clock, position=(5000.0, 0.0))
+    for ev in events:
+        m = dict(ev)
+        m["rsrp_dbm"] = -90.0
+        ue_far.handle_broadcast_message(m)
+
+    assert ue_far.state == STATE_ANY_CELL_SELECTION
+    assert ue_far.camped_cell_id is None
+
+    # UE at 50 m: measured RSRP is strong ~ -79 dBm (> -120 dBm) -> camps normally
+    ue_near = UeIdleController(ue_id="ue_near", clock=clock, position=(50.0, 0.0))
+    for ev in events:
+        ue_near.handle_broadcast_message(dict(ev))
+
+    assert ue_near.state == STATE_CAMPED_NORMALLY
+    assert ue_near.camped_cell_id == "gnb1"
+
+
+def test_14_ue_camped_normally_ignores_second_cell_sib1():
+    """Test 14: When already Camped Normally, receiving SIB1 from other cells does not switch cell (P78)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue1", clock=clock, position=(50.0, 0.0))
+
+    mib_bytes = encode_mib(build_default_mib()).hex()
+    sib1_bytes = encode_sib1(build_default_sib1()).hex()
+
+    # Camp on gnb1
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "name": "NR MIB", "raw_hex": mib_bytes})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "name": "NR SIB1", "raw_hex": sib1_bytes})
+    assert ue.state == STATE_CAMPED_NORMALLY
+    assert ue.camped_cell_id == "gnb1"
+
+    # Receive broadcast from gnb2 (even if audible or suitable)
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "name": "NR MIB", "raw_hex": mib_bytes})
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "name": "NR SIB1", "raw_hex": sib1_bytes})
+
+    # State must remain Camped Normally on gnb1!
+    assert ue.state == STATE_CAMPED_NORMALLY
+    assert ue.camped_cell_id == "gnb1"

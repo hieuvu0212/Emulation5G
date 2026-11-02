@@ -9,6 +9,7 @@ Covers:
 
 from binascii import hexlify, unhexlify
 import logging
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from pycrate_asn1dir import RRCNR
@@ -16,6 +17,7 @@ from pycrate_asn1dir import RRCNR
 logger = logging.getLogger(__name__)
 
 NR = RRCNR.NR_RRC_Definitions
+_ASN1_LOCK = threading.Lock()
 
 
 def derive_full_sfn(sfn_msb_6bit: int, time_ms: int) -> int:
@@ -74,14 +76,16 @@ def encode_mib(val: Optional[Dict[str, Any]] = None) -> bytes:
     """Encode MIB to UPER bytes."""
     if val is None:
         val = build_default_mib()
-    NR.BCCH_BCH_Message.set_val(val)
-    return NR.BCCH_BCH_Message.to_uper()
+    with _ASN1_LOCK:
+        NR.BCCH_BCH_Message.set_val(val)
+        return NR.BCCH_BCH_Message.to_uper()
 
 
 def decode_mib(raw: bytes) -> Dict[str, Any]:
     """Decode MIB from UPER bytes."""
-    NR.BCCH_BCH_Message.from_uper(raw)
-    return NR.BCCH_BCH_Message.get_val()
+    with _ASN1_LOCK:
+        NR.BCCH_BCH_Message.from_uper(raw)
+        return NR.BCCH_BCH_Message.get_val()
 
 
 def build_default_sib1(
@@ -256,14 +260,16 @@ def encode_sib1(val: Optional[Dict[str, Any]] = None) -> bytes:
     """Encode SIB1 to UPER bytes."""
     if val is None:
         val = build_default_sib1()
-    NR.BCCH_DL_SCH_Message.set_val(val)
-    return NR.BCCH_DL_SCH_Message.to_uper()
+    with _ASN1_LOCK:
+        NR.BCCH_DL_SCH_Message.set_val(val)
+        return NR.BCCH_DL_SCH_Message.to_uper()
 
 
 def decode_sib1(raw: bytes) -> Dict[str, Any]:
     """Decode SIB1 from UPER bytes."""
-    NR.BCCH_DL_SCH_Message.from_uper(raw)
-    return NR.BCCH_DL_SCH_Message.get_val()
+    with _ASN1_LOCK:
+        NR.BCCH_DL_SCH_Message.from_uper(raw)
+        return NR.BCCH_DL_SCH_Message.get_val()
 
 
 def build_default_sib2(
@@ -290,10 +296,61 @@ def build_default_sib2(
     }
 
 
+def build_default_sib3(
+    neigh_pci: int = 2,
+    q_offset: str = "dB0",
+) -> Dict[str, Any]:
+    """Construct SIB3 ASN.1 dictionary per TS 38.331 §6.2.2."""
+    return {
+        "intraFreqNeighCellList": [
+            {
+                "physCellId": neigh_pci,
+                "q-OffsetCell": q_offset,
+            }
+        ]
+    }
+
+
+def build_default_sib4(
+    dl_carrier_freq: int = 640000,
+    ssb_scs: str = "kHz30",
+    q_rxlevmin: int = -60,
+    t_reselection_nr: int = 1,
+    thresh_x_high_p: int = 2,
+    thresh_x_low_p: int = 2,
+) -> Dict[str, Any]:
+    """Construct SIB4 ASN.1 dictionary per TS 38.331 §6.2.2."""
+    return {
+        "interFreqCarrierFreqList": [
+            {
+                "dl-CarrierFreq": dl_carrier_freq,
+                "ssbSubcarrierSpacing": ssb_scs,
+                "deriveSSB-IndexFromCell": True,
+                "q-RxLevMin": q_rxlevmin,
+                "t-ReselectionNR": t_reselection_nr,
+                "threshX-HighP": thresh_x_high_p,
+                "threshX-LowP": thresh_x_low_p,
+            }
+        ]
+    }
+
+
+def build_default_sib5(
+    t_reselection_eutra: int = 1,
+) -> Dict[str, Any]:
+    """Construct SIB5 ASN.1 dictionary per TS 38.331 §6.2.2."""
+    return {
+        "t-ReselectionEUTRA": t_reselection_eutra,
+    }
+
+
 def build_system_information(sib_type_and_info_list: Optional[List[Tuple[str, Any]]] = None) -> Dict[str, Any]:
     """Construct SystemInformation containing SIB2..5 per TS 38.331 §6.2.2."""
     if sib_type_and_info_list is None:
-        sib_type_and_info_list = [("sib2", build_default_sib2())]
+        sib_type_and_info_list = [
+            ("sib2", build_default_sib2()),
+            ("sib3", build_default_sib3()),
+        ]
 
     si = {
         "criticalExtensions": (
@@ -308,11 +365,13 @@ def encode_system_information(val: Optional[Dict[str, Any]] = None) -> bytes:
     """Encode SystemInformation to UPER bytes."""
     if val is None:
         val = build_system_information()
-    NR.BCCH_DL_SCH_Message.set_val(val)
-    return NR.BCCH_DL_SCH_Message.to_uper()
+    with _ASN1_LOCK:
+        NR.BCCH_DL_SCH_Message.set_val(val)
+        return NR.BCCH_DL_SCH_Message.to_uper()
 
 
 def decode_system_information(raw: bytes) -> Dict[str, Any]:
     """Decode SystemInformation from UPER bytes."""
-    NR.BCCH_DL_SCH_Message.from_uper(raw)
-    return NR.BCCH_DL_SCH_Message.get_val()
+    with _ASN1_LOCK:
+        NR.BCCH_DL_SCH_Message.from_uper(raw)
+        return NR.BCCH_DL_SCH_Message.get_val()

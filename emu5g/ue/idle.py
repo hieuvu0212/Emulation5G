@@ -13,6 +13,7 @@ import logging
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from emu5g.common.simclock import LocalClock
+from emu5g.radio.channel import measure
 from emu5g.rrc.cell_selection import (
     STATE_ANY_CELL_SELECTION,
     STATE_CAMPED_NORMALLY,
@@ -48,6 +49,10 @@ class UeIdleController:
 
         # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, rsrp
         self._cell_cache: Dict[str, Dict[str, Any]] = {}
+
+    def set_position(self, pos: Tuple[float, float]) -> None:
+        """Update UE spatial coordinates in meters."""
+        self.position = pos
 
     def handle_broadcast_message(self, msg: Dict[str, Any]) -> bool:
         """Process incoming broadcast message from Air.
@@ -87,10 +92,20 @@ class UeIdleController:
                 "rsrp_dbm": msg.get("rsrp_dbm", -140.0),
             }
         cache = self._cell_cache[source_id]
-        if "rsrp_dbm" in msg:
-            cache["rsrp_dbm"] = float(msg["rsrp_dbm"])
         if "pci" in msg:
             cache["pci"] = int(msg["pci"])
+
+        # Qrxlevmeas must come from channel.measure() according to UE position (P74)
+        try:
+            m_res = measure(self.ue_id, self.position, cfg="radio_config.yaml")
+            cell_m = m_res.get(source_id, m_res) if isinstance(m_res, dict) else m_res
+            if isinstance(cell_m, dict):
+                cache["rsrp_dbm"] = float(cell_m.get("rsrp", -140.0))
+                cache["rsrq_db"] = float(cell_m.get("rsrq", -30.0))
+            else:
+                cache["rsrp_dbm"] = float(cell_m)
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: Failed to measure channel for {source_id}: {e}")
 
         # Decode based on channel
         if channel == "nr-rrc.bcch.bch" or "MIB" in msg.get("name", ""):
@@ -119,6 +134,7 @@ class UeIdleController:
                 sib1_inner = sib1_val["message"][1][1]
                 q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
                 cache["q_rxlevmin_field"] = q_rxlevmin
+                cache["q_qualmin_db"] = sib1_inner["cellSelectionInfo"].get("q-QualMin")
                 logger.debug(f"UE {self.ue_id}: Received SIB1 from {source_id}: q-RxLevMin={q_rxlevmin}")
             except Exception as e:
                 logger.warning(f"UE {self.ue_id}: Failed to decode SIB1 from {source_id}: {e}")
@@ -126,7 +142,11 @@ class UeIdleController:
 
         # If both MIB (or default) and SIB1 are available, evaluate S-criterion
         if cache.get("q_rxlevmin_field") is not None:
-            self.evaluate_cell(source_id)
+            if self.state == STATE_CAMPED_NORMALLY:
+                if source_id == self.camped_cell_id:
+                    self.evaluate_cell(source_id)
+            else:
+                self.evaluate_cell(source_id)
 
         return True
 
@@ -152,11 +172,15 @@ class UeIdleController:
         rsrp = rsrp_override if rsrp_override is not None else cache.get("rsrp_dbm", -140.0)
         q_min = q_rxlevmin_override if q_rxlevmin_override is not None else cache.get("q_rxlevmin_field", -60)
         barred = cell_barred_override if cell_barred_override is not None else cache.get("cell_barred", "notBarred")
+        rsrq = cache.get("rsrq_db")
+        q_qual = cache.get("q_qualmin_db")
 
         suitable, s_rxlev, details = check_s_criterion(
             rsrp_meas_dbm=rsrp,
             q_rxlevmin_field=q_min,
             cell_barred=barred,
+            rsrq_meas_db=rsrq,
+            q_qualmin_db=q_qual,
         )
 
         details["ue_id"] = self.ue_id
@@ -175,6 +199,7 @@ class UeIdleController:
                 "name": "S-Criterion Evaluation",
                 "kind": "calc",
                 "calc": details,
+                "schema_version": 1,
             }
             try:
                 self.trace_callback(trace_ev)
@@ -194,10 +219,12 @@ class UeIdleController:
             if self.camped_cell_id == cell_id:
                 self.camped_cell_id = None
                 self.camped_pci = None
-            self.state = STATE_ANY_CELL_SELECTION
+                self.state = STATE_ANY_CELL_SELECTION
+            elif self.camped_cell_id is None:
+                self.state = STATE_ANY_CELL_SELECTION
             logger.info(
                 f"UE {self.ue_id}: Cell {cell_id} not suitable (Srxlev={s_rxlev:.2f}, barred={barred}). "
-                f"State -> {STATE_ANY_CELL_SELECTION}"
+                f"State -> {self.state}"
             )
 
         return suitable, s_rxlev

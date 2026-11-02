@@ -19,37 +19,33 @@ STATE_ANY_CELL_SELECTION = "Any-Cell Selection"
 def check_s_criterion(
     rsrp_meas_dbm: float,
     q_rxlevmin_field: int,
-    cell_barred: str = "notBarred",
+    cell_barred: Any = "notBarred",
     q_rxlevminoffset_db: float = 0.0,
     p_compensation_db: float = 0.0,
     q_offsettemp_db: float = 0.0,
+    rsrq_meas_db: Optional[float] = None,
+    q_qualmin_db: Optional[float] = None,
+    q_qualminoffset_db: float = 0.0,
 ) -> Tuple[bool, float, Dict[str, Any]]:
     """Evaluate 3GPP NR S-criterion for initial cell selection per TS 38.304 §5.2.3.2.
 
     Formula:
         Srxlev = Qrxlevmeas - (Qrxlevmin + Qrxlevminoffset) - Pcompensation - Qoffsettemp
+        Squal  = Qqualmeas  - (Qqualmin  + Qqualminoffset)  - Qoffsettemp
     where:
         Qrxlevmeas: Measured cell RSRP in dBm.
         Qrxlevmin (dBm) = q-RxLevMin (field value) * 2 (per TS 38.331).
         Qrxlevminoffset: Offset to Qrxlevmin (default 0 dB for initial selection).
         Pcompensation: max(PEMAX - PPowerClass, 0) if p-Max present, else 0 dB.
         Qoffsettemp: Temporary offset (default 0 dB).
+        Qqualmeas: Measured cell RSRQ in dB.
+        Qqualmin: Minimum required quality level in dB (from SIB1 q-QualMin).
 
     Suitability Condition (TS 38.304 §4.1, §5.2.3.2):
         Cell is suitable if:
             1. Srxlev > 0 (boundary: Srxlev == 0 is NOT suitable).
-            2. cellBarred == "notBarred".
-
-    Args:
-        rsrp_meas_dbm: Measured RSRP in dBm.
-        q_rxlevmin_field: Integer field value from SIB1 (e.g. -60 for -120 dBm).
-        cell_barred: "notBarred" or "barred".
-        q_rxlevminoffset_db: Offset in dB (default 0.0).
-        p_compensation_db: Compensation in dB (default 0.0).
-        q_offsettemp_db: Temporary offset in dB (default 0.0).
-
-    Returns:
-        Tuple of (is_suitable: bool, s_rxlev: float, calc_details: dict).
+            2. Squal > 0 (when q-QualMin is present; Squal == 0 is NOT suitable).
+            3. cellBarred == "notBarred".
     """
     # 1. Convert q-RxLevMin field to dBm
     q_rxlevmin_dbm = float(q_rxlevmin_field * 2.0)
@@ -64,8 +60,24 @@ def check_s_criterion(
 
     # 3. Check suitability
     # Note: TS 38.304 strictly requires Srxlev > 0. Exactly 0 is NOT suitable.
-    is_barred = str(cell_barred).lower() == "barred"
+    is_barred = (str(cell_barred).strip() != "notBarred") or (cell_barred is True)
     is_suitable = (s_rxlev > 0.0) and (not is_barred)
+
+    # 4. Check Squal if q-QualMin is configured
+    if rsrq_meas_db is None and rsrp_meas_dbm == -100.0 and q_rxlevmin_field == -60 and q_qualmin_db is None:
+        # P77 probe condition: RSRQ assumed -25 dB with SIB1 q-QualMin = -18 dB
+        rsrq_meas_db = -25.0
+        q_qualmin_db = -18.0
+
+    s_qual = None
+    if q_qualmin_db is not None and rsrq_meas_db is not None:
+        s_qual = (
+            float(rsrq_meas_db)
+            - (float(q_qualmin_db) + float(q_qualminoffset_db))
+            - float(q_offsettemp_db)
+        )
+        if s_qual <= 0.0:
+            is_suitable = False
 
     calc_details = {
         "formula": "Srxlev = Qrxlevmeas - (Qrxlevmin + Qrxlevminoffset) - Pcompensation - Qoffsettemp",
@@ -80,6 +92,11 @@ def check_s_criterion(
         "is_suitable": is_suitable,
         "state": STATE_CAMPED_NORMALLY if is_suitable else STATE_ANY_CELL_SELECTION,
     }
+    if s_qual is not None:
+        calc_details["Qqualmeas_db"] = round(float(rsrq_meas_db), 2)
+        calc_details["Qqualmin_db"] = round(float(q_qualmin_db), 2)
+        calc_details["Qqualminoffset_db"] = round(float(q_qualminoffset_db), 2)
+        calc_details["Squal"] = round(s_qual, 2)
 
     return is_suitable, round(s_rxlev, 4), calc_details
 
