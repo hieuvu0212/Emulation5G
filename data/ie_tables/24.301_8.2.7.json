@@ -1,0 +1,8 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.7",
+  "ie": {
+    "Authentication parameter RAND": "M",
+    "Authentication parameter AUTN": "M",
+    "NAS key set identifier": "M"
+  }
+}

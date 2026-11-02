@@ -1,0 +1,12 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.2",
+  "ie": {
+    "PDU session ID": "M",
+    "PTI": "M",
+    "Selected PDU session type": "M",
+    "Selected SSC mode": "M",
+    "Authorized QoS rules": "M",
+    "Session-AMBR": "M",
+    "5GSM cause": "O"
+  }
+}

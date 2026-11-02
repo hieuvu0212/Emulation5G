@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.26",
+  "ie": {
+    "EPS update type": "M",
+    "NAS key set identifier": "M",
+    "Old GUTI": "M",
+    "UE network capability": "O"
+  }
+}

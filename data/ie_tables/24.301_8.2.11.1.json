@@ -1,0 +1,8 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.11.1",
+  "ie": {
+    "Detach type": "M",
+    "NAS key set identifier": "M",
+    "EPS mobile identity": "M"
+  }
+}

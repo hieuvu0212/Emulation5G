@@ -1,0 +1,8 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.2",
+  "ie": {
+    "Cause": "M",
+    "Sender F-TEID for Control Plane": "M",
+    "Bearer Contexts created": "M"
+  }
+}

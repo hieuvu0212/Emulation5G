@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.2",
+  "ie": {
+    "Node ID": "M",
+    "CP F-SEID": "M",
+    "Create PDR": "M",
+    "Create FAR": "M"
+  }
+}

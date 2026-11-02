@@ -1,0 +1,10 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.1",
+  "ie": {
+    "EPS attach result": "M",
+    "T3412 value": "M",
+    "TAI list": "M",
+    "ESM message container": "M",
+    "GUTI": "O"
+  }
+}

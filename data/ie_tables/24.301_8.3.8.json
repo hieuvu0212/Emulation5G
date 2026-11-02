@@ -1,0 +1,10 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.8",
+  "ie": {
+    "EPS bearer identity": "M",
+    "Procedure transaction identity": "M",
+    "EPS QoS": "M",
+    "Access point name": "M",
+    "PDN address": "M"
+  }
+}

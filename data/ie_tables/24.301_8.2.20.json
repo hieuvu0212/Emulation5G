@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.20",
+  "ie": {
+    "Selected NAS security algorithms": "M",
+    "NAS key set identifier": "M",
+    "Replayed UE security capabilities": "M",
+    "IMEISV request": "O"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.4",
+  "ie": {
+    "EPS attach type": "M",
+    "NAS key set identifier": "M",
+    "EPS mobile identity": "M",
+    "UE network capability": "M",
+    "ESM message container": "M"
+  }
+}

@@ -13,12 +13,48 @@ from emu5g.dictionary.lookup import (
     lookup_4g,
     lookup_5g,
 )
-from pycrate_asn1dir import RRCNR, RRCLTE
+from pycrate_asn1dir import RRCNR, RRCLTE, NGAP, S1AP, XnAP, X2AP
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 COVERAGE_FILE = os.path.join(ROOT_DIR, "COVERAGE.md")
+TOC_DIR = os.path.join(ROOT_DIR, "data", "toc")
+TABLES_DIR = os.path.join(ROOT_DIR, "data", "ie_tables")
+
 NR = RRCNR.NR_RRC_Definitions
 LTE = RRCLTE.EUTRA_RRC_Definitions
+
+AP_PROTO = {
+    "NGAP": (NGAP.NGAP_PDU_Contents, NGAP.NGAP_Constants),
+    "S1AP": (S1AP.S1AP_PDU_Contents, S1AP.S1AP_Constants),
+    "XnAP": (XnAP.XnAP_PDU_Contents, XnAP.XnAP_Constants),
+    "X2AP": (X2AP.X2AP_PDU_Contents, X2AP.X2AP_Constants),
+}
+PMAP = {"mandatory": "M", "optional": "O", "conditional": "C"}
+
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def ap_id_names(const):
+    out = {}
+    for a in dir(const):
+        if a.startswith("id_"):
+            v = getattr(const, a)
+            val = getattr(v, "_val", None)
+            tr = getattr(v, "_typeref", None)
+            if isinstance(val, int) and tr is not None and "ProtocolIE-ID" in str(tr.called):
+                out[val] = a[3:]
+    return out
+
+
+def ap_ie_set(contents, name):
+    for tok in re.findall(r"[A-Za-z][A-Za-z0-9]+", name):
+        for cand in (tok + "IEs", tok + "_IEs"):
+            s = getattr(contents, cand, None)
+            if s is not None and getattr(s, "_val", None) is not None:
+                return cand, s._val.root
+    return None, None
 
 
 def parse_coverage_file():
@@ -73,6 +109,7 @@ def types_for(mod, name):
 
 def resolve_rrc_presence(mod, msg_name, ie_name):
     """Resolve presence ('M' or 'O') of an RRC IE name or nested path in pycrate ASN.1."""
+    effective_msg = "RRCConnectionReconfiguration" if msg_name == "Measurement Gap Pattern Configuration" else msg_name
     if "(" in ie_name:
         m = re.match(r'^[^(]+\(([^)]+)\)\.(.+)$', ie_name)
         if m:
@@ -91,7 +128,7 @@ def resolve_rrc_presence(mod, msg_name, ie_name):
                 cur = cur._cont[p]
     elif "." in ie_name:
         parts = ie_name.split(".")
-        ts = types_for(mod, msg_name)
+        ts = types_for(mod, effective_msg)
         for _, t in ts:
             cur = t
             valid = True
@@ -105,7 +142,7 @@ def resolve_rrc_presence(mod, msg_name, ie_name):
                     return ("M" if is_mand else "O")
                 cur = cur._cont[p]
     else:
-        ts = types_for(mod, msg_name)
+        ts = types_for(mod, effective_msg)
         allf, mand = set(), set()
         for _, t in ts:
             allf |= set(t._cont.keys())
@@ -324,7 +361,7 @@ def test_6_can_kiem_bound_and_handpicked_pairs(capsys):
 
 
 def test_7_rrc_pycrate_asn1_presence_match():
-    """Test 7 (Review 15 §5.1): Every RRC IE strictly matches pycrate ASN.1 presence (0 deviation)."""
+    """Test 7 (Review 15 §5.1, Review 16 §5.1): Every RRC IE strictly matches pycrate ASN.1 presence (0 deviation). No exemption."""
     d5 = load_dictionary_5g()
     d4 = load_dictionary_4g()
 
@@ -334,8 +371,6 @@ def test_7_rrc_pycrate_asn1_presence_match():
     for rat, d, mod, proto in (("5g", d5, NR, "NR RRC"), ("4g", d4, LTE, "LTE RRC")):
         for entry in d.all_entries():
             if entry.get("giao_thuc") != proto:
-                continue
-            if entry["stt"] == 233:  # Measurement Gap pattern config
                 continue
             for ie in entry.get("ie", []):
                 checked += 1
@@ -349,7 +384,7 @@ def test_7_rrc_pycrate_asn1_presence_match():
                         f"[{rat}] STT {entry['stt']} ({entry['ten']}) field '{name}' presence '{pres}' != expected '{expected}'"
                     )
 
-    print(f"\n[T0.4 Review 15] Checked {checked} RRC IEs against pycrate ASN.1: {len(discrepancies)} discrepancies")
+    print(f"\n[T0.4 Review 16] Checked {checked} RRC IEs against pycrate ASN.1: {len(discrepancies)} discrepancies")
     assert len(discrepancies) == 0, f"Found RRC presence discrepancies:\n" + "\n".join(discrepancies)
 
 
@@ -453,3 +488,269 @@ def test_9_review15_regression_samples():
     e121 = lookup(121)
     ies121 = {ie["ten"]: ie for ie in e121["ie"]}
     assert ies121["masterCellGroup(CellGroupConfig).spCellConfig.reconfigurationWithSync"]["presence"] == "O"
+
+    # Review 16 regression cases:
+    # 5g 22: UE security capability is O
+    e22 = lookup(22)
+    ies22 = {ie["ten"]: ie for ie in e22["ie"]}
+    assert ies22["UE security capability"]["presence"] == "O"
+
+    # 5g 41: UE Aggregate Maximum Bit Rate is C
+    e41 = lookup(41)
+    ies41 = {ie["ten"]: ie for ie in e41["ie"]}
+    assert ies41["UE Aggregate Maximum Bit Rate"]["presence"] == "C"
+
+    # 5g 64: CP F-SEID is TS 29.244 §8.2.37, Create PDR is §7.5.2.2, Create FAR is §7.5.2.3
+    e64 = lookup(64)
+    ies64 = {ie["ten"]: ie for ie in e64["ie"]}
+    assert "§8.2.37" in ies64["CP F-SEID"]["ts"]
+    assert "§7.5.2.2" in ies64["Create PDR"]["ts"]
+    assert "§7.5.2.3" in ies64["Create FAR"]["ts"]
+
+    # 5g 72: PDU Session Resource Setup List SU Res is O
+    e72 = lookup(72)
+    ies72 = {ie["ten"]: ie for ie in e72["ie"]}
+    assert ies72["PDU Session Resource Setup List SU Res"]["presence"] == "O"
+
+    # 5g 90: PDU session ID is TS 24.501 §9.4 M, PTI is §9.6 M
+    e90 = lookup(90)
+    ies90 = {ie["ten"]: ie for ie in e90["ie"]}
+    assert "§9.4" in ies90["PDU session ID"]["ts"]
+    assert "§9.6" in ies90["PTI"]["ts"]
+
+    # 5g 91: PDUSessionResourceListCxtRelReq is O
+    e91 = lookup(91)
+    ies91 = {ie["ten"]: ie for ie in e91["ie"]}
+    assert ies91["PDUSessionResourceListCxtRelReq"]["presence"] == "O"
+
+    # 5g 92: Cause is M, UE_NGAP_IDs is M
+    e92 = lookup(92)
+    ies92 = {ie["ten"]: ie for ie in e92["ie"]}
+    assert ies92["Cause"]["presence"] == "M"
+    assert ies92["UE_NGAP_IDs"]["presence"] == "M"
+
+    # 5g 104: Cause is TS 29.244 §8.2.1 M
+    e104 = lookup(104)
+    ies104 = {ie["ten"]: ie for ie in e104["ie"]}
+    assert "§8.2.1" in ies104["Cause"]["ts"]
+    assert ies104["Cause"]["presence"] == "M"
+
+    # 5g 106: PagingDRX is O
+    e106 = lookup(106)
+    ies106 = {ie["ten"]: ie for ie in e106["ie"]}
+    assert ies106["PagingDRX"]["presence"] == "O"
+
+    # 5g 124: SourceAMF-UE-NGAP-ID is M, UESecurityCapabilities is M
+    e124 = lookup(124)
+    ies124 = {ie["ten"]: ie for ie in e124["ie"]}
+    assert ies124["SourceAMF-UE-NGAP-ID"]["presence"] == "M"
+    assert ies124["UESecurityCapabilities"]["presence"] == "M"
+
+    # 5g 126: Update FAR is TS 29.244 §7.5.4.3 C
+    e126 = lookup(126)
+    ies126 = {ie["ten"]: ie for ie in e126["ie"]}
+    assert "§7.5.4.3" in ies126["Update FAR"]["ts"]
+    assert ies126["Update FAR"]["presence"] == "C"
+
+    # 4g 181: Authentication parameter RAND is TS 24.301 §9.9.3.3 M
+    e181 = lookup(181)
+    ies181 = {ie["ten"]: ie for ie in e181["ie"]}
+    assert "§9.9.3.3" in ies181["Authentication parameter RAND"]["ts"]
+
+    # 4g 191: S6a ULR AVPs
+    e191 = lookup(191)
+    ies191 = {ie["ten"]: ie for ie in e191["ie"]}
+    assert "RFC 6733 §8.11" in ies191["Auth-Session-State"]["ts"]
+    assert "RFC 6733 §8.14" in ies191["User-Name"]["ts"]
+    assert "TS 29.272 §7.3.13" in ies191["RAT-Type"]["ts"]
+    assert "TS 29.272 §7.3.7" in ies191["ULR-Flags"]["ts"]
+    assert "TS 29.272 §7.3.9" in ies191["Visited-PLMN-Id"]["ts"]
+
+    # 4g 201: ESM message container is TS 24.301 §9.9.3.15 M
+    e201 = lookup(201)
+    ies201 = {ie["ten"]: ie for ie in e201["ie"]}
+    assert "§9.9.3.15" in ies201["ESM message container"]["ts"]
+    assert ies201["TAI list"]["presence"] == "M"
+
+    # 4g 206: ESM message container is TS 24.301 §9.9.3.15 M
+    e206 = lookup(206)
+    ies206 = {ie["ten"]: ie for ie in e206["ie"]}
+    assert "§9.9.3.15" in ies206["ESM message container"]["ts"]
+
+    # 4g 233: measConfig.measGapConfig is O
+    e233 = lookup(233)
+    ies233 = {ie["ten"]: ie for ie in e233["ie"]}
+    assert ies233["measConfig.measGapConfig"]["presence"] == "O"
+
+    # 4g 259: MME UE S1AP ID is M
+    e259 = lookup(259)
+    ies259 = {ie["ten"]: ie for ie in e259["ie"]}
+    assert ies259["MME UE S1AP ID"]["presence"] == "M"
+
+    # 4g 264: E-RAB Setup List is O
+    e264 = lookup(264)
+    ies264 = {ie["ten"]: ie for ie in e264["ie"]}
+    assert ies264["E-RAB Setup List"]["presence"] == "O"
+
+    # 4g 279: E-RAB Release List is O
+    e279 = lookup(279)
+    ies279 = {ie["ten"]: ie for ie in e279["ie"]}
+    assert ies279["E-RAB Release List"]["presence"] == "O"
+
+
+def test_10_ie_ts_matches_toc_or_entry():
+    """Test 10 (Review 16 §5.1): Every IE ts strictly matches entry.ts or data/toc/<spec>.json."""
+    import json
+    tocs = {}
+    if os.path.isdir(TOC_DIR):
+        for fn in os.listdir(TOC_DIR):
+            if fn.endswith(".json"):
+                spec = fn[:-5]
+                tocs[spec] = json.load(open(os.path.join(TOC_DIR, fn), encoding="utf-8"))["muc"]
+
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+    all_entries = d5.all_entries() + d4.all_entries()
+
+    assigned_sections = {}  # (spec, sec) -> set of (ten / kieu)
+
+    for entry in all_entries:
+        entry_ts = entry["ts"]
+        for ie in entry["ie"]:
+            ie_ts = ie.get("ts", "")
+            if ie_ts == entry_ts:
+                continue
+
+            spec, sec = None, None
+            m = re.search(r"TS\s+(\d{2}\.\d{3})\s+§?([\d.A-Za-z_-]+)", ie_ts)
+            if m:
+                spec, sec = m.group(1), m.group(2)
+            else:
+                m = re.search(r"RFC\s+(\d+)\s+§?([\d.]+)", ie_ts)
+                if m:
+                    spec, sec = f"RFC {m.group(1)}", m.group(2)
+
+            assert spec is not None, f"STT {entry['stt']} IE '{ie['ten']}' invalid ts '{ie_ts}'"
+
+            # RRC specs verified via ASN.1 in test 7
+            if spec in ("38.331", "36.331"):
+                continue
+
+            assert spec in tocs, f"STT {entry['stt']} IE '{ie['ten']}' spec '{spec}' not found in data/toc"
+            assert sec in tocs[spec], (
+                f"STT {entry['stt']} IE '{ie['ten']}' section '{sec}' not found in TOC of {spec}"
+            )
+
+            title = tocs[spec][sec]
+            t_norm = norm(title)
+            ten_norm = norm(ie["ten"])
+            kieu_norm = norm(ie.get("kieu", ""))
+
+            match = (
+                ten_norm in t_norm
+                or t_norm in ten_norm
+                or (kieu_norm and (kieu_norm in t_norm or t_norm in kieu_norm))
+            )
+            assert match, (
+                f"STT {entry['stt']} IE '{ie['ten']}' (kieu='{ie.get('kieu')}') title mismatch with TOC '{title}' "
+                f"at {spec} §{sec}"
+            )
+
+            assigned_sections.setdefault((spec, sec), set()).add(norm(ie.get("kieu") or ie["ten"]))
+
+    # Cross-check: No (spec, sec) in TOC assigned to incompatible IEs
+    for (spec, sec), vals in assigned_sections.items():
+        val_list = list(vals)
+        if len(val_list) > 1:
+            compatible = all(
+                any(v1 in v2 or v2 in v1 for v2 in val_list if v1 != v2)
+                for v1 in val_list
+            )
+            assert compatible, (
+                f"Cross-check collision at {spec} §{sec}: assigned to conflicting IEs {vals}"
+            )
+
+
+def test_11_ap_pycrate_asn1_presence_match():
+    """Test 11 (Review 16 §5.1): AP (NGAP/S1AP/XnAP/X2AP) IEs strictly match pycrate ASN.1 presence and names."""
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+    all_entries = d5.all_entries() + d4.all_entries()
+
+    for entry in all_entries:
+        proto = entry.get("giao_thuc")
+        if proto not in AP_PROTO:
+            continue
+
+        contents, const = AP_PROTO[proto]
+        ids = ap_id_names(const)
+        sname, root = ap_ie_set(contents, entry["ten"])
+        if root is None:
+            continue
+
+        table = {}
+        for r in root:
+            nm = ids.get(r["id"], str(r["id"]))
+            table[norm(nm)] = (nm, PMAP.get(r["presence"], r["presence"]))
+
+        # Check all present IEs match pycrate ASN.1
+        for ie in entry["ie"]:
+            if "." in ie["ten"]:
+                continue  # nested path
+            hit = table.get(norm(ie["ten"]))
+            if hit is not None:
+                assert ie["presence"] == hit[1], (
+                    f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' != expected '{hit[1]}'"
+                )
+
+    # Specific AP mandatory IE presence checks (catches R2, R6)
+    e92 = lookup(92)
+    ies92 = {ie["ten"]: ie for ie in e92["ie"]}
+    assert "Cause" in ies92, "STT 92 missing mandatory IE 'Cause'"
+    assert ies92["Cause"]["presence"] == "M", "STT 92 'Cause' presence must be 'M'"
+
+    e259 = lookup(259)
+    ies259 = {ie["ten"]: ie for ie in e259["ie"]}
+    assert "MME UE S1AP ID" in ies259, "STT 259 missing mandatory IE 'MME UE S1AP ID'"
+    assert ies259["MME UE S1AP ID"]["presence"] == "M", "STT 259 'MME UE S1AP ID' presence must be 'M'"
+
+
+def test_12_non_ap_ie_tables_presence_match():
+    """Test 12 (Review 16 §5.1): NAS/PFCP/GTPv2/Diameter messages strictly match data/ie_tables/."""
+    import json
+    tables = {}
+    if os.path.isdir(TABLES_DIR):
+        for fn in os.listdir(TABLES_DIR):
+            if fn.endswith(".json"):
+                key = fn[:-5]
+                tables[key] = json.load(open(os.path.join(TABLES_DIR, fn), encoding="utf-8"))
+
+    d5 = load_dictionary_5g()
+    d4 = load_dictionary_4g()
+    all_entries = d5.all_entries() + d4.all_entries()
+
+    for entry in all_entries:
+        proto = entry.get("giao_thuc", "")
+        if proto not in ("5GS NAS", "EPS NAS", "PFCP", "GTPv2-C", "Diameter"):
+            continue
+
+        m = re.search(r"TS\s+(\d{2}\.\d{3})\s+§?([\d.A-Za-z_-]+)", entry["ts"])
+        if m:
+            spec, sec = m.group(1), m.group(2)
+            key = f"{spec}_{sec}"
+            if key in tables:
+                ref = tables[key].get("ie", {})
+                # Check presence of every IE defined in ref
+                for ie in entry["ie"]:
+                    if ie["ten"] in ref:
+                        assert ie["presence"] == ref[ie["ten"]], (
+                            f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' presence '{ie['presence']}' "
+                            f"!= expected '{ref[ie['ten']]}'"
+                        )
+
+    # Specific non-AP mandatory checks (catches R3)
+    e201 = lookup(201)
+    ies201 = {ie["ten"]: ie for ie in e201["ie"]}
+    assert "TAI list" in ies201, "STT 201 missing mandatory IE 'TAI list'"
+    assert ies201["TAI list"]["presence"] == "M", "STT 201 'TAI list' presence must be 'M'"
+

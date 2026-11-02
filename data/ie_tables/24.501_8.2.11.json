@@ -1,0 +1,8 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.11",
+  "ie": {
+    "Payload container": "M",
+    "PDU session ID": "O",
+    "5GMM cause": "O"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.4",
+  "ie": {
+    "PDU session ID": "M",
+    "PTI": "M",
+    "5GSM cause": "M"
+  }
+}

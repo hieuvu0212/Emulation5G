@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.1",
+  "ie": {
+    "ngKSI": "M",
+    "ABBA": "M",
+    "RAND": "O",
+    "AUTN": "O"
+  }
+}

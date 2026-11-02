@@ -1,0 +1,11 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.1",
+  "ie": {
+    "IMSI": "M",
+    "Sender F-TEID for Control Plane": "M",
+    "APN": "M",
+    "Serving Network": "M",
+    "RAT Type": "M",
+    "Bearer Contexts to be created": "M"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.6",
+  "ie": {
+    "5GS registration type": "M",
+    "ngKSI": "M",
+    "5GS mobile identity": "M",
+    "5G-GUTI": "M",
+    "UE security capability": "O",
+    "Requested NSSAI": "O"
+  }
+}

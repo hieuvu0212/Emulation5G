@@ -1,0 +1,9 @@
+{
+  "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.7",
+  "ie": {
+    "5GS registration result": "M",
+    "5G-GUTI": "O",
+    "TAI list": "O",
+    "Allowed NSSAI": "O"
+  }
+}

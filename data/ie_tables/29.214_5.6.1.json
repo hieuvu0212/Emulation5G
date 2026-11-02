@@ -1,0 +1,11 @@
+{
+  "nguon": "https://itecspec.com/3gpp/29.214/s/5.6.1",
+  "ie": {
+    "Session-Id": "M",
+    "Auth-Session-State": "M",
+    "Origin-Host": "M",
+    "Origin-Realm": "M",
+    "Destination-Realm": "M",
+    "Media-Component-Description": "O"
+  }
+}

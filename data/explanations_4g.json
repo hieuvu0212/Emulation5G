@@ -11,7 +11,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Chuỗi Zadoff-Chu tần số gốc độ dài 62 ánh xạ trung tâm băng thông LTE.",
-        "ts": "",
+        "ts": "TS 36.211 §6.11.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -20,7 +20,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Chuỗi Zadoff-Chu tần số gốc độ dài 62 ánh xạ trung tâm băng thông LTE.",
-        "ts": "",
+        "ts": "TS 36.211 §6.11.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -39,7 +39,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Hai chuỗi m-sequence giao thoa độ dài 31 bit xác định chỉ số định danh PCI.",
-        "ts": "",
+        "ts": "TS 36.211 §6.11.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -48,7 +48,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Hai chuỗi m-sequence giao thoa độ dài 31 bit xác định chỉ số định danh PCI.",
-        "ts": "",
+        "ts": "TS 36.211 §6.11.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -67,7 +67,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Khối thông tin 40 bit gồm 14 bit thông tin MIB, 10 bit dự phòng và 16 bit CRC che dấu theo số ăng-ten.",
-        "ts": "",
+        "ts": "TS 36.211 §6.6",
         "can_kiem": true,
         "presence": "M"
       }
@@ -76,7 +76,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Khối thông tin 40 bit gồm 14 bit thông tin MIB, 10 bit dự phòng và 16 bit CRC che dấu theo số ăng-ten.",
-        "ts": "",
+        "ts": "TS 36.211 §6.6",
         "can_kiem": true,
         "presence": "M"
       }
@@ -418,7 +418,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Các tham số công suất thu Qrxlevmeas, Qrxlevmin, Pcompensation và chất lượng Qqualmeas, Qqualmin.",
-        "ts": "",
+        "ts": "TS 36.304 §5.2.3.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -427,7 +427,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Các tham số công suất thu Qrxlevmeas, Qrxlevmin, Pcompensation và chất lượng Qqualmeas, Qqualmin.",
-        "ts": "",
+        "ts": "TS 36.304 §5.2.3.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -446,7 +446,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Các tham số xếp hạng gồm Qmeas,s, Qmeas,n, Qhyst, Qoffset và timer Treselection.",
-        "ts": "",
+        "ts": "TS 36.304 §5.2.4.6",
         "can_kiem": true,
         "presence": "M"
       }
@@ -455,7 +455,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Các tham số xếp hạng gồm Qmeas,s, Qmeas,n, Qhyst, Qoffset và timer Treselection.",
-        "ts": "",
+        "ts": "TS 36.304 §5.2.4.6",
         "can_kiem": true,
         "presence": "M"
       }
@@ -474,7 +474,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Chỉ số preamble index và vị trí tài nguyên tần số - thời gian prach-ConfigIndex.",
-        "ts": "",
+        "ts": "TS 36.211 §5.7",
         "can_kiem": true,
         "presence": "M"
       }
@@ -483,7 +483,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Chỉ số preamble index và vị trí tài nguyên tần số - thời gian prach-ConfigIndex.",
-        "ts": "",
+        "ts": "TS 36.211 §5.7",
         "can_kiem": true,
         "presence": "M"
       }
@@ -712,8 +712,9 @@
       {
         "ten": "ESM message container",
         "giai_thich": "Container chứa gói tin quản lý phiên ESM (PDN Connectivity Request).",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "ts": "TS 24.301 §8.2.4",
+        "presence": "M",
+        "kieu": "ESM message container"
       }
     ],
     "ie_bat_buoc": [
@@ -744,8 +745,9 @@
       {
         "ten": "ESM message container",
         "giai_thich": "Container chứa gói tin quản lý phiên ESM (PDN Connectivity Request).",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "ts": "TS 24.301 §8.2.4",
+        "presence": "M",
+        "kieu": "ESM message container"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.4"
@@ -818,7 +820,7 @@
       {
         "ten": "E-UTRAN CGI",
         "giai_thich": "Định danh ô mạng toàn cầu E-UTRAN Cell Global Identifier.",
-        "ts": "TS 36.413 §9.2.1.37",
+        "ts": "TS 36.413 §9.1.7.1",
         "presence": "M"
       },
       {
@@ -850,7 +852,7 @@
       {
         "ten": "E-UTRAN CGI",
         "giai_thich": "Định danh ô mạng toàn cầu E-UTRAN Cell Global Identifier.",
-        "ts": "TS 36.413 §9.2.1.37",
+        "ts": "TS 36.413 §9.1.7.1",
         "presence": "M"
       },
       {
@@ -874,7 +876,7 @@
       {
         "ten": "Identity type",
         "giai_thich": "Loại định danh yêu cầu gồm IMSI, IMEI hoặc IMEISV.",
-        "ts": "TS 24.301 §9.9.3.8",
+        "ts": "TS 24.301 §8.2.18",
         "presence": "M"
       }
     ],
@@ -882,7 +884,7 @@
       {
         "ten": "Identity type",
         "giai_thich": "Loại định danh yêu cầu gồm IMSI, IMEI hoặc IMEISV.",
-        "ts": "TS 24.301 §9.9.3.8",
+        "ts": "TS 24.301 §8.2.18",
         "presence": "M"
       }
     ],
@@ -927,37 +929,43 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao thức Diameter duy nhất toàn cầu cho giao dịch.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.5",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN định danh nút MME khởi xướng bản tin.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của mạng phục vụ MME.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích trỏ tới máy chủ HSS quản lý thuê bao.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "User-Name",
         "giai_thich": "Chuỗi nhận dạng thuê bao IMSI cần xác thực.",
-        "ts": "TS 29.272 §7.3.2",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.5",
+        "presence": "M",
+        "kieu": "User-Name AVP"
       },
       {
         "ten": "Visited-PLMN-Id",
@@ -971,37 +979,43 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao thức Diameter duy nhất toàn cầu cho giao dịch.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.5",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN định danh nút MME khởi xướng bản tin.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của mạng phục vụ MME.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích trỏ tới máy chủ HSS quản lý thuê bao.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "User-Name",
         "giai_thich": "Chuỗi nhận dạng thuê bao IMSI cần xác thực.",
-        "ts": "TS 29.272 §7.3.2",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.5",
+        "presence": "M",
+        "kieu": "User-Name AVP"
       },
       {
         "ten": "Visited-PLMN-Id",
@@ -1025,37 +1039,42 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch đối ứng với AIR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên xác thực NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.6",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN định danh máy chủ HSS trả lời.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của máy chủ HSS.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter S6a (16777251).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.272 §7.2.6",
         "presence": "M"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý của Diameter (DIAMETER_SUCCESS 2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -1063,37 +1082,42 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch đối ứng với AIR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên xác thực NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.6",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN định danh máy chủ HSS trả lời.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của máy chủ HSS.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter S6a (16777251).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.272 §7.2.6",
         "presence": "M"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý của Diameter (DIAMETER_SUCCESS 2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.272/s/7.2.6"
@@ -1109,41 +1133,45 @@
     "ie": [
       {
         "ten": "NAS key set identifier",
-        "giai_thich": "Chỉ số tập khóa nhận diện bộ khóa K_ASME mới sẽ kích hoạt.",
+        "giai_thich": "Chỉ số nhận dạng tập khóa nhận diện khóa eKSI tạo ra từ xác thực.",
         "ts": "TS 24.301 §9.9.3.21",
         "presence": "M"
       },
       {
         "ten": "Authentication parameter RAND",
-        "giai_thich": "Chuỗi số ngẫu nhiên 128 bit đầu vào cho thuật toán Milenage trong SIM.",
-        "ts": "TS 24.301 §9.9.3.1",
-        "presence": "M"
+        "giai_thich": "Số ngẫu nhiên thách thức từ mạng HSS/MME dùng cho thuật toán Milenage tạo khóa xác thực.",
+        "ts": "TS 24.301 §9.9.3.3",
+        "presence": "M",
+        "kieu": "Authentication parameter RAND"
       },
       {
         "ten": "Authentication parameter AUTN",
-        "giai_thich": "Token xác thực mạng 128 bit gồm SQN xor AK, AMF và mã MAC mạng.",
+        "giai_thich": "Chuỗi mã xác thực mạng gồm mã SQN xor AK và MAC bảo đảm tính xác thực từ mạng gốc.",
         "ts": "TS 24.301 §9.9.3.2",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Authentication parameter AUTN"
       }
     ],
     "ie_bat_buoc": [
       {
         "ten": "NAS key set identifier",
-        "giai_thich": "Chỉ số tập khóa nhận diện bộ khóa K_ASME mới sẽ kích hoạt.",
+        "giai_thich": "Chỉ số nhận dạng tập khóa nhận diện khóa eKSI tạo ra từ xác thực.",
         "ts": "TS 24.301 §9.9.3.21",
         "presence": "M"
       },
       {
         "ten": "Authentication parameter RAND",
-        "giai_thich": "Chuỗi số ngẫu nhiên 128 bit đầu vào cho thuật toán Milenage trong SIM.",
-        "ts": "TS 24.301 §9.9.3.1",
-        "presence": "M"
+        "giai_thich": "Số ngẫu nhiên thách thức từ mạng HSS/MME dùng cho thuật toán Milenage tạo khóa xác thực.",
+        "ts": "TS 24.301 §9.9.3.3",
+        "presence": "M",
+        "kieu": "Authentication parameter RAND"
       },
       {
         "ten": "Authentication parameter AUTN",
-        "giai_thich": "Token xác thực mạng 128 bit gồm SQN xor AK, AMF và mã MAC mạng.",
+        "giai_thich": "Chuỗi mã xác thực mạng gồm mã SQN xor AK và MAC bảo đảm tính xác thực từ mạng gốc.",
         "ts": "TS 24.301 §9.9.3.2",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Authentication parameter AUTN"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.7"
@@ -1160,7 +1188,7 @@
       {
         "ten": "Authentication response parameter",
         "giai_thich": "Mã phản hồi xác thực RES độ dài từ 32 bit đến 128 bit.",
-        "ts": "TS 24.301 §9.9.3.3",
+        "ts": "TS 24.301 §8.2.8",
         "presence": "M"
       }
     ],
@@ -1168,7 +1196,7 @@
       {
         "ten": "Authentication response parameter",
         "giai_thich": "Mã phản hồi xác thực RES độ dài từ 32 bit đến 128 bit.",
-        "ts": "TS 24.301 §9.9.3.3",
+        "ts": "TS 24.301 §8.2.8",
         "presence": "M"
       }
     ],
@@ -1187,7 +1215,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #20 (MAC failure).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "ie_bat_buoc": [
@@ -1195,7 +1224,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #20 (MAC failure).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.5"
@@ -1213,7 +1243,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #21 (Synch failure).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "ie_bat_buoc": [
@@ -1221,7 +1252,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân lỗi xác thực EMM #21 (Synch failure).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.5"
@@ -1239,7 +1271,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân từ chối EMM (thường là mã #9 UE identity cannot be derived).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "ie_bat_buoc": [
@@ -1247,7 +1280,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân từ chối EMM (thường là mã #9 UE identity cannot be derived).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.6"
@@ -1265,7 +1299,8 @@
         "ten": "Selected NAS security algorithms",
         "giai_thich": "Cặp thuật toán mã hóa và toàn vẹn NAS do mạng lựa chọn.",
         "ts": "TS 24.301 §9.9.3.23",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "NAS security algorithms"
       },
       {
         "ten": "NAS key set identifier",
@@ -1276,8 +1311,9 @@
       {
         "ten": "Replayed UE security capabilities",
         "giai_thich": "Năng lực bảo mật của UE được phản hồi lại để chống tấn công sửa đổi gói tin.",
-        "ts": "TS 24.301 §9.9.3.34",
-        "presence": "M"
+        "ts": "TS 24.301 §8.2.20",
+        "presence": "M",
+        "kieu": "UE security capability"
       }
     ],
     "ie_bat_buoc": [
@@ -1285,7 +1321,8 @@
         "ten": "Selected NAS security algorithms",
         "giai_thich": "Cặp thuật toán mã hóa và toàn vẹn NAS do mạng lựa chọn.",
         "ts": "TS 24.301 §9.9.3.23",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "NAS security algorithms"
       },
       {
         "ten": "NAS key set identifier",
@@ -1296,8 +1333,9 @@
       {
         "ten": "Replayed UE security capabilities",
         "giai_thich": "Năng lực bảo mật của UE được phản hồi lại để chống tấn công sửa đổi gói tin.",
-        "ts": "TS 24.301 §9.9.3.34",
-        "presence": "M"
+        "ts": "TS 24.301 §8.2.20",
+        "presence": "M",
+        "kieu": "UE security capability"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.20"
@@ -1341,7 +1379,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân từ chối #24 (Security mode rejected).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "ie_bat_buoc": [
@@ -1349,7 +1388,8 @@
         "ten": "EMM cause",
         "giai_thich": "Mã nguyên nhân từ chối #24 (Security mode rejected).",
         "ts": "TS 24.301 §9.9.3.9",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EMM cause"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.22"
@@ -1417,88 +1457,124 @@
     "ie": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh phiên Diameter toàn cầu duy nhất.",
+        "giai_thich": "Định danh phiên Diameter duy nhất trên toàn cầu phục vụ kiểm soát giao dịch.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
-        "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "giai_thich": "Trạng thái duy trì phiên xác thực Diameter (NO_STATE_MAINTAINED).",
+        "ts": "RFC 6733 §8.11",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Tên FQDN định danh trạm MME gửi yêu cầu.",
+        "giai_thich": "Tên định danh FQDN của nút mạng gốc phát sinh bản tin (MME).",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Miền Diameter của mạng phục vụ MME.",
+        "giai_thich": "Miền mạng của nút mạng gốc gửi yêu cầu xác thực.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
-        "giai_thich": "Miền Diameter đích của máy chủ HSS.",
+        "giai_thich": "Miền mạng của nút mạng đích xử lý yêu cầu xác thực người dùng.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "User-Name",
-        "giai_thich": "Định danh thuê bao IMSI của người dùng.",
-        "ts": "TS 29.272 §7.3.2",
+        "giai_thich": "Tên thuê bao dạng IMSI phục vụ tra cứu thông tin định tuyến thuê bao.",
+        "ts": "RFC 6733 §8.14",
+        "presence": "M",
+        "kieu": "User-Name AVP"
+      },
+      {
+        "ten": "ULR-Flags",
+        "giai_thich": "Cờ chỉ thị loại cập nhật vị trí thuê bao (Initial-Attach hay S1-Handover).",
+        "ts": "TS 29.272 §7.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "Visited-PLMN-Id",
+        "giai_thich": "Định danh mạng PLMN nơi UE đang truy cập phục vụ kiểm tra vùng roaming.",
+        "ts": "TS 29.272 §7.3.9",
         "presence": "M"
       },
       {
         "ten": "RAT-Type",
-        "giai_thich": "Loại công nghệ vô tuyến truy cập EUTRAN (1004).",
-        "ts": "TS 29.272 §7.3.70",
+        "giai_thich": "Kiểu công nghệ truy cập vô tuyến của thuê bao (E-UTRAN).",
+        "ts": "TS 29.272 §7.3.13",
         "presence": "M"
       }
     ],
     "ie_bat_buoc": [
       {
         "ten": "Session-Id",
-        "giai_thich": "Định danh phiên Diameter toàn cầu duy nhất.",
+        "giai_thich": "Định danh phiên Diameter duy nhất trên toàn cầu phục vụ kiểm soát giao dịch.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
-        "giai_thich": "Trạng thái phiên xác thực chỉ thị NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "giai_thich": "Trạng thái duy trì phiên xác thực Diameter (NO_STATE_MAINTAINED).",
+        "ts": "RFC 6733 §8.11",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
-        "giai_thich": "Tên FQDN định danh trạm MME gửi yêu cầu.",
+        "giai_thich": "Tên định danh FQDN của nút mạng gốc phát sinh bản tin (MME).",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
-        "giai_thich": "Miền Diameter của mạng phục vụ MME.",
+        "giai_thich": "Miền mạng của nút mạng gốc gửi yêu cầu xác thực.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
-        "giai_thich": "Miền Diameter đích của máy chủ HSS.",
+        "giai_thich": "Miền mạng của nút mạng đích xử lý yêu cầu xác thực người dùng.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "User-Name",
-        "giai_thich": "Định danh thuê bao IMSI của người dùng.",
-        "ts": "TS 29.272 §7.3.2",
+        "giai_thich": "Tên thuê bao dạng IMSI phục vụ tra cứu thông tin định tuyến thuê bao.",
+        "ts": "RFC 6733 §8.14",
+        "presence": "M",
+        "kieu": "User-Name AVP"
+      },
+      {
+        "ten": "ULR-Flags",
+        "giai_thich": "Cờ chỉ thị loại cập nhật vị trí thuê bao (Initial-Attach hay S1-Handover).",
+        "ts": "TS 29.272 §7.3.7",
+        "presence": "M"
+      },
+      {
+        "ten": "Visited-PLMN-Id",
+        "giai_thich": "Định danh mạng PLMN nơi UE đang truy cập phục vụ kiểm tra vùng roaming.",
+        "ts": "TS 29.272 §7.3.9",
         "presence": "M"
       },
       {
         "ten": "RAT-Type",
-        "giai_thich": "Loại công nghệ vô tuyến truy cập EUTRAN (1004).",
-        "ts": "TS 29.272 §7.3.70",
+        "giai_thich": "Kiểu công nghệ truy cập vô tuyến của thuê bao (E-UTRAN).",
+        "ts": "TS 29.272 §7.3.13",
         "presence": "M"
       }
     ],
@@ -1517,31 +1593,36 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch Diameter tương ứng.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.4",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN của máy chủ HSS phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của HSS.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -1549,31 +1630,36 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch Diameter tương ứng.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Session-State",
         "giai_thich": "Trạng thái phiên NO_STATE_MAINTAINED.",
-        "ts": "TS 29.272 §7.3.11",
-        "presence": "M"
+        "ts": "TS 29.272 §7.2.4",
+        "presence": "M",
+        "kieu": "Auth-Session-State AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên FQDN của máy chủ HSS phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của HSS.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.272/s/7.2.4"
@@ -1596,7 +1682,7 @@
       {
         "ten": "Sender F-TEID for Control Plane",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME trên giao diện S11.",
-        "ts": "TS 29.274 §8.22",
+        "ts": "TS 29.274 §7.2.1",
         "presence": "M"
       },
       {
@@ -1614,14 +1700,15 @@
       {
         "ten": "APN",
         "giai_thich": "Tên điểm truy cập mạng dữ liệu gói.",
-        "ts": "TS 29.274 §8.4",
+        "ts": "TS 29.274 §7.2.1",
         "presence": "M"
       },
       {
         "ten": "Bearer Context to be created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS và TFT.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "ie_bat_buoc": [
@@ -1634,7 +1721,7 @@
       {
         "ten": "Sender F-TEID for Control Plane",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME trên giao diện S11.",
-        "ts": "TS 29.274 §8.22",
+        "ts": "TS 29.274 §7.2.1",
         "presence": "M"
       },
       {
@@ -1652,14 +1739,15 @@
       {
         "ten": "APN",
         "giai_thich": "Tên điểm truy cập mạng dữ liệu gói.",
-        "ts": "TS 29.274 §8.4",
+        "ts": "TS 29.274 §7.2.1",
         "presence": "M"
       },
       {
         "ten": "Bearer Context to be created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS và TFT.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.1"
@@ -1682,14 +1770,15 @@
       {
         "ten": "Sender F-TEID for Control Plane",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của SGW trên giao diện S11.",
-        "ts": "TS 29.274 §8.22",
-        "presence": "C"
+        "ts": "TS 29.274 §7.2.2",
+        "presence": "M"
       },
       {
         "ten": "Bearer Context created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "ie_bat_buoc": [
@@ -1700,10 +1789,17 @@
         "presence": "M"
       },
       {
+        "ten": "Sender F-TEID for Control Plane",
+        "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của SGW trên giao diện S11.",
+        "ts": "TS 29.274 §7.2.2",
+        "presence": "M"
+      },
+      {
         "ten": "Bearer Context created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.2"
@@ -1738,7 +1834,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB cần thiết lập kèm địa chỉ GTP đường hầm SGW.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.4.1",
         "presence": "M"
       },
       {
@@ -1776,7 +1872,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB cần thiết lập kèm địa chỉ GTP đường hầm SGW.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.4.1",
         "presence": "M"
       },
       {
@@ -1955,53 +2051,64 @@
     "ie": [
       {
         "ten": "EPS attach result",
-        "giai_thich": "Kết quả gắn kết mạng chỉ thị EPS only hoặc combined EPS/IMSI attach.",
+        "giai_thich": "Kết quả tiếp nhận kết nối mạng (Combined EPS/IMSI attach hoặc EPS only).",
         "ts": "TS 24.301 §9.9.3.10",
         "presence": "M"
       },
       {
         "ten": "T3412 value",
-        "giai_thich": "Giá trị bộ đếm chu kỳ cập nhật vùng theo dõi định kỳ Periodic TAU timer.",
-        "ts": "TS 24.301 §9.9.3.16",
+        "giai_thich": "Giá trị bộ đếm chu kỳ cập nhật vùng theo dõi Tracking Area định kỳ.",
+        "ts": "TS 24.301 §8.2.1",
         "presence": "M"
       },
       {
         "ten": "TAI list",
-        "giai_thich": "Danh sách vùng theo dõi mà thiết bị được phép di chuyển tự do.",
+        "giai_thich": "Danh sách các mã nhận dạng vùng Tracking Area được phép hoạt động của UE.",
         "ts": "TS 24.301 §9.9.3.33",
+        "kieu": "Tracking area identity list",
         "presence": "M"
       },
       {
         "ten": "ESM message container",
-        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Request.",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "giai_thich": "Bản tin tầng quản lý phiên ESM lồng ghép (Activate default EPS bearer context request).",
+        "ts": "TS 24.301 §9.9.3.15",
+        "presence": "M",
+        "kieu": "ESM message container"
+      },
+      {
+        "ten": "GUTI",
+        "giai_thich": "Định danh tạm thời toàn cầu EPS phân bổ cho UE.",
+        "ts": "TS 24.301 §9.9.3.12",
+        "kieu": "EPS mobile identity",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
       {
         "ten": "EPS attach result",
-        "giai_thich": "Kết quả gắn kết mạng chỉ thị EPS only hoặc combined EPS/IMSI attach.",
+        "giai_thich": "Kết quả tiếp nhận kết nối mạng (Combined EPS/IMSI attach hoặc EPS only).",
         "ts": "TS 24.301 §9.9.3.10",
         "presence": "M"
       },
       {
         "ten": "T3412 value",
-        "giai_thich": "Giá trị bộ đếm chu kỳ cập nhật vùng theo dõi định kỳ Periodic TAU timer.",
-        "ts": "TS 24.301 §9.9.3.16",
+        "giai_thich": "Giá trị bộ đếm chu kỳ cập nhật vùng theo dõi Tracking Area định kỳ.",
+        "ts": "TS 24.301 §8.2.1",
         "presence": "M"
       },
       {
         "ten": "TAI list",
-        "giai_thich": "Danh sách vùng theo dõi mà thiết bị được phép di chuyển tự do.",
+        "giai_thich": "Danh sách các mã nhận dạng vùng Tracking Area được phép hoạt động của UE.",
         "ts": "TS 24.301 §9.9.3.33",
+        "kieu": "Tracking area identity list",
         "presence": "M"
       },
       {
         "ten": "ESM message container",
-        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Request.",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "giai_thich": "Bản tin tầng quản lý phiên ESM lồng ghép (Activate default EPS bearer context request).",
+        "ts": "TS 24.301 §9.9.3.15",
+        "presence": "M",
+        "kieu": "ESM message container"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.1"
@@ -2018,7 +2125,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ của kênh mang mặc định gồm QCI và ARP.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.6",
         "presence": "M"
       },
       {
@@ -2038,7 +2145,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ của kênh mang mặc định gồm QCI và ARP.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.6",
         "presence": "M"
       },
       {
@@ -2123,7 +2230,7 @@
       {
         "ten": "E-RAB Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB đã thiết lập kèm điểm cuối S1-U eNB.",
-        "ts": "TS 36.413 §9.2.1.2",
+        "ts": "TS 36.413 §9.1.4.3",
         "presence": "M"
       }
     ],
@@ -2143,7 +2250,7 @@
       {
         "ten": "E-RAB Setup List",
         "giai_thich": "Danh sách các kênh mang E-RAB đã thiết lập kèm điểm cuối S1-U eNB.",
-        "ts": "TS 36.413 §9.2.1.2",
+        "ts": "TS 36.413 §9.1.4.3",
         "presence": "M"
       }
     ],
@@ -2160,17 +2267,19 @@
     "ie": [
       {
         "ten": "ESM message container",
-        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Accept.",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "giai_thich": "Bản tin tầng quản lý phiên ESM phản hồi (Activate default EPS bearer context accept).",
+        "ts": "TS 24.301 §9.9.3.15",
+        "presence": "M",
+        "kieu": "ESM message container"
       }
     ],
     "ie_bat_buoc": [
       {
         "ten": "ESM message container",
-        "giai_thich": "Container chứa gói tin Activate Default EPS Bearer Context Accept.",
-        "ts": "TS 24.301 §9.9.3.8",
-        "presence": "M"
+        "giai_thich": "Bản tin tầng quản lý phiên ESM phản hồi (Activate default EPS bearer context accept).",
+        "ts": "TS 24.301 §9.9.3.15",
+        "presence": "M",
+        "kieu": "ESM message container"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.2"
@@ -2187,7 +2296,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ của kênh mang được UE chấp thuận.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.4",
         "presence": "M"
       }
     ],
@@ -2195,7 +2304,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ của kênh mang được UE chấp thuận.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.4",
         "presence": "M"
       }
     ],
@@ -2239,7 +2348,8 @@
         "ten": "Bearer Context modified",
         "giai_thich": "Ngữ cảnh kênh mang đã cập nhật thành công.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "ie_bat_buoc": [
@@ -2253,7 +2363,8 @@
         "ten": "Bearer Context modified",
         "giai_thich": "Ngữ cảnh kênh mang đã cập nhật thành công.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.8"
@@ -2320,7 +2431,7 @@
       {
         "ten": "Node Type",
         "giai_thich": "Loại nút mạng khởi xướng yêu cầu giải phóng (MME).",
-        "ts": "TS 29.274 §8.34",
+        "ts": "TS 29.274 §7.2.21",
         "presence": "M"
       }
     ],
@@ -2328,7 +2439,7 @@
       {
         "ten": "Node Type",
         "giai_thich": "Loại nút mạng khởi xướng yêu cầu giải phóng (MME).",
-        "ts": "TS 29.274 §8.34",
+        "ts": "TS 29.274 §7.2.21",
         "presence": "M"
       }
     ],
@@ -2372,7 +2483,7 @@
       {
         "ten": "UE S1AP ID pair",
         "giai_thich": "Cặp định danh gồm MME UE S1AP ID và eNB UE S1AP ID.",
-        "ts": "TS 36.413 §9.2.3.1",
+        "ts": "TS 36.413 §9.1.4.6",
         "presence": "M"
       },
       {
@@ -2386,7 +2497,7 @@
       {
         "ten": "UE S1AP ID pair",
         "giai_thich": "Cặp định danh gồm MME UE S1AP ID và eNB UE S1AP ID.",
-        "ts": "TS 36.413 §9.2.3.1",
+        "ts": "TS 36.413 §9.1.4.6",
         "presence": "M"
       },
       {
@@ -2537,28 +2648,30 @@
       {
         "ten": "UE Paging Identity",
         "giai_thich": "Định danh tìm gọi S-TMSI của thiết bị cần kết nối.",
-        "ts": "TS 36.413 §9.2.3.10",
+        "ts": "TS 36.413 §9.1.6",
         "presence": "M"
       },
       {
         "ten": "TAI List",
         "giai_thich": "Danh sách các vùng theo dõi cần phát sóng tìm gọi.",
         "ts": "TS 36.413 §9.2.3.16",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "TAI"
       }
     ],
     "ie_bat_buoc": [
       {
         "ten": "UE Paging Identity",
         "giai_thich": "Định danh tìm gọi S-TMSI của thiết bị cần kết nối.",
-        "ts": "TS 36.413 §9.2.3.10",
+        "ts": "TS 36.413 §9.1.6",
         "presence": "M"
       },
       {
         "ten": "TAI List",
         "giai_thich": "Danh sách các vùng theo dõi cần phát sóng tìm gọi.",
         "ts": "TS 36.413 §9.2.3.16",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "TAI"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/36.413/s/9.1.6"
@@ -2593,7 +2706,7 @@
       {
         "ten": "KSI and sequence number",
         "giai_thich": "Chỉ số tập khóa bảo mật và số đếm gói tin NAS.",
-        "ts": "TS 24.301 §9.9.3.22",
+        "ts": "TS 24.301 §8.2.25",
         "presence": "M"
       },
       {
@@ -2607,7 +2720,7 @@
       {
         "ten": "KSI and sequence number",
         "giai_thich": "Chỉ số tập khóa bảo mật và số đếm gói tin NAS.",
-        "ts": "TS 24.301 §9.9.3.22",
+        "ts": "TS 24.301 §8.2.25",
         "presence": "M"
       },
       {
@@ -2644,7 +2757,8 @@
         "ten": "Old GUTI",
         "giai_thich": "Định danh GUTI cũ mà mạng đã cấp phát cho thiết bị.",
         "ts": "TS 24.301 §9.9.3.12",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EPS mobile identity"
       }
     ],
     "ie_bat_buoc": [
@@ -2664,7 +2778,8 @@
         "ten": "Old GUTI",
         "giai_thich": "Định danh GUTI cũ mà mạng đã cấp phát cho thiết bị.",
         "ts": "TS 24.301 §9.9.3.12",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EPS mobile identity"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.29"
@@ -2694,7 +2809,8 @@
         "ten": "Old GUTI",
         "giai_thich": "Định danh GUTI thiết bị đang sử dụng.",
         "ts": "TS 24.301 §9.9.3.12",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EPS mobile identity"
       }
     ],
     "ie_bat_buoc": [
@@ -2714,7 +2830,8 @@
         "ten": "Old GUTI",
         "giai_thich": "Định danh GUTI thiết bị đang sử dụng.",
         "ts": "TS 24.301 §9.9.3.12",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "EPS mobile identity"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.29"
@@ -2737,7 +2854,7 @@
       {
         "ten": "T3412 value",
         "giai_thich": "Chu kỳ timer cập nhật vùng theo dõi định kỳ mới.",
-        "ts": "TS 24.301 §9.9.3.16",
+        "ts": "TS 24.301 §8.2.26",
         "presence": "M"
       }
     ],
@@ -2751,7 +2868,7 @@
       {
         "ten": "T3412 value",
         "giai_thich": "Chu kỳ timer cập nhật vùng theo dõi định kỳ mới.",
-        "ts": "TS 24.301 §9.9.3.16",
+        "ts": "TS 24.301 §8.2.26",
         "presence": "M"
       }
     ],
@@ -2801,7 +2918,7 @@
       {
         "ten": "S10 MME F-TEID",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME mới trên giao diện S10.",
-        "ts": "TS 29.274 §8.22",
+        "ts": "TS 29.274 §7.3.5",
         "presence": "M"
       }
     ],
@@ -2815,7 +2932,7 @@
       {
         "ten": "S10 MME F-TEID",
         "giai_thich": "Địa chỉ IP và TEID mặt phẳng điều khiển của MME mới trên giao diện S10.",
-        "ts": "TS 29.274 §8.22",
+        "ts": "TS 29.274 §7.3.5",
         "presence": "M"
       }
     ],
@@ -2839,7 +2956,7 @@
       {
         "ten": "MM Context",
         "giai_thich": "Ngữ cảnh quản lý di động chứa khóa K_ASME và thông số an ninh.",
-        "ts": "TS 29.274 §8.29",
+        "ts": "TS 29.274 §7.3.6",
         "presence": "C"
       }
     ],
@@ -3034,10 +3151,10 @@
     "giai_thich": "Cấu hình khoảng trống đo kiểm Measurement Gap Pattern do eNB cấp phát để UE tạm ngừng thu phát sóng ô phục vụ để đo đạc các tần số khác hoặc hệ thống khác.",
     "ie": [
       {
-        "ten": "measGapConfig",
-        "giai_thich": "Cấu hình chu kỳ gap gp0 (40 ms) hoặc gp1 (80 ms) với độ dài khoảng trống 6 ms.",
-        "ts": "TS 36.133 §8.1.2",
-        "presence": "M"
+        "ten": "measConfig.measGapConfig",
+        "giai_thich": "Cấu hình chu kỳ đo kiểm khe hổng thời gian Measurement Gap trong bản tin RRCConnectionReconfiguration.",
+        "ts": "TS 36.331 §6.3.5",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": []
@@ -3054,7 +3171,7 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE phía trạm eNB nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       },
       {
@@ -3066,7 +3183,7 @@
       {
         "ten": "Target Cell ID",
         "giai_thich": "Định danh ô mạng mục tiêu tiếp nhận UE.",
-        "ts": "TS 36.423 §9.2.14",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       },
       {
@@ -3078,7 +3195,7 @@
       {
         "ten": "UE Context Information",
         "giai_thich": "Ngữ cảnh thuê bao chứa thông tin kênh mang E-RAB và bối cảnh an ninh AS.",
-        "ts": "TS 36.423 §9.2.10",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       }
     ],
@@ -3086,7 +3203,7 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE phía trạm eNB nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       },
       {
@@ -3098,7 +3215,7 @@
       {
         "ten": "Target Cell ID",
         "giai_thich": "Định danh ô mạng mục tiêu tiếp nhận UE.",
-        "ts": "TS 36.423 §9.2.14",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       },
       {
@@ -3110,7 +3227,7 @@
       {
         "ten": "UE Context Information",
         "giai_thich": "Ngữ cảnh thuê bao chứa thông tin kênh mang E-RAB và bối cảnh an ninh AS.",
-        "ts": "TS 36.423 §9.2.10",
+        "ts": "TS 36.423 §9.1.1.1",
         "presence": "M"
       }
     ],
@@ -3128,25 +3245,25 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh UE phía trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh UE mới cấp phát tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "E-RABs Admitted List",
         "giai_thich": "Danh sách các kênh mang E-RAB được trạm đích chấp thuận tiếp nhận.",
-        "ts": "TS 36.423 §9.2.8",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "Target eNB To Source eNB Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
-        "ts": "TS 36.423 §9.2.33",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       }
     ],
@@ -3154,25 +3271,25 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh UE phía trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh UE mới cấp phát tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "E-RABs Admitted List",
         "giai_thich": "Danh sách các kênh mang E-RAB được trạm đích chấp thuận tiếp nhận.",
-        "ts": "TS 36.423 §9.2.8",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       },
       {
         "ten": "Target eNB To Source eNB Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển giao RRC chuyển về cho UE.",
-        "ts": "TS 36.423 §9.2.33",
+        "ts": "TS 36.423 §9.1.1.2",
         "presence": "M"
       }
     ],
@@ -3233,19 +3350,19 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE tại trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       },
       {
         "ten": "E-RABs Subject to Status Transfer List",
         "giai_thich": "Danh sách kênh mang kèm trạng thái số thứ tự PDCP truyền nhận.",
-        "ts": "TS 36.423 §9.2.19",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       }
     ],
@@ -3253,19 +3370,19 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE tại trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh kết nối UE tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       },
       {
         "ten": "E-RABs Subject to Status Transfer List",
         "giai_thich": "Danh sách kênh mang kèm trạng thái số thứ tự PDCP truyền nhận.",
-        "ts": "TS 36.423 §9.2.19",
+        "ts": "TS 36.423 §9.1.1.4",
         "presence": "M"
       }
     ],
@@ -3289,7 +3406,7 @@
       {
         "ten": "E-RAB to Be Switched in DL List",
         "giai_thich": "Danh sách kênh mang E-RAB cần chuyển hướng đường truyền GTP-U.",
-        "ts": "TS 36.413 §9.2.1.9",
+        "ts": "TS 36.413 §9.1.5.8",
         "presence": "M"
       },
       {
@@ -3315,7 +3432,7 @@
       {
         "ten": "E-RAB to Be Switched in DL List",
         "giai_thich": "Danh sách kênh mang E-RAB cần chuyển hướng đường truyền GTP-U.",
-        "ts": "TS 36.413 §9.2.1.9",
+        "ts": "TS 36.413 §9.1.5.8",
         "presence": "M"
       },
       {
@@ -3357,7 +3474,7 @@
       {
         "ten": "Security Context",
         "giai_thich": "Bối cảnh an ninh cập nhật chỉ số NCC để tính khóa K_eNB mới.",
-        "ts": "TS 36.413 §9.2.1.42",
+        "ts": "TS 36.413 §9.1.5.9",
         "presence": "M"
       }
     ],
@@ -3377,7 +3494,7 @@
       {
         "ten": "Security Context",
         "giai_thich": "Bối cảnh an ninh cập nhật chỉ số NCC để tính khóa K_eNB mới.",
-        "ts": "TS 36.413 §9.2.1.42",
+        "ts": "TS 36.413 §9.1.5.9",
         "presence": "M"
       }
     ],
@@ -3395,13 +3512,13 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh UE tại trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.5",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh UE tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.5",
         "presence": "M"
       }
     ],
@@ -3409,13 +3526,13 @@
       {
         "ten": "Old eNB UE X2AP ID",
         "giai_thich": "Định danh UE tại trạm nguồn.",
-        "ts": "TS 36.423 §9.2.1",
+        "ts": "TS 36.423 §9.1.1.5",
         "presence": "M"
       },
       {
         "ten": "New eNB UE X2AP ID",
         "giai_thich": "Định danh UE tại trạm đích.",
-        "ts": "TS 36.423 §9.2.2",
+        "ts": "TS 36.423 §9.1.1.5",
         "presence": "M"
       }
     ],
@@ -3543,7 +3660,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang cần thiết lập tại trạm đích.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.5.4",
         "presence": "M"
       },
       {
@@ -3581,7 +3698,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang cần thiết lập tại trạm đích.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.5.4",
         "presence": "M"
       },
       {
@@ -3617,7 +3734,7 @@
       {
         "ten": "E-RABs Admitted List",
         "giai_thich": "Danh sách các kênh mang E-RAB được chấp thuận tiếp nhận.",
-        "ts": "TS 36.413 §9.2.1.2",
+        "ts": "TS 36.413 §9.1.5.5",
         "presence": "M"
       },
       {
@@ -3643,7 +3760,7 @@
       {
         "ten": "E-RABs Admitted List",
         "giai_thich": "Danh sách các kênh mang E-RAB được chấp thuận tiếp nhận.",
-        "ts": "TS 36.413 §9.2.1.2",
+        "ts": "TS 36.413 §9.1.5.5",
         "presence": "M"
       },
       {
@@ -3686,6 +3803,7 @@
         "ten": "Target to Source Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển giao gửi xuống UE.",
         "ts": "TS 36.413 §9.2.1.8",
+        "kieu": "Target eNB to Source eNB Transparent Container",
         "presence": "M"
       }
     ],
@@ -3712,6 +3830,7 @@
         "ten": "Target to Source Transparent Container",
         "giai_thich": "Container chứa lệnh chuyển giao gửi xuống UE.",
         "ts": "TS 36.413 §9.2.1.8",
+        "kieu": "Target eNB to Source eNB Transparent Container",
         "presence": "M"
       }
     ],
@@ -3847,7 +3966,7 @@
       {
         "ten": "E-UTRAN CGI",
         "giai_thich": "Định danh ô mạng toàn cầu của cell đích.",
-        "ts": "TS 36.413 §9.2.1.37",
+        "ts": "TS 36.413 §9.1.5.7",
         "presence": "M"
       }
     ],
@@ -3873,7 +3992,7 @@
       {
         "ten": "E-UTRAN CGI",
         "giai_thich": "Định danh ô mạng toàn cầu của cell đích.",
-        "ts": "TS 36.413 §9.2.1.37",
+        "ts": "TS 36.413 §9.1.5.7",
         "presence": "M"
       }
     ],
@@ -3891,7 +4010,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề SIP gồm Request-URI, From, To, Contact, Call-ID, CSeq và Authorization.",
-        "ts": "",
+        "ts": "RFC 3261 §10.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3900,7 +4019,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề SIP gồm Request-URI, From, To, Contact, Call-ID, CSeq và Authorization.",
-        "ts": "",
+        "ts": "RFC 3261 §10.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3918,7 +4037,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề WWW-Authenticate chứa thách đố xác thực IMS-AKA.",
-        "ts": "",
+        "ts": "RFC 3261 §21.4.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3927,7 +4046,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề WWW-Authenticate chứa thách đố xác thực IMS-AKA.",
-        "ts": "",
+        "ts": "RFC 3261 §21.4.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3945,7 +4064,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề Authorization chứa giá trị phản hồi xác thực người dùng.",
-        "ts": "",
+        "ts": "RFC 3261 §10.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3954,7 +4073,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề Authorization chứa giá trị phản hồi xác thực người dùng.",
-        "ts": "",
+        "ts": "RFC 3261 §10.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3972,7 +4091,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Thời hạn đăng ký hợp lệ trong tiêu đề Contact và Service-Route.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3981,7 +4100,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Thời hạn đăng ký hợp lệ trong tiêu đề Contact và Service-Route.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -3999,7 +4118,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung mô tả phiên truyền thông SDP gồm codec thoại AMR và địa chỉ RTP.",
-        "ts": "",
+        "ts": "RFC 3261 §13.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4008,7 +4127,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung mô tả phiên truyền thông SDP gồm codec thoại AMR và địa chỉ RTP.",
-        "ts": "",
+        "ts": "RFC 3261 §13.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4027,37 +4146,42 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter Rx toàn cầu duy nhất.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Rx (16777236).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.214 §5.6.1",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút máy chủ P-CSCF gửi yêu cầu.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của mạng phục vụ P-CSCF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích của nút chính sách PCRF.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "Media-Component-Description",
         "giai_thich": "Mô tả luồng truyền thông âm thanh yêu cầu đảm bảo băng thông QoS.",
-        "ts": "TS 29.214 §5.3.8",
-        "presence": "M"
+        "ts": "TS 29.214 §5.6.1",
+        "presence": "O",
+        "kieu": "Media-Component-Description AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -4065,37 +4189,35 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter Rx toàn cầu duy nhất.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Rx (16777236).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.214 §5.6.1",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút máy chủ P-CSCF gửi yêu cầu.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của mạng phục vụ P-CSCF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích của nút chính sách PCRF.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
-      },
-      {
-        "ten": "Media-Component-Description",
-        "giai_thich": "Mô tả luồng truyền thông âm thanh yêu cầu đảm bảo băng thông QoS.",
-        "ts": "TS 29.214 §5.3.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.214/s/5.6.1"
@@ -4113,31 +4235,35 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch đối ứng với AAR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Rx.",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.214 §5.6.2",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PCRF phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của máy chủ PCRF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -4145,31 +4271,35 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên giao dịch đối ứng với AAR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Rx.",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.214 §5.6.2",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PCRF phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của máy chủ PCRF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả xử lý thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.214/s/5.6.2"
@@ -4187,31 +4317,35 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter Gx duy nhất toàn cầu.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Gx (16777238).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.212 §5.6.4",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PCRF khởi xướng yêu cầu.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của nút PCRF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích của PGW.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "Destination-Host",
@@ -4222,14 +4356,15 @@
       {
         "ten": "Re-Auth-Request-Type",
         "giai_thich": "Loại xác thực lại chỉ thị AUTHORIZE_ONLY.",
-        "ts": "TS 29.212 §5.3.7",
+        "ts": "TS 29.212 §5.6.4",
         "presence": "M"
       },
       {
         "ten": "Charging-Rule-Install",
         "giai_thich": "Quy tắc cài đặt chính sách cước và mức QoS QCI 1 cho luồng thoại.",
         "ts": "TS 29.212 §5.3.2",
-        "presence": "M"
+        "presence": "O",
+        "kieu": "Charging-Rule-Install AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -4237,31 +4372,35 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter Gx duy nhất toàn cầu.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Auth-Application-Id",
         "giai_thich": "Định danh ứng dụng Diameter Gx (16777238).",
-        "ts": "RFC 6733 §6.7",
+        "ts": "TS 29.212 §5.6.4",
         "presence": "M"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PCRF khởi xướng yêu cầu.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của nút PCRF.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Destination-Realm",
         "giai_thich": "Miền Diameter đích của PGW.",
         "ts": "RFC 6733 §6.6",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Destination-Realm AVP"
       },
       {
         "ten": "Destination-Host",
@@ -4272,13 +4411,7 @@
       {
         "ten": "Re-Auth-Request-Type",
         "giai_thich": "Loại xác thực lại chỉ thị AUTHORIZE_ONLY.",
-        "ts": "TS 29.212 §5.3.7",
-        "presence": "M"
-      },
-      {
-        "ten": "Charging-Rule-Install",
-        "giai_thich": "Quy tắc cài đặt chính sách cước và mức QoS QCI 1 cho luồng thoại.",
-        "ts": "TS 29.212 §5.3.2",
+        "ts": "TS 29.212 §5.6.4",
         "presence": "M"
       }
     ],
@@ -4297,25 +4430,29 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter đối ứng với RAR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PGW gửi phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của PGW.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "ie_bat_buoc": [
@@ -4323,25 +4460,29 @@
         "ten": "Session-Id",
         "giai_thich": "Định danh phiên Diameter đối ứng với RAR.",
         "ts": "RFC 6733 §8.8",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Session-Id AVP"
       },
       {
         "ten": "Origin-Host",
         "giai_thich": "Tên định danh nút PGW gửi phản hồi.",
         "ts": "RFC 6733 §6.3",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Host AVP"
       },
       {
         "ten": "Origin-Realm",
         "giai_thich": "Miền Diameter của PGW.",
         "ts": "RFC 6733 §6.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Origin-Realm AVP"
       },
       {
         "ten": "Result-Code",
         "giai_thich": "Mã kết quả thành công DIAMETER_SUCCESS (2001).",
         "ts": "RFC 6733 §7.1",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Result-Code AVP"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.212/s/5.6.5"
@@ -4359,7 +4500,8 @@
         "ten": "Bearer Context to be created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS (QCI 1), TFT và S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       },
       {
         "ten": "Linked EPS Bearer ID",
@@ -4373,7 +4515,8 @@
         "ten": "Bearer Context to be created",
         "giai_thich": "Ngữ cảnh kênh mang gồm EPS Bearer ID, QoS (QCI 1), TFT và S1-U SGW F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       },
       {
         "ten": "Linked EPS Bearer ID",
@@ -4408,7 +4551,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang thoại cần thiết lập kèm tham số QCI 1 và địa chỉ S1-U SGW.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.3.1",
         "presence": "M"
       }
     ],
@@ -4428,7 +4571,7 @@
       {
         "ten": "E-RAB to Be Setup List",
         "giai_thich": "Danh sách kênh mang thoại cần thiết lập kèm tham số QCI 1 và địa chỉ S1-U SGW.",
-        "ts": "TS 36.413 §9.2.1.1",
+        "ts": "TS 36.413 §9.1.3.1",
         "presence": "M"
       }
     ],
@@ -4446,7 +4589,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ chỉ định QCI 1 với băng thông đảm bảo GBR.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.3",
         "presence": "M"
       },
       {
@@ -4460,7 +4603,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ chỉ định QCI 1 với băng thông đảm bảo GBR.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.3",
         "presence": "M"
       },
       {
@@ -4527,7 +4670,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ kênh mang thoại được UE phê duyệt.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.1",
         "presence": "M"
       }
     ],
@@ -4535,7 +4678,7 @@
       {
         "ten": "EPS QoS",
         "giai_thich": "Chất lượng dịch vụ kênh mang thoại được UE phê duyệt.",
-        "ts": "TS 24.301 §9.9.4.3",
+        "ts": "TS 24.301 §8.3.1",
         "presence": "M"
       }
     ],
@@ -4565,8 +4708,8 @@
       {
         "ten": "E-RAB Setup List",
         "giai_thich": "Danh sách kênh mang thoại đã kích hoạt kèm điểm cuối S1-U eNB.",
-        "ts": "TS 36.413 §9.2.1.2",
-        "presence": "M"
+        "ts": "TS 36.413 §9.1.3.2",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -4580,12 +4723,6 @@
         "ten": "eNB UE S1AP ID",
         "giai_thich": "Định danh UE phía eNB.",
         "ts": "TS 36.413 §9.2.3.4",
-        "presence": "M"
-      },
-      {
-        "ten": "E-RAB Setup List",
-        "giai_thich": "Danh sách kênh mang thoại đã kích hoạt kèm điểm cuối S1-U eNB.",
-        "ts": "TS 36.413 §9.2.1.2",
         "presence": "M"
       }
     ],
@@ -4610,7 +4747,8 @@
         "ten": "Bearer Context created",
         "giai_thich": "Ngữ cảnh kênh mang đã kích hoạt kèm S1-U eNB F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "ie_bat_buoc": [
@@ -4624,7 +4762,8 @@
         "ten": "Bearer Context created",
         "giai_thich": "Ngữ cảnh kênh mang đã kích hoạt kèm S1-U eNB F-TEID.",
         "ts": "TS 29.274 §8.28",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "Bearer Context"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.4"
@@ -4641,7 +4780,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mô tả truyền thông SDP tạm thời và tiêu đề Require 100rel.",
-        "ts": "",
+        "ts": "RFC 3261 §21.1.5",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4650,7 +4789,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mô tả truyền thông SDP tạm thời và tiêu đề Require 100rel.",
-        "ts": "",
+        "ts": "RFC 3261 §21.1.5",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4668,7 +4807,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề RAck chứa số chuỗi phản hồi tạm thời cần xác nhận.",
-        "ts": "",
+        "ts": "RFC 3262 §4",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4677,7 +4816,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề RAck chứa số chuỗi phản hồi tạm thời cần xác nhận.",
-        "ts": "",
+        "ts": "RFC 3262 §4",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4695,7 +4834,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã trạng thái phản hồi 200 OK cho giao dịch PRACK.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4704,7 +4843,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã trạng thái phản hồi 200 OK cho giao dịch PRACK.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4722,7 +4861,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung SDP cập nhật trạng thái tiền điều kiện chất lượng QoS.",
-        "ts": "",
+        "ts": "RFC 3311 §5.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4731,7 +4870,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung SDP cập nhật trạng thái tiền điều kiện chất lượng QoS.",
-        "ts": "",
+        "ts": "RFC 3311 §5.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4749,7 +4888,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Phản hồi xác nhận cập nhật tiền điều kiện hoàn tất.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4758,7 +4897,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Phản hồi xác nhận cập nhật tiền điều kiện hoàn tất.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4776,7 +4915,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã trạng thái chỉ thị thiết bị đầu cuối đang đổ chuông.",
-        "ts": "",
+        "ts": "RFC 3261 §21.1.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4785,7 +4924,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã trạng thái chỉ thị thiết bị đầu cuối đang đổ chuông.",
-        "ts": "",
+        "ts": "RFC 3261 §21.1.2",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4803,7 +4942,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung SDP hoàn thiện xác định địa chỉ IP và cổng RTP thoại hai chiều.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4812,7 +4951,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Nội dung SDP hoàn thiện xác định địa chỉ IP và cổng RTP thoại hai chiều.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4830,7 +4969,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Bản tin xác nhận bắt tay 3 bước hoàn tất phiên giao dịch INVITE.",
-        "ts": "",
+        "ts": "RFC 3261 §13.2.2.4",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4839,7 +4978,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Bản tin xác nhận bắt tay 3 bước hoàn tất phiên giao dịch INVITE.",
-        "ts": "",
+        "ts": "RFC 3261 §13.2.2.4",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4857,7 +4996,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề yêu cầu chấm dứt phiên thoại hiện hành.",
-        "ts": "",
+        "ts": "RFC 3261 §15.1.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4866,7 +5005,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Tiêu đề yêu cầu chấm dứt phiên thoại hiện hành.",
-        "ts": "",
+        "ts": "RFC 3261 §15.1.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4884,7 +5023,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã xác nhận kết thúc phiên liên lạc hoàn toàn.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4893,7 +5032,7 @@
       {
         "ten": "parameters",
         "giai_thich": "Mã xác nhận kết thúc phiên liên lạc hoàn toàn.",
-        "ts": "",
+        "ts": "RFC 3261 §21.2.1",
         "can_kiem": true,
         "presence": "M"
       }
@@ -4923,7 +5062,7 @@
       {
         "ten": "E-RAB to Be Released List",
         "giai_thich": "Danh sách kênh mang thoại cần giải phóng khỏi cấu hình trạm gốc.",
-        "ts": "TS 36.413 §9.2.1.7",
+        "ts": "TS 36.413 §9.1.3.5",
         "presence": "M"
       }
     ],
@@ -4943,7 +5082,7 @@
       {
         "ten": "E-RAB to Be Released List",
         "giai_thich": "Danh sách kênh mang thoại cần giải phóng khỏi cấu hình trạm gốc.",
-        "ts": "TS 36.413 §9.2.1.7",
+        "ts": "TS 36.413 §9.1.3.5",
         "presence": "M"
       }
     ],
@@ -4962,7 +5101,8 @@
         "ten": "ESM cause",
         "giai_thich": "Nguyên nhân ngắt kênh mang chỉ thị #36 Regular deactivation.",
         "ts": "TS 24.301 §9.9.4.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "ESM cause"
       }
     ],
     "ie_bat_buoc": [
@@ -4970,7 +5110,8 @@
         "ten": "ESM cause",
         "giai_thich": "Nguyên nhân ngắt kênh mang chỉ thị #36 Regular deactivation.",
         "ts": "TS 24.301 §9.9.4.4",
-        "presence": "M"
+        "presence": "M",
+        "kieu": "ESM cause"
       }
     ],
     "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.12"
@@ -5025,8 +5166,8 @@
       {
         "ten": "E-RAB Release List",
         "giai_thich": "Danh sách kênh mang đã thu hồi tài nguyên thành công.",
-        "ts": "TS 36.413 §9.2.1.8",
-        "presence": "M"
+        "ts": "TS 36.413 §9.1.3.6",
+        "presence": "O"
       }
     ],
     "ie_bat_buoc": [
@@ -5040,12 +5181,6 @@
         "ten": "eNB UE S1AP ID",
         "giai_thich": "Định danh UE phía eNB.",
         "ts": "TS 36.413 §9.2.3.4",
-        "presence": "M"
-      },
-      {
-        "ten": "E-RAB Release List",
-        "giai_thich": "Danh sách kênh mang đã thu hồi tài nguyên thành công.",
-        "ts": "TS 36.413 §9.2.1.8",
         "presence": "M"
       }
     ],
@@ -5063,13 +5198,13 @@
       {
         "ten": "Linked EPS Bearer ID",
         "giai_thich": "Định danh kênh mang mặc định liên kết của phiên.",
-        "ts": "TS 29.274 §8.8",
+        "ts": "TS 29.274 §7.2.9.2",
         "presence": "M"
       },
       {
         "ten": "EPS Bearer IDs",
         "giai_thich": "Danh sách các kênh mang chuyên dụng cần giải phóng.",
-        "ts": "TS 29.274 §8.8",
+        "ts": "TS 29.274 §7.2.9.2",
         "presence": "M"
       }
     ],
@@ -5077,13 +5212,13 @@
       {
         "ten": "Linked EPS Bearer ID",
         "giai_thich": "Định danh kênh mang mặc định liên kết của phiên.",
-        "ts": "TS 29.274 §8.8",
+        "ts": "TS 29.274 §7.2.9.2",
         "presence": "M"
       },
       {
         "ten": "EPS Bearer IDs",
         "giai_thich": "Danh sách các kênh mang chuyên dụng cần giải phóng.",
-        "ts": "TS 29.274 §8.8",
+        "ts": "TS 29.274 §7.2.9.2",
         "presence": "M"
       }
     ],
