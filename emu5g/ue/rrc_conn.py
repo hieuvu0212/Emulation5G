@@ -14,12 +14,14 @@ Implements:
 
 from binascii import unhexlify
 import logging
+import random
 from typing import Any, Callable, Dict, Optional, Tuple
 import uuid
 
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.protocols.pdcp import PdcpEntity
+from emu5g.radio.air import Air, BI_TABLE_MS
 from emu5g.rrc.nr_rrc_ccch import (
     decode_rrc_reject,
     decode_rrc_setup,
@@ -78,6 +80,13 @@ class UeRrcConnController:
         self.contention_failed: bool = False
         self.had_contention_failure: bool = False
         self.retransmissions: int = 0
+        self.preamble_backoff_ms: int = 0
+        self.preamble_trans_max: int = 10
+        self._backoff_timer_handle: Optional[Any] = None
+        if seed is not None:
+            self._rng = random.Random(seed)
+        else:
+            self._rng = random.Random()
 
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
@@ -129,6 +138,12 @@ class UeRrcConnController:
             rx_pci = msg.get("pci")
             if rx_pci is not None and rx_pci != self.pci:
                 return
+
+            bi = msg.get("bi", 0)
+            if isinstance(bi, int) and 0 <= bi < len(BI_TABLE_MS):
+                self.preamble_backoff_ms = BI_TABLE_MS[bi]
+            else:
+                self.preamble_backoff_ms = 0
 
             self.tc_rnti = msg.get("tc_rnti")
             if self.tc_rnti is None:
@@ -188,6 +203,9 @@ class UeRrcConnController:
         # -------------------------------------------------------------
         elif msg_type == "MSG4_RRC_REJECT" and self.state == STATE_WAIT_MSG4:
             rx_tc = msg.get("tc_rnti")
+            if rx_tc is None:
+                logger.warning(f"UE {self.ue_id}: Msg4 missing tc_rnti; ignoring")
+                return
             if rx_tc is not None and self.tc_rnti is not None and rx_tc != self.tc_rnti:
                 return
 
@@ -237,6 +255,9 @@ class UeRrcConnController:
         # -------------------------------------------------------------
         elif msg_type == "MSG4_RRC_SETUP" and self.state == STATE_WAIT_MSG4:
             rx_tc = msg.get("tc_rnti")
+            if rx_tc is None:
+                logger.warning(f"UE {self.ue_id}: Msg4 missing tc_rnti; ignoring")
+                return
             if rx_tc is not None and self.tc_rnti is not None and rx_tc != self.tc_rnti:
                 return
 
@@ -250,6 +271,15 @@ class UeRrcConnController:
                 setup_decoded = decode_rrc_setup(setup_bytes)
             except Exception as e:
                 logger.warning(f"UE {self.ue_id}: Malformed RRCSetup PDU: {e}; discarding")
+                return
+
+            # Verify SRB1 configuration in radioBearerConfig
+            srb_list = setup_decoded.get("srb_to_add_mod_list", [])
+            has_srb1 = any(item.get("srb-Identity") == 1 for item in srb_list)
+            if not has_srb1:
+                logger.warning(f"UE {self.ue_id}: RRCSetup missing SRB1; rejecting setup")
+                self._cancel_t300()
+                self.state = STATE_RRC_IDLE
                 return
 
             # Contention resolution: Check MAC CE
@@ -266,10 +296,13 @@ class UeRrcConnController:
                 self.had_contention_failure = True
                 self._cancel_t300()
                 self.state = STATE_BACKOFF
+                self._start_backoff_retry()
                 return
 
             try:
                 ce_bytes = unhexlify(ce_hex)
+                if len(ce_bytes) == 7 and ce_bytes[0] == 0x3E:
+                    ce_bytes = ce_bytes[1:]
             except Exception:
                 ce_bytes = b""
 
@@ -280,6 +313,7 @@ class UeRrcConnController:
                 self.had_contention_failure = True
                 self._cancel_t300()
                 self.state = STATE_BACKOFF
+                self._start_backoff_retry()
                 return
 
             # Contention resolution SUCCESSFUL!
@@ -331,3 +365,29 @@ class UeRrcConnController:
         logger.info(f"UE {self.ue_id}: RRCReject waitTime elapsed; ready to reconnect")
         self._wait_timer_handle = None
         self.can_reconnect = True
+
+    def _start_backoff_retry(self) -> None:
+        """Handle contention failure or missing CE backoff and retransmission (TS 38.321 §5.1.5)."""
+        self.retransmissions += 1
+        if self.retransmissions <= self.preamble_trans_max:
+            backoff_ms = self.preamble_backoff_ms
+            if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
+                backoff_val = self._rng.randint(0, int(backoff_ms))
+            else:
+                backoff_val = 0
+            self._backoff_timer_handle = self.clock.call_later(
+                backoff_val,
+                self._on_backoff_expired,
+            )
+        else:
+            self.state = "RA_PROBLEM"
+
+    def _on_backoff_expired(self) -> None:
+        """Callback when backoff timer expires: select new preamble and retry Msg1."""
+        self._backoff_timer_handle = None
+        if self.state == STATE_BACKOFF:
+            new_preamble = self._rng.randint(0, 63)
+            self.start_connection(
+                establishment_cause=self.establishment_cause,
+                preamble_index=new_preamble,
+            )

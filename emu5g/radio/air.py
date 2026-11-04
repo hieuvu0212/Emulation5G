@@ -571,7 +571,11 @@ class AirProcess:
             self._enqueue_msg(to_send[0], to_send[1], target_id)
 
 
+Air = AirProcess
+
+
 class AirClient:
+
     """Helper client for connecting an NF or UE to the Air process."""
 
     def __init__(
@@ -764,7 +768,7 @@ class UeRachController:
             self.preamble_backoff_ms = 0
             self._has_rar_bi = False
             self.retransmissions = 0
-            self.ue_identity = ue_identity or f"ue_rand_{self.ue_id}"
+            self.ue_identity = ue_identity or f"ue_{self.ue_id}"
             self._transmit_msg1(preamble_index, slot)
 
     def _transmit_msg1(self, preamble_index: int, slot: int) -> None:

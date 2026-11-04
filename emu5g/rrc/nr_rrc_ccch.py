@@ -150,9 +150,50 @@ def decode_rrc_setup_request(raw_bytes: bytes) -> Dict[str, Any]:
 
 
 def encode_cell_group_config(cell_group_id: int = 0) -> bytes:
-    """Encode CellGroupConfig containing minimal cellGroupId (returns 2 bytes: 0x0000)."""
+    """Encode CellGroupConfig containing cellGroupId, rlc-BearerToAddModList for SRB1,
+    mac-CellGroupConfig, and physicalCellGroupConfig (TS 38.331 §6.2.2).
+    """
+    cgc_val = {
+        "cellGroupId": cell_group_id,
+        "rlc-BearerToAddModList": [
+            {
+                "logicalChannelIdentity": 1,
+                "servedRadioBearer": ("srb-Identity", 1),
+                "rlc-Config": (
+                    "am",
+                    {
+                        "ul-AM-RLC": {
+                            "sn-FieldLength": "size12",
+                            "t-PollRetransmit": "ms45",
+                            "pollPDU": "p4",
+                            "pollByte": "kB25",
+                            "maxRetxThreshold": "t4",
+                        },
+                        "dl-AM-RLC": {
+                            "sn-FieldLength": "size12",
+                            "t-Reassembly": "ms35",
+                            "t-StatusProhibit": "ms0",
+                        },
+                    },
+                ),
+                "mac-LogicalChannelConfig": {
+                    "ul-SpecificParameters": {
+                        "priority": 1,
+                        "prioritisedBitRate": "infinity",
+                        "bucketSizeDuration": "ms5",
+                        "logicalChannelGroup": 0,
+                        "schedulingRequestID": 0,
+                        "logicalChannelSR-Mask": False,
+                        "logicalChannelSR-DelayTimerApplied": False,
+                    }
+                },
+            }
+        ],
+        "mac-CellGroupConfig": {"skipUplinkTxDynamic": False},
+        "physicalCellGroupConfig": {"pdsch-HARQ-ACK-Codebook": "dynamic"},
+    }
     with _ASN1_LOCK:
-        NR.CellGroupConfig.set_val({"cellGroupId": cell_group_id})
+        NR.CellGroupConfig.set_val(cgc_val)
         return NR.CellGroupConfig.to_uper()
 
 
@@ -229,6 +270,11 @@ def decode_rrc_setup(raw_bytes: bytes) -> Dict[str, Any]:
         cgc = ies.get("masterCellGroup")
         if isinstance(cgc, (bytes, bytearray)):
             cgc_bytes = bytes(cgc)
+            try:
+                NR.CellGroupConfig.from_uper(cgc_bytes)
+                cgc_val = NR.CellGroupConfig.get_val()
+            except Exception:
+                cgc_val = {}
         elif isinstance(cgc, (tuple, list)) and len(cgc) == 2:
             cgc_val = cgc[1] if isinstance(cgc[1], dict) else {}
             cgc_bytes = encode_cell_group_config(cgc_val.get("cellGroupId", 0))

@@ -212,13 +212,13 @@ def sctp(src: List[int], dst: List[int], sport: int, dport: int, ppid: int, payl
     return ipv4(132, src, dst, common + chunk)
 
 
-def mac_nr_rar_frame(mac_pdu: bytes, rnti: int = 0x0010) -> bytes:
+def mac_nr_rar_frame(mac_pdu: bytes, rnti: int = 0x0010, rnti_type: int = 2) -> bytes:
     """Wrap MAC-NR PDU with Wireshark mac_nr_udp heuristic framing (review/r3_mac_framing.py).
 
     Tag 0x02: RNTI (2 bytes Big-Endian)
     Tag 0x01: MAC PDU payload
     """
-    header = b"mac-nr" + bytes([2, 1, 2]) + b"\x02" + rnti.to_bytes(2, "big") + b"\x01"
+    header = b"mac-nr" + bytes([2, 1, rnti_type]) + b"\x02" + rnti.to_bytes(2, "big") + b"\x01"
     return header + mac_pdu
 
 
@@ -416,7 +416,16 @@ class PcapNGWriter:
             if proto == "mac-lte":
                 framed = mac_lte_rar_frame(raw_bytes)
             elif proto == "mac-nr":
-                framed = mac_nr_rar_frame(raw_bytes)
+                rnti_type = event.get("rnti_type")
+                rnti_val = event.get("tc_rnti") or event.get("c_rnti") or 0x0010
+                if rnti_type is None:
+                    if raw_bytes.startswith(b"\x3E") or event.get("name") == "UE Contention Resolution Identity":
+                        rnti_type = 3
+                    else:
+                        rnti_type = 2
+                if rnti_type == 3 and len(raw_bytes) == 6:
+                    raw_bytes = bytes([0x3E]) + raw_bytes
+                framed = mac_nr_rar_frame(raw_bytes, rnti=rnti_val, rnti_type=rnti_type)
             else:
                 logger.warning("Ambiguous MAC protocol '%s' in TraceEvent '%s'; discarding", proto, name)
                 return 0

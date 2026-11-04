@@ -265,6 +265,7 @@ class UeIdleController:
                     q_rxlevmin = sib1_inner["cellSelectionInfo"]["q-RxLevMin"]
                     cache["q_rxlevmin_field"] = q_rxlevmin
                     cache["q_qualmin_db"] = sib1_inner["cellSelectionInfo"].get("q-QualMin")
+                    cache["t300"] = sib1_inner.get("ue-TimersAndConstants", {}).get("t300")
                     freq_ul = (
                         sib1_inner.get("servingCellConfigCommon", {})
                         .get("uplinkConfigCommon", {})
@@ -458,7 +459,10 @@ class UeIdleController:
                 f"Cannot start RRC setup: UE {self.ue_id} not camped normally (state={self.state})"
             )
 
-        t300_str = self._cell_cache.get(self.camped_cell_id, {}).get("t300", "ms1000")
+        t300_str = self._cell_cache.get(self.camped_cell_id, {}).get("t300")
+        if not t300_str:
+            logger.error(f"UE {self.ue_id}: Camped cell {self.camped_cell_id} SIB1 missing t300")
+            raise ValueError(f"Camped cell {self.camped_cell_id} SIB1 missing t300")
         rrc = UeRrcConnController(
             ue_id=self.ue_id,
             clock=self.clock,

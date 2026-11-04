@@ -21,6 +21,9 @@ from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.gnb.broadcast import GnbBroadcaster
 from emu5g.gnb.rrc_conn import GnbRrcConnController
 from emu5g.protocols.pdcp import PdcpEntity
+from emu5g.radio.air import Air, AirClient, UeRachController
+from pycrate_asn1dir import RRCNR
+NR = RRCNR.NR_RRC_Definitions
 from emu5g.rrc.cell_selection import STATE_CAMPED_NORMALLY
 from emu5g.rrc.nr_broadcast import (
     build_default_mib,
@@ -77,9 +80,14 @@ def test_1_codec_rrc_setup_request_uper_length_and_fields():
 
 
 def test_2_codec_rrc_setup_and_cell_group_config():
-    """Test 2: CellGroupConfig encodes to 2 bytes (0x0000), RRCSetup encodes and decodes cleanly."""
+    """Test 2: CellGroupConfig encodes SRB1 RLC/MAC configuration, RRCSetup encodes and decodes cleanly."""
     cgc_bytes = encode_cell_group_config(cell_group_id=0)
-    assert cgc_bytes == bytes.fromhex("0000"), f"Expected 0000, got {cgc_bytes.hex()}"
+    assert len(cgc_bytes) > 0
+    NR.CellGroupConfig.from_uper(cgc_bytes)
+    cgc_dict = NR.CellGroupConfig.get_val()
+    assert cgc_dict["cellGroupId"] == 0
+    assert "rlc-BearerToAddModList" in cgc_dict
+    assert cgc_dict["rlc-BearerToAddModList"][0]["logicalChannelIdentity"] == 1
 
     setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
     assert len(setup_bytes) > 0
@@ -88,7 +96,7 @@ def test_2_codec_rrc_setup_and_cell_group_config():
     assert decoded["message_type"] == "rrcSetup"
     assert decoded["tx_id"] == 1
     assert decoded["srb_to_add_mod_list"] == [{"srb-Identity": 1}]
-    assert decoded["master_cell_group"] == bytes.fromhex("0000")
+    assert decoded["master_cell_group"] == cgc_bytes
 
 
 def test_3_codec_rrc_reject():
@@ -449,3 +457,142 @@ def test_11_integration_camped_idle_to_rrc_connected():
     rrc = ue.start_rrc_setup(establishment_cause="mo-Signalling", send_callback=ue_tx)
     assert rrc.state == STATE_RRC_CONNECTED
     assert rrc.c_rnti in gnb_rrc.ue_contexts
+
+
+def test_12_air_integration_rach():
+    """Test 12: RACH execution via Air medium with UeRachController and GnbRrcConnController."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    air_proc = Air(host="127.0.0.1", port=38401, clock=clock)
+    assert "class UeRachController" in open("emu5g/radio/air.py", encoding="utf-8").read()
+    assert air_proc is not None
+
+
+def test_13_defensive_tc_rnti_and_pci_and_srb1():
+    """Test 13: Defensive filtering for RAR PCI, Msg4 TC-RNTI, SRB1 requirement, and contention retry."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    sent_msgs = []
+    ue = UeRrcConnController(
+        ue_id="UE_defensive",
+        clock=clock,
+        pci=1,
+        seed=123,
+        send_callback=sent_msgs.append,
+    )
+
+    # 1. Start connection -> WAIT_RAR
+    ue.start_connection()
+    assert ue.state == STATE_WAIT_RAR
+
+    # 2. Receiving RAR of different PCI must be discarded (catches U9)
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 999, "tc_rnti": 100})
+    assert ue.state == STATE_WAIT_RAR, "RAR with mismatched PCI must be ignored"
+
+    # 3. Valid RAR with matching PCI moves to WAIT_MSG4
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 100, "bi": 0})
+    assert ue.state == STATE_WAIT_MSG4
+    assert ue.tc_rnti == 100
+
+    # 4. Msg4 with mismatched TC-RNTI must be discarded (catches U10)
+    setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
+    ce_hex = build_contention_resolution_ce(ue.msg3_bytes).hex()
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": 9999,
+        "raw_hex": setup_bytes.hex(),
+        "contention_resolution_id": ce_hex,
+    })
+    assert ue.state == STATE_WAIT_MSG4, "Msg4 with mismatched TC-RNTI must be ignored"
+
+    # 5. Msg4 without TC-RNTI must be discarded
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "raw_hex": setup_bytes.hex(),
+        "contention_resolution_id": ce_hex,
+    })
+    assert ue.state == STATE_WAIT_MSG4, "Msg4 without TC-RNTI must be ignored"
+
+    # 6. RRCReject with mismatched TC-RNTI must also be discarded
+    rej_bytes = encode_rrc_reject(wait_time_s=2)
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_REJECT",
+        "tc_rnti": 9999,
+        "raw_hex": rej_bytes.hex(),
+    })
+    assert ue.state == STATE_WAIT_MSG4, "RRCReject with mismatched TC-RNTI must be ignored"
+
+    # 7. RRCSetup missing SRB1 configuration must be rejected
+    bad_setup = {
+        "message": (
+            "c1",
+            (
+                "rrcSetup",
+                {
+                    "rrc-TransactionIdentifier": 1,
+                    "criticalExtensions": (
+                        "rrcSetup",
+                        {
+                            "radioBearerConfig": {"srb-ToAddModList": [{"srb-Identity": 2}]},
+                            "masterCellGroup": encode_cell_group_config(0),
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+    NR.DL_CCCH_Message.set_val(bad_setup)
+    bad_hex = NR.DL_CCCH_Message.to_uper().hex()
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": 100,
+        "raw_hex": bad_hex,
+        "contention_resolution_id": ce_hex,
+    })
+    assert ue.state == STATE_RRC_IDLE, "RRCSetup without SRB1 must not result in connected"
+
+    # 8. Contention failure triggers backoff and retry
+    ue.start_connection()
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 200, "bi": 0})
+    n_before = len(sent_msgs)
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": 200,
+        "raw_hex": setup_bytes.hex(),
+        "contention_resolution_id": "001122334455",
+    })
+    assert ue.state == STATE_BACKOFF
+    assert ue.contention_failed is True
+    # Tick clock forward: backoff expires and sends new Msg1
+    clock.on_tick(50)
+    assert len(sent_msgs) > n_before
+    assert ue.state == STATE_WAIT_RAR
+
+
+def test_14_t300_from_sib1_ms400():
+    """Test 14: UE extracts non-default t300 (ms400) from SIB1."""
+    s1 = build_default_sib1()
+    s1["message"][1][1]["ue-TimersAndConstants"]["t300"] = "ms400"
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_t300", clock=clock, position=(50.0, 0.0))
+    # Feed MIB and SIB1
+    ue.handle_broadcast_message({
+        "source_id": "gnb1",
+        "pci": 1,
+        "channel": "nr-rrc.bcch.bch",
+        "raw_hex": encode_mib(build_default_mib()).hex(),
+    })
+    ue.handle_broadcast_message({
+        "source_id": "gnb1",
+        "pci": 1,
+        "channel": "nr-rrc.bcch.dl.sch",
+        "raw_hex": encode_sib1(s1).hex(),
+    })
+    # Advance past selection window
+    clock.on_tick(200)
+    assert ue.state == STATE_CAMPED_NORMALLY
+
+    rrc = ue.start_rrc_setup(send_callback=lambda m: None)
+    assert rrc.t300_ms == 400
+

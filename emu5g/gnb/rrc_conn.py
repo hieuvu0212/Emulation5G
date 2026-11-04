@@ -173,7 +173,8 @@ class GnbRrcConnController:
             )
             self.trace_callback(ev_setup)
 
-            # Emit MAC CE event
+            # Emit MAC CE event with DL-SCH subheader LCID 62
+            ce_mac_pdu = bytes([0x3E]) + ce_bytes
             ev_ce = make_trace_event(
                 run_id=self.run_id,
                 ts_sim_ms=now_ms,
@@ -183,7 +184,9 @@ class GnbRrcConnController:
                 proto="mac-nr",
                 name="UE Contention Resolution Identity",
                 kind="msg",
-                raw_hex=ce_bytes.hex(),
+                raw_hex=ce_mac_pdu.hex(),
+                rnti_type=3,
+                tc_rnti=tc_rnti,
             )
             self.trace_callback(ev_ce)
 
