@@ -24,6 +24,7 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_reject,
     encode_rrc_setup,
 )
+from emu5g.rrc.nr_rrc_dcch import decode_rrc_setup_complete
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class GnbRrcConnController:
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
+        self.nas_uplink_queue: list = []
 
     def _allocate_rnti(self) -> int:
         rnti = self._next_rnti
@@ -202,4 +204,90 @@ class GnbRrcConnController:
                 "raw_hex": ce_bytes.hex(),
             },
             "contention_resolution_id": ce_bytes.hex(),
+        }
+
+    def handle_ul_dcch(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Process incoming UL-DCCH message (e.g. RRCSetupComplete) from UE over SRB1.
+        
+        Untrusted payload validation:
+        - Defensively inspects PDU size and hex formatting.
+        - Passes through gNB PDCP entity for SRB1 if PDCP PDU is present.
+        - Decodes RRCSetupComplete and extracts dedicatedNAS-Message.
+        - Discards oversized NAS PDU (> 9000 bytes) with WARNING.
+        - Enqueues extracted NAS PDU into nas_uplink_queue for AMF (Task T2.1).
+        """
+        c_rnti = msg.get("c_rnti")
+        if c_rnti is None or c_rnti not in self.ue_contexts:
+            logger.warning(f"gNB {self.cell_id}: Received UL-DCCH with unknown C-RNTI: {c_rnti}; discarding")
+            return None
+
+        ctx = self.ue_contexts[c_rnti]
+        srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
+
+        # Extract PDU bytes
+        pdcp_hex = msg.get("pdcp_pdu")
+        raw_hex = msg.get("raw_hex")
+
+        rrc_bytes: Optional[bytes] = None
+        if pdcp_hex and isinstance(pdcp_hex, str):
+            try:
+                pdcp_bytes = unhexlify(pdcp_hex)
+                if len(pdcp_bytes) > 9000:
+                    logger.warning(f"gNB {self.cell_id}: UL-DCCH PDCP PDU exceeds 9000 bytes; discarding")
+                    return None
+                if srb1_pdcp:
+                    rrc_bytes = srb1_pdcp.receive(pdcp_bytes)
+                else:
+                    rrc_bytes = pdcp_bytes
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: Malformed PDCP PDU in UL-DCCH: {e}; discarding")
+                return None
+        elif raw_hex and isinstance(raw_hex, str):
+            try:
+                rrc_bytes = unhexlify(raw_hex)
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: Malformed hex in UL-DCCH: {e}; discarding")
+                return None
+
+        if not rrc_bytes:
+            logger.warning(f"gNB {self.cell_id}: Empty UL-DCCH payload from C-RNTI {c_rnti}; discarding")
+            return None
+
+        if len(rrc_bytes) > 9000:
+            logger.warning(f"gNB {self.cell_id}: UL-DCCH RRC PDU exceeds 9000 bytes ({len(rrc_bytes)}); discarding")
+            return None
+
+        try:
+            decoded = decode_rrc_setup_complete(rrc_bytes)
+        except Exception as e:
+            logger.warning(f"gNB {self.cell_id}: Failed to decode RRCSetupComplete: {e}; discarding")
+            return None
+
+        dedicated_nas = decoded.get("dedicated_nas_bytes", b"")
+        if len(dedicated_nas) > 9000:
+            logger.warning(f"gNB {self.cell_id}: dedicatedNAS-Message exceeds 9000 bytes ({len(dedicated_nas)}); discarding")
+            return None
+
+        # Store in UE context and queue for AMF
+        ctx["rrc_setup_complete"] = decoded
+        ctx["dedicated_nas_bytes"] = dedicated_nas
+        nas_entry = {
+            "c_rnti": c_rnti,
+            "ue_id": ctx.get("ue_id", f"ue_{c_rnti}"),
+            "selected_plmn_id": decoded.get("selected_plmn_id", 1),
+            "nas_pdu": dedicated_nas,
+            "registered_amf": decoded.get("registered_amf"),
+            "s_tmsi": decoded.get("s_tmsi"),
+        }
+        self.nas_uplink_queue.append(nas_entry)
+
+        logger.info(
+            f"gNB {self.cell_id}: Received RRCSetupComplete from C-RNTI=0x{c_rnti:04x}, "
+            f"queued NAS PDU ({len(dedicated_nas)} bytes) for AMF"
+        )
+        return {
+            "status": "OK",
+            "c_rnti": c_rnti,
+            "selected_plmn_id": decoded.get("selected_plmn_id"),
+            "dedicated_nas": dedicated_nas,
         }

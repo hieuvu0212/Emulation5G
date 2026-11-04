@@ -20,6 +20,7 @@ import uuid
 
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
+from emu5g.nas.fgmm import build_registration_request
 from emu5g.protocols.pdcp import PdcpEntity
 from emu5g.radio.air import Air, BI_TABLE_MS
 from emu5g.rrc.nr_rrc_ccch import (
@@ -30,6 +31,7 @@ from emu5g.rrc.nr_rrc_ccch import (
     parse_t300_ms,
     verify_contention_resolution_ce,
 )
+from emu5g.rrc.nr_rrc_dcch import encode_rrc_setup_complete
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,15 @@ class UeRrcConnController:
             self._rng = random.Random(seed)
         else:
             self._rng = random.Random()
+
+        # 5GMM Registration State (Task T1.2)
+        self.fgmm_state: str = "5GMM-DEREGISTERED"
+        self._t3510_timer_handle: Optional[Any] = None
+        self.t3510_ms: int = 15000  # 15 s per TS 24.501 §10.2
+        self.fiveg_guti: Optional[Dict[str, Any]] = None
+        self.mcc: str = "001"
+        self.mnc: str = "01"
+        self.msin: str = "0000000001"
 
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
@@ -339,6 +350,9 @@ class UeRrcConnController:
                 )
                 self.trace_callback(ev_state)
 
+            # Initiate RRCSetupComplete with Registration Request (Task T1.2)
+            self.send_rrc_setup_complete(tx_id=setup_decoded.get("tx_id", 1))
+
     def _on_t300_expired(self) -> None:
         """Callback when T300 timer expires without Msg4 (TS 38.331 §5.3.3.7)."""
         if self.state == STATE_WAIT_MSG4:
@@ -391,3 +405,120 @@ class UeRrcConnController:
                 establishment_cause=self.establishment_cause,
                 preamble_index=new_preamble,
             )
+
+    def send_rrc_setup_complete(self, tx_id: int = 1) -> bytes:
+        """Transmit RRCSetupComplete over SRB1 carrying NAS Registration Request (TS 38.331 §5.3.3.4)."""
+        now_ms = self.clock.now_ms()
+
+        # 1. Transition 5GMM state to REGISTERED-INITIATED
+        self.fgmm_state = "5GMM-REGISTERED-INITIATED"
+
+        # 2. Start T3510 timer (15 s virtual time, TS 24.501 §10.2)
+        if self._t3510_timer_handle is not None:
+            try:
+                self.clock.cancel(self._t3510_timer_handle)
+            except Exception:
+                pass
+        self._t3510_timer_handle = self.clock.call_at(
+            now_ms + self.t3510_ms,
+            self._on_t3510_expired,
+        )
+        if self.trace_callback:
+            ev_t3510 = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                name="T3510 started",
+                kind="timer",
+            )
+            self.trace_callback(ev_t3510)
+
+        # 3. Build NAS Registration Request PDU
+        nas_pdu = build_registration_request(
+            mcc=self.mcc,
+            mnc=self.mnc,
+            msin=self.msin,
+            ngksi=7,
+            follow_on_req=True,
+        )
+
+        if self.trace_callback:
+            ev_nas = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Registration request",
+                kind="msg",
+                raw_hex=nas_pdu.hex(),
+            )
+            self.trace_callback(ev_nas)
+
+        # 4. Build RRCSetupComplete
+        registered_amf = None
+        s_tmsi = None
+        if self.fiveg_guti is not None:
+            registered_amf = self.fiveg_guti.get("guami")
+            s_tmsi = self.fiveg_guti.get("5g_s_tmsi")
+
+        rrc_pdu = encode_rrc_setup_complete(
+            tx_id=tx_id,
+            selected_plmn_id=1,
+            dedicated_nas_bytes=nas_pdu,
+            registered_amf=registered_amf,
+            s_tmsi=s_tmsi,
+        )
+
+        # 5. Send via PDCP SRB1
+        pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
+
+        if self.trace_callback:
+            ev_rrc = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="RRCSetupComplete",
+                kind="msg",
+                raw_hex=rrc_pdu.hex(),
+                plain_hex=rrc_pdu.hex(),
+            )
+            self.trace_callback(ev_rrc)
+
+        msg = {
+            "msg_type": "UL_DCCH_MESSAGE",
+            "ue_id": self.ue_id,
+            "pci": self.pci,
+            "c_rnti": self.c_rnti,
+            "channel": "nr-rrc.ul.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+            "raw_hex": rrc_pdu.hex(),
+            "dedicated_nas": nas_pdu.hex(),
+        }
+        if self.send_callback:
+            self.send_callback(msg)
+
+        return rrc_pdu
+
+    def _on_t3510_expired(self) -> None:
+        """Callback when T3510 expires (TS 24.501 §10.2)."""
+        logger.warning(f"UE {self.ue_id}: T3510 expired (15 s)")
+        self._t3510_timer_handle = None
+        if self.trace_callback:
+            ev_exp = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=self.clock.now_ms(),
+                src=f"UE#{self.ue_id}",
+                dst=f"AMF",
+                iface="N1",
+                name="T3510 expired",
+                kind="timer",
+            )
+            self.trace_callback(ev_exp)

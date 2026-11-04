@@ -1,0 +1,136 @@
+"""NR RRC Dedicated Control Channel (DCCH) codec (Task T1.2 per TS 38.331 §6.2.2).
+
+Implements encoding and decoding for UL-DCCH-Message:
+- RRCSetupComplete carrying dedicatedNAS-Message (Registration Request).
+- Selected PLMN identity.
+- Optional registeredAMF (GUAMI) and ng-5G-S-TMSI (only present when UE has prior 5G-GUTI).
+Thread-safe pycrate ASN.1 UPER codec with _ASN1_LOCK.
+"""
+
+import logging
+import threading
+from typing import Any, Dict, Optional, Tuple
+
+from pycrate_asn1dir import RRCNR
+
+logger = logging.getLogger(__name__)
+
+NR = RRCNR.NR_RRC_Definitions
+_ASN1_LOCK = threading.Lock()
+
+
+def encode_rrc_setup_complete(
+    tx_id: int = 1,
+    selected_plmn_id: int = 1,
+    dedicated_nas_bytes: bytes = b"",
+    registered_amf: Optional[Dict[str, Any]] = None,
+    s_tmsi: Optional[int] = None,
+) -> bytes:
+    """Encode RRCSetupComplete into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2).
+    
+    Args:
+        tx_id: RRC transaction identifier (0..3), matching the RRCSetup message.
+        selected_plmn_id: Index into PLMN list from SIB1 (1-based, typically 1).
+        dedicated_nas_bytes: Raw NAS PDU (Registration Request).
+        registered_amf: Optional GUAMI dictionary (only present if UE has 5G-GUTI).
+        s_tmsi: Optional 5G-S-TMSI integer (only present if UE has 5G-GUTI).
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+    if selected_plmn_id < 1:
+        raise ValueError(f"selected_plmn_id must be >= 1, got {selected_plmn_id}")
+
+    ies: Dict[str, Any] = {
+        "selectedPLMN-Identity": selected_plmn_id,
+        "dedicatedNAS-Message": dedicated_nas_bytes,
+    }
+
+    if registered_amf is not None:
+        # GUAMI: plmn-Identity, amf-RegionId (BIT STRING 8), amf-SetId (BIT STRING 10), amf-Pointer (BIT STRING 6)
+        plmn = registered_amf.get("plmn", {})
+        mcc = [int(c) for c in plmn.get("mcc", "001")]
+        mnc = [int(c) for c in plmn.get("mnc", "01")]
+        region_id = registered_amf.get("region_id", 1)
+        set_id = registered_amf.get("set_id", 1)
+        ptr = registered_amf.get("pointer", 0)
+        amf_int = ((region_id & 0xFF) << 16) | ((set_id & 0x3FF) << 6) | (ptr & 0x3F)
+
+        ies["registeredAMF"] = {
+            "plmn-Identity": {
+                "mcc": mcc,
+                "mnc": mnc,
+            },
+            "amf-Identifier": (amf_int, 24),
+        }
+
+    if s_tmsi is not None:
+        ies["ng-5G-S-TMSI-Value"] = ("ng-5G-S-TMSI", (s_tmsi, 48))
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "rrcSetupComplete",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcSetupComplete",
+                        ies,
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_setup_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing RRCSetupComplete.
+    
+    Returns:
+        Dict containing: message_type, tx_id, selected_plmn_id, dedicated_nas_bytes, registered_amf, s_tmsi.
+    """
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcSetupComplete":
+        raise ValueError(f"Expected rrcSetupComplete, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+
+    selected_plmn = 1
+    nas_bytes = b""
+    reg_amf = None
+    s_tmsi = None
+
+    if crit and crit[0] == "rrcSetupComplete":
+        ies = crit[1]
+        selected_plmn = ies.get("selectedPLMN-Identity", 1)
+        nas_bytes = bytes(ies.get("dedicatedNAS-Message", b""))
+        reg_amf = ies.get("registeredAMF")
+        s_tmsi = ies.get("ng-5G-S-TMSI-Value")
+
+    return {
+        "message_type": "rrcSetupComplete",
+        "tx_id": tx_id,
+        "selected_plmn_id": selected_plmn,
+        "dedicated_nas_bytes": nas_bytes,
+        "registered_amf": reg_amf,
+        "s_tmsi": s_tmsi,
+    }
