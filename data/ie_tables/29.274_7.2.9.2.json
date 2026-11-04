@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.9.2",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.2.9.2-3: Load Control Information within Delete Bearer Request",
   "ie": {
     "Linked EPS Bearer ID (LBI)": "C",
     "EPS Bearer IDs": "C",

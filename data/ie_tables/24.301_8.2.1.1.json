@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.1.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.2.1.1: ATTACH ACCEPT message content",
   "ie": {
     "EPS attach result": "M",
     "T3412 value": "M",

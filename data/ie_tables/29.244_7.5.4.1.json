@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.4.1",
-  "bang": "Table 7.5.4.3-1.: Several IEs within the same IE type may be present to represent a list of FARs to update.",
+  "bang": "Table 7.5.4.1-1: Information Elements in a PFCP Session Modification Request",
   "ie": {
     "CP F-SEID": "C",
     "Remove PDR": "C",

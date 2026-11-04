@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.2",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.2.2-1: Information Elements in a Create Session Response",
   "ie": {
     "Cause": "M",
     "Change Reporting Action": "C",

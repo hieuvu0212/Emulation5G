@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.6",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.5.6-1: Information Elements in a PFCP Session Deletion Request",
   "ie": {
     "TL-Container": "C",
     "Node ID": "C",

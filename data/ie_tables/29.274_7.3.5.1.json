@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.3.5",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.3.5-1: Information Elements in Trace Session Activation",
   "ie": {
     "IMSI": "C",
     "GUTI": "C",

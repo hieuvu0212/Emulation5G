@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.3",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.2.3-3: Load Control Information within Create Bearer Request",
   "ie": {
     "Procedure Transaction Id (PTI)": "C",
     "Linked EPS Bearer ID (LBI)": "M",

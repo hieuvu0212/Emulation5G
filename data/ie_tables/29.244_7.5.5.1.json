@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.244/s/7.5.5.1",
-  "bang": "Table 7.5.3.1-5: for encoding.",
+  "bang": "Table 7.5.5.1-1: Information Elements in a PFCP Session Modification Response",
   "ie": {
     "Cause": "M",
     "Offending IE": "C",

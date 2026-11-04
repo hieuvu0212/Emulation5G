@@ -36,7 +36,7 @@ def fetch_url(url):
 
 def parse_nas_or_pfcp_table(html_content):
     # Find table title if any: e.g. "Table 8.2.6.1.1: REGISTRATION REQUEST message content"
-    m_title = re.search(r"Table\s+([\d.A-Za-z_-]+)[:\s]+([^<\"\\]+)", html_content)
+    m_title = re.search(r"Table\s+(\d[\d.A-Za-z_-]*)(?:</span>)?\s*:\s*([^<\"\n\r\\]+)", html_content)
     table_name = ""
     if m_title:
         table_name = f"Table {m_title.group(1)}: {m_title.group(2).strip()}"

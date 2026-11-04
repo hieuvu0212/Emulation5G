@@ -3,5 +3,6 @@
   "ie": {
     "Cause": "M",
     "Bearer Contexts": "M"
-  }
+  },
+  "bang": "Table 7.2.9.1-1: Information Elements in a Delete Session Request"
 }

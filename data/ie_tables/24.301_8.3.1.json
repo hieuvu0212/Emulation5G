@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.301/s/8.3.1.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.3.1.1: ACTIVATE DEDICATED EPS BEARER CONTEXT ACCEPT message content",
   "ie": {
     "Protocol configuration options": "O",
     "NBIFOM container": "O",

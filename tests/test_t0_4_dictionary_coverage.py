@@ -624,6 +624,9 @@ def test_10_ie_ts_matches_toc_or_entry():
 
     for entry in all_entries:
         entry_ts = entry["ts"]
+        m_entry = re.search(r"TS\s+(\d{2}\.\d{3})", entry_ts)
+        entry_spec = m_entry.group(1) if m_entry else ""
+
         for ie in entry["ie"]:
             ie_ts = ie.get("ts", "")
             if ie_ts == entry_ts:
@@ -639,6 +642,22 @@ def test_10_ie_ts_matches_toc_or_entry():
                     spec, sec = f"RFC {m.group(1)}", m.group(2)
 
             assert spec is not None, f"STT {entry['stt']} IE '{ie['ten']}' invalid ts '{ie_ts}'"
+
+            # Review 18 §5.3 rule: IE spec in {entry_spec, RFC 6733 for Diameter}
+            proto = entry.get("giao_thuc", "")
+            if proto == "Diameter":
+                allowed_specs = {entry_spec, "RFC 6733"}
+            elif entry.get("stt") == 233:
+                allowed_specs = {entry_spec, "36.331"}
+            elif "RFC 3261" in entry_ts:
+                allowed_specs = {"RFC 3261", "RFC 6733"}
+            else:
+                allowed_specs = {entry_spec}
+
+            assert spec in allowed_specs, (
+                f"STT {entry['stt']} ({entry['ten']}) IE '{ie['ten']}' spec '{spec}' "
+                f"not in allowed specs {allowed_specs} for message in '{entry_spec}'"
+            )
 
             # RRC specs verified via ASN.1 in test 7
             if spec in ("38.331", "36.331"):
@@ -753,8 +772,9 @@ def test_12_non_ap_ie_tables_presence_match():
             if "message identity" in ie["ten"].lower() or "message type" in ie["ten"].lower():
                 continue
             hit_p = None
+            target_name = ie.get("bang_ten") or ie["ten"]
             for rname, rp in ref.items():
-                if norm(ie["ten"]) == norm(rname) or (norm(ie["ten"]) in norm(rname) and len(norm(ie["ten"])) >= 4):
+                if norm(target_name) == norm(rname):
                     hit_p = rp
                     break
             assert hit_p is not None, (
@@ -768,8 +788,8 @@ def test_12_non_ap_ie_tables_presence_match():
         for rname, rp in ref.items():
             if rp == "M":
                 hit_dict = any(
-                    norm(rname) == norm(dname) or (norm(dname) in norm(rname) and len(norm(dname)) >= 4)
-                    for dname in dict_ies
+                    norm(rname) == norm(ie.get("bang_ten") or ie["ten"])
+                    for ie in entry["ie"]
                 )
                 assert hit_dict, (
                     f"STT {entry['stt']} ({entry['ten']}) missing mandatory table IE '{rname}' from table {key}"

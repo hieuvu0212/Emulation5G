@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.501/s/8.2.9.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.2.9.1.1: REGISTRATION REJECT message content",
   "ie": {
     "5GMM cause": "M",
     "T3346 value": "O",

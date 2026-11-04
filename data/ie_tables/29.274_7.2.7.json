@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.7",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.2.7-4: Overload Control Information within Modify Bearer Request",
   "ie": {
     "ME Identity (MEI)": "C",
     "User Location Information (ULI)": "C",

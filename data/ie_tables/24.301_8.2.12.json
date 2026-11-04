@@ -1,4 +1,5 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.12",
-  "ie": {}
+  "ie": {},
+  "bang": "Table 8.2.12.1: DOWNLINK NAS TRANSPORT message content"
 }

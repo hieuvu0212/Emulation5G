@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.501/s/8.3.14.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.3.14.1.1: PDU SESSION RELEASE COMMAND message content",
   "ie": {
     "PDU session ID": "M",
     "PTI": "M",

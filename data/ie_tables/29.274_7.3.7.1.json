@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.3.7",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.3.7-1: Information Elements in a Context Acknowledge",
   "ie": {
     "Cause": "M",
     "Indication flags": "C",

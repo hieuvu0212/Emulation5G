@@ -3,5 +3,6 @@
   "ie": {
     "Cause": "M",
     "Bearer Contexts": "M"
-  }
+  },
+  "bang": "Table 7.2.10.1-2: Load Control Information within Delete Session Response"
 }

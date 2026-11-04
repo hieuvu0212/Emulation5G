@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.244/s/7.4.4.1.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.4.4.1-1: Information Elements in a PFCP Association Setup Request",
   "ie": {
     "Node ID": "M",
     "Recovery Time Stamp": "M",

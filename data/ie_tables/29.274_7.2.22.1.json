@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/29.274/s/7.2.22",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 7.2.22-1: Information Element in Release Access Bearers Response",
   "ie": {
     "Cause": "M",
     "Recovery": "O",

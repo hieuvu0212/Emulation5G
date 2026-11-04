@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.29.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.2.29.1: TRACKING AREA UPDATE REQUEST message content",
   "ie": {
     "EPS update type": "M",
     "NAS key set identifier": "M",

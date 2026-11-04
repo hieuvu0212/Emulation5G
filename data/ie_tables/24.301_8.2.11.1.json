@@ -1,6 +1,6 @@
 {
   "nguon": "https://itecspec.com/3gpp/24.301/s/8.2.11.1",
-  "bang": "Table of: international requirements for mobile terminals and ancillary equipment",
+  "bang": "Table 8.2.11.1.1: DETACH REQUEST message content",
   "ie": {
     "Detach type": "M",
     "NAS key set identifier": "M",

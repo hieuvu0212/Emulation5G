@@ -4577,9 +4577,10 @@
       {
         "ten": "Linked EPS Bearer ID",
         "giai_thich": "Định danh EPS Bearer mặc định liên kết với bearer chuyên dụng này.",
-        "ts": "TS 24.301 §9.9.4.6",
+        "ts": "TS 29.274 §8.8",
         "presence": "M",
-        "kieu": "Linked EPS bearer identity"
+        "kieu": "EPS Bearer ID (EBI)",
+        "bang_ten": "Linked EPS Bearer ID (LBI)"
       }
     ],
     "ie_bat_buoc": [
