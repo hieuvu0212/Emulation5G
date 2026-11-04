@@ -6,11 +6,15 @@ import json
 import re
 import socket
 import struct
+import time
 from typing import Any, Dict, List
+import zlib
 import pytest
 
 import aiohttp
-from emu5g.collector.collector import CollectorServer
+from emu5g.collector.collector import CollectorServer, TraceClient
+from emu5g.common.simclock import SimClockClient, SimClockServer
+from emu5g.dictionary.lookup import lookup
 from emu5g.web.app import (
     IFACE_COLORS,
     MAX_WS_FRAME_SIZE,
@@ -97,21 +101,25 @@ def test_3_step_mode_five_mock_messages_three_steps():
         async with aiohttp.ClientSession() as session:
             valid_headers = {"Origin": f"http://127.0.0.100:{port}"}
             async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers=valid_headers) as ws:
+                async def wait_released_count(expected: int, timeout: float = 3.0) -> None:
+                    deadline = asyncio.get_event_loop().time() + timeout
+                    while asyncio.get_event_loop().time() < deadline:
+                        if app.step_controller.get_released_msg_count() == expected:
+                            return
+                        await asyncio.sleep(0.01)
+                    assert app.step_controller.get_released_msg_count() == expected
+
                 # Step 1: Click "Tiếp"
                 await ws.send_str(json.dumps({"action": "step"}))
-                await asyncio.sleep(0.05)
-                assert app.step_controller.get_released_msg_count() == 1
+                await wait_released_count(1)
 
                 # Step 2: Click "Tiếp"
                 await ws.send_str(json.dumps({"action": "step"}))
-                await asyncio.sleep(0.05)
-                assert app.step_controller.get_released_msg_count() == 2
+                await wait_released_count(2)
 
                 # Step 3: Click "Tiếp"
                 await ws.send_str(json.dumps({"action": "step"}))
-                await asyncio.sleep(0.05)
-                # Exactly 3 kind=msg events have been released!
-                assert app.step_controller.get_released_msg_count() == 3
+                await wait_released_count(3)
 
                 # Verify released message names
                 released_names = [e["name"] for e in app.step_controller.get_released_events() if e.get("kind") == "msg"]
@@ -384,3 +392,236 @@ def test_14_origin_strictly_enforced_p100_w1():
         asyncio.run(check())
     finally:
         app.stop()
+
+
+def test_15_png_draws_arrow_shaft_color_w11():
+    """Test 15: Verify that PNG renders horizontal arrow line body in interface color (catches W11)."""
+    evs = [
+        {"kind": "msg", "src": "UE#1", "dst": "gNB#1", "iface": "Uu", "name": "NR MIB", "seq": 1}
+    ]
+    png_bytes = generate_png_diagram(evs, width=1200, height=800)
+
+    # Decode PNG
+    pos, w, h, idat = 8, 0, 0, b""
+    while pos < len(png_bytes):
+        n = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        t = png_bytes[pos + 4 : pos + 8]
+        d = png_bytes[pos + 8 : pos + 8 + n]
+        pos += 12 + n
+        if t == b"IHDR":
+            w, h, depth, ctype = struct.unpack(">IIBB", d[:10])
+        elif t == b"IDAT":
+            idat += d
+    raw = zlib.decompress(idat)
+    bpp = 3
+    stride = w * bpp + 1
+
+    # In row 80 (curr_y), arrow line body is drawn with thickness 2 in color #800080 (128, 0, 128)
+    row_80_pixels = [
+        tuple(raw[80 * stride + 1 + x * bpp : 80 * stride + 1 + x * bpp + 3])
+        for x in range(w)
+    ]
+    purple_count = sum(1 for p in row_80_pixels if p == (128, 0, 128))
+    # Shaft should contain dozens of contiguous purple pixels across columns
+    assert purple_count >= 50, f"Expected arrow shaft pixels of color (128, 0, 128), found {purple_count}"
+
+
+def test_16_events_sorted_by_seq_w10():
+    """Test 16: Events received out-of-order are sorted by seq (catches W10)."""
+    port = get_free_port()
+    app = EmuWebApp(host="127.0.0.100", port=port)
+    app.start()
+
+    try:
+        # Add event 3, then 1, then 2
+        app.add_event({"seq": 3, "name": "Event 3", "kind": "msg", "src": "UE", "dst": "gNB"})
+        app.add_event({"seq": 1, "name": "Event 1", "kind": "msg", "src": "UE", "dst": "gNB"})
+        app.add_event({"seq": 2, "name": "Event 2", "kind": "msg", "src": "UE", "dst": "gNB"})
+
+        async def check():
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.100:{port}/api/events") as resp:
+                    assert resp.status == 200
+                    evs = await resp.json()
+                    seqs = [e["seq"] for e in evs]
+                    assert seqs == [1, 2, 3], f"Expected sorted seqs [1, 2, 3], got {seqs}"
+
+        asyncio.run(check())
+    finally:
+        app.stop()
+
+
+def test_17_real_collector_web_integration_p101():
+    """Test 17: Real CollectorServer + EmuWebApp integration over TCP socket (P101)."""
+    cport = get_free_port()
+    wport = get_free_port()
+
+    col = CollectorServer(host="127.0.0.100", port=cport)
+    col.start()
+
+    app = EmuWebApp(host="127.0.0.100", port=wport, collector=col)
+    app.start()
+
+    try:
+        s = socket.create_connection(("127.0.0.100", cport), timeout=2.0)
+        for i in range(1, 6):
+            ev = {
+                "run_id": "r1",
+                "ts_sim_ms": i * 10,
+                "src": "UE#1",
+                "dst": "gNB#1",
+                "iface": "Uu",
+                "proto": "nr-rrc",
+                "channel": "nr-rrc.bcch.bch",
+                "name": f"Event {i}",
+                "raw_hex": "4b6604",
+                "plain_hex": None,
+                "kind": "msg",
+                "l4": None,
+                "schema_version": 1,
+            }
+            s.sendall((json.dumps(ev) + "\n").encode("utf-8"))
+
+        # Wait for collector and web to ingest events
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and len(col.get_events()) < 5:
+            time.sleep(0.02)
+        s.close()
+
+        async def check():
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.100:{wport}/api/events") as resp:
+                    assert resp.status == 200
+                    web_events = await resp.json()
+                    assert len(web_events) == 5
+                    assert [e["seq"] for e in web_events] == [1, 2, 3, 4, 5]
+
+        asyncio.run(check())
+    finally:
+        app.stop()
+        col.stop()
+
+
+def test_18_vietnamese_explanation_lookup_p108():
+    """Test 18: Standard 5G signaling message names resolve to dictionary entries (P108)."""
+    standard_names = (
+        "NR MIB",
+        "NR SIB1",
+        "SystemInformation",
+        "RRCSetupRequest",
+        "Registration request",
+    )
+    for n in standard_names:
+        entry = lookup(n)
+        assert isinstance(entry, dict)
+        assert "stt" in entry
+        assert entry["stt"] > 0
+        assert "giai_thich" in entry
+        assert len(entry["giai_thich"].strip()) > 0
+
+
+def test_19_step_mode_real_simclock_gate_send():
+    """Test 19: Step mode with real SimClockServer, CollectorServer, and gate_send barrier."""
+    import threading
+
+    kport = get_free_port()
+    cport = get_free_port()
+    wport = get_free_port()
+
+    clock = SimClockServer(host="127.0.0.100", port=kport, tick_interval_s=0.01)
+    clock.start()
+    clock.pause()
+
+    col = CollectorServer(host="127.0.0.100", port=cport)
+    col.start()
+
+    app = EmuWebApp(host="127.0.0.100", port=wport, simclock_server=clock, collector=col)
+    app.start()
+
+    def fake_nf():
+        clock_client = SimClockClient(host="127.0.0.100", port=kport)
+        clock_client.start()
+        while clock_client._sock is None:
+            time.sleep(0.01)
+
+        trace_client = TraceClient(host="127.0.0.100", port=cport)
+        trace_client.start()
+        while trace_client._sock is None:
+            time.sleep(0.01)
+
+        for i in range(1, 6):
+            clock_client.gate_send_sync(f"nf_step_{i}", timeout=5.0)
+            trace_client.emit_sync({
+                "run_id": "r_step",
+                "ts_sim_ms": i * 10,
+                "src": "UE#1",
+                "dst": "gNB#1",
+                "iface": "Uu",
+                "proto": "nr-rrc",
+                "name": f"Msg {i}",
+                "raw_hex": "01",
+                "kind": "msg",
+            })
+        trace_client.close()
+        clock_client.close()
+
+    nf_th = threading.Thread(target=fake_nf, daemon=True)
+    nf_th.start()
+
+    async def run_steps():
+        async with aiohttp.ClientSession() as session:
+            valid_headers = {"Origin": f"http://127.0.0.100:{wport}"}
+            async with session.ws_connect(f"http://127.0.0.100:{wport}/ws", headers=valid_headers) as ws:
+                async def wait_web_event_count(expected: int, timeout: float = 3.0):
+                    deadline = asyncio.get_event_loop().time() + timeout
+                    while asyncio.get_event_loop().time() < deadline:
+                        async with session.get(f"http://127.0.0.100:{wport}/api/events") as r:
+                            evs = await r.json()
+                            if len(evs) == expected:
+                                return evs
+                        await asyncio.sleep(0.02)
+                    async with session.get(f"http://127.0.0.100:{wport}/api/events") as r:
+                        evs = await r.json()
+                        assert len(evs) == expected, f"Expected {expected} events, got {len(evs)}"
+                        return evs
+
+                async def wait_clock_pending(timeout: float = 3.0):
+                    deadline = asyncio.get_event_loop().time() + timeout
+                    while asyncio.get_event_loop().time() < deadline:
+                        with clock._req_lock:
+                            if len(clock._pending_requests) >= 1:
+                                return
+                        await asyncio.sleep(0.01)
+                    raise TimeoutError("Timeout waiting for NF gate_send SEND_REQ")
+
+                # Click 1
+                await wait_clock_pending()
+                await ws.send_str(json.dumps({"action": "step"}))
+                evs = await wait_web_event_count(1)
+                assert evs[0]["name"] == "Msg 1"
+
+                # Click 2
+                await wait_clock_pending()
+                await ws.send_str(json.dumps({"action": "step"}))
+                evs = await wait_web_event_count(2)
+                assert evs[1]["name"] == "Msg 2"
+
+                # Click 3
+                await wait_clock_pending()
+                await ws.send_str(json.dumps({"action": "step"}))
+                evs = await wait_web_event_count(3)
+                assert evs[2]["name"] == "Msg 3"
+
+                # Verify 4 and 5 are not released
+                await asyncio.sleep(0.1)
+                async with session.get(f"http://127.0.0.100:{wport}/api/events") as r:
+                    evs = await r.json()
+                    assert len(evs) == 3
+
+    try:
+        asyncio.run(run_steps())
+    finally:
+        app.stop()
+        col.stop()
+        clock.stop()
+

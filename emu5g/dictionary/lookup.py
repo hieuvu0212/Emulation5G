@@ -15,14 +15,34 @@ và tham số điều khiển cốt lõi của từng thủ tục báo hiệu th
 """
 
 import json
+import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Union
+
+logger = logging.getLogger(__name__)
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 PATH_5G = os.path.join(DATA_DIR, "explanations_5g.json")
 PATH_4G = os.path.join(DATA_DIR, "explanations_4g.json")
+MAP_FILE = os.path.join(DATA_DIR, "event_dictionary_map.json")
+
+_event_map: Optional[Dict[str, int]] = None
+
+
+def _get_event_map() -> Dict[str, int]:
+    global _event_map
+    if _event_map is None:
+        if os.path.exists(MAP_FILE):
+            try:
+                with open(MAP_FILE, "r", encoding="utf-8") as f:
+                    _event_map = json.load(f)
+            except Exception:
+                _event_map = {}
+        else:
+            _event_map = {}
+    return _event_map
 
 
 class DictionaryError(Exception):
@@ -167,6 +187,13 @@ class ProtocolDictionary:
         if key_str in self._by_name:
             return self._by_name[key_str]
 
+        # Check event dictionary map if string key
+        event_map = _get_event_map()
+        if key_str in event_map:
+            mapped_stt = event_map[key_str]
+            if mapped_stt in self._by_stt:
+                return self._by_stt[mapped_stt]
+
         # Case-insensitive / partial fallback
         key_lower = key_str.lower()
         for name, entry in self._by_name.items():
@@ -249,3 +276,32 @@ def lookup(key: Union[int, str], rat: Optional[str] = None) -> Dict[str, Any]:
                 )
     else:
         raise ValueError(f"Unknown rat: '{rat}'. Supported values: '5g', '4g'.")
+
+
+def lookup_event(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Look up dictionary explanation for a TraceEvent based on name or channel/proto.
+
+    Uses data/event_dictionary_map.json. If not found, logs DEBUG and returns None.
+    """
+    if not isinstance(ev, dict):
+        return None
+    name = ev.get("name", "")
+    event_map = _get_event_map()
+    if name in event_map:
+        try:
+            return lookup(event_map[name])
+        except Exception:
+            pass
+    try:
+        return lookup(name)
+    except Exception:
+        pass
+    channel = ev.get("channel")
+    if channel and channel in event_map:
+        try:
+            return lookup(event_map[channel])
+        except Exception:
+            pass
+    logger.debug(f"Chưa có mục từ điển cho sự kiện: {name} (channel={channel}, proto={ev.get('proto')})")
+    return None
+

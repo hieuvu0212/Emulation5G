@@ -1,0 +1,22 @@
+{
+  "NR MIB": 4,
+  "MIB": 4,
+  "MasterInformationBlock": 4,
+  "NR SIB1": 5,
+  "SIB1": 5,
+  "SystemInformationBlockType1": 5,
+  "SystemInformation": 6,
+  "SIB2": 6,
+  "SIB3": 7,
+  "SIB4": 8,
+  "SIB5": 9,
+  "RRCSetupRequest": 15,
+  "Msg3: RRCSetupRequest": 15,
+  "RRCSetup": 16,
+  "Msg4: RRCSetup": 16,
+  "RRCSetupComplete": 18,
+  "RRCReject": 19,
+  "Registration request": 22,
+  "Registration Request": 22,
+  "Registration Request (5GS NAS PDU)": 22
+}

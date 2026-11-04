@@ -74,6 +74,9 @@ class CollectorServer:
         self._events: List[Dict[str, Any]] = []
         self._writer: Optional[PcapNGWriter] = None
 
+        self._listeners_lock = threading.Lock()
+        self._listeners: List[Any] = []
+
     def start(self) -> None:
         """Start listening socket and background worker threads."""
         if self._running:
@@ -228,6 +231,28 @@ class CollectorServer:
         event["seq"] = seq
         self._events.append(event)
         self._event_queue.put(event)
+
+        # Notify registered listeners with event copy outside collector lock
+        with self._listeners_lock:
+            listeners = list(self._listeners)
+        ev_copy = dict(event)
+        for listener in listeners:
+            try:
+                listener(ev_copy)
+            except Exception as e:
+                logger.debug("Collector listener exception: %s", e)
+
+    def add_listener(self, cb: Any) -> None:
+        """Register a callback invoked when a new TraceEvent is processed."""
+        with self._listeners_lock:
+            if cb not in self._listeners:
+                self._listeners.append(cb)
+
+    def remove_listener(self, cb: Any) -> None:
+        """Unregister a trace event listener callback."""
+        with self._listeners_lock:
+            if cb in self._listeners:
+                self._listeners.remove(cb)
 
     def _writer_loop(self) -> None:
         """Dedicated thread consuming events and writing to PCAPNG file."""

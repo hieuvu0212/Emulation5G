@@ -28,13 +28,12 @@ import zlib
 import aiohttp
 from aiohttp import web
 
-from emu5g.dictionary.lookup import lookup
+from emu5g.dictionary.lookup import lookup, lookup_event
 
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_WS_FRAME_SIZE = 65536  # 64 KiB frame limit
-DEFAULT_COLLECTOR_ADDR = "127.0.0.100:9999"
 
 IFACE_COLORS = {
     "uu": "#800080",      # Purple
@@ -383,22 +382,20 @@ class StepController:
             except Exception as e:
                 logger.debug(f"SimClock grant called: {e}")
 
-        # 2. Release from pending event queue
-        with self._lock:
-            if not self._pending_events:
-                return
+        # 2. Release from pending mock event queue (for standalone test fixtures)
+        if self._pending_events:
+            with self._lock:
+                released = []
+                while self._pending_events:
+                    ev = self._pending_events.pop(0)
+                    released.append(ev)
+                    self._released_events.append(ev)
+                    if ev.get("kind") == "msg":
+                        break
 
-            released = []
-            while self._pending_events:
-                ev = self._pending_events.pop(0)
-                released.append(ev)
-                self._released_events.append(ev)
-                if ev.get("kind") == "msg":
-                    break
-
-        if self._on_event_released:
-            for ev in released:
-                self._on_event_released(ev)
+            if self._on_event_released:
+                for ev in released:
+                    self._on_event_released(ev)
 
     def pause(self) -> None:
         """Pause virtual clock execution."""
@@ -473,15 +470,19 @@ class EmuWebApp:
         """Record a trace event, order by seq, and enrich with Vietnamese explanation."""
         enriched = dict(ev)
         name = enriched.get("name", "")
-        proto = enriched.get("proto", "")
         if "explanation" not in enriched and "giai_thich" not in enriched:
-            try:
-                dict_entry = lookup(name)
+            dict_entry = lookup_event(enriched)
+            if dict_entry:
                 enriched["explanation"] = dict_entry.get("giai_thich", "")
-            except Exception:
-                enriched["explanation"] = ""
+                enriched["stt"] = dict_entry.get("stt")
+                enriched["dict_name"] = dict_entry.get("ten", "")
+            else:
+                enriched["explanation"] = f"Chưa có mục từ điển cho {name}"
 
         with self._events_lock:
+            seq = enriched.get("seq")
+            if seq is not None and any(e.get("seq") == seq for e in self.events):
+                return
             self.events.append(enriched)
             self.events.sort(key=lambda x: x.get("seq", 0))
 
@@ -615,8 +616,20 @@ class EmuWebApp:
         if not ready_ev.wait(timeout=5.0):
             raise TimeoutError("Failed to start EmuWebApp within timeout")
 
+        if self.collector and hasattr(self.collector, "add_listener"):
+            self.collector.add_listener(self.add_event)
+            if hasattr(self.collector, "get_events"):
+                for ev in self.collector.get_events():
+                    self.add_event(ev)
+
     def stop(self) -> None:
         """Stop web server gracefully."""
+        if self.collector and hasattr(self.collector, "remove_listener"):
+            try:
+                self.collector.remove_listener(self.add_event)
+            except Exception:
+                pass
+
         if self._loop and self._loop.is_running():
             async def _stop():
                 if self._site:
