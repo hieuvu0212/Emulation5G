@@ -1,0 +1,294 @@
+"""gNodeB N2 (NGAP) client implementation (Task T2.1 per TS 38.413).
+
+Manages N2 connection to AMF (127.0.0.5:38412):
+- Binds source IP 127.0.0.2 with 4-byte framing.
+- Performs NGSetup procedure (NGSetupRequest -> NGSetupResponse).
+- Queues NAS until NGSetup completes.
+- Dispatches InitialUEMessage for newly connected UEs.
+- Routes DownlinkNASTransport to UE and UplinkNASTransport to AMF.
+- Maintains mapping between C-RNTI, RAN-UE-NGAP-ID, and AMF-UE-NGAP-ID.
+"""
+
+import asyncio
+import logging
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from emu5g.common.framing import async_read_frame, send_frame
+from emu5g.common.ids import IdAllocator
+from emu5g.common.trace import make_trace_event
+from emu5g.ngap.codec import (
+    decode_ngap_pdu,
+    encode_initial_ue_message,
+    encode_ng_setup_request,
+    encode_uplink_nas_transport,
+)
+
+logger = logging.getLogger(__name__)
+
+GNB_DEFAULT_IP = "127.0.0.2"
+AMF_DEFAULT_IP = "127.0.0.5"
+AMF_DEFAULT_PORT = 38412
+MAX_FRAME_SIZE = 1024 * 1024
+
+
+class GnbN2Client:
+    """gNodeB N2 interface client connected to AMF."""
+
+    def __init__(
+        self,
+        gnb_id: int = 1,
+        local_ip: str = GNB_DEFAULT_IP,
+        amf_ip: str = AMF_DEFAULT_IP,
+        amf_port: int = AMF_DEFAULT_PORT,
+        cell_identity: int = 1,
+        tac: bytes = b"\x00\x00\x01",
+        mcc: str = "001",
+        mnc: str = "01",
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        dl_nas_callback: Optional[Callable[[int, bytes], None]] = None,
+    ):
+        self.gnb_id = gnb_id
+        self.local_ip = local_ip
+        self.amf_ip = amf_ip
+        self.amf_port = amf_port
+        self.cell_identity = cell_identity
+        self.tac = tac
+        self.mcc = mcc
+        self.mnc = mnc
+        self.trace_callback = trace_callback
+        self.dl_nas_callback = dl_nas_callback
+
+        self.reader: Optional[asyncio.StreamReader] = None
+        self.writer: Optional[asyncio.StreamWriter] = None
+        self.is_connected = False
+        self.is_ng_setup_complete = False
+
+        self.id_allocator = IdAllocator("ran_ue_ngap_id", start=1, max_val=(1 << 32) - 1)
+        self.c_rnti_to_ran_id: Dict[int, int] = {}
+        self.ran_id_to_c_rnti: Dict[int, int] = {}
+        self.ran_id_to_amf_id: Dict[int, int] = {}
+        self.amf_id_to_ran_id: Dict[int, int] = {}
+
+        # Outbox queue for InitialUEMessages while NGSetup is pending
+        self.pending_initial_ue_queue: List[Dict[str, Any]] = []
+        self._read_task: Optional[asyncio.Task] = None
+        self.last_ng_setup_response: Optional[Dict[str, Any]] = None
+
+    async def connect(self) -> None:
+        """Establish TCP connection to AMF from local_ip."""
+        self.reader, self.writer = await asyncio.open_connection(
+            self.amf_ip,
+            self.amf_port,
+            local_addr=(self.local_ip, 0),
+        )
+        self.is_connected = True
+        self._read_task = asyncio.create_task(self._reader_loop())
+        logger.info(f"gNB {self.gnb_id} connected to AMF at {self.amf_ip}:{self.amf_port}")
+
+    async def disconnect(self) -> None:
+        """Disconnect from AMF."""
+        self.is_connected = False
+        self.is_ng_setup_complete = False
+        if self._read_task:
+            self._read_task.cancel()
+        if self.writer:
+            try:
+                self.writer.close()
+                await self.writer.wait_closed()
+            except Exception:
+                pass
+        logger.info(f"gNB {self.gnb_id} disconnected from AMF")
+
+    async def setup(self) -> bool:
+        """Perform NGSetup handshake with AMF."""
+        if not self.is_connected:
+            await self.connect()
+
+        req_pdu = encode_ng_setup_request(
+            gnb_id=self.gnb_id,
+            mcc=self.mcc,
+            mnc=self.mnc,
+            tac=self.tac,
+            default_paging_drx="v128",
+        )
+        await self._send_pdu(req_pdu, "NGSetupRequest")
+
+        # Wait for setup response (polling with short interval for asynchronous response)
+        for _ in range(50):
+            if self.is_ng_setup_complete:
+                break
+            await asyncio.sleep(0.02)
+
+        return self.is_ng_setup_complete
+
+    async def send_initial_ue_message(
+        self,
+        c_rnti: int,
+        nas_pdu: bytes,
+        establishment_cause: str = "mo-Signalling",
+        fiveg_s_tmsi: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Send InitialUEMessage to AMF carrying NAS Registration Request.
+        
+        If NGSetup is not yet complete, enqueues until setup finishes.
+        Returns:
+            ran_ue_ngap_id allocated for the UE.
+        """
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
+        if ran_ue_id is None:
+            ran_ue_id = self.id_allocator.allocate()
+            self.c_rnti_to_ran_id[c_rnti] = ran_ue_id
+            self.ran_id_to_c_rnti[ran_ue_id] = c_rnti
+
+        entry = {
+            "c_rnti": c_rnti,
+            "ran_ue_id": ran_ue_id,
+            "nas_pdu": nas_pdu,
+            "establishment_cause": establishment_cause,
+            "fiveg_s_tmsi": fiveg_s_tmsi,
+        }
+
+        if not self.is_ng_setup_complete:
+            logger.info(f"gNB: NGSetup pending, queuing InitialUEMessage for C-RNTI=0x{c_rnti:04x}")
+            self.pending_initial_ue_queue.append(entry)
+            return ran_ue_id
+
+        await self._dispatch_initial_ue(entry)
+        return ran_ue_id
+
+    async def _dispatch_initial_ue(self, entry: Dict[str, Any]) -> None:
+        """Construct and transmit InitialUEMessage PDU."""
+        pdu = encode_initial_ue_message(
+            ran_ue_ngap_id=entry["ran_ue_id"],
+            nas_pdu=entry["nas_pdu"],
+            cell_identity=self.cell_identity,
+            tac=self.tac,
+            mcc=self.mcc,
+            mnc=self.mnc,
+            establishment_cause=entry.get("establishment_cause", "mo-Signalling"),
+            fiveg_s_tmsi=entry.get("fiveg_s_tmsi"),
+        )
+        await self._send_pdu(pdu, "InitialUEMessage")
+
+    async def send_uplink_nas_transport(
+        self,
+        c_rnti: int,
+        nas_pdu: bytes,
+    ) -> None:
+        """Transmit UplinkNASTransport to AMF for existing UE context."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
+        if ran_ue_id is None:
+            raise KeyError(f"No RAN-UE-NGAP-ID for C-RNTI 0x{c_rnti:04x}")
+
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id)
+        if amf_ue_id is None:
+            raise ValueError(f"Cannot send UplinkNASTransport: no AMF-UE-NGAP-ID learned for RAN-UE-NGAP-ID {ran_ue_id}")
+
+        pdu = encode_uplink_nas_transport(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+            nas_pdu=nas_pdu,
+            cell_identity=self.cell_identity,
+            tac=self.tac,
+            mcc=self.mcc,
+            mnc=self.mnc,
+        )
+        await self._send_pdu(pdu, "UplinkNASTransport")
+
+    async def _send_pdu(self, pdu_bytes: bytes, name: str) -> None:
+        """Send framed PDU over TCP and emit trace event with SCTP PPID 60."""
+        if not self.writer:
+            raise ConnectionError("gNB N2 client not connected")
+
+        send_frame(self.writer, pdu_bytes)
+        await self.writer.drain()
+
+        if self.trace_callback:
+            peername = self.writer.get_extra_info("peername")
+            dst_str = f"{peername[0]}:{peername[1]}" if peername else f"{self.amf_ip}:{self.amf_port}"
+            sockname = self.writer.get_extra_info("sockname")
+            src_str = f"{sockname[0]}:{sockname[1]}" if sockname else f"{self.local_ip}:38412"
+
+            ev = make_trace_event(
+                run_id="gnb_session",
+                ts_sim_ms=0,
+                src="gNB",
+                dst="AMF",
+                iface="N2",
+                proto="ngap",
+                name=name,
+                kind="msg",
+                raw_hex=pdu_bytes.hex(),
+                plain_hex=pdu_bytes.hex(),
+                l4={
+                    "proto": "sctp",
+                    "src": src_str,
+                    "dst": dst_str,
+                    "ppid": 60,
+                },
+            )
+            self.trace_callback(ev)
+
+    async def _reader_loop(self) -> None:
+        """Receive and process incoming messages from AMF."""
+        try:
+            while self.is_connected and self.reader:
+                try:
+                    pdu_bytes = await async_read_frame(self.reader, max_len=MAX_FRAME_SIZE)
+                    if pdu_bytes is None:
+                        break
+                except asyncio.IncompleteReadError:
+                    break
+                except ValueError as ve:
+                    logger.warning(f"gNB N2 reader error: {ve}")
+                    break
+
+                try:
+                    msg = decode_ngap_pdu(pdu_bytes)
+                except Exception as e:
+                    logger.warning(f"gNB: Failed to decode NGAP PDU from AMF: {e}")
+                    continue
+
+                msg_name = msg.get("msg_name")
+                named_ies = msg.get("named_ies", {})
+
+                if msg_name == "NGSetupResponse":
+                    self.is_ng_setup_complete = True
+                    self.last_ng_setup_response = msg
+                    logger.info(f"gNB {self.gnb_id}: NGSetup successful with AMF '{named_ies.get('amf_name')}'")
+
+                    # Flush any queued InitialUEMessages
+                    while self.pending_initial_ue_queue:
+                        queued_entry = self.pending_initial_ue_queue.pop(0)
+                        await self._dispatch_initial_ue(queued_entry)
+
+                elif msg_name == "NGSetupFailure":
+                    self.is_ng_setup_complete = False
+                    cause = named_ies.get("cause")
+                    time_to_wait = named_ies.get("time_to_wait")
+                    logger.warning(f"gNB {self.gnb_id}: NGSetup rejected by AMF. Cause: {cause}, TimeToWait: {time_to_wait}")
+
+                elif msg_name == "DownlinkNASTransport":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    nas_pdu = named_ies.get("nas_pdu", b"")
+
+                    # Learn mapping
+                    if ran_ue_id is not None and amf_ue_id is not None:
+                        self.ran_id_to_amf_id[ran_ue_id] = amf_ue_id
+                        self.amf_id_to_ran_id[amf_ue_id] = ran_ue_id
+
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    logger.info(
+                        f"gNB {self.gnb_id}: Received DownlinkNASTransport for "
+                        f"RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x}), AMF-UE-NGAP-ID={amf_ue_id}"
+                    )
+                    if self.dl_nas_callback and c_rnti:
+                        self.dl_nas_callback(c_rnti, nas_pdu)
+
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.warning(f"gNB N2 reader loop terminated with exception: {e}")
+        finally:
+            self.is_connected = False

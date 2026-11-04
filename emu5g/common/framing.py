@@ -73,3 +73,6 @@ async def read_frame(reader: asyncio.StreamReader, max_len: int = DEFAULT_MAX_FR
         return body
     except (asyncio.IncompleteReadError, ConnectionResetError):
         return None
+
+
+async_read_frame = read_frame

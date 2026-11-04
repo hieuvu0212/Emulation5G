@@ -134,3 +134,128 @@ def decode_rrc_setup_complete(raw_bytes: bytes) -> Dict[str, Any]:
         "registered_amf": reg_amf,
         "s_tmsi": s_tmsi,
     }
+
+
+def encode_dl_information_transfer(
+    tx_id: int = 1,
+    dedicated_nas_bytes: bytes = b"",
+) -> bytes:
+    """Encode DLInformationTransfer into DL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "dlInformationTransfer",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "dlInformationTransfer",
+                        {
+                            "dedicatedNAS-Message": dedicated_nas_bytes,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(msg_dict)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_dl_information_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing DLInformationTransfer."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "dlInformationTransfer":
+        raise ValueError(f"Expected dlInformationTransfer, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+
+    nas_bytes = b""
+    if crit and crit[0] == "dlInformationTransfer":
+        ies = crit[1]
+        nas_bytes = bytes(ies.get("dedicatedNAS-Message", b""))
+
+    return {
+        "message_type": "dlInformationTransfer",
+        "tx_id": tx_id,
+        "dedicated_nas_bytes": nas_bytes,
+    }
+
+
+def encode_ul_information_transfer(
+    dedicated_nas_bytes: bytes = b"",
+) -> bytes:
+    """Encode ULInformationTransfer into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "ulInformationTransfer",
+                {
+                    "criticalExtensions": (
+                        "ulInformationTransfer",
+                        {
+                            "dedicatedNAS-Message": dedicated_nas_bytes,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_ul_information_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing ULInformationTransfer."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "ulInformationTransfer":
+        raise ValueError(f"Expected ulInformationTransfer, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    crit = body.get("criticalExtensions", ())
+
+    nas_bytes = b""
+    if crit and crit[0] == "ulInformationTransfer":
+        ies = crit[1]
+        nas_bytes = bytes(ies.get("dedicatedNAS-Message", b""))
+
+    return {
+        "message_type": "ulInformationTransfer",
+        "dedicated_nas_bytes": nas_bytes,
+    }

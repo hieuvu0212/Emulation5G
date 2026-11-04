@@ -1,0 +1,25 @@
+"""AMF UE Context data model (Task T2.1, T2.2 per TS 23.501, TS 23.502, TS 38.413)."""
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
+
+@dataclass
+class AmfUeContext:
+    """Represents a UE context within the AMF."""
+    amf_ue_ngap_id: int
+    ran_ue_ngap_id: int
+    gnb_id: int = 1
+    state: str = "5GMM-DEREGISTERED"
+    suci: Optional[Dict[str, Any]] = None
+    supi: Optional[str] = None
+    fiveg_guti: Optional[Dict[str, Any]] = None
+    ngksi: int = 7
+    security_capabilities: Dict[str, Any] = field(default_factory=dict)
+    user_location: Dict[str, Any] = field(default_factory=dict)
+    establishment_cause: str = "mo-Signalling"
+    k_seaf: Optional[bytes] = None
+    k_amf: Optional[bytes] = None
+    nas_ul_count: int = 0
+    nas_dl_count: int = 0
+    nas_messages_received: list = field(default_factory=list)
