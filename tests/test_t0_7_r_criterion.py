@@ -1,6 +1,7 @@
 """Tests for Task T0.7: Cell Reselection Criteria (R-Criterion per 3GPP TS 38.304 §5.2.4.6)."""
 
 import pytest
+import yaml
 from typing import Any, Dict, List, Tuple
 
 from emu5g.common.simclock import LocalClock
@@ -398,4 +399,128 @@ def test_13_timer_expiry_remeasure_cancels_if_condition_lost():
 
     # Timer callback re-measures channel, sees gnb1 stronger, cancels timer and stays on gnb1
     assert ue.camped_cell_id == "gnb1"
+
+
+def test_14_neighbor_without_mib_sib1_not_ranked_t13():
+    """Test 14: Serving cell still good, neighbor stronger but without decoded MIB/SIB1 is not ranked (catches T13)."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    ue, events = setup_ue(clock)
+    ue.evaluate_cell("gnb1", rsrp_override=-75.0)
+    clock.on_tick(1500)
+
+    # gnb2 has NOT decoded MIB/SIB1: q_rxlevmin_field is None
+    ue._cell_cache["gnb2"]["q_rxlevmin_field"] = None
+
+    ue.evaluate_reselection(measurements_override={"gnb1": -75.0, "gnb2": -65.0})
+    assert ue.reselection_mgr.active_timer_target is None, "Neighbor without MIB/SIB1 was ranked!"
+
+
+def test_15_neighbor_with_different_nr_arfcn_or_rat_not_ranked_t14(tmp_path):
+    """Test 15: Neighbor with different nr_arfcn in config is not ranked for intra-freq (catches T14)."""
+    cfg_file = tmp_path / "radio_config.yaml"
+    cfg_data = {
+        "cells": {
+            "gnb1": {"rat": "5G NR", "nr_arfcn": 510000, "pci": 1},
+            "gnb3": {"rat": "5G NR", "nr_arfcn": 620000, "pci": 3},
+        }
+    }
+    with open(cfg_file, "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg_data, f)
+
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="UE#1", clock=clock, position=(100.0, 0.0))
+    ue.reselection_mgr.radio_config_path = str(cfg_file)
+
+    ue._cell_cache["gnb1"] = {
+        "cell_id": "gnb1", "pci": 1, "cell_barred": "notBarred", "q_rxlevmin_field": -65,
+        "rsrp_dbm": -75.0, "q_hyst": "dB2", "t_reselection_nr": 1,
+    }
+    ue._cell_cache["gnb3"] = {
+        "cell_id": "gnb3", "pci": 3, "cell_barred": "notBarred", "q_rxlevmin_field": -65,
+        "rsrp_dbm": -60.0,
+    }
+    ue.evaluate_cell("gnb1", rsrp_override=-75.0)
+    clock.on_tick(1500)
+
+    ue.evaluate_reselection(measurements_override={"gnb1": -75.0, "gnb3": -60.0})
+    assert ue.reselection_mgr.active_timer_target is None, "Inter-frequency neighbor gnb3 was ranked as intra-frequency!"
+
+
+def test_16_neighbor_barred_at_timer_expiry_cancels_reselection_t16():
+    """Test 16: Neighbor becomes barred before timer expiry; timer callback cancels reselection (catches T16)."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    # At x=700 m, gnb2 (-116.3 dBm) is stronger than gnb1 (-122.0 dBm), so Rn > Rs is satisfied
+    ue = UeIdleController(ue_id="UE#1", clock=clock, position=(700.0, 0.0))
+
+    m1 = encode_mib(build_default_mib()).hex()
+    s1 = encode_sib1(build_default_sib1(q_rxlevmin=-65)).hex()
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": m1})
+    ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1})
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": m1})
+    ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1})
+
+    ue.camped_cell_id = "gnb1"
+    ue.state = STATE_CAMPED_NORMALLY
+    ue.camped_start_time_ms = -5000
+    ue._cell_cache["gnb1"]["q_hyst"] = "dB2"
+    ue._cell_cache["gnb1"]["t_reselection_nr"] = 1
+
+    # Start timer for gnb2 at t=0
+    ue.evaluate_reselection(measurements_override={"gnb1": -122.0, "gnb2": -116.0})
+    assert ue.reselection_mgr.active_timer_target == "gnb2"
+
+    # Before expiry, neighbor broadcasts MIB with cellBarred = barred
+    ue._cell_cache["gnb2"]["cell_barred"] = "barred"
+
+    # Advance clock to expiry (1000 ms)
+    for t in range(10, 1100, 10):
+        clock.on_tick(t)
+
+    # Must cancel timer and NOT reselect gnb2
+    assert ue.camped_cell_id == "gnb1", "UE reselected barred neighbor cell!"
+    assert ue.reselection_mgr.active_timer_target is None
+
+
+def test_17_neighbor_rsrq_below_qqualmin_not_ranked_t17():
+    """Test 17: Neighbor with RSRQ below q-QualMin is not suitable and not ranked (catches T17)."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    ue, events = setup_ue(clock)
+    ue.evaluate_cell("gnb1", rsrp_override=-75.0)
+    clock.on_tick(1500)
+
+    # gnb2 has q_qualmin_db = -18.0 dB, but measured RSRQ is -25.0 dB
+    ue._cell_cache["gnb2"]["q_qualmin_db"] = -18.0
+    ue._cell_cache["gnb2"]["rsrq_db"] = -25.0
+
+    ue.evaluate_reselection(measurements_override={"gnb1": -75.0, "gnb2": -65.0})
+    assert ue.reselection_mgr.active_timer_target is None, "Neighbor with Squal <= 0 was ranked!"
+
+
+def test_18_default_ue_skips_neighbor_measurement_when_srxlev_above_s_intrasearch_t18():
+    """Test 18: Default UeIdleController does not measure neighbors when Srxlev > SIntraSearchP (catches T18)."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    # Default UeIdleController (always_measure_intra_freq=False)
+    ue = UeIdleController(ue_id="UE_def", clock=clock, position=(50.0, 0.0))
+    ue._cell_cache["gnb1"] = {
+        "cell_id": "gnb1", "pci": 1, "cell_barred": "notBarred", "q_rxlevmin_field": -65,
+        "rsrp_dbm": -70.0, "q_hyst": "dB2", "t_reselection_nr": 1,
+        "s_intrasearch_p": 20,  # SIntraSearchP = 40 dB
+        "intra_freq_neigh_cell_list": [{"physCellId": 2, "q-OffsetCell": "dB0"}],
+    }
+    ue._cell_cache["gnb2"] = {
+        "cell_id": "gnb2", "pci": 2, "cell_barred": "notBarred", "q_rxlevmin_field": -65,
+        "rsrp_dbm": -60.0,
+    }
+    # Srxlev for gnb1 = -70 - (-130) = 60 dB > SIntraSearchP (40 dB)
+    ue.evaluate_cell("gnb1", rsrp_override=-70.0)
+    clock.on_tick(1500)
+
+    res = ue.evaluate_reselection(measurements_override={"gnb1": -70.0, "gnb2": -60.0})
+    assert res is None
+    assert ue.reselection_mgr.active_timer_target is None, "Default UE measured neighbors despite Srxlev > SIntraSearchP!"
     assert ue.reselection_mgr.active_timer_target is None

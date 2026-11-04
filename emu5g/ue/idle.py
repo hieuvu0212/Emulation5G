@@ -71,11 +71,12 @@ class UeIdleController:
         self.last_srxlev: Optional[float] = None
         self.latest_full_sfn: Optional[int] = None
 
-        # Selection window (160 ms virtual time per Review 16 §5.2 / Review 17 §5.4)
+        # Selection window (160 ms virtual time per Review 16 §5.2 / Review 17 §5.4 / Review 18 §5.2)
         self.SELECTION_WINDOW_MS = SELECTION_WINDOW_MS
         self._selection_window_active: bool = False
         self._selection_window_start_ms: Optional[int] = None
         self._best_initial_srxlev: float = -999.0
+        self._candidate_cells: Dict[str, Tuple[float, int]] = {}
 
         # Per-cell broadcast cache: cell_id -> dict with latest mib, sib1, sib2, sib3, rsrp
         self._cell_cache: Dict[str, Dict[str, Any]] = {}
@@ -96,10 +97,45 @@ class UeIdleController:
         """Callback when the initial 160 ms selection window expires."""
         self._selection_window_active = False
         self._best_initial_srxlev = -999.0
-        logger.info(
-            f"UE {self.ue_id}: Initial cell selection window closed. "
-            f"State={self.state}, Camped cell={self.camped_cell_id}"
-        )
+        old_state = self.state
+        if self._candidate_cells:
+            # Pick suitable candidate with highest Srxlev per TS 38.304 §5.2.3.2
+            best_cell_id, (best_srxlev, best_pci) = max(
+                self._candidate_cells.items(), key=lambda it: it[1][0]
+            )
+            self.state = STATE_CAMPED_NORMALLY
+            self.camped_cell_id = best_cell_id
+            self.camped_pci = best_pci
+            self.camped_start_time_ms = self.clock.now_ms()
+            self.last_srxlev = best_srxlev
+            logger.info(
+                f"UE {self.ue_id}: Initial cell selection window closed: selected {best_cell_id} "
+                f"(PCI {best_pci}, Srxlev={best_srxlev:.2f}). State -> {STATE_CAMPED_NORMALLY}"
+            )
+            if self.trace_callback and old_state != self.state:
+                state_ev = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self.clock.now_ms(),
+                    src=self.ue_id,
+                    dst=best_cell_id,
+                    kind="state",
+                    name="RRC State Change",
+                    proto="nr-rrc",
+                    iface="Uu",
+                    ue=self.ue_id,
+                    state={"old_state": old_state, "new_state": self.state},
+                    cell_id=best_cell_id,
+                )
+                try:
+                    self.trace_callback(state_ev)
+                except Exception as e:
+                    logger.error(f"Error in trace_callback: {e}")
+        else:
+            self.state = STATE_ANY_CELL_SELECTION
+            self.camped_cell_id = None
+            self.camped_pci = None
+            logger.info(f"UE {self.ue_id}: Initial cell selection window closed with 0 suitable cells.")
+        self._candidate_cells.clear()
 
     def _on_cell_reselected(self, new_cell_id: str, new_pci: int) -> None:
         """Callback triggered when Treselection completes successfully."""
@@ -341,25 +377,25 @@ class UeIdleController:
             except Exception as e:
                 logger.error(f"Error in trace_callback: {e}")
 
+        # If selection window is active, do not camp in the window; store candidate for selection when window closes
+        if self._selection_window_active:
+            if suitable:
+                pci_val = cache.get("pci", 1)
+                self._candidate_cells[cell_id] = (s_rxlev, pci_val)
+            return suitable, s_rxlev
+
         old_state = self.state
         self.last_srxlev = s_rxlev
         if suitable:
-            should_camp = True
-            if self._selection_window_active and self.camped_cell_id is not None and cell_id != self.camped_cell_id:
-                if s_rxlev <= self._best_initial_srxlev:
-                    should_camp = False
-
-            if should_camp:
-                if self.camped_cell_id != cell_id:
-                    self.camped_start_time_ms = self.clock.now_ms()
-                self.state = STATE_CAMPED_NORMALLY
-                self.camped_cell_id = cell_id
-                self.camped_pci = cache.get("pci", 1)
-                self._best_initial_srxlev = max(self._best_initial_srxlev, s_rxlev)
-                logger.info(
-                    f"UE {self.ue_id}: Cell {cell_id} suitable (Srxlev={s_rxlev:.2f} > 0, barred={barred}). "
-                    f"State -> {STATE_CAMPED_NORMALLY}"
-                )
+            if self.camped_cell_id != cell_id:
+                self.camped_start_time_ms = self.clock.now_ms()
+            self.state = STATE_CAMPED_NORMALLY
+            self.camped_cell_id = cell_id
+            self.camped_pci = cache.get("pci", 1)
+            logger.info(
+                f"UE {self.ue_id}: Cell {cell_id} suitable (Srxlev={s_rxlev:.2f} > 0, barred={barred}). "
+                f"State -> {STATE_CAMPED_NORMALLY}"
+            )
         else:
             if self.camped_cell_id == cell_id:
                 self.camped_cell_id = None
@@ -387,13 +423,12 @@ class UeIdleController:
                 iface="Uu",
                 ue=self.ue_id,
                 state={"old_state": old_state, "new_state": self.state},
+                cell_id=self.camped_cell_id,
             )
             try:
                 self.trace_callback(state_ev)
             except Exception as e:
                 logger.error(f"Error in trace_callback: {e}")
-
-        return suitable, s_rxlev
 
         return suitable, s_rxlev
 

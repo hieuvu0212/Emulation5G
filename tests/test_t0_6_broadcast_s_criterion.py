@@ -492,6 +492,7 @@ def test_13_ue_measure_channel_disregards_message_rsrp():
     for ev in events:
         ue_near.handle_broadcast_message(dict(ev))
 
+    clock.on_tick(200)
     assert ue_near.state == STATE_CAMPED_NORMALLY
     assert ue_near.camped_cell_id == "gnb1"
 
@@ -508,6 +509,7 @@ def test_14_ue_camped_normally_ignores_second_cell_sib1():
     # Camp on gnb1
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "name": "NR MIB", "raw_hex": mib_bytes})
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "name": "NR SIB1", "raw_hex": sib1_bytes})
+    clock.on_tick(160)
     assert ue.state == STATE_CAMPED_NORMALLY
     assert ue.camped_cell_id == "gnb1"
 
@@ -579,7 +581,7 @@ def test_17_channel_classification_strict(tmp_path):
 
 
 def test_18_initial_selection_strongest_cell_window(tmp_path):
-    """Test 18: Initial selection window picks the strongest suitable cell (P83)."""
+    """Test 18: Initial selection window picks the strongest suitable cell (P83) and catches S10."""
     clock = LocalClock()
     clock.on_tick(0)
     ue = UeIdleController(ue_id="ue_p83", clock=clock, position=(700.0, 0.0))
@@ -588,29 +590,74 @@ def test_18_initial_selection_strongest_cell_window(tmp_path):
     s1_gnb2 = encode_sib1(build_default_sib1(q_rxlevmin=-65, q_qualmin=-43)).hex()
     mib_hex = encode_mib(build_default_mib()).hex()
 
-    # Feed gnb1 then gnb2 at t=0
+    # Feed gnb1 at t=0 (weaker cell at x=700 m)
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb1})
 
+    # Within selection window, UE does not camp yet
+    assert ue.state == STATE_ANY_CELL_SELECTION
+    assert ue.camped_cell_id is None
+
+    # Advance clock by 80 ms (second tick within 160 ms window)
+    clock.on_tick(80)
+
+    # Feed gnb2 at t=80 ms (stronger cell at x=700 m: -116.3 dBm vs -122.0 dBm)
     ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
     ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb2})
 
-    # At x=700 m, gnb2 (-116.3 dBm) is stronger than gnb1 (-122.0 dBm)
+    # Still inside window: not camped yet
+    assert ue.state == STATE_ANY_CELL_SELECTION
+
+    # Advance clock to 160 ms: selection window closes!
+    clock.on_tick(160)
+
+    # At x=700 m, gnb2 (-116.3 dBm) is stronger than gnb1 (-122.0 dBm) -> gnb2 selected!
     assert ue.state == STATE_CAMPED_NORMALLY
     assert ue.camped_cell_id == "gnb2"
 
+    # Verify that a cell arriving after window closed (>160 ms) is not selected immediately:
+    clock2 = LocalClock()
+    clock2.on_tick(0)
+    ue2 = UeIdleController(ue_id="ue_p83_case2", clock=clock2, position=(700.0, 0.0))
+    ue2.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue2.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb1})
+    clock2.on_tick(160)
+    assert ue2.camped_cell_id == "gnb1"
+    clock2.on_tick(200)
+    ue2.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
+    ue2.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_gnb2})
+    assert ue2.camped_cell_id == "gnb1"
+
 
 def test_19_sib3_and_cell_identity_from_config(tmp_path):
-    """Test 19: Broadcaster reads cell_identity and neighbor list from config (P92)."""
+    """Test 19: Broadcaster reads cell_identity and neighbor list from config (P92) and catches S12 and S13."""
     clock = LocalClock()
     clock.on_tick(0)
     evs = []
-    b = GnbBroadcaster(cell_id="gnb2", clock=clock, broadcast_callback=evs.append)
-    b.start()
+    cfg_gnb1 = {"pci": 1, "cell_identity": 101, "p_max_dbm": 26}
+    b1 = GnbBroadcaster(cell_id="gnb1", clock=clock, cell_cfg=cfg_gnb1, broadcast_callback=evs.append)
+    assert b1.cell_identity == 101, "cell_identity must come from config, not pci (S12)"
+    b1.start()
     clock.on_tick(10)
 
+    # Decode SIB1 from gnb1 (catches S12 and S13)
+    sib1_ev1 = [e for e in evs if e.get("name") == "NR SIB1"][0]
+    s1_1 = decode_sib1(bytes.fromhex(sib1_ev1["raw_hex"]))
+    info1 = s1_1["message"][1][1]
+    cid1 = info1["cellAccessRelatedInfo"]["plmn-IdentityInfoList"][0]["cellIdentity"]
+    assert cid1[0] == 101, f"Expected cellIdentity 101, got {cid1}"
+    p_max_val = info1["servingCellConfigCommon"]["uplinkConfigCommon"]["frequencyInfoUL"]["p-Max"]
+    assert p_max_val == 26, f"Expected p-Max 26 from config p_max_dbm: 26, got {p_max_val} (S13)"
+    b1.stop()
+
+    # Now verify gnb2 default config
+    evs2 = []
+    b2 = GnbBroadcaster(cell_id="gnb2", clock=clock, broadcast_callback=evs2.append)
+    b2.start()
+    clock.on_tick(20)
+
     # Decode SIB3
-    si_ev = [e for e in evs if e.get("name") == "SystemInformation"][0]
+    si_ev = [e for e in evs2 if e.get("name") == "SystemInformation"][0]
     si = decode_system_information(bytes.fromhex(si_ev["raw_hex"]))
     sibs = si["message"][1][1]["criticalExtensions"][1]["sib-TypeAndInfo"]
     sib3 = next((s[1] for s in sibs if s[0] == "sib3"), None)
@@ -619,10 +666,11 @@ def test_19_sib3_and_cell_identity_from_config(tmp_path):
     assert any(n["physCellId"] == 1 for n in intra_list), "gnb2 should list neighbor gnb1 (PCI 1)"
 
     # Decode SIB1
-    sib1_ev = [e for e in evs if e.get("name") == "NR SIB1"][0]
-    s1 = decode_sib1(bytes.fromhex(sib1_ev["raw_hex"]))
-    cid = s1["message"][1][1]["cellAccessRelatedInfo"]["plmn-IdentityInfoList"][0]["cellIdentity"]
-    assert cid == (2, 36) or cid[0] == 2
+    sib1_ev2 = [e for e in evs2 if e.get("name") == "NR SIB1"][0]
+    s1_2 = decode_sib1(bytes.fromhex(sib1_ev2["raw_hex"]))
+    cid2 = s1_2["message"][1][1]["cellAccessRelatedInfo"]["plmn-IdentityInfoList"][0]["cellIdentity"]
+    assert cid2 == (2, 36) or cid2[0] == 2
+    b2.stop()
 
 
 def test_20_trace_events_plan_schema(tmp_path):
@@ -706,9 +754,9 @@ def test_24_mutations_s5_and_s6_and_s7():
     s1_hex = encode_sib1(build_default_sib1()).hex()
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
-    assert ue.camped_cell_id == "gnb1"
     # Advance past selection window
     clock.on_tick(200)
+    assert ue.camped_cell_id == "gnb1"
     # Move near gnb2
     ue.set_position((1150.0, 0.0))
     ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
@@ -745,3 +793,56 @@ def test_24_mutations_s5_and_s6_and_s7():
     t1.join()
     t2.join()
     assert not errs, f"Concurrent pycrate access failed: {errs[:3]}"
+
+
+def test_25_config_validation_p104_p105_p106():
+    """Test 25: Config validation in GnbBroadcaster.__init__ raises ValueError (P104-P106)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+
+    # P104: Invalid q_offset_db (7, -7, 30 not in Q-OffsetRange)
+    for bad_q in (7, -7, 30):
+        with pytest.raises(ValueError, match="q_offset_db"):
+            GnbBroadcaster(
+                cell_id="gnb1",
+                clock=clock,
+                cell_cfg={"neighbors": [{"cell": "gnb2", "q_offset_db": bad_q}]},
+            )
+
+    # Valid q_offset_db (4 is in Q-OffsetRange) succeeds
+    b_ok = GnbBroadcaster(
+        cell_id="gnb1",
+        clock=clock,
+        cell_cfg={"neighbors": [{"cell": "gnb2", "q_offset_db": 4}]},
+    )
+    assert b_ok.neighbors[0]["q-OffsetCell"] == "dB4"
+
+    # P105: Unknown neighbor cell not in config
+    with pytest.raises(ValueError, match="neighbors|cell"):
+        GnbBroadcaster(
+            cell_id="gnb1",
+            clock=clock,
+            cell_cfg={"neighbors": [{"cell": "gnbX", "q_offset_db": 0}]},
+        )
+
+    # P106: p_max_dbm outside range -30..33
+    with pytest.raises(ValueError, match="p_max_dbm"):
+        GnbBroadcaster(
+            cell_id="gnb1",
+            clock=clock,
+            cell_cfg={"p_max_dbm": 40},
+        )
+    with pytest.raises(ValueError, match="p_max_dbm"):
+        GnbBroadcaster(
+            cell_id="gnb1",
+            clock=clock,
+            cell_cfg={"p_max_dbm": -35},
+        )
+
+    # Duplicate cell_identity across cells
+    with pytest.raises(ValueError, match="cell_identity"):
+        GnbBroadcaster(
+            cell_id="gnb1",
+            clock=clock,
+            cell_cfg={"cell_identity": 2},  # matches gnb2 in radio_config.yaml
+        )

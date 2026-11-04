@@ -32,6 +32,11 @@ SIB1_PERIOD_MS = 160
 SI1_PERIOD_MS = 160
 SI2_PERIOD_MS = 320
 
+VALID_Q_OFFSET_DB = {
+    -24, -22, -20, -18, -16, -14, -12, -10, -8, -6, -5, -4, -3, -2, -1,
+    0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24
+}
+
 
 def _load_default_q_rxlevmin_field() -> int:
     try:
@@ -103,15 +108,35 @@ class GnbBroadcaster:
                 self.cell_identity = int(cell_cfg["cell_id"])
             elif "cellIdentity" in cell_cfg:
                 self.cell_identity = int(cell_cfg["cellIdentity"])
+
+            if not isinstance(self.cell_identity, int) or self.cell_identity < 0 or self.cell_identity > (2**36 - 1):
+                raise ValueError(f"Invalid cell_identity: {self.cell_identity}. Must be integer in range 0..2^36-1")
+
+            all_cells = cfg_all.get("cells", {})
+            for other_cid, other_info in all_cells.items():
+                if other_cid != cell_id and isinstance(other_info, dict):
+                    other_id = other_info.get("cell_identity", other_info.get("cell_id", other_info.get("cellIdentity")))
+                    if other_id is not None and int(other_id) == self.cell_identity:
+                        raise ValueError(f"Duplicate cell_identity: {self.cell_identity} matches cell {other_cid}")
+
             if "cell_barred" in cell_cfg:
                 self.cell_barred = str(cell_cfg["cell_barred"])
+
             if "p_max_dbm" in cell_cfg:
-                self.p_max_dbm = int(cell_cfg["p_max_dbm"])
+                pm = cell_cfg["p_max_dbm"]
+                if not isinstance(pm, int) or pm < -30 or pm > 33:
+                    raise ValueError(f"Invalid p_max_dbm: {pm}. Must be integer in range -30..33")
+                self.p_max_dbm = pm
+
             if "neighbors" in cell_cfg:
                 for n in cell_cfg.get("neighbors", []):
                     target_cell = n.get("cell", "")
-                    target_pci = cfg_all.get("cells", {}).get(target_cell, {}).get("pci", 2)
+                    if all_cells and target_cell not in all_cells:
+                        raise ValueError(f"Unknown neighbor cell: {target_cell!r} in neighbors[].cell")
                     q_off_db = n.get("q_offset_db", 0)
+                    if q_off_db not in VALID_Q_OFFSET_DB:
+                        raise ValueError(f"Invalid q_offset_db: {q_off_db}. Must belong to Q-OffsetRange")
+                    target_pci = all_cells.get(target_cell, {}).get("pci", 2)
                     q_off_str = f"dB{int(q_off_db)}"
                     self.neighbors.append({"physCellId": int(target_pci), "q-OffsetCell": q_off_str})
 
@@ -166,8 +191,13 @@ class GnbBroadcaster:
         radio_frame = (current_time_ms // 10) % 1024
         sfn_msb = (radio_frame >> 4) & 0x3F
 
-        mib_val = build_default_mib(sfn_msb=sfn_msb, cell_barred=self.cell_barred)
-        mib_bytes = encode_mib(mib_val)
+        try:
+            mib_val = build_default_mib(sfn_msb=sfn_msb, cell_barred=self.cell_barred)
+            mib_bytes = encode_mib(mib_val)
+        except Exception as e:
+            logger.error(f"Failed to encode MIB: {e}")
+            self.stop()
+            return
         mib_hex = mib_bytes.hex()
 
         event = make_trace_event(
@@ -209,13 +239,18 @@ class GnbBroadcaster:
         current_time_ms = self.clock.now_ms()
         self.sib1_count += 1
 
-        sib1_val = build_default_sib1(
-            q_rxlevmin=self.q_rxlevmin_field,
-            tac=self.tac,
-            cell_id=self.cell_identity,
-            p_max=self.p_max_dbm,
-        )
-        sib1_bytes = encode_sib1(sib1_val)
+        try:
+            sib1_val = build_default_sib1(
+                q_rxlevmin=self.q_rxlevmin_field,
+                tac=self.tac,
+                cell_id=self.cell_identity,
+                p_max=self.p_max_dbm,
+            )
+            sib1_bytes = encode_sib1(sib1_val)
+        except Exception as e:
+            logger.error(f"Failed to encode SIB1: {e}")
+            self.stop()
+            return
         sib1_hex = sib1_bytes.hex()
 
         event = make_trace_event(
@@ -256,10 +291,15 @@ class GnbBroadcaster:
         current_time_ms = self.clock.now_ms()
         self.si1_count += 1
 
-        sib2_val = build_default_sib2(q_rxlevmin=self.q_rxlevmin_field)
-        sib3_val = build_default_sib3(intra_freq_neigh_cell_list=self.neighbors if self.neighbors else None)
-        si1_val = build_system_information([("sib2", sib2_val), ("sib3", sib3_val)])
-        si1_bytes = encode_system_information(si1_val)
+        try:
+            sib2_val = build_default_sib2(q_rxlevmin=self.q_rxlevmin_field)
+            sib3_val = build_default_sib3(intra_freq_neigh_cell_list=self.neighbors if self.neighbors else None)
+            si1_val = build_system_information([("sib2", sib2_val), ("sib3", sib3_val)])
+            si1_bytes = encode_system_information(si1_val)
+        except Exception as e:
+            logger.error(f"Failed to encode SystemInformation (SI1): {e}")
+            self.stop()
+            return
 
         event = make_trace_event(
             run_id=self.run_id,
@@ -298,10 +338,15 @@ class GnbBroadcaster:
         current_time_ms = self.clock.now_ms()
         self.si2_count += 1
 
-        sib4_val = build_default_sib4()
-        sib5_val = build_default_sib5()
-        si2_val = build_system_information([("sib4", sib4_val), ("sib5", sib5_val)])
-        si2_bytes = encode_system_information(si2_val)
+        try:
+            sib4_val = build_default_sib4()
+            sib5_val = build_default_sib5()
+            si2_val = build_system_information([("sib4", sib4_val), ("sib5", sib5_val)])
+            si2_bytes = encode_system_information(si2_val)
+        except Exception as e:
+            logger.error(f"Failed to encode SystemInformation (SI2): {e}")
+            self.stop()
+            return
 
         event = make_trace_event(
             run_id=self.run_id,

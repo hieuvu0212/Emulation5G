@@ -168,10 +168,10 @@ class CellReselectionManager:
             for cid, val in measurements_override.items():
                 if isinstance(val, dict):
                     meas_rsrp[cid] = float(val.get("rsrp", -140.0))
-                    meas_rsrq[cid] = float(val["rsrq"]) if "rsrq" in val else None
+                    meas_rsrq[cid] = float(val["rsrq"]) if "rsrq" in val else cell_cache.get(cid, {}).get("rsrq_db")
                 else:
                     meas_rsrp[cid] = float(val)
-                    meas_rsrq[cid] = None
+                    meas_rsrq[cid] = cell_cache.get(cid, {}).get("rsrq_db")
         else:
             try:
                 m_res = measure(self.ue_id, self.get_position(), cfg=self.radio_config_path)
