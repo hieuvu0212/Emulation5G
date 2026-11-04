@@ -243,7 +243,7 @@
 - **Nghiệm thu đo được:**
   - `tshark -r trace.pcapng -Y "nr-rrc.rrcSetupRequest_element or nr-rrc.rrcSetup_element"` giải mã thành công $100\%$, 0 malformed, 0 warning.
   - UE chuyển trạng thái sang `RRC_CONNECTED`, thiết lập thực thể PDCP cho SRB1.
-- **Lệnh test:** `pytest tests/test_t1_1_rach_rrc_setup.py -v` (kỳ vọng: 4 passed)
+- **Lệnh test:** `pytest tests/test_t1_1_rach_rrc_setup.py -v` (kỳ vọng: 11 passed)
 
 ---
 

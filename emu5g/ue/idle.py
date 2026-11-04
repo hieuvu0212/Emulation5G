@@ -29,6 +29,8 @@ from emu5g.rrc.cell_selection import (
     check_s_criterion,
 )
 from emu5g.rrc.nr_broadcast import decode_mib, decode_sib1, derive_full_sfn
+from emu5g.rrc.nr_rrc_ccch import parse_t300_ms
+from emu5g.ue.rrc_conn import UeRrcConnController
 
 logger = logging.getLogger(__name__)
 
@@ -444,4 +446,29 @@ class UeIdleController:
             camped_start_time_ms=self.camped_start_time_ms,
             measurements_override=measurements_override,
         )
+
+    def start_rrc_setup(
+        self,
+        establishment_cause: str = "mo-Signalling",
+        send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> UeRrcConnController:
+        """Trigger RRC connection setup from camped state (Task T1.1)."""
+        if self.state != STATE_CAMPED_NORMALLY or not self.camped_cell_id:
+            raise RuntimeError(
+                f"Cannot start RRC setup: UE {self.ue_id} not camped normally (state={self.state})"
+            )
+
+        t300_str = self._cell_cache.get(self.camped_cell_id, {}).get("t300", "ms1000")
+        rrc = UeRrcConnController(
+            ue_id=self.ue_id,
+            clock=self.clock,
+            pci=self.camped_pci or 1,
+            t300_ms=parse_t300_ms(t300_str),
+            send_callback=send_callback,
+            trace_callback=self.trace_callback,
+            run_id=self.run_id,
+        )
+        self.rrc_conn = rrc
+        rrc.start_connection(establishment_cause=establishment_cause)
+        return rrc
 
