@@ -250,7 +250,7 @@
 ### [T1.2] [Story 1] Hoàn tất Thiết lập RRC (RRCSetupComplete mang Dedicated NAS-Message)
 - **Phụ thuộc:** T1.1.
 - **Lý do:** gNB dựa vào bản tin `RRCSetupComplete` trên kênh SRB1 để trích xuất `dedicatedNAS-Message` (chứa Registration Request) và chọn AMF đích.
-- **Mô tả:** UE gửi bản tin `RRCSetupComplete` (`nr-rrc.ul.dcch`) chứa `selectedPLMN-Identity: 1`, `registeredAMF: GUAMI`, và trường `dedicatedNAS-Message` đóng gói bản tin NAS đầu tiên.
+- **Mô tả:** UE gửi bản tin `RRCSetupComplete` (`nr-rrc.ul.dcch`) chứa `selectedPLMN-Identity: 1`, `registeredAMF` (chỉ khi UE đã có 5G-GUTI), và trường `dedicatedNAS-Message` đóng gói bản tin NAS đầu tiên.
 - **Nghiệm thu đo được:**
   - Bản tin `RRCSetupComplete` mã hóa UPER chuẩn; Wireshark giải mã thấy rõ trường `dedicatedNAS-Message`.
   - tshark kiểm tra trường `nr-rrc.rrcSetupComplete_element` $\rightarrow$ 0 malformed, 0 warning.
@@ -358,7 +358,7 @@
 - **Phụ thuộc:** T2.5a.
 - **Lý do:** Hoàn tất toàn trình Story 2; chuyển trạng thái UE sang `5GMM-REGISTERED` và `RRC_CONNECTED`.
 - **Mô tả:** 
-  - gNB gửi RRC `RRCReconfiguration` mang cấu hình SRB2, measConfig và tải tin `dedicatedNAS-MessageList` chứa `Registration Accept` (cấp 5G-GUTI, TAI list, Allowed NSSAI, $T_{3512} = 54\text{ phút}$).
+  - gNB gửi RRC `RRCReconfiguration` mang cấu hình SRB2, measConfig và tải tin `dedicatedNAS-MessageList` chứa `Registration Accept` (cấp 5G-GUTI, TAI list, Allowed NSSAI, $T_{3512} = 50\text{ phút}$).
   - UE áp dụng cấu hình, gửi RRC `RRCReconfigurationComplete` tới gNB.
   - gNB gửi NGAP `InitialContextSetupResponse` báo cáo AMF ngữ cảnh đã hoàn tất.
   - UE gửi NAS `Registration Complete` tới AMF. AMF gửi `Configuration Update Command` (tùy chọn).
@@ -454,7 +454,7 @@
   - Sau khi nhận được `UEContextReleaseComplete`, AMF yêu cầu SMF vô hiệu hóa kết nối mặt bằng người dùng (`Nsmf_PDUSession_UpdateSMContext` deactivate và `PFCP Session Modification` với UPF).
   - Hỗ trợ 2 kịch bản:
     1. Về `CM-IDLE`: RRCRelease thông thường.
-    2. Về `RRC_INACTIVE`: RRCRelease mang cấu hình `suspendConfig` (I-RNTI, RNA update timer). Phục hồi kết nối nhanh bằng `RRCResumeRequest` $\rightarrow$ `RRCResume` $\rightarrow$ `RRCResumeComplete` hoặc gửi `rna-Update`.
+    2. Về `RRC_INACTIVE` (không giải phóng N2): RRCRelease mang cấu hình `suspendConfig` (I-RNTI, RNA update timer). Phục hồi kết nối nhanh bằng `RRCResumeRequest` $\rightarrow$ `RRCResume` $\rightarrow$ `RRCResumeComplete` hoặc gửi `rna-Update`.
 - **Nghiệm thu đo được:**
   - FSM của UE và gNB chuyển trạng thái giữa CONNECTED, IDLE và INACTIVE đúng theo mô hình trạng thái TS 38.331.
   - Thủ tục RRCResume khôi phục thành công ngữ cảnh SRB/DRB mà không cần chạy lại quy trình đăng ký ban đầu.
