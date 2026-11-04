@@ -363,6 +363,9 @@ def test_9_gnb_and_ue_barred_path_q14_q17():
     for ev in events:
         ue.handle_broadcast_message(dict(ev))
 
+    # Advance clock past initial cell selection window (160 ms)
+    clock.on_tick(200)
+
     assert ue.state == STATE_ANY_CELL_SELECTION
     assert ue.camped_cell_id is None
 
@@ -703,6 +706,9 @@ def test_21_mutations_s1_real_path_rsrq_below_qualmin():
 
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "raw_hex": mib_hex})
     ue.handle_broadcast_message({"source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1_hex})
+
+    # Advance clock past initial cell selection window (160 ms)
+    clock.on_tick(200)
 
     assert ue.state != STATE_CAMPED_NORMALLY
     assert ue.camped_cell_id is None

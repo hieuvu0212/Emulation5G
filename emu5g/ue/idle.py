@@ -100,10 +100,18 @@ class UeIdleController:
         self._selection_window_active = False
         self._best_initial_srxlev = -999.0
         old_state = self.state
-        if self._candidate_cells:
+
+        # Re-evaluate all candidate cells with latest cache state (barred, fresh measure())
+        valid_candidates = {}
+        for cell_id in list(self._candidate_cells.keys()):
+            suitable, s_rxlev = self.evaluate_cell(cell_id, update_state=False)
+            if suitable:
+                valid_candidates[cell_id] = (s_rxlev, self._cell_cache.get(cell_id, {}).get("pci", 1))
+
+        if valid_candidates:
             # Pick suitable candidate with highest Srxlev per TS 38.304 §5.2.3.2
             best_cell_id, (best_srxlev, best_pci) = max(
-                self._candidate_cells.items(), key=lambda it: it[1][0]
+                valid_candidates.items(), key=lambda it: it[1][0]
             )
             self.state = STATE_CAMPED_NORMALLY
             self.camped_cell_id = best_cell_id
@@ -244,6 +252,8 @@ class UeIdleController:
                 cell_barred = mib_inner.get("cellBarred", "notBarred")
                 cache["sfn_msb"] = sfn_msb
                 cache["cell_barred"] = cell_barred
+                if cell_barred == "barred":
+                    self._candidate_cells.pop(source_id, None)
 
                 # Derive full SFN using 4 LSBs from virtual time
                 now_ms = self.clock.now_ms()
@@ -321,6 +331,7 @@ class UeIdleController:
         rsrp_override: Optional[float] = None,
         q_rxlevmin_override: Optional[int] = None,
         cell_barred_override: Optional[str] = None,
+        update_state: bool = True,
     ) -> Tuple[bool, float]:
         """Evaluate S-criterion for a candidate cell and update UE state.
 
@@ -380,11 +391,16 @@ class UeIdleController:
             except Exception as e:
                 logger.error(f"Error in trace_callback: {e}")
 
+        if not update_state:
+            return suitable, s_rxlev
+
         # If selection window is active, do not camp in the window; store candidate for selection when window closes
         if self._selection_window_active:
             if suitable:
                 pci_val = cache.get("pci", 1)
                 self._candidate_cells[cell_id] = (s_rxlev, pci_val)
+            else:
+                self._candidate_cells.pop(cell_id, None)
             return suitable, s_rxlev
 
         old_state = self.state
