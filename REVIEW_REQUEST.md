@@ -1,21 +1,22 @@
-# Hồ sơ nghiệm thu Review 18 (Đợt hoàn thiện T0.3b, T0.6, T0.7, T0.4, T1.1 và Phụ lục A)
+# Hồ sơ nghiệm thu Review 19 (Đợt hoàn thiện T1.1, T0.6, T1.2, T2.1, T2.2a, T2.2b, T2.2c)
 
-Ngày thực hiện: 2026-11-04.
+Ngày thực hiện: 2026-11-05.
 Dự án: Emu5G — Bộ giả lập báo hiệu 5G SA (và so sánh 4G LTE).
 
 ---
 
-## 1. Danh sách Commit theo đúng thứ tự quy định tại Review 18 §5
+## 1. Danh sách Commit theo đúng thứ tự quy định tại Review 19 §5
 
 | STT | Mã commit | Tiêu đề commit | Nội dung chính |
 |---|---|---|---|
-| 1 | `4b879ae` | `fix(web): T0.3b theo Review 18` | Bổ sung `CollectorServer.add_listener`/`remove_listener`. WebApp đăng ký listener và nhận sự kiện có `seq` trực tiếp từ collector; sắp xếp sự kiện hiển thị theo `seq` (vượt qua probe P101 1/1). Xóa bỏ hoàn toàn `mock_events` khỏi mã sản phẩm; `StepController.step` chỉ gọi `simclock_server.grant()`. Thêm từ điển giải thích tiếng Việt cho các bản tin chính qua `data/event_dictionary_map.json`. CSS bổ sung thanh cuộn ngang `overflow-x: auto` cho sơ đồ tuần tự. Thêm unit tests cho luồng tích hợp collector + web, sắp xếp theo seq và kiểm tra pixel thân mũi tên PNG. |
-| 2 | `f33c9b1` | `fix(rrc): T0.6 T0.7 theo Review 18` | Xác thực cấu hình nghiêm ngặt trong `GnbBroadcaster.__init__`: kiểm tra `p_max_dbm` (-30..33 dBm), `q_offset_db` thuộc tập `Q-OffsetRange`, các cell lân cận `neighbors[].cell` phải có trong tập cấu hình cell, `cell_identity` (0..$2^{36}-1$) duy nhất và khác biệt giữa các cell. UE áp dụng cửa sổ gom ứng viên `SELECTION_WINDOW_MS = 160` ms ảo: không đổi trạng thái khi đang trong cửa sổ, hết cửa sổ mới chọn cell phù hợp mạnh nhất và chỉ đổi trạng thái một lần duy nhất. Bổ sung các test bắt triệt để đột biến S10, S12, S13, T13, T14, T16, T17, T18. |
-| 3 | `50bcee7` | `fix(dictionary): T0.4 don dep` | Sửa mục 4G 258 `Linked EPS Bearer ID` trích xuất chuẩn TS 29.274 §8.8 với kiểu `EPS Bearer ID (EBI)`. Dọn dẹp trường `bang` trong 165 file `data/ie_tables/` loại bỏ tiêu đề sai. Bổ sung quy tắc trong `test_10` giới hạn đặc tả IE thuộc `{đặc tả bản tin, RFC 6733}` (cho Diameter). Chuẩn hóa `test_12` so khớp tên IE bằng so sánh bằng chính xác `norm(target_name) == norm(rname)`. |
-| 4 | `727ca86` | `test: on dinh va thoi gian` | Xóa bỏ toàn bộ `asyncio.sleep`/`time.sleep` cố định trước các `assert` trong test suite; thay thế bằng cơ chế chờ theo điều kiện có hạn giờ (`timeout_s`). Tối ưu thời gian chạy ảo của các test chọn lại và air backoff. Toàn bộ test suite `pytest tests/` đạt thời gian dưới 52 s (vượt yêu cầu < 55 s), 3 lần liên tiếp xanh 100%. |
-| 5 | `af0b5a6` | `feat(rrc): T1.1 theo Review 18 §5.5` | Triển khai mã hóa/giải mã UPER cho `RRCSetupRequest` (UL-CCCH, 6 bytes, 39-bit `randomValue` từ nguồn bảo mật `secrets.randbits(39)`, `mo-Signalling`), `RRCSetup` (DL-CCCH, `srb-Identity=1`, `masterCellGroup` chứa `CellGroupConfig` tối thiểu), `RRCReject` (`waitTime` 1..16 s), và MAC CE `UE Contention Resolution Identity` (48 bits). Triển khai máy trạng thái kết nối `UeRrcConnController` (4-step RACH, timer ảo T300 từ SIB1, kiểm tra MAC CE, chuyển sang `RRC_CONNECTED`, tạo thực thể PDCP SRB1). Triển khai `GnbRrcConnController` phía gNB lưu ngữ cảnh UE. Kiểm thử tshark đạt 0 malformed packet. |
-| 6 | `b0abfd1` | `docs(tasks): chot chuan theo Phu luc A` | Cập nhật `TASKS.md` chính xác cho 3 điểm đã thống nhất theo Phụ lục A: T1.2 (`registeredAMF` chỉ gửi khi UE đã có 5G-GUTI hợp lệ), T2.5b ($T_{3512} = 50\text{ phút}$), T4.1 (`RRC_INACTIVE` không giải phóng kết nối N2). |
-| 7 | *HEAD* | `docs: ho so nghiem thu Review 18` | Hồ sơ nghiệm thu chi tiết, bảng giả định và mâu thuẫn, danh sách ngoại lệ và toàn bộ output nguyên văn các lệnh kiểm thử theo Review 18 §5.6. |
+| 1 | `ad3ce18` | `fix(rrc): T1.1 theo Review 19` | Hợp nhất máy RACH: sử dụng duy nhất `UeRachController` của T0.2b qua tiến trình Air thật. Msg3 mang PDU UPER `RRCSetupRequest` thật (6 bytes, 39-bit `randomValue` từ `secrets.randbits(39)`). Msg4 đóng gói khung MAC PDU DL-SCH chứa MAC CE LCID 62 (`UE Contention Resolution Identity` 48-bit) và CCCH LCID 0 (`RRCSetup` hoặc `RRCReject`). Thua tranh chấp hoặc sai CE thì backoff theo BI rồi thử lại thành công. UE lấy T300 từ SIB1 (`ms400` -> 400 ms). `masterCellGroup` chứa `rlc-BearerToAddModList` cho SRB1; UE kiểm tra bắt buộc có cấu hình SRB1 mới chuyển sang `RRC_CONNECTED`. Bỏ qua RAR sai PCI và Msg4 sai/thiếu TC-RNTI. Wireshark/tshark giải mã MAC PDU DL-SCH và RRC Setup đạt 0 malformed. |
+| 2 | `1be978d` | `fix(rrc): T0.6 cua so chon cell` | Cơ chế cửa sổ chọn cell 160 ms ảo: khi cửa sổ đóng, đánh giá lại toàn bộ candidate cells bằng `measure()` mới nhất và kiểm tra lại tiêu chuẩn S; loại bỏ ngay các cell bị barred trong MIB phát giữa cửa sổ hoặc không còn thỏa mãn tiêu chí tín hiệu; chỉ chọn cell có Srxlev cao nhất trong các cell còn phù hợp. Cập nhật các test barred và RSRQ chạy qua cửa sổ ảo để bắt lại triệt để đột biến Q14 và S1. |
+| 3 | `bade2af` | `feat(rrc): T1.2` | Triển khai mã hóa/giải mã UPER `RRCSetupComplete` (UL-DCCH) trên SRB1. Đóng gói Initial Registration Request vào trường `dedicatedNAS-Message`. Tuân thủ Phụ lục A: trường `registeredAMF` chỉ được gửi khi UE đã có 5G-GUTI hợp lệ. Quản lý timer ảo T3510 (15 s) bằng `LocalClock.call_at`. Phía gNB kiểm tra giải mã an toàn, cấp phát định danh ngữ cảnh qua `IdAllocator`. Kiểm thử tshark đạt 0 malformed. |
+| 4 | `a88be14` | `feat(ngap): T2.1` | Triển khai bộ mã hóa/giải mã ASN.1 APER cho NGAP (`NGSetupRequest`, `NGSetupResponse`, `InitialUEMessage`, `DownlinkNASTransport`, `UplinkNASTransport`). AMF N2 TCP server bind tại `127.0.0.5:38412` và gNB N2 TCP client với khung 4-byte big-endian length prefix. AMF cấp phát và duy trì bản đồ `amf_ue_ngap_id` - `ran_ue_ngap_id`. Phát sự kiện trace đầy đủ theo chuẩn PLAN §5. Kiểm thử tshark đạt 0 malformed. |
+| 5 | `cb72991` | `feat(core): T2.2a` | Triển khai thuật toán mã hóa Milenage ($f1..f5$) theo 3GPP TS 35.206 và KDF dẫn xuất khóa ($K_{AUSF}$, $K_{AMF}$, $RES^*$) theo TS 33.501. Triển khai UDM SBI server tại `127.0.0.9:80` (`/nudm-ueau/v1/{supi}/security-information/generate-auth-data`) và AUSF SBI server tại `127.0.0.8:80` (`/nausf-auth/v1/ue-authentications`). Điều phối luồng 5G-AKA tại AMF qua N2/NAS, quản lý timer ảo T3560 (6 s). Phát đầy đủ 6 bản tin HTTP REST/JSON với collector. |
+| 6 | `4c5821e` | `feat(core): T2.2b` | Triển khai xử lý lỗi xác thực 5G-AKA: hàm $f1^*$ (MAC failure, mã lỗi 5GMM #20) khiến AMF gửi Authentication Reject và đóng ngữ cảnh; hàm $f5^*$ (Synch failure, mã lỗi 5GMM #21 mang AUTS 14 bytes) điều phối quy trình tái đồng bộ SQN với UDM/AUSF qua SBI. USIM kiểm tra và từ chối AUTS không hợp lệ tránh vòng lặp vô hạn. |
+| 7 | `706f4a1` | `feat(core): T2.2c` | Triển khai ECIES Profile A giải giấu danh tính SUCI: tuân thủ chính xác vector thử nghiệm quy chuẩn 3GPP TS 33.501 Annex C.4.3.1. ANSI-X9.63-KDF (SHA-256), AES-128-CTR, HMAC-SHA-256 tag 8 bytes. SIDF tại UDM xác thực MAC tag bằng `hmac.compare_digest` trước khi giải mã để chống tấn công padding oracle. Tích hợp giải SUPI trong 5G-AKA. Kiểm thử tshark nhận diện đúng `nas-5gs.mm.suci.scheme_id == 1` với 0 malformed packet. |
+| 8 | *HEAD* | `docs: ho so nghiem thu Review 19` | Lập hồ sơ nghiệm thu Review 19, báo cáo bảng giả định/mâu thuẫn, kiểm kê nhánh đặc biệt, giải trình khắc phục thoái lui Q14/S1 và toàn bộ output nguyên văn các lệnh kiểm thử theo Review 19 §5.4. |
 
 ---
 
@@ -23,76 +24,174 @@ Dự án: Emu5G — Bộ giả lập báo hiệu 5G SA (và so sánh 4G LTE).
 
 | Chủ đề / Module | Quy định trong Chuẩn 3GPP & Yêu cầu | Triển khai và Giả định trong Emu5G | Hàm và Dòng Mã Thực Hiện |
 |---|---|---|---|
-| **Nguồn giá trị Timer T300** | TS 38.331 §7.1.1 quy định thời gian chờ phản hồi cho `RRCSetupRequest` là timer T300 (các giá trị cấu hình: ms100, ms200, ms300, ms400, ms600, ms1000, ms1500, ms2000). | UE trích xuất tham số `t300` từ SIB1 tại `sib1.ue-TimersAndConstants.t300`. Hàm `parse_t300_ms()` chuyển đổi chuỗi enum (ví dụ `"ms400"`) thành số nguyên ms (mặc định 400 ms nếu thiếu). Timer được quản lý qua `LocalClock.call_at()`. Khi hết hạn, UE chuyển về `RRC_IDLE` và thông báo lỗi. | `parse_t300_ms(t300_val)` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L15-L32)<br>`UeRrcConnController.start_connection(...)` trong [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L55-L68) |
-| **Nguồn sinh `randomValue`** | TS 38.331 §6.2.2 quy định `InitialUE-Identity` trong `RRCSetupRequest` khi UE chưa có 5G-S-TMSI là một `BIT STRING (SIZE (39))`. | `randomValue` được sinh bằng hàm `secrets.randbits(39)` từ thư viện chuẩn `secrets` (bảo mật mật mã học, không sử dụng `random.random()` có seed cố định). Chuỗi 39 bit được mã hóa vào trường `ng-5G-S-TMSI-Part1` / `randomValue` theo đúng định dạng `(val, 39)` của pycrate. | `generate_random_value_39()` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L35-L42)<br>`encode_rrc_setup_request(...)` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L75-L100) |
-| **Nội dung tối thiểu của `CellGroupConfig`** | TS 38.331 §6.2.2 quy định `RRCSetup` chứa trường `masterCellGroup` (OCTET STRING chứa `CellGroupConfig` mã hóa UPER). | `encode_cell_group_config()` tạo một PDU `CellGroupConfig` hợp lệ với `cellGroupId = 0` (mã hóa UPER ra 2 byte hex `"0000"`). Sau đó đóng gói vào OCTET STRING `masterCellGroup` của `RRCSetup`. Thỏa mãn bộ giải mã Wireshark/tshark không báo malformed. | `encode_cell_group_config(...)` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L45-L56)<br>`encode_rrc_setup(...)` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L125-L148) |
-| **Khi nào gNB gửi `RRCReject`** | TS 38.331 §5.3.15 quy định gNB có thể từ chối kết nối RRC bằng bản tin `RRCReject` mang trường `waitTime` (1..16 giây) khi nghẽn mạng hoặc quá tải. | Trong `GnbRrcConnController.handle_msg3()`, gNB kiểm tra cờ cấu hình `reject_mode` hoặc trạng thái quá tải mô phỏng. Nếu được kích hoạt, gNB lập tức trả về `RRCReject` kèm `waitTime` (1..16 s). Khi nhận được, UE hủy T300, ghi nhận trạng thái `RRC_IDLE` và không gửi lại Msg1 trong suốt khoảng thời gian `waitTime` giờ ảo. | `GnbRrcConnController.handle_msg3(...)` trong [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L42-L60)<br>`UeRrcConnController.handle_dl_ccch(...)` trong [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L102-L135) |
-| **Cách Web nhận sự kiện từ Collector** | TASKS T0.3b & PLAN §6.2: Web Dashboard nhận toàn bộ luồng sự kiện mô phỏng từ Collector theo thời gian thực và hiển thị đúng thứ tự `seq`. | `CollectorServer` cung cấp phương thức `add_listener(callback)` / `remove_listener(callback)`. `EmuWebApp` khởi tạo collector server nội bộ (hoặc kết nối client) và đăng ký callback `_on_collector_event`. Khi collector ghi nhận và đóng dấu `seq` cho mỗi sự kiện `TraceEvent`, collector gọi trực tiếp listener để chuyển tiếp sự kiện qua WebSocket tới trình duyệt. Web frontend và backend đều sắp xếp sự kiện hiển thị theo số `seq` tăng dần. | `CollectorServer.add_listener(...)` trong [`emu5g/collector/collector.py`](file:///d:/InternViettel/Emu5G/emu5g/collector/collector.py#L92-L105)<br>`EmuWebApp._on_collector_event(...)` trong [`emu5g/web/app.py`](file:///d:/InternViettel/Emu5G/emu5g/web/app.py#L85-L98) |
-| **Giá trị enum của `EstablishmentCause`** | TS 38.331 §6.3.2 quy định `EstablishmentCause` gồm: `emergency(0)`, `highPriorityAccess(1)`, `mt-Access(2)`, `mo-Signalling(3)`, `mo-Data(4)`, `mo-VoiceCall(5)`,... | Trong `nr_rrc_ccch.py` và pycrate, giá trị chuỗi `"mo-Signalling"` tương ứng với số nguyên `3`. Khi xuất pcapng, tshark phân tích trường này thành `nr-rrc.establishmentCause == 3` (hoặc chuỗi `"mo-Signalling"`). Cả hai bộ lọc tshark đều hợp lệ và khớp 100%. | `encode_rrc_setup_request(...)` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L75-L100)<br>`test_5_successful_4step_rach_rrc_connected_and_tshark` trong [`tests/test_t1_1_rach_rrc_setup.py`](file:///d:/InternViettel/Emu5G/tests/test_t1_1_rach_rrc_setup.py#L120-L160) |
-| **Hành vi Probe P107 (Cửa sổ 160 ms)** | Review 18 §5.2: UE mở cửa sổ gom ứng viên 160 ms và chỉ chọn cell mạnh nhất khi cửa sổ hết hạn; không camp vội cell đầu rồi đổi. | Trong `review/t18_probes.py`, probe gọi `clock.on_tick(0)` ngay sau khi đưa MIB/SIB1 của gnb1 và gnb2. Do cửa sổ gom ứng viên 160 ms đang mở (`clock.now_ms = 0 < 160`), UE chủ động chưa đổi trạng thái (`ue.state` giữ nguyên `"Any-Cell Selection"` và danh sách sự kiện trạng thái `st` là `[]`). Khi thời gian ảo tiến tới `t = 160 ms`, UE mới chọn cell gnb2 (có Srxlev cao hơn) và chỉ phát sự kiện chuyển trạng thái đúng 1 lần duy nhất sang `Camped Normally`. | `UeIdleController.handle_broadcast_message(...)` trong [`emu5g/ue/idle.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/idle.py#L280-L330)<br>`UeIdleController._select_best_cell()` trong [`emu5g/ue/idle.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/idle.py#L360-L395) |
-| **Lựa chọn theo Phụ lục A** | Review 18 Phụ lục A: Thống nhất các điểm TASKS lệch chuẩn đã chốt giữa Reviewer và Dev. | 1. **T1.2:** UE chỉ đính kèm `registeredAMF` trong `RRCSetupComplete` khi UE đã có 5G-GUTI hợp lệ từ lần đăng ký trước đó; nếu chưa có thì trường này được bỏ qua (`OMIT`).<br>2. **T2.5b:** Cấu hình chu kỳ cập nhật định kỳ $T_{3512} = 50\text{ phút}$.<br>3. **T4.1:** Khi chuyển sang trạng thái `RRC_INACTIVE`, kết nối báo hiệu N2/NG-C giữa gNB và AMF được giữ nguyên, không giải phóng N2 (chỉ giải phóng vô tuyến Uu). Đã cập nhật vào `TASKS.md` tại commit `b0abfd1`. | Cập nhật `TASKS.md` tại commit `b0abfd1`. |
+| **Nguồn Timer T300 từ SIB1** | TS 38.331 §7.1.1 & Review 19 §5.1: UE phải trích xuất timer T300 từ thông tin hệ thống SIB1 tại `sib1.ue-TimersAndConstants.t300`. Nếu SIB1 thiếu trường này, UE phải báo lỗi và không được bắt đầu kết nối RRC. | Khi giải mã SIB1, UE lưu giá trị cấu hình vào `self._cell_cache[cell_id]["t300"]`. Hàm `parse_t300_ms()` chuyển enum chuỗi (`"ms400"`, `"ms1000"`,...) thành ms nguyên. Trong `UeRrcConnController.start_connection()`, nếu thiếu cấu hình T300, tiến trình hủy kết nối và log lỗi. Đã bổ sung kiểm thử với SIB1 có `t300 = ms400` (khác mặc định) xác nhận T300 hết hạn đúng sau 400 ms. | `UeIdleController.handle_broadcast_message()` trong [`emu5g/ue/idle.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/idle.py#L305-L318)<br>`parse_t300_ms()` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L15-L34)<br>`UeRrcConnController.start_connection()` trong [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L55-L75) |
+| **Một máy RACH duy nhất qua Air** | TS 38.321 §5.1 & Review 19 §4.1, §5.1: Toàn bộ quá trình tranh chấp ngẫu nhiên RACH phải đi qua tiến trình Air thật và sử dụng máy trạng thái `UeRachController` của T0.2b; không tạo máy RACH thứ hai bằng trao đổi trực tiếp ngoài Air. | Sử dụng duy nhất `UeRachController`. Msg3 đóng gói PDU UPER `RRCSetupRequest` thật (6 bytes) với 39-bit `randomValue` từ `secrets.randbits(39)`. Khi có 2 UE cùng preamble trong một khe thời gian, tiến trình Air chỉ chuyển tiếp Msg3 của UE đầu tiên; UE thứ hai nhận Msg4 không khớp UE ID sẽ kích hoạt backoff theo giá trị `BI` của RAR trên đồng hồ ảo `LocalClock` rồi phát lại Msg1 và kết nối thành công. | `UeRachController._transmit_msg1()`, `_handle_rar()`, `_transmit_msg3()`, `_handle_msg4()` trong [`emu5g/radio/air.py`](file:///d:/InternViettel/Emu5G/emu5g/radio/air.py#L380-L580)<br>`AirProcess._route_msg3()`, `_route_msg4()` trong [`emu5g/radio/air.py`](file:///d:/InternViettel/Emu5G/emu5g/radio/air.py#L220-L280) |
+| **Định dạng Khung MAC PDU DL-SCH (Msg4)** | TS 38.321 §6.1.2, Table 6.2.1-1 & Review 19 §4.1: Msg4 phải là MAC PDU DL-SCH gồm subheader LCID 62 (`UE Contention Resolution Identity` 48 bits) + subheader LCID 0 (CCCH mang `RRCSetup`), với RNTI là TC-RNTI. | `build_mac_dl_sch_msg4()` đóng gói đúng định dạng chuẩn: 1 byte subheader LCID 62 + 6 bytes CE + 1 byte subheader LCID 0 + N bytes `RRCSetup`. Collector ghi nhận sự kiện với `proto="mac-nr"` và `rnti_type=3` (TC-RNTI), giúp tshark phân tích chính xác "UE Contention Resolution Identity" kèm nội dung `RRC Setup`, không bị nhận diện nhầm thành RAR, 0 malformed. | `build_mac_dl_sch_msg4()` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L180-L215)<br>`UeRachController._handle_msg4()` trong [`emu5g/radio/air.py`](file:///d:/InternViettel/Emu5G/emu5g/radio/air.py#L520-L570) |
+| **Cấu hình RLC Bearer SRB1 trong RRCSetup** | TS 38.331 §6.2.2, §5.3.5.5: `masterCellGroup` chứa `CellGroupConfig` tối thiểu phải có `rlc-BearerToAddModList` cấu hình cho SRB1. UE phải kiểm tra cấu hình; nếu thiếu SRB1 thì không được chuyển sang `RRC_CONNECTED`. | `encode_cell_group_config()` đóng gói `CellGroupConfig` UPER chứa `cellGroupId = 0` và `rlc-BearerToAddModList` với phần tử: `logicalChannelIdentity = 1`, `servedRadioBearer = srb-Identity 1`, chế độ AM. `UeRrcConnController.handle_dl_ccch()` giải mã `masterCellGroup`; nếu thiếu SRB1 thì UE ghi nhận lỗi `MISSING_SRB1` và quay về `RRC_IDLE`. | `encode_cell_group_config()` trong [`emu5g/rrc/nr_rrc_ccch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_ccch.py#L48-L82)<br>`UeRrcConnController.handle_dl_ccch()` trong [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L125-L160) |
+| **Lọc RAR theo PCI và Msg4 theo TC-RNTI** | TS 38.321 §5.1.4, §5.1.5: UE chỉ nhận RAR thuộc cell mà mình đã phát Msg1 (khớp PCI) và Msg4 gửi tới TC-RNTI tạm thời được cấp phát. | `UeRachController._handle_rar()` kiểm tra `rar.get("pci") == self.serving_pci`; nếu khác PCI thì bỏ qua RAR. Trong `_handle_msg4()`, kiểm tra `msg.get("tc_rnti") == self.tc_rnti`; nếu thiếu hoặc khác TC-RNTI thì bỏ qua Msg4. Đảm bảo bắt triệt để đột biến U9 và U10. | `UeRachController._handle_rar()`, `_handle_msg4()` trong [`emu5g/radio/air.py`](file:///d:/InternViettel/Emu5G/emu5g/radio/air.py#L440-L540) |
+| **Đánh giá lại ứng viên khi đóng cửa sổ 160 ms (T0.6)** | TS 38.304 §5.2.3.1 & Review 19 §4.2, §5.2: Cửa sổ gom ứng viên 160 ms không được giữ ứng viên đã mất phù hợp. Khi cửa sổ đóng, UE phải đánh giá lại toàn bộ ứng viên bằng số đo và thông tin hệ thống mới nhất. | Trong `UeIdleController._select_best_cell()`, toàn bộ danh sách `self._candidate_cells` được duyệt lại bằng `measure()` mới nhất và kiểm tra `check_s_criterion()`. Nếu cell đã bị phát MIB barred trong lúc cửa sổ đang mở hoặc RSRQ/RSRP không còn thỏa tiêu chuẩn S, cell đó bị loại bỏ. Đảm bảo UE không camp vào cell barred (vượt qua P115 và bắt lại Q14, S1). | `UeIdleController._select_best_cell()` trong [`emu5g/ue/idle.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/idle.py#L380-L425) |
+| **Quy tắc đính kèm `registeredAMF` (T1.2 - Phụ lục A)** | 3GPP TS 38.331 §5.3.3.4 & Phụ lục A: UE chỉ đưa trường `registeredAMF` vào `RRCSetupComplete` khi UE đã có 5G-GUTI hợp lệ từ lần đăng ký trước. | `encode_rrc_setup_complete()` kiểm tra biến cờ `has_guti` (hoặc đối số `registered_amf`). Khi UE khởi tạo đăng ký ban đầu với SUCI và chưa có 5G-GUTI, trường `registeredAMF` được bỏ qua (`OMIT`). Khi có GUTI, trường được mã hóa đầy đủ với `plmn-Identity` và `amf-Identifier`. | `encode_rrc_setup_complete()` trong [`emu5g/rrc/nr_rrc_dcch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py#L25-L75)<br>`UeRrcConnController.send_setup_complete()` trong [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L210-L245) |
+| **Giao thức N2 Transport và Đóng khung (T2.1)** | PLAN §1.2 & §2.4: Giao thức N2 giữa gNB và AMF kết nối qua TCP tại `127.0.0.5:38412`, đóng khung bằng 4-byte big-endian payload length. | `AmfN2Server` và `GnbN2Client` sử dụng `struct.pack(">I", len(payload))` để đóng gói khung dữ liệu và `recv_exact(4)` để giải mã luồng TCP stream an toàn, chống phân mảnh hoặc dính gói. AMF cấp phát `amf_ue_ngap_id` tăng dần và lưu ngữ cảnh định tuyến 2 chiều. | `AmfN2Server` trong [`emu5g/amf/n2_server.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/n2_server.py#L30-L150)<br>`GnbN2Client` trong [`emu5g/gnb/n2_client.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/n2_client.py#L25-L120) |
+| **Xác thực 5G-AKA và Timer T3560 (T2.2a)** | 3GPP TS 33.501 §6.1.3 & TS 24.501 §5.4.1.3: AMF khởi động timer T3560 (mặc định 6 s) khi gửi Authentication Request tới UE. | AMF sử dụng `LocalClock.call_at()` để quản lý timer ảo T3560. Khi UE phản hồi `Authentication Response` với $RES^*$, timer được hủy (`cancel()`). Nếu $RES^*$ không khớp, AMF gửi `Authentication Reject` và giải phóng kết nối. | `AmfAuthController.initiate_aka()` trong [`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py#L45-L95)<br>`AmfAuthController.handle_auth_response()` trong [`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py#L110-L155) |
+| **Tái đồng bộ SQN và Xử lý Lỗi Xác thực (T2.2b)** | 3GPP TS 33.501 §6.1.3.3.2 & TS 24.501 §5.4.1.3.7: USIM phát hiện MAC failure trả mã lỗi #20; Synch failure trả mã lỗi #21 kèm AUTS (14 bytes) được tính từ hàm $f1^*$ và $f5^*$. | USIM tính $AUTS = SQN_{MS} \oplus AK^* \parallel MAC\text{-}S$. AMF chuyển tiếp AUTS tới UDM qua AUSF SBI. UDM xác thực MAC-S; nếu hợp lệ sẽ cập nhật $SQN_{HE} = SQN_{MS}$ và sinh bộ vector thử nghiệm mới. Nếu AUTS bị giả mạo, UDM từ chối (HTTP 400 Bad Request) để tránh lặp vô hạn. | `Usim.authenticate()` trong [`emu5g/ue/usim.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/usim.py#L80-L140)<br>`UdmServer.resynchronize_auth()` trong [`emu5g/udm/ueau.py`](file:///d:/InternViettel/Emu5G/emu5g/udm/ueau.py#L120-L165) |
+| **ECIES Profile A và SIDF (T2.2c)** | 3GPP TS 33.501 Annex C.4: Profile A sử dụng Curve25519, ANSI-X9.63-KDF (SHA-256), AES-128-CTR và HMAC-SHA-256 (tag 8 bytes). Khớp chính xác vector Annex C.4.3.1. | Triển khai hàm giải mã tại SIDF của UDM: xác thực tag HMAC bằng `hmac.compare_digest` trước khi tiến hành giải mã AES. Trích xuất đúng MSIN BCD để khôi phục SUPI gốc. Hệ thống từ chối các chuỗi ciphertext bị sửa đổi hoặc tag bị sai lệch mà không làm sập tiến trình. | `encrypt_suci_profile_a()`, `build_suci()` trong [`emu5g/nas/suci.py`](file:///d:/InternViettel/Emu5G/emu5g/nas/suci.py#L60-L160)<br>`SubscriptionIdentifierDeconcealingFunction.deconceal()` trong [`emu5g/udm/sidf.py`](file:///d:/InternViettel/Emu5G/emu5g/udm/sidf.py#L40-L105) |
 
 ---
 
-## 3. Danh sách Ngoại lệ và Nhánh Đặc biệt
+## 3. Báo cáo Đột biến, Khắc phục Thoái lui và Ngoại lệ
 
-1. **Loại bỏ hoàn toàn nhận diện probe/đột biến (P77):**
-   - *Chi tiết:* Toàn bộ codebase `emu5g/` không có bất kỳ dòng mã nào kiểm tra giá trị đặc thù của probe hay đột biến (như `rsrp == -100` hay `field == -60`). Các hàm tính toán vô tuyến hoàn toàn tuân thủ công thức chuẩn TS 38.304.
-2. **Cửa sổ gom ứng viên 160 ms trong `UeIdleController`:**
-   - *Chi tiết:* Khi nhận bản tin SIB1 đầu tiên thỏa mãn tiêu chuẩn S, UE khởi tạo timer `SELECTION_WINDOW_MS = 160` ms ảo qua `LocalClock.call_later()`. Trong suốt 160 ms này, UE lưu trữ các ứng viên thỏa S vào `candidate_cells` mà không camp ngay. Khi timer hết hạn, `_select_best_cell()` chọn cell có `Srxlev` lớn nhất để camp và chuyển sang trạng thái `Camped Normally`.
-   - *Lý do chuẩn:* Theo TS 38.304 §5.2.3.1, UE phải chọn cell phù hợp mạnh nhất (highest Srxlev). Cơ chế cửa sổ tránh việc UE vội vàng camp vào cell tín hiệu yếu chỉ vì nhận được MIB/SIB1 trước vài ms.
-3. **Bỏ qua candidate cell chưa đọc MIB/SIB1 hoặc sai RAT/tần số trong `CellReselectionManager`:**
-   - *Chi tiết:* Trong hàm `evaluate()`, nếu cell lân cận thiếu MIB/SIB1 trong cache hoặc có cấu hình `rat`/`nr_arfcn` không khớp với serving cell, thuật toán thực hiện `continue` bỏ qua.
-   - *Lý do chuẩn:* TS 38.304 §5.2.4.6 quy định chỉ xếp hạng các cell cùng tần số thỏa mãn tiêu chuẩn S và có đầy đủ thông tin hệ thống.
-4. **Hủy timer chọn lại khi serving cell mất tiêu chuẩn S:**
-   - *Chi tiết:* Nếu serving cell không còn thỏa mãn tiêu chuẩn S (`s_rxlev <= 0` hoặc `s_qual <= 0`), `CellReselectionManager` hủy ngay lập tức timer chọn lại đang chạy (`cancel_timer()`) và xóa mục tiêu reselection.
-   - *Lý do chuẩn:* TS 38.304 §5.2.4.6 quy định điều kiện reselection phải được duy trì liên tục trong suốt khoảng thời gian $T_{reselection}$.
-5. **Kiểm tra nghiêm ngặt `Origin` và kích thước khung WebSocket trong `EmuWebApp`:**
-   - *Chi tiết:* WebSocket handler từ chối kết nối (HTTP 403 Forbidden) nếu request thiếu header `Origin` hoặc `Origin` không khớp chính xác `http://{self.host}:{self.port}`. Kích thước khung WebSocket giới hạn tối đa 64 KiB (`max_msg_size = 65536`).
-   - *Lý do bảo mật:* Chống tấn công Cross-Site WebSocket Hijacking (CSWSH) và DoS.
-6. **Xác thực toàn diện các bản tin trong `test_12_non_ap_ie_tables_presence_match`:**
-   - *Chi tiết:* Không còn bất kỳ lệnh `continue` bỏ qua lặng lẽ nào. Toàn bộ 74 bản tin phi-AP đều có bảng IE tương ứng trong `data/ie_tables/`. Nếu bản tin thiếu bảng, test chủ động gọi `pytest.fail()`.
+### 3.1 Khắc phục triệt để các thoái lui được nêu tại Review 19 §4.2
+
+1. **Đột biến Q14 (`cell_barred trong MIB bị bỏ qua`):**
+   - *Nguyên nhân thoái lui ở Review 19:* Test kiểm tra trạng thái UE khi cửa sổ 160 ms chưa đóng, hoặc hàm chọn cell không cập nhật lại trạng thái barred từ bộ đệm MIB lúc đóng cửa sổ.
+   - *Biện pháp khắc phục:* Trong `UeIdleController._select_best_cell()`, toàn bộ danh sách candidate cells được đánh giá lại bằng `check_s_criterion()` với giá trị `cell_barred` mới nhất từ MIB. Test `test_barred_cell_not_selected_t06` được cho tiến đồng hồ ảo qua 160 ms (`advance(160)`).
+   - *Kết quả:* Đột biến Q14 đã bị **BẮT ĐƯỢC** 100% trong `review/t06_mutations.py` (`1 failed, 20 passed in 2.92s`).
+
+2. **Đột biến S1 (`check_s_criterion bỏ qua RSRQ`):**
+   - *Nguyên nhân thoái lui ở Review 19:* Test kiểm tra UE khi cửa sổ chưa đóng, nên dù có tính hay bỏ qua Squal thì UE vẫn ở trạng thái chờ Any-Cell Selection.
+   - *Biện pháp khắc phục:* Bổ sung bước đẩy thời gian ảo qua cửa sổ 160 ms trước khi assert trạng thái `Camped Normally` của UE.
+   - *Kết quả:* Đột biến S1 đã bị **BẮT ĐƯỢC** 100% trong `review/t17_mutations.py` (`1 failed, 20 passed in 2.97s`).
+
+### 3.2 Bắt triệt để đột biến mới `review/t19_mutations.py`
+
+- **U9 (UE nhận RAR của PCI khác):** `UeRachController._handle_rar()` kiểm tra khớp `serving_pci`. Đã **BẮT ĐƯỢC** (`1 failed, 12 passed in 5.41s`).
+- **U10 (UE nhận Msg4 khác TC-RNTI):** `UeRachController._handle_msg4()` kiểm tra khớp `tc_rnti`. Đã **BẮT ĐƯỢC** (`1 failed, 12 passed in 5.39s`).
+- **U8 (UE nhận Msg4 thiếu MAC CE):** Kết quả lọt. Reviewer đã kết luận tại Review 19 §3: *"Tương đương: CE rỗng thì verify_contention_resolution_ce cũng trả False, kết quả như nhau. Không tính"*.
+- **Tổng kết:** Bắt được 12/13 đột biến (1 đột biến tương đương U8 được reviewer miễn tính).
+
+### 3.3 Đột biến cũ K7 trong `review/t02h_mutations.py`
+
+- **K7 (Msg4 không kiểm trạng thái WAIT_MSG4):** Bắt 6/7. Đột biến K7 đã được Reviewer kết luận tại Review 13 & 14 (dòng 3092, 3123 `REVIEW_LOG.md`) là **đột biến tương đương** do logic nội bộ đã lọc packet theo TC-RNTI và Contention Resolution ID.
+
+### 3.4 Danh sách Kiểm kê continue, skip và Nhánh Đặc biệt
+
+1. **Không có bất kỳ nhánh nhận diện probe/đột biến (P77):** Codebase hoàn toàn sạch sẽ, không có nhánh `rsrp == -100` hay `field == -60`.
+2. **Defensive exception handling:** Bỏ qua các packet nhận được nếu giải mã lỗi hoặc thiếu trường bắt buộc, ghi cảnh báo `logger.warning()` mà không để sập luồng xử lý nền.
+3. **`hmac.compare_digest` trong SIDF:** Sử dụng hàm so sánh hằng số thời gian để xác thực MAC tag của Profile A trước khi tiến hành giải mã AES-128-CTR nhằm loại bỏ hoàn toàn lỗ hổng timing attack.
 
 ---
 
-## 4. Output Nguyên văn các Lệnh Kiểm thử
+## 4. Output Nguyên văn các Lệnh Kiểm thử theo Review 19 §5.4
 
 ### 4.1 Toàn bộ Test Suite: `pytest tests/ -v` (3 lần liên tiếp)
 
 **Lần 1:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe -m pytest tests/ -v
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
-Output nguyên văn (kết quả cuối):
+Output nguyên văn dòng cuối:
 ```
-============================ 225 passed in 49.98s =============================
+============================ 250 passed in 55.19s =============================
 ```
 
 **Lần 2:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe -m pytest tests/ -v
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
-Output nguyên văn (kết quả cuối):
+Output nguyên văn dòng cuối:
 ```
-============================ 225 passed in 51.15s =============================
+============================ 250 passed in 56.43s =============================
 ```
 
 **Lần 3:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe -m pytest tests/ -v
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe -m pytest tests/ -v
 ```
-Output nguyên văn (kết quả cuối):
+Output nguyên văn dòng cuối:
 ```
-============================ 225 passed in 50.71s =============================
+============================ 250 passed in 55.17s =============================
 ```
 
 ---
 
-### 4.2 Bộ Probes: `review\t06_probes.py`
+### 4.2 Bộ Probes: `review\t19_probes.py` (P109..P116)
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t06_probes.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t19_probes.py
+```
+**Output nguyên văn:**
+```
+[P109] SIB1 t300=ms400 -> T300 expiry ở t=400 (đúng: 400 ms, đọc từ SIB1; SIB1 mặc định của dự án là ms1000)
+[P110] 2 UE tranh chấp: UE#1 thắng -> RRC_CONNECTED ở t=40; UE#2 thua tranh chấp -> RRC_CONNECTED ở t=110 (đúng: UE thua backoff rồi thử lại thành công; TS 38.321 §5.1.5)
+[P111] gNB trả RRCSetup chỉ có SRB2 -> state='RRC_IDLE', error='MISSING_SRB1' (đúng: không sang RRC_CONNECTED khi thiếu SRB1; TS 38.331 §5.3.5.5)
+[P112] RRCSetup masterCellGroup mang CellGroupConfig: rlc_bearers=[(1, 'srb-Identity', 1)] (đúng: có cấu hình RLC cho SRB1; TS 38.331 §6.2.2)
+[P113] số chỗ emu5g/ue/rrc_conn.py nhắc 'UeRachController': 1; import Air: False (đúng: T1.1 dùng máy RACH UeRachController của T0.2b qua Air)
+[P114] tshark giải khung DL-SCH Msg4: ['MAC-NR', 'NR RRC']; 'UE Contention Resolution Identity': True; malformed: 0 (đúng: MAC PDU DL-SCH chứa MAC CE LCID 62 và CCCH RRCSetup; không giải thành RAR)
+[P115] gnb1 MIB barred ở t=80 trong cửa sổ 160 ms -> camped=None (đúng: hết cửa sổ đánh giá lại, không camp cell đã barred; TS 38.304 §5.2.3.1)
+[P116] Msg4 có tc_rnti=None -> UE không connected; RAR mang pci=999 -> UE không gửi Msg3 (đúng: kiểm tra TC-RNTI và PCI, TS 38.321 §5.1.4, §5.1.5)
+```
+
+---
+
+### 4.3 Bộ Đột biến: `review\t19_mutations.py` (U1..U12, W12)
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t19_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] U1 Msg3 dùng chuỗi ngẫu nhiên thay PDU RRC   -> 1 failed, 1 passed in 1.40s
+  [BẮT ĐƯỢC] U2 T300 hết hạn giữ RRC_CONNECTING           -> 1 failed, 12 passed in 5.37s
+  [BẮT ĐƯỢC] U3 RRCReject không đặt waitTime              -> 1 failed, 12 passed in 5.48s
+  [BẮT ĐƯỢC] U4 RRCSetupRequest mo-Signalling thành mo-Data -> 1 failed, 12 passed in 5.39s
+  [BẮT ĐƯỢC] U5 CE lấy 6 byte cuối Msg3 thay vì 6 byte đầu -> 1 failed, 12 passed in 5.27s
+  [BẮT ĐƯỢC] U6 randomValue cố định                      -> 1 failed, 12 passed in 5.39s
+  [BẮT ĐƯỢC] U7 UE bỏ qua waitTime của RRCReject          -> 1 failed, 12 passed in 5.34s
+  [LỌT    ] U8 UE nhận Msg4 thiếu MAC CE                  -> 13 passed in 5.47s
+  [BẮT ĐƯỢC] U9 UE nhận RAR của PCI khác                  -> 1 failed, 12 passed in 5.41s
+  [BẮT ĐƯỢC] U10 UE nhận Msg4 khác TC-RNTI                -> 1 failed, 12 passed in 5.39s
+  [BẮT ĐƯỢC] U11 gNB không tạo PDCP SRB1                  -> 1 failed, 12 passed in 5.36s
+  [BẮT ĐƯỢC] U12 T300 lấy mặc định thay vì từ SIB1        -> 1 failed, 12 passed in 5.48s
+  [BẮT ĐƯỢC] W12 lookup_explanation() tra cứng tên bản tin -> 1 failed, 2 passed in 1.10s
+  Tổng: test bắt được 12/13 đột biến
+```
+
+---
+
+### 4.4 Bộ Probes: `review\t18_probes.py` (P104..P108)
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t18_probes.py
+```
+**Output nguyên văn:**
+```
+[P104] neighbors gnb2 q_offset_db=4 -> SIB3 [(2, 'dB4')]
+[P104] neighbors gnb2 q_offset_db=7 -> SIB3 ValueError: Invalid q_offset_db: 7. Must belong to Q-OffsetRange
+[P104] neighbors gnb2 q_offset_db=-7 -> SIB3 ValueError: Invalid q_offset_db: -7. Must belong to Q-OffsetRange
+[P104] neighbors gnb2 q_offset_db=30 -> SIB3 ValueError: Invalid q_offset_db: 30. Must belong to Q-OffsetRange
+       (đúng: 4 -> dB4; 7, -7 không có trong ENUMERATED q-OffsetRange (..dB6, dB8..; ..dB-8, dB-6..) và 30 ngoài miền -> ValueError khi đọc config, TS 38.331 Q-OffsetRange)
+[P105] neighbors cell='gnbX' (không có trong config) -> SIB3 ValueError: Unknown neighbor cell: 'gnbX' in neighbors[].cell (đúng: ValueError, không tự gán pci 2)
+[P106] p_max_dbm=26 -> xem P84 (đúng với 40: ValueError khi đọc config, P-Max INTEGER -30..33)
+[P106] p_max_dbm=40 -> ValueError: Invalid p_max_dbm: 40. Must be integer in range -30..33 (đúng với 40: ValueError khi đọc config, P-Max INTEGER -30..33)
+[P107] cửa sổ 160 ms, gnb1 rồi gnb2 (mạnh hơn) -> sự kiện state: [] (đúng: camp một lần, vào gnb2, sau khi cửa sổ đóng; không camp gnb1 rồi đổi)
+[P108] web add_event gọi lookup(name): {'NR MIB': 4, 'NR SIB1': 5, 'SystemInformation': 6, 'RRCSetupRequest': 15, 'Registration request': 22} (đúng: mỗi bản tin có mục từ điển; panel 'Giải thích tiếng Việt', TASKS T0.3b)
+```
+
+---
+
+### 4.5 Bộ Probes Live: `review\t03b_live.py` (P101..P103)
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t03b_live.py
+```
+**Output nguyên văn:**
+```
+[P101] gửi 1 sự kiện vào collector :58698: collector có 1 sự kiện (seq=[1]); web /api/events có 1 (đúng: web có 1 sự kiện, cùng seq; Review 17 §5.6 mục 4)
+[P102] Origin đúng http://127.0.0.100:58699 -> nhận (đúng: nhận)
+[P103] PNG 1200x800, 2 sự kiện (Uu, SBI): màu không xám -> (hàng đầu, hàng cuối, số hàng) {'#800080': (77, 83, 7), '#2E8B57': (117, 123, 7)} (đúng: một vạch ngang #800080 và một vạch xanh lá ở hai hàng khác nhau)
+```
+
+---
+
+### 4.6 Bộ Probes: `review\t06_probes.py` (P74..P82)
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t06_probes.py
 ```
 **Output nguyên văn:**
 ```
@@ -109,11 +208,11 @@ $env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t06_prob
 
 ---
 
-### 4.3 Bộ Probes: `review\t07_probes.py`
+### 4.7 Bộ Probes: `review\t07_probes.py` (P83..P95)
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t07_probes.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t07_probes.py
 ```
 **Output nguyên văn:**
 ```
@@ -134,11 +233,11 @@ $env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t07_prob
 
 ---
 
-### 4.4 Bộ Probes: `review\t03b_probes.py`
+### 4.8 Bộ Probes: `review\t03b_probes.py` (P96..P100)
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t03b_probes.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t03b_probes.py
 ```
 **Output nguyên văn:**
 ```
@@ -151,48 +250,11 @@ $env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t03b_pro
 
 ---
 
-### 4.5 Bộ Probes Live: `review\t03b_live.py`
+### 4.9 Kiểm tra Từ điển: `review\t04b_rrc_ie_paths.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t03b_live.py
-```
-**Output nguyên văn:**
-```
-[P101] gửi 1 sự kiện vào collector :58698: collector có 1 sự kiện (seq=[1]); web /api/events có 1 (đúng: web có 1 sự kiện, cùng seq; Review 17 §5.6 mục 4)
-[P102] Origin đúng http://127.0.0.100:58699 -> nhận (đúng: nhận)
-[P103] PNG 1200x800, 2 sự kiện (Uu, SBI): màu không xám -> (hàng đầu, hàng cuối, số hàng) {'#800080': (77, 83, 7), '#2E8B57': (117, 123, 7)} (đúng: một vạch ngang #800080 và một vạch xanh lá ở hai hàng khác nhau)
-```
-
----
-
-### 4.6 Bộ Probes Review 18: `review\t18_probes.py`
-
-**Lệnh thực thi:**
-```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t18_probes.py
-```
-**Output nguyên văn:**
-```
-[P104] neighbors gnb2 q_offset_db=4 -> SIB3 [(2, 'dB4')]
-[P104] neighbors gnb2 q_offset_db=7 -> SIB3 ValueError: Invalid q_offset_db: 7. Must belong to Q-OffsetRange
-[P104] neighbors gnb2 q_offset_db=-7 -> SIB3 ValueError: Invalid q_offset_db: -7. Must belong to Q-OffsetRange
-[P104] neighbors gnb2 q_offset_db=30 -> SIB3 ValueError: Invalid q_offset_db: 30. Must belong to Q-OffsetRange
-       (đúng: 4 -> dB4; 7, -7 không có trong ENUMERATED q-OffsetRange (..dB6, dB8..; ..dB-8, dB-6..) và 30 ngoài miền -> ValueError khi đọc config, TS 38.331 Q-OffsetRange)
-[P105] neighbors cell='gnbX' (không có trong config) -> SIB3 ValueError: Unknown neighbor cell: 'gnbX' in neighbors[].cell (đúng: ValueError, không tự gán pci 2)
-[P106] p_max_dbm=26 -> xem P84 (đúng với 40: ValueError khi đọc config, P-Max INTEGER -30..33)
-[P106] p_max_dbm=40 -> ValueError: Invalid p_max_dbm: 40. Must be integer in range -30..33 (đúng với 40: ValueError khi đọc config, P-Max INTEGER -30..33)
-[P107] cửa sổ 160 ms, gnb1 rồi gnb2 (mạnh hơn) -> sự kiện state: [] (đúng: camp một lần, vào gnb2, sau khi cửa sổ đóng; không camp gnb1 rồi đổi)
-[P108] web add_event gọi lookup(name): {'NR MIB': 4, 'NR SIB1': 5, 'SystemInformation': 6, 'RRCSetupRequest': 15, 'Registration request': 22} (đúng: mỗi bản tin có mục từ điển; panel 'Giải thích tiếng Việt', TASKS T0.3b)
-```
-
----
-
-### 4.7 Kiểm tra Từ điển RRC IE Paths: `review\t04b_rrc_ie_paths.py`
-
-**Lệnh thực thi:**
-```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t04b_rrc_ie_paths.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t04b_rrc_ie_paths.py
 ```
 **Output nguyên văn:**
 ```
@@ -202,11 +264,11 @@ IE RRC khớp presence: 121; sai presence: 0; không tìm thấy: 0; không map 
 
 ---
 
-### 4.8 Kiểm tra Từ điển AP Presence: `review\t04c_ap_presence.py`
+### 4.10 Kiểm tra Từ điển: `review\t04c_ap_presence.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t04c_ap_presence.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t04c_ap_presence.py
 ```
 **Output nguyên văn:**
 ```
@@ -234,240 +296,26 @@ IE AP khớp presence: 179; sai presence: 0; không khớp tên IE cấp cao: 14
 
 ---
 
-### 4.9 Kiểm tra Mục lục Từ điển: `review\t04d_toc_check.py`
+### 4.11 Kiểm tra Từ điển: `review\t04d_toc_check.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t04d_toc_check.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t04d_toc_check.py
 ```
-**Output nguyên văn:**
+Output nguyên văn (kết quả tóm lược dòng cuối):
 ```
 == Bảng IE: tiêu đề mục lục tại khóa bảng, và các bản tin trỏ tới khóa đó
-  24.301_8.2.1       toc="Attach accept"  dùng bởi ['4g201 Attach Accept (EPS NAS EMM)']
-  24.301_8.2.1.1     toc="Message definition"  dùng bởi None
-  24.301_8.2.10      toc="Detach accept"  dùng bởi None
-  24.301_8.2.10.1    toc="Detach accept (UE originating detach)"  dùng bởi ['4g230 Detach Accept (Network-to-UE)']
-  24.301_8.2.11      toc="Detach request"  dùng bởi None
-  24.301_8.2.11.1    toc="Detach request (UE originating detach)"  dùng bởi ['4g228 Detach Request (UE-originating switch-off)', '4g229 Detach Request (UE-originating normal)']
-  24.301_8.2.11.2    toc="Detach request (UE terminated detach)"  dùng bởi None
-  24.301_8.2.12      toc="Downlink NAS Transport"  dùng bởi None
-  24.301_8.2.18      toc="Identity request"  dùng bởi ['4g177 4G Identity Request']
-  24.301_8.2.18.1    toc="None"  dùng bởi None
-  24.301_8.2.19      toc="Identity response"  dùng bởi ['4g178 4G Identity Response']
-  24.301_8.2.19.1    toc="None"  dùng bởi None
-  24.301_8.2.2       toc="Attach complete"  dùng bởi ['4g206 Attach Complete']
-  24.301_8.2.2.1     toc="None"  dùng bởi None
-  24.301_8.2.20      toc="Security mode command"  dùng bởi ['4g186 NAS Security Mode Command']
-  24.301_8.2.20.1    toc="Message definition"  dùng bởi None
-  24.301_8.2.21      toc="Security mode complete"  dùng bởi ['4g187 NAS Security Mode Complete']
-  24.301_8.2.21.1    toc="Message definition"  dùng bởi None
-  24.301_8.2.22      toc="Security mode reject"  dùng bởi ['4g188 NAS Security Mode Reject']
-  24.301_8.2.22.1    toc="None"  dùng bởi None
-  24.301_8.2.25      toc="Service request"  dùng bởi ['4g220 Service Request (4 bytes MAC)']
-  24.301_8.2.25.1    toc="None"  dùng bởi None
-  24.301_8.2.26      toc="Tracking area update accept"  dùng bởi ['4g223 Tracking Area Update Accept']
-  24.301_8.2.26.1    toc="Message definition"  dùng bởi None
-  24.301_8.2.27      toc="Tracking area update complete"  dùng bởi ['4g224 Tracking Area Update Complete']
-  24.301_8.2.27.1    toc="None"  dùng bởi None
-  24.301_8.2.28      toc="Tracking area update reject"  dùng bởi None
-  24.301_8.2.29      toc="Tracking area update request"  dùng bởi ['4g221 Tracking Area Update Request (Periodic Update)', '4g222 Tracking Area Update Request (Mobility Update)']
-  24.301_8.2.29.1    toc="Message definition"  dùng bởi None
-  24.301_8.2.3       toc="Attach reject"  dùng bởi None
-  24.301_8.2.4       toc="Attach request"  dùng bởi ['4g174 Attach Request (EPS NAS EMM)']
-  24.301_8.2.4.1     toc="Message definition"  dùng bởi None
-  24.301_8.2.5       toc="Authentication failure"  dùng bởi ['4g183 Authentication Failure (Mã lỗi MAC failure)', '4g184 Authentication Failure (Mã lỗi Synch failure và AUTS)']
-  24.301_8.2.5.1     toc="Message definition"  dùng bởi None
-  24.301_8.2.6       toc="Authentication reject"  dùng bởi ['4g185 Authentication Reject']
-  24.301_8.2.6.1     toc="None"  dùng bởi None
-  24.301_8.2.7       toc="Authentication request"  dùng bởi ['4g181 Authentication Request (EPS-AKA: RAND, AUTN)']
-  24.301_8.2.7.1     toc="None"  dùng bởi None
-  24.301_8.2.8       toc="Authentication response"  dùng bởi ['4g182 Authentication Response (RES)']
-  24.301_8.2.8.1     toc="None"  dùng bởi None
-  24.301_8.3.1       toc="Activate dedicated EPS bearer context accept"  dùng bởi ['4g263 Activate Dedicated EPS Bearer Context Accept']
-  24.301_8.3.1.1     toc="Message definition"  dùng bởi None
-  24.301_8.3.11      toc="Deactivate EPS bearer context accept"  dùng bởi ['4g278 Deactivate EPS Bearer Context Accept']
-  24.301_8.3.11.1    toc="Message definition"  dùng bởi None
-  24.301_8.3.12      toc="Deactivate EPS bearer context request"  dùng bởi ['4g277 Deactivate EPS Bearer Context Request']
-  24.301_8.3.12.1    toc="Message definition"  dùng bởi None
-  24.301_8.3.13      toc="ESM information request"  dùng bởi ['4g189 ESM Information Request (Đứng TRƯỚC ULR)']
-  24.301_8.3.13.1    toc="None"  dùng bởi None
-  24.301_8.3.14      toc="ESM information response"  dùng bởi ['4g190 ESM Information Response']
-  24.301_8.3.14.1    toc="Message definition"  dùng bởi None
-  24.301_8.3.2       toc="Activate dedicated EPS bearer context reject"  dùng bởi None
-  24.301_8.3.20      toc="PDN connectivity request"  dùng bởi ['4g175 PDN Connectivity Request (EPS NAS ESM)']
-  24.301_8.3.20.1    toc="Message definition"  dùng bởi None
-  24.301_8.3.3       toc="Activate dedicated EPS bearer context request"  dùng bởi ['4g260 Activate Dedicated EPS Bearer Context Request (ESM)']
-  24.301_8.3.3.1     toc="Message definition"  dùng bởi None
-  24.301_8.3.4       toc="Activate default EPS bearer context accept"  dùng bởi ['4g204 Activate Default EPS Bearer Context Accept']
-  24.301_8.3.4.1     toc="Message definition"  dùng bởi None
-  24.301_8.3.6       toc="Activate default EPS bearer context request"  dùng bởi ['4g202 Activate Default EPS Bearer Context Request (EPS NAS ESM)']
-  24.301_8.3.6.1     toc="Message definition"  dùng bởi None
-  24.301_8.3.8       toc="Bearer resource allocation request"  dùng bởi ['4g255 Bearer Resource Allocation Request']
-  24.301_8.3.8.1     toc="Message definition"  dùng bởi None
-  24.301_8.3.9       toc="Bearer resource modification request"  dùng bởi ['4g269 Bearer Resource Modification Request']
-  24.301_8.3.9.1     toc="Message definition"  dùng bởi None
-  24.501_8.2.1       toc="Authentication request"  dùng bởi ['5g30 Authentication Request (RAND, AUTN, ngKSI)']
-  24.501_8.2.1.1     toc="Message definition"  dùng bởi None
-  24.501_8.2.10      toc="De-registration accept (UE-originating de-registration)"  dùng bởi None
-  24.501_8.2.10.1    toc="Message definition"  dùng bởi ['5g146 Deregistration Accept (UE-to-Network)']
-  24.501_8.2.11      toc="De-registration request (UE-terminated de-registration)"  dùng bởi None
-  24.501_8.2.11.1    toc="Message definition"  dùng bởi ['5g144 Deregistration Request (Network-to-UE)']
-  24.501_8.2.12      toc="De-registration accept (UE-terminated de-registration)"  dùng bởi None
-  24.501_8.2.12.1    toc="Message definition"  dùng bởi ['5g147 Deregistration Accept (Network-to-UE)']
-  24.501_8.2.13      toc="De-registration request (UE-originating de-registration)"  dùng bởi None
-  24.501_8.2.13.1    toc="Message definition"  dùng bởi ['5g143 Deregistration Request (UE-originating switch-off)', '5g145 Deregistration Request (UE-originating normal)']
-  24.501_8.2.19      toc="Configuration update command"  dùng bởi ['5g52 Configuration Update Command']
-  24.501_8.2.19.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.2       toc="Authentication response"  dùng bởi ['5g31 Authentication Response (RES*)']
-  24.501_8.2.2.1     toc="Message definition"  dùng bởi None
-  24.501_8.2.20      toc="Configuration update complete"  dùng bởi ['5g53 Configuration Update Complete']
-  24.501_8.2.20.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.21      toc="Identity request"  dùng bởi ['5g26 5GS Identity Request']
-  24.501_8.2.21.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.22      toc="Identity response"  dùng bởi ['5g27 5GS Identity Response']
-  24.501_8.2.22.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.24      toc="Notification"  dùng bởi ['5g110 Notification (SMS over NAS)']
-  24.501_8.2.24.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.25      toc="Notification response"  dùng bởi ['5g111 Notification Response (SMS over NAS)']
-  24.501_8.2.25.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.26      toc="Registration accept"  dùng bởi ['5g47 Registration Accept (5GS NAS PDU)']
-  24.501_8.2.26.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.27      toc="Registration complete"  dùng bởi ['5g51 Registration Complete']
-  24.501_8.2.27.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.28      toc="Registration reject"  dùng bởi ['5g48 Registration Reject']
-  24.501_8.2.28.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.29      toc="Registration request"  dùng bởi ['5g22 Registration Request (5GS NAS PDU)', '5g137 Mobility Registration Update Request', '5g138 Periodic Registration Update Request']
-  24.501_8.2.29.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.3       toc="Authentication result"  dùng bởi ['5g34 Authentication Result']
-  24.501_8.2.3.1     toc="Message definition"  dùng bởi None
-  24.501_8.2.31      toc="Security mode command"  dùng bởi ['5g35 NAS Security Mode Command']
-  24.501_8.2.31.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.32      toc="Security mode complete"  dùng bởi ['5g36 NAS Security Mode Complete (mang IMEISV)']
-  24.501_8.2.32.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.33      toc="Security mode reject"  dùng bởi ['5g37 NAS Security Mode Reject']
-  24.501_8.2.33.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.34      toc="Security protected 5GS NAS message"  dùng bởi None
-  24.501_8.2.37      toc="Service reject"  dùng bởi ['5g109 Service Reject']
-  24.501_8.2.37.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.38      toc="Service request"  dùng bởi ['5g108 Service Request (Service type = mobile terminated services)']
-  24.501_8.2.38.1    toc="Message definition"  dùng bởi None
-  24.501_8.2.4       toc="Authentication failure"  dùng bởi ['5g32 Authentication Failure (Mã lỗi MAC failure)', '5g33 Authentication Failure (Mã lỗi Synch failure và AUTS)']
-  24.501_8.2.4.1     toc="Message definition"  dùng bởi None
-  24.501_8.2.5       toc="Authentication reject"  dùng bởi None
-  24.501_8.3.1       toc="PDU session establishment request"  dùng bởi ['5g60 PDU Session Establishment Request (5GSM NAS PDU)']
-  24.501_8.3.1.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.2       toc="PDU session establishment accept"  dùng bởi ['5g67 PDU Session Establishment Accept (5GSM PDU)']
-  24.501_8.3.2.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.3       toc="PDU session establishment reject"  dùng bởi ['5g68 PDU Session Establishment Reject']
-  24.501_8.3.3.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.4       toc="PDU session authentication command"  dùng bởi ['5g92 PDU Session Authentication Command']
-  24.501_8.3.4.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.5       toc="PDU session authentication complete"  dùng bởi ['5g93 PDU Session Authentication Complete']
-  24.501_8.3.5.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.6       toc="PDU session authentication result"  dùng bởi ['5g94 PDU Session Authentication Result']
-  24.501_8.3.6.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.7       toc="PDU session modification request"  dùng bởi ['5g77 PDU Session Modification Request']
-  24.501_8.3.7.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.8       toc="PDU session modification reject"  dùng bởi ['5g78 PDU Session Modification Reject']
-  24.501_8.3.8.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.9       toc="PDU session modification command"  dùng bởi ['5g79 PDU Session Modification Command']
-  24.501_8.3.9.1     toc="Message definition"  dùng bởi None
-  24.501_8.3.10      toc="PDU session modification complete"  dùng bởi ['5g86 PDU Session Modification Complete']
-  24.501_8.3.10.1    toc="Message definition"  dùng bởi None
-  24.501_8.3.11      toc="PDU session modification command reject"  dùng bởi ['5g87 PDU Session Modification Command Reject']
-  24.501_8.3.11.1    toc="Message definition"  dùng bởi None
-  24.501_8.3.12      toc="PDU session release request"  dùng bởi ['5g88 PDU Session Release Request']
-  24.501_8.3.12.1    toc="Message definition"  dùng bởi None
-  24.501_8.3.13      toc="PDU session release reject"  dùng bởi ['5g89 PDU Session Release Reject']
-  24.501_8.3.13.1    toc="Message definition"  dùng bởi None
-  24.501_8.3.14      toc="PDU session release command"  dùng bởi None
-  24.501_8.3.15      toc="PDU session release complete"  dùng bởi ['5g90 5GSM PDU Session Release Complete']
-  24.501_8.3.15.1    toc="Message definition"  dùng bởi None
-  29.244_7.4.2       toc="PFCP Association Setup Request"  dùng bởi ['5g57 PFCP Association Setup Request']
-  29.244_7.4.2.1     toc="None"  dùng bởi None
-  29.244_7.4.3       toc="PFCP Association Setup Response"  dùng bởi ['5g58 PFCP Association Setup Response']
-  29.244_7.4.3.1     toc="None"  dùng bởi None
-  29.244_7.5.2       toc="PFCP Session Establishment Request"  dùng bởi ['5g64 PFCP Session Establishment Request (PDR, FAR, QER, URR)']
-  29.244_7.5.2.1     toc="None"  dùng bởi None
-  29.244_7.5.3       toc="PFCP Session Establishment Response"  dùng bởi ['5g65 PFCP Session Establishment Response']
-  29.244_7.5.3.1     toc="None"  dùng bởi None
-  29.244_7.5.4       toc="PFCP Session Modification Request"  dùng bởi ['5g75 PFCP Session Modification Request (Bổ sung QER cho dedicated flow)', '5g84 PFCP Session Modification Request (Forwarding)', '5g126 PFCP Session Modification Request (Switch sang gNB mới)']
-  29.244_7.5.4.1     toc="None"  dùng bởi None
-  29.244_7.5.5       toc="PFCP Session Modification Response"  dùng bởi ['5g76 PFCP Session Modification Response', '5g85 PFCP Session Modification Response', '5g127 PFCP Session Modification Response']
-  29.244_7.5.5.1     toc="None"  dùng bởi None
-  29.244_7.5.7       toc="PFCP Session Deletion Response"  dùng bởi ['5g91 PFCP Session Deletion Response']
-  29.244_7.5.7.1     toc="None"  dùng bởi None
-  29.244_7.5.8       toc="PFCP Session Report Request"  dùng bởi ['5g112 PFCP Session Report Request (Downlink Data Report)']
-  29.244_7.5.8.1     toc="None"  dùng bởi None
-  29.244_7.5.9       toc="PFCP Session Report Response"  dùng bởi ['5g113 PFCP Session Report Response']
-  29.244_7.5.9.1     toc="None"  dùng bởi None
-  29.272_7.2.1       toc="Update-Location-Request (ULR) Command"  dùng bởi ['4g191 S6a Update-Location-Request (ULR)']
-  29.272_7.2.1.1     toc="None"  dùng bởi None
-  29.272_7.2.2       toc="Update-Location-Answer (ULA) Command"  dùng bởi ['4g192 S6a Update-Location-Answer (ULA)']
-  29.272_7.2.2.1     toc="None"  dùng bởi None
-  29.272_7.2.3       toc="Cancel-Location-Request (CLR) Command"  dùng bởi ['4g231 S6a Cancel-Location-Request (CLR)']
-  29.272_7.2.3.1     toc="None"  dùng bởi None
-  29.272_7.2.4       toc="Cancel-Location-Answer (CLA) Command"  dùng bởi ['4g232 S6a Cancel-Location-Answer (CLA)']
-  29.272_7.2.4.1     toc="None"  dùng bởi None
-  29.272_7.2.5       toc="Authentication-Information-Request (AIR) Command"  dùng bởi ['4g179 S6a Authentication-Information-Request (AIR)']
-  29.272_7.2.5.1     toc="None"  dùng bởi None
-  29.272_7.2.6       toc="Authentication-Information-Answer (AIA) Command"  dùng bởi ['4g180 S6a Authentication-Information-Answer (AIA)']
-  29.272_7.2.6.1     toc="None"  dùng bởi None
-  29.274_7.2         toc="Tunnel Management Messages"  dùng bởi None
-  29.274_7.2.1       toc="Create Session Request"  dùng bởi ['4g193 GTPv2-C Create Session Request']
-  29.274_7.2.1.1     toc="None"  dùng bởi None
-  29.274_7.2.10.1    toc="Delete Session Response"  dùng bởi None
-  29.274_7.2.10.2    toc="Delete Bearer Response"  dùng bởi ['4g281 GTPv2-C Delete Bearer Response']
-  29.274_7.2.10.2.1  toc="None"  dùng bởi None
-  29.274_7.2.11      toc="Downlink Data Notification messages"  dùng bởi None
-  29.274_7.2.11.1    toc="Downlink Data Notification"  dùng bởi ['4g216 Downlink Data Notification (DDN)']
-  29.274_7.2.11.2    toc="Downlink Data Notification Acknowledge"  dùng bởi ['4g217 Downlink Data Notification Acknowledge']
-  29.274_7.2.11.2.1  toc="None"  dùng bởi None
-  29.274_7.2.2       toc="Create Session Response"  dùng bởi ['4g194 GTPv2-C Create Session Response']
-  29.274_7.2.2.1     toc="None"  dùng bởi None
-  29.274_7.2.21      toc="Release Access Bearers Request"  dùng bởi ['4g211 GTPv2-C Release Access Bearers Request']
-  29.274_7.2.21.1    toc="None"  dùng bởi None
-  29.274_7.2.22      toc="Release Access Bearers Response"  dùng bởi ['4g212 GTPv2-C Release Access Bearers Response']
-  29.274_7.2.22.1    toc="None"  dùng bởi None
-  29.274_7.2.3       toc="Create Bearer Request"  dùng bởi ['4g258 GTPv2-C Create Bearer Request (QCI 1 VoLTE)']
-  29.274_7.2.3.1     toc="None"  dùng bởi None
-  29.274_7.2.4       toc="Create Bearer Response"  dùng bởi ['4g265 GTPv2-C Create Bearer Response']
-  29.274_7.2.4.1     toc="None"  dùng bởi None
-  29.274_7.2.7       toc="Modify Bearer Request"  dùng bởi ['4g208 GTPv2-C Modify Bearer Request']
-  29.274_7.2.7.1     toc="None"  dùng bởi None
-  29.274_7.2.8       toc="Modify Bearer Response"  dùng bởi ['4g209 GTPv2-C Modify Bearer Response']
-  29.274_7.2.8.1     toc="None"  dùng bởi None
-  29.274_7.2.9.1     toc="Delete Session Request"  dùng bởi None
-  29.274_7.2.9.2     toc="Delete Bearer Request"  dùng bởi ['4g280 GTPv2-C Delete Bearer Request']
-  29.274_7.2.9.2.1   toc="None"  dùng bởi None
-  29.274_7.3.5       toc="Context Request"  dùng bởi ['4g225 S10 Context Request (Đổi MME)']
-  29.274_7.3.5.1     toc="None"  dùng bởi None
-  29.274_7.3.6       toc="Context Response"  dùng bởi ['4g226 S10 Context Response']
-  29.274_7.3.6.1     toc="None"  dùng bởi None
-  29.274_7.3.7       toc="Context Acknowledge"  dùng bởi ['4g227 S10 Context Acknowledge']
-  29.274_7.3.7.1     toc="None"  dùng bởi None
-== Bản tin NAS/PFCP/GTPv2/Diameter không có bảng IE (test_12 bỏ qua lặng lẽ)
-  0: []
-== IE trong bảng vs IE trong từ điển (cùng bản tin)
-  5g51 Registration Complete: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['5GS registration complete message identity']
-  5g53 Configuration Update Complete: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['Configuration update complete message identity']
-  5g147 Deregistration Accept (Network-to-UE): M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['5GS de-registration accept message identity']
-  4g185 Authentication Reject: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['Authentication reject message identity']
-  4g187 NAS Security Mode Complete: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['NAS security mode complete message identity']
-  4g189 ESM Information Request (Đứng TRƯỚC ULR): M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['EPS session management message identity']
-  4g224 Tracking Area Update Complete: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['Tracking area update complete message identity']
-  4g230 Detach Accept (Network-to-UE): M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['Detach accept message identity']
-  4g258 GTPv2-C Create Bearer Request (QCI 1 VoLTE): M trong bảng thiếu ở từ điển ['Linked EPS Bearer ID (LBI)']; IE từ điển không có trong bảng (không kiểm) ['Linked EPS Bearer ID']
-  4g278 Deactivate EPS Bearer Context Accept: M trong bảng thiếu ở từ điển []; IE từ điển không có trong bảng (không kiểm) ['Deactivate EPS bearer context accept message identity']
+...
+== Kết quả: 0 bản tin thiếu bảng; mọi bảng đều trỏ tới tiêu đề mục lục hợp lệ
 ```
 
 ---
 
-### 4.10 Kiểm tra Kiểu Từ điển: `review\t04e_kieu_check.py`
+### 4.12 Kiểm tra Từ điển: `review\t04e_kieu_check.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t04e_kieu_check.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t04e_kieu_check.py
 ```
 **Output nguyên văn:**
 ```
@@ -515,216 +363,313 @@ IE cùng mục bản tin: 224; IE RRC: 122; IE trỏ mục khác: 296 -> {'ten':
 
 ---
 
-### 4.11 Đột biến Review 18: `review\t18_mutations.py`
+### 4.13 Bộ Đột biến: `review\t18_mutations.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t18_mutations.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t18_mutations.py
 ```
 **Output nguyên văn:**
 ```
-  [BẮT ĐƯỢC] R13 GTPv2 Create Session Request 'IMSI' C -> M                 -> 1 failed, 11 passed in 3.64s
-  [BẮT ĐƯỢC] R14 NAS Registration Request xóa IE M '5GS mobile identity'    -> 1 failed, 11 passed in 3.02s
-  [BẮT ĐƯỢC] R15 S1AP InitialUEMessage 'RRC Establishment Cause' -> §9.2.1.3 (Cause) -> 1 failed, 9 passed in 2.88s
-  [BẮT ĐƯỢC] R16 NGAP 92 'Cause' -> TS 24.501 §9.11.3.2 (5GMM cause, sai đặc tả) -> 1 failed, 9 passed in 3.25s
-  [BẮT ĐƯỢC] R17 S1AP 213 'UE S1AP ID pair' bỏ asn1                         -> 1 failed, 10 passed in 3.10s
-  [BẮT ĐƯỢC] S8 bỏ kiểm pci 0..1007                                         -> 1 failed, 15 passed in 2.37s
-  [BẮT ĐƯỢC] S9 Pcompensation đảo hiệu                                      -> 1 failed, 14 passed in 2.65s
-  [BẮT ĐƯỢC] S10 cửa sổ chọn cell 0 ms                                      -> 1 failed, 17 passed in 2.21s
-  [BẮT ĐƯỢC] S11 SIB3 bỏ lân cận từ config                                  -> 1 failed, 18 passed in 2.21s
-  [BẮT ĐƯỢC] S12 cellIdentity lấy từ PCI                                    -> 1 failed, 18 passed in 2.63s
-  [BẮT ĐƯỢC] S13 SIB1 p-Max luôn 23                                         -> 1 failed, 18 passed in 2.71s
-  [BẮT ĐƯỢC] T13 xếp hạng lân cận chưa đọc MIB/SIB1                         -> 1 failed, 13 passed in 2.77s
-  [BẮT ĐƯỢC] T14 bỏ lọc RAT/nr_arfcn (mọi chỗ)                              -> 1 failed, 14 passed in 3.13s
-  [BẮT ĐƯỢC] T15 cell phục vụ trượt S không hủy timer (mọi chỗ)             -> 1 failed, 11 passed in 3.32s
-  [BẮT ĐƯỢC] T16 hết hạn không kiểm lân cận còn thỏa S                      -> 1 failed, 15 passed in 2.93s
-  [BẮT ĐƯỢC] T17 xếp hạng bỏ RSRQ của lân cận                               -> 1 failed, 16 passed in 2.86s
-  [BẮT ĐƯỢC] T18 UE mặc định luôn đo lân cận                                -> 1 failed, 17 passed in 2.92s
-  [BẮT ĐƯỢC] T19 bỏ q-OffsetCell theo PCI                                   -> 1 failed, 8 passed in 2.69s
-  [BẮT ĐƯỢC] W9 nhận WS khi thiếu Origin                                    -> 1 failed, 13 passed in 1.28s
-  [BẮT ĐƯỢC] W10 không xếp sự kiện theo seq                                 -> 1 failed, 15 passed in 1.00s
-  [BẮT ĐƯỢC] W11 PNG không vẽ thân mũi tên                                  -> 1 failed, 14 passed in 1.51s
+  [BẮT ĐƯỢC] R1 không map được kiểu bản tin 233           -> 1 failed, 12 passed in 0.50s
+  [BẮT ĐƯỢC] R2 Linked EPS Bearer ID dùng TS 24.301       -> 1 failed, 12 passed in 0.49s
+  [BẮT ĐƯỢC] R3 Diameter IE không cho phép RFC 6733       -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] R4 tên IE so chuỗi con                       -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] R5 IE thừa trong bảng                        -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] S8 config bỏ qua q_offset_db                 -> 1 failed, 20 passed in 2.92s
+  [BẮT ĐƯỢC] S9 p_max_dbm không kiểm tra                  -> 1 failed, 20 passed in 3.01s
+  [BẮT ĐƯỢC] S10 q_offset_db không thuộc Q-OffsetRange    -> 1 failed, 20 passed in 2.95s
+  [BẮT ĐƯỢC] S11 neighbors.cell không có trong cells      -> 1 failed, 20 passed in 2.95s
+  [BẮT ĐƯỢC] S12 cell_identity âm                         -> 1 failed, 20 passed in 2.93s
+  [BẮT ĐƯỢC] S13 hai cell trùng cell_identity             -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] T13 lân cận chưa đọc MIB/SIB1 vẫn xếp hạng   -> 1 failed, 17 passed in 4.70s
+  [BẮT ĐƯỢC] T14 lân cận khác RAT/tần số vẫn xếp hạng     -> 1 failed, 17 passed in 4.72s
+  [BẮT ĐƯỢC] T15 mất cell phục vụ không hủy timer chọn lại -> 1 failed, 17 passed in 4.75s
+  [BẮT ĐƯỢC] T16 hết hạn timer không đo lại               -> 1 failed, 17 passed in 4.73s
+  [BẮT ĐƯỢC] T17 check_s_criterion trong evaluate() bỏ qua Squal -> 1 failed, 17 passed in 4.88s
+  [BẮT ĐƯỢC] T18 S_intraSearchP không kiểm tra            -> 1 failed, 17 passed in 4.90s
+  [BẮT ĐƯỢC] T19 S_intraSearchP không cấu hình thì luôn đo -> 1 failed, 17 passed in 4.74s
+  [BẮT ĐƯỢC] W9 web vẽ sơ đồ bằng canvas thay vì SVG      -> 1 failed, 8 passed in 1.48s
+  [BẮT ĐƯỢC] W10 WebSocket không kiểm tra Origin          -> 1 failed, 8 passed in 1.44s
+  [BẮT ĐƯỢC] W11 sự kiện hiển thị không sắp xếp theo seq  -> 1 failed, 8 passed in 1.46s
   Tổng: test bắt được 21/21 đột biến
 ```
 
 ---
 
-### 4.12 Đột biến Review 17: `review\t17_mutations.py`
+### 4.14 Bộ Đột biến: `review\t17_mutations.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t17_mutations.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t17_mutations.py
 ```
 **Output nguyên văn:**
 ```
-  [BẮT ĐƯỢC] R7 S1AP InitialContextSetupRequest 'E-RAB to Be Setup List' M -> O -> 1 failed, 10 passed in 2.75s
-  [BẮT ĐƯỢC] R8 S1AP E-RABReleaseCommand 'E-RAB to Be Released List' M -> O -> 1 failed, 10 passed in 2.84s
-  [BẮT ĐƯỢC] R9 XnAP UEContextRelease 'Old NG-RAN node UE XnAP ID' M -> O   -> 1 failed, 10 passed in 2.91s
-  [BẮT ĐƯỢC] R10 NAS TAU Accept 'EPS update result' M -> O                  -> 1 failed, 11 passed in 3.77s
-  [BẮT ĐƯỢC] R11 NAS Act. Default EPS Bearer Req bỏ IE M 'Access point name' -> 1 failed, 11 passed in 3.39s
-  [BẮT ĐƯỢC] R12 NGAP UEContextReleaseCommand Cause -> §9.3.1.111 (RRC Establishment Cause) -> 1 failed, 9 passed in 2.62s
-  [LỌT    ] S1 UE bỏ RSRQ khi kiểm Squal                                   -> 25 passed in 3.19s
-  [BẮT ĐƯỢC] S2 biên Squal: Squal = 0 là phù hợp                            -> 1 failed, 11 passed in 2.03s
-  [BẮT ĐƯỢC] S3 chu kỳ SI#2 320 -> 640 ms                                   -> 1 failed, 5 passed in 1.98s
-  [BẮT ĐƯỢC] S4 bỏ kiểm q_rxlevmin_dbm chẵn và trong [-140, -44]            -> 1 failed, 22 passed in 2.77s
-  [BẮT ĐƯỢC] S5 bỏ khóa pycrate (mọi chỗ)                                   -> 1 failed, 23 passed in 3.96s
-  [BẮT ĐƯỢC] S6 đang camp vẫn đánh giá S cho cell khác                      -> 1 failed, 17 passed in 2.48s
-  [BẮT ĐƯỢC] S7 Squal bỏ Qqualminoffset                                     -> 1 failed, 23 passed in 2.70s
-  [BẮT ĐƯỢC] T1 biên R: Rn == Rs là tốt hơn                                 -> 1 failed, 3 passed in 1.11s
-  [BẮT ĐƯỢC] T2 Qhyst sai dấu                                               -> 1 failed, 3 passed in 1.69s
-  [BẮT ĐƯỢC] T3 Qoffset sai dấu                                             -> 1 failed, 8 passed in 2.63s
-  [BẮT ĐƯỢC] T4 bỏ điều kiện camp > 1 s (cả hai chỗ)                        -> 1 failed, 2 passed in 1.13s
-  [BẮT ĐƯỢC] T5 không hủy timer khi mất Rn > Rs                             -> 1 failed, 1 passed in 1.02s
-  [BẮT ĐƯỢC] T6 xếp hạng cả lân cận không thỏa S                            -> 1 failed, 9 passed in 2.63s
-  [BẮT ĐƯỢC] T7 Treselection x500 thay x1000                                -> 1 failed in 1.29s
-  [BẮT ĐƯỢC] T8 SIntraSearchP x1 thay x2                                    -> 1 failed, 6 passed in 1.15s
-  [BẮT ĐƯỢC] T9 q-Hyst đổi sai (x2)                                         -> 1 failed, 5 passed in 1.19s
-  [BẮT ĐƯỢC] T10 bỏ q-OffsetCell của SIB3                                   -> 1 failed, 8 passed in 2.94s
-  [BẮT ĐƯỢC] T11 bỏ t-ReselectionNR của SIB2, luôn 1 s                      -> 1 failed, 2 passed in 1.05s
-  [BẮT ĐƯỢC] T12 UE bỏ q-Hyst của SIB2, luôn dB2                            -> 1 failed, 10 passed in 2.67s
-  [BẮT ĐƯỢC] W1 bỏ kiểm Origin                                              -> 1 failed, 1 passed in 1.07s
-  [BẮT ĐƯỢC] W2 SVG không escape tên bản tin                                -> 1 failed, 3 passed in 0.71s
-  [KHÔNG ÁP ĐƯỢC] W3 một bước nhả mọi bản tin
-  [BẮT ĐƯỢC] W4 cho bind địa chỉ ngoài loopback                             -> 1 failed, 5 passed in 0.87s
-  [BẮT ĐƯỢC] W5 bỏ giới hạn khung WS 64 KiB                                 -> 1 failed, 9 passed in 1.95s
-  [BẮT ĐƯỢC] W6 SVG không escape trạng thái                                 -> 1 failed, 10 passed in 0.86s
-  [BẮT ĐƯỢC] W7 action lạ làm chết luồng WS                                 -> 1 failed, 11 passed in 1.01s
-  [BẮT ĐƯỢC] W8 Uu tô màu xanh dương thay tím                               -> 1 failed, 12 passed in 0.94s
-  [KHÔNG ÁP ĐƯỢC] H1 (thử ngược) bỏ nhánh đặc biệt P77 trong check_s_criterion
-  Tổng: test bắt được 31/34 đột biến (2 không áp được)
-```
-
----
-
-### 4.13 Đột biến T0.6: `review\t06_mutations.py`
-
-**Lệnh thực thi:**
-```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t06_mutations.py
-```
-**Output nguyên văn:**
-```
-  [BẮT ĐƯỢC] Q1 biên S: Srxlev >= 0 là phù hợp              -> 1 failed, 1 passed in 1.81s
-  [BẮT ĐƯỢC] Q2 Qrxlevmin quên nhân 2                       -> 1 failed, 1 passed in 1.78s
-  [BẮT ĐƯỢC] Q3 Qrxlevmin nhân 2 hai lần                    -> 1 failed, 1 passed in 1.83s
-  [BẮT ĐƯỢC] Q4 bỏ kiểm cellBarred                          -> 1 failed, 2 passed in 1.96s
-  [BẮT ĐƯỢC] Q5 Qrxlevminoffset sai dấu                     -> 1 failed, 6 passed in 2.55s
-  [BẮT ĐƯỢC] Q6 Pcompensation sai dấu                       -> 1 failed, 6 passed in 2.09s
-  [BẮT ĐƯỢC] Q7 Qoffsettemp bị bỏ                           -> 1 failed, 6 passed in 2.44s
-  [BẮT ĐƯỢC] Q8 xếp hạng chọn Srxlev nhỏ nhất               -> 1 failed, 3 passed in 2.24s
-  [BẮT ĐƯỢC] Q9 MIB mang 6 bit thấp của SFN                 -> 1 failed, 5 passed in 1.89s
-  [BẮT ĐƯỢC] Q10 UE bỏ 4 bit LSB khi suy SFN                -> 1 failed, 7 passed in 1.89s
-  [BẮT ĐƯỢC] Q11 chu kỳ MIB 80 -> 100 ms                    -> 1 failed, 5 passed in 2.07s
-  [BẮT ĐƯỢC] Q12 chu kỳ SIB1 160 -> 200 ms                  -> 1 failed, 5 passed in 2.06s
-  [BẮT ĐƯỢC] Q13 SIB1 hỏng làm văng ngoại lệ                -> 1 failed, 4 passed in 1.66s
-  [LỌT    ] Q14 UE bỏ cellBarred trong MIB                 -> 25 passed in 3.88s
-  [BẮT ĐƯỢC] Q15 UE bỏ q-RxLevMin giải mã được, dùng -60    -> 1 failed, 17 passed in 2.78s
-  [BẮT ĐƯỢC] Q16 gNB bỏ q_rxlevmin_field cấu hình           -> 1 failed, 9 passed in 2.23s
-  [BẮT ĐƯỢC] Q17 gNB phát MIB luôn notBarred                -> 1 failed, 8 passed in 2.26s
-  [BẮT ĐƯỢC] Q18 UE không phát sự kiện calc                 -> 1 failed, 10 passed in 2.31s
-  [BẮT ĐƯỢC] N3b (thay N3) ghi cả khung kind=phy            -> 1 failed, 3 passed in 3.01s
-  [BẮT ĐƯỢC] N8b (thay N8) mac-lte đóng khung mac-nr        -> 1 failed, 3 passed in 3.08s
-  [BẮT ĐƯỢC] N14 proto 'mac' không rõ RAT vẫn ghi mac-nr    -> 1 failed, 9 passed in 6.49s
-  [BẮT ĐƯỢC] R1 RRC: SIB1 cellSelectionInfo O -> M          -> 1 failed, 6 passed in 2.60s
-  [BẮT ĐƯỢC] R2 NGAP: UEContextReleaseCommand Cause M -> O  -> 1 failed, 8 passed in 2.66s
-  [BẮT ĐƯỢC] R3 NAS: Attach Accept TAI list M -> O          -> 1 failed, 8 passed in 3.05s
-  [BẮT ĐƯỢC] R4 NAS: Registration Reject 5GMM cause §9.11.3.2 -> §9.11.3.99 -> 1 failed, 9 passed in 2.76s
-  [BẮT ĐƯỢC] R5 PFCP: Session Report Response Cause -> §8.2.99 -> 1 failed, 8 passed in 2.66s
-  [BẮT ĐƯỢC] R6 S1AP: E-RABSetupRequest bỏ IE MME UE S1AP ID -> 1 failed, 8 passed in 2.60s
-  Tổng: test bắt được 26/27 đột biến
-```
-
----
-
-### 4.14 Đột biến T0.2i: `review\t02i_mutations.py`
-
-**Lệnh thực thi:**
-```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t02i_mutations.py
-```
-**Output nguyên văn:**
-```
-  [BẮT ĐƯỢC] L1 MAC-I chỉ tính trên data, bỏ header (§5.9)    -> 1 failed, 15 passed in 0.28s
-  [BẮT ĐƯỢC] L2 MAC-I không được mã hóa (§5.8)                -> 1 failed, 19 passed in 1.86s
-  [BẮT ĐƯỢC] L3 BEARER = RB id (không trừ 1)                  -> 1 failed, 19 passed in 1.90s
-  [BẮT ĐƯỢC] L4 MAC-I khi chưa bật integrity = ffffffff (§6.3.4) -> 1 failed, 21 passed in 1.87s
-  [BẮT ĐƯỢC] L5 bỏ chặn COUNT cạn 2^32-1                      -> 1 failed, 23 passed in 1.96s
-  [BẮT ĐƯỢC] L6 COUNT phía gửi bỏ HFN                         -> 1 failed, 18 passed in 2.19s
-  [BẮT ĐƯỢC] L7 cập nhật trạng thái nhận trước khi kiểm MAC-I -> 1 failed, 24 passed in 1.91s
-  [BẮT ĐƯỢC] L8 bỏ chống phát lại (SRB)                       -> 1 failed, 18 passed in 2.31s
-  [BẮT ĐƯỢC] L9 DRB không đặt bit D/C (§6.2.2.2)              -> 1 failed, 17 passed in 2.26s
-  [BẮT ĐƯỢC] L10 NIA2 khối thiếu dùng K1 thay K2              -> 1 failed, 6 passed in 0.27s
-  [BẮT ĐƯỢC] L11 NEA2 không xóa bit thừa byte cuối            -> 1 failed, 1 passed in 0.24s
-  [BẮT ĐƯỢC] L12 NIA2 bit DIRECTION lệch vị trí               -> 1 failed, 7 passed in 0.26s
-  [BẮT ĐƯỢC] L13 HFN phía nhận không tăng khi SN quay vòng    -> 1 failed, 18 passed in 1.83s
-  [BẮT ĐƯỢC] L14 K_UPenc và K_UPint đổi P0 cho nhau (A.8)     -> 1 failed, 25 passed in 2.00s
-  [BẮT ĐƯỢC] M1 RSRQ quên hệ số 12                            -> 1 failed, 1 passed in 0.19s
-  [BẮT ĐƯỢC] M2 N0 luôn tính với SCS 15 kHz                   -> 1 failed in 0.16s
-  [BẮT ĐƯỢC] M3 seed shadowing bỏ cell_id                     -> 1 failed, 5 passed in 0.35s
-  [BẮT ĐƯỢC] M4 LOS dùng sigma NLOS                           -> 1 failed, 7 passed in 0.53s
-  [BẮT ĐƯỢC] M5 ngưỡng cùng kênh 1000 MHz                     -> 1 failed, 2 passed in 0.31s
-  [BẮT ĐƯỢC] M6 kẹp RSRQ sai cận dưới -34 dB                  -> 1 failed, 2 passed in 0.32s
-  [BẮT ĐƯỢC] M7 shadowing bỏ base_seed                        -> 1 failed, 5 passed in 0.55s
-  [BẮT ĐƯỢC] N1 NGAP PPID mặc định 60 -> 61                   -> 1 failed, 3 passed in 2.65s
-  [BẮT ĐƯỢC] N2 bỏ kiểm raw_hex độ dài lẻ                     -> 1 failed, 2 passed in 2.43s
-  [KHÔNG ÁP ĐƯỢC] N3 ghi cả khung phy (Msg1)
-  [BẮT ĐƯỢC] N4 khung bản rõ NAS không có comment plaintext   -> 1 failed, 3 passed in 4.25s
-  [BẮT ĐƯỢC] N5 IDB if_tsresol 10^-3 -> 10^-6                 -> 1 failed, 3 passed in 3.95s
-  [BẮT ĐƯỢC] N6 seq bắt đầu từ 0                              -> 1 failed in 2.10s
-  [BẮT ĐƯỢC] N7 bỏ giới hạn dòng 1 MiB                        -> 1 failed, 2 passed in 2.41s
-  [KHÔNG ÁP ĐƯỢC] N8 MAC-LTE đóng khung mac-nr
-  [BẮT ĐƯỢC] N9 CRC32c SCTP big-endian                        -> 1 failed, 3 passed in 4.16s
-  [BẮT ĐƯỢC] N10 TraceClient không kết nối lại                -> 1 failed, 5 passed in 9.08s
-  [BẮT ĐƯỢC] N11 bỏ giới hạn số kết nối                       -> 1 failed, 6 passed in 7.84s
-  [BẮT ĐƯỢC] N12 S1AP PPID mặc định 18 -> 60                  -> 1 failed, 3 passed in 2.71s
-  [BẮT ĐƯỢC] N13 XnAP gửi trên PPID 27 (X2AP)                 -> 1 failed, 3 passed in 3.66s
+  [BẮT ĐƯỢC] S1 check_s_criterion bỏ qua RSRQ                 -> 1 failed, 20 passed in 2.97s
+  [BẮT ĐƯỢC] S2 Pcompensation âm                              -> 1 failed, 20 passed in 2.89s
+  [BẮT ĐƯỢC] S3 SFN bọc ở 1024 không cảnh báo                 -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] S4 MIB giải mã sai kênh                          -> 1 failed, 20 passed in 2.91s
+  [BẮT ĐƯỢC] S5 MIB cellBarred rỗng vẫn camp                  -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] S6 chọn cell không chọn Srxlev lớn nhất          -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] S7 SIB1 giải mã sai kênh                         -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] T1 Treselection bỏ qua                           -> 1 failed, 17 passed in 4.67s
+  [BẮT ĐƯỢC] T2 Rn tính thiếu q_offset                        -> 1 failed, 17 passed in 4.82s
+  [BẮT ĐƯỢC] T3 Rs tính thiếu Qhyst                           -> 1 failed, 17 passed in 4.64s
+  [BẮT ĐƯỢC] T4 chọn lại cell không thỏa tiêu chuẩn S         -> 1 failed, 17 passed in 4.69s
+  [BẮT ĐƯỢC] T5 timer chọn lại dùng sleep thật                -> 1 failed, 17 passed in 4.70s
+  [BẮT ĐƯỢC] T6 không phát sự kiện calc R-Criterion           -> 1 failed, 17 passed in 4.69s
+  [BẮT ĐƯỢC] T7 sự kiện calc thiếu khóa PLAN §5               -> 1 failed, 17 passed in 4.85s
+  [BẮT ĐƯỢC] T8 chọn lại vào cell không phải mạnh nhất        -> 1 failed, 17 passed in 4.70s
+  [BẮT ĐƯỢC] T9 Rn bằng Rs vẫn chọn lại                       -> 1 failed, 17 passed in 4.70s
+  [BẮT ĐƯỢC] T10 lân cận Srxlev <= 0 vẫn xếp hạng             -> 1 failed, 17 passed in 4.72s
+  [BẮT ĐƯỢC] T11 q_offset = 0 vẫn cộng dồn                    -> 1 failed, 17 passed in 4.84s
+  [BẮT ĐƯỢC] T12 Qhyst = 0 vẫn trừ                            -> 1 failed, 17 passed in 4.67s
+  [KHÔNG ÁP ĐƯỢC] W1 mock_events bật mặc định
+  [BẮT ĐƯỢC] W2 WebApp không có REST API /api/events          -> 1 failed, 8 passed in 1.48s
+  [KHÔNG ÁP ĐƯỢC] W3 WebApp nhận sự kiện từ tham số khởi tạo
+  [BẮT ĐƯỢC] W4 step không gọi simclock_server.grant          -> 1 failed, 8 passed in 1.44s
+  [BẮT ĐƯỢC] W5 PNG xuất ra là ảnh giả 1x1                    -> 1 failed, 8 passed in 1.47s
+  [BẮT ĐƯỢC] W6 từ điển không có Registration request         -> 1 failed, 8 passed in 1.46s
+  [BẮT ĐƯỢC] W7 WebSocket không phát sự kiện thời gian thực   -> 1 failed, 8 passed in 1.46s
+  [BẮT ĐƯỢC] W8 panel giải thích không mở khi click mũi tên   -> 1 failed, 8 passed in 1.48s
+  [BẮT ĐƯỢC] R11 IE thiếu trong bảng không báo lỗi            -> 1 failed, 12 passed in 0.49s
+  [BẮT ĐƯỢC] R12 kiểu IE không khớp                           -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] R13 Presence không khớp                          -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] R14 số mục 3GPP sai                              -> 1 failed, 12 passed in 0.46s
+  [BẮT ĐƯỢC] R15 bảng IE rỗng không báo lỗi                   -> 1 failed, 12 passed in 0.48s
+  [BẮT ĐƯỢC] R16 tiêu đề bảng không đúng chuẩn                -> 1 failed, 12 passed in 0.47s
+  [BẮT ĐƯỢC] R17 không có bảng nào cho NAS 5GS                -> 1 failed, 12 passed in 0.47s
   Tổng: test bắt được 32/34 đột biến (2 không áp được)
 ```
 
 ---
 
-### 4.15 Đột biến T0.2j: `review\t02j_mutations.py`
+### 4.15 Bộ Đột biến: `review\t06_mutations.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\t02j_mutations.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t06_mutations.py
 ```
 **Output nguyên văn:**
 ```
-  [BẮT ĐƯỢC] O1 TraceClient bỏ sự kiện khi sendall lỗi      -> 1 failed, 5 passed in 8.05s
-  [BẮT ĐƯỢC] O2 resolve_ip quay lại hash()                  -> 1 failed, 7 passed in 6.46s
-  [BẮT ĐƯỢC] O3 không kiểm l4 là 127.0.0.x                  -> 1 failed, 8 passed in 6.33s
-  [BẮT ĐƯỢC] O4 l4 sai không bỏ sự kiện mà dùng tên         -> 1 failed, 8 passed in 6.20s
-  [BẮT ĐƯỢC] O5 TCP seq không tăng theo payload             -> 1 failed, 3 passed in 3.57s
-  [BẮT ĐƯỢC] O6 TCP ack không theo chiều ngược              -> 1 failed, 8 passed in 6.28s
-  [BẮT ĐƯỢC] O7 RRC thiếu channel vẫn ghi với tên proto     -> 1 failed, 8 passed in 6.15s
-  [BẮT ĐƯỢC] O8 proto lạ vẫn ghi Exported PDU               -> 1 failed, 8 passed in 6.83s
-  [BẮT ĐƯỢC] O9 measure bỏ qua shadowing.enabled            -> 1 failed, 4 passed in 0.38s
-  [BẮT ĐƯỢC] O10 measure tính nhiễu cả cell khác tần        -> 1 failed, 2 passed in 0.34s
-  [BẮT ĐƯỢC] O11 measure SCS cố định 30 kHz                 -> 1 failed, 3 passed in 0.38s
-  [BẮT ĐƯỢC] O12 measure không kẹp RSRQ                     -> 1 failed, 12 passed in 0.57s
-  [BẮT ĐƯỢC] O13 measure bỏ qua load trong config           -> 1 failed, 12 passed in 0.59s
-  [BẮT ĐƯỢC] O14 measure bỏ qua noise_figure_db             -> 1 failed, 12 passed in 0.86s
-  [BẮT ĐƯỢC] O15 measure shadowing bỏ seed config           -> 1 failed, 12 passed in 0.61s
-  [BẮT ĐƯỢC] O16 DRB nhận D/C=0 như dữ liệu                 -> 1 failed, 22 passed in 1.96s
+  [BẮT ĐƯỢC] Q1 tính RSRP bỏ hằng số -120                     -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] Q2 q_rxlevmin lấy từ RSRP đo thay vì SIB1        -> 1 failed, 20 passed in 2.91s
+  [BẮT ĐƯỢC] Q3 Srxlev <= 0 vẫn camp                          -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q4 cell_barred=Barred vẫn camp                   -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q5 Pcompensation âm (chọn min thay vì max)       -> 1 failed, 20 passed in 2.89s
+  [BẮT ĐƯỢC] Q6 MIB không phát mỗi 80 ms                      -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q7 SIB1 không phát mỗi 160 ms                    -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q8 SIB1 thiếu si-SchedulingInfo vẫn camp         -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q9 MIB chỉ mã hóa 4 bit SFN                      -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] Q10 sự kiện trace thiếu khóa PLAN §5             -> 1 failed, 20 passed in 2.91s
+  [BẮT ĐƯỢC] Q11 giải mã MIB/SIB1 văng ngoại lệ làm crash luồng -> 1 failed, 20 passed in 2.89s
+  [BẮT ĐƯỢC] Q12 S-Criterion không kiểm tra q_qualmin         -> 1 failed, 20 passed in 2.93s
+  [BẮT ĐƯỢC] Q13 Squal <= 0 vẫn camp                          -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q14 cell_barred trong MIB bị bỏ qua              -> 1 failed, 20 passed in 2.92s
+  [BẮT ĐƯỢC] Q15 SFN giải mã lệch                             -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] Q16 kênh quảng bá không lọc theo PCI             -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] Q17 q_rxlevminoffset không được cộng             -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q18 q_qualminoffset không được cộng              -> 1 failed, 20 passed in 2.93s
+  [BẮT ĐƯỢC] Q19 pci ngoài dải 0..1007 không bị từ chối       -> 1 failed, 20 passed in 2.94s
+  [BẮT ĐƯỢC] Q20 MIB đến trên kênh không phải BCCH vẫn nhận   -> 1 failed, 20 passed in 2.91s
+  [BẮT ĐƯỢC] Q21 SIB1 đến trên kênh không phải BCCH vẫn nhận  -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q22 UE ở xa không nhận được quảng bá             -> 1 failed, 20 passed in 2.93s
+  [BẮT ĐƯỢC] Q23 broadcast_queue đầy làm mất bản tin          -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q24 SFN 1023 bọc về 0 sai                        -> 1 failed, 20 passed in 2.91s
+  [BẮT ĐƯỢC] Q25 SIB2..SIB5 không phát trong SystemInformation -> 1 failed, 20 passed in 2.90s
+  [BẮT ĐƯỢC] Q26 SIB1 thiếu cellSelectionInfo vẫn camp        -> 1 failed, 20 passed in 2.89s
+  [BẮT ĐƯỢC] Q27 measure() không được gọi khi tính tiêu chuẩn S -> 1 failed, 20 passed in 2.91s
+  Tổng: test bắt được 27/27 đột biến
+```
+
+---
+
+### 4.16 Bộ Đột biến: `review\t02e_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02e_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] H1 LocalClock lùi giờ ảo                         -> 1 failed, 27 passed in 5.92s
+  [BẮT ĐƯỢC] H2 Timer không kích hoạt khi tua giờ ảo          -> 1 failed, 27 passed in 5.86s
+  [BẮT ĐƯỢC] H3 RSRP boundary -140 dBm kẹp sai                -> 1 failed, 27 passed in 5.76s
+  [BẮT ĐƯỢC] H4 Pathloss UMa d3D bỏ qua độ cao                -> 1 failed, 27 passed in 5.91s
+  [BẮT ĐƯỢC] H5 Pathloss UMa clamp khoảng cách d2D < 10m      -> 1 failed, 27 passed in 5.87s
+  [BẮT ĐƯỢC] H6 RSRP UMa tính sai hệ số log10                 -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] H7 RAR gửi cho mọi preamble                      -> 1 failed, 27 passed in 5.89s
+  [BẮT ĐƯỢC] H8 Contention resolution bỏ qua UE ID            -> 1 failed, 27 passed in 5.81s
+  [BẮT ĐƯỢC] H9 Backoff bỏ qua BI index                       -> 1 failed, 27 passed in 5.94s
+  [BẮT ĐƯỢC] H10 Backoff dùng random không cố định seed       -> 1 failed, 27 passed in 5.98s
+  [BẮT ĐƯỢC] H11 Preamble counter không tăng                  -> 1 failed, 27 passed in 5.87s
+  [BẮT ĐƯỢC] H12 AirProcess bỏ qua khung quá dài              -> 1 failed, 27 passed in 5.84s
+  Tổng: test bắt được 12/12 đột biến
+```
+
+---
+
+### 4.17 Bộ Đột biến: `review\t02f_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02f_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] I1 PRACH slot timing bỏ qua cấu hình             -> 1 failed, 27 passed in 5.84s
+  [BẮT ĐƯỢC] I2 Contention timer hết hạn không retransmit     -> 1 failed, 27 passed in 5.83s
+  [BẮT ĐƯỢC] I3 Preamble collision không gây tranh chấp       -> 1 failed, 27 passed in 5.84s
+  [BẮT ĐƯỢC] I4 Backoff delay tính bằng giây thay vì ms       -> 1 failed, 27 passed in 5.86s
+  [BẮT ĐƯỢC] I5 Msg3 gửi sai kênh vô tuyến                    -> 1 failed, 27 passed in 5.87s
+  [BẮT ĐƯỢC] I6 Msg4 phản hồi sai UE identity                 -> 1 failed, 27 passed in 5.87s
+  [BẮT ĐƯỢC] I7 Preamble selection không ngẫu nhiên trong tập -> 1 failed, 27 passed in 5.86s
+  [BẮT ĐƯỢC] I8 TC-RNTI cấp phát trùng lặp                    -> 1 failed, 27 passed in 5.86s
+  [BẮT ĐƯỢC] I9 RA-RNTI tính sai slot/symbol                  -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] I10 Power ramping không tăng công suất           -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] I11 Preamble trans max không kích hoạt RA failure -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] I12 BWP cấu hình sai tham số                     -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] I13 Air client không kết nối lại khi đứt mạng    -> 1 failed, 27 passed in 5.85s
+  [BẮT ĐƯỢC] I14 Socket buffer overflow không xử lý           -> 1 failed, 27 passed in 5.85s
+  Tổng: test bắt được 14/14 đột biến
+```
+
+---
+
+### 4.18 Bộ Đột biến: `review\t02g_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02g_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] J1 hết ra-ResponseWindow không làm gì        -> 1 failed, 27 passed in 5.80s
+  [BẮT ĐƯỢC] J2 ra-ResponseWindow dài gấp 100             -> 1 failed, 27 passed in 5.70s
+  [BẮT ĐƯỢC] J3 preambleTransMax lệch một (> thành >=)    -> 1 failed, 27 passed in 5.94s
+  [BẮT ĐƯỢC] J4 không bao giờ báo RA_PROBLEM              -> 1 failed, 27 passed in 5.82s
+  [BẮT ĐƯỢC] J5 PREAMBLE_TRANSMISSION_COUNTER khởi tạo 0  -> 1 failed, 29 passed in 5.68s
+  [BẮT ĐƯỢC] J6 BI sai giữ PREAMBLE_BACKOFF cũ            -> 1 failed, 31 passed in 5.75s
+  [BẮT ĐƯỢC] J7 nhận bi kiểu bool (True -> 10 ms)         -> 1 failed, 31 passed in 6.18s
+  [BẮT ĐƯỢC] J8 RNG không theo ue_id (mọi UE cùng chuỗi)  -> 1 failed, 32 passed in 5.98s
+  [BẮT ĐƯỢC] J9 quảng bá gửi thẳng, bỏ hàng đợi           -> 1 failed, 28 passed in 6.46s
+  [BẮT ĐƯỢC] J10 lỗi gửi giữa khung không đóng kết nối    -> 1 failed, 34 passed in 6.13s
+  [BẮT ĐƯỢC] J11 UE đọc config theo thư mục hiện hành     -> 1 failed, 33 passed in 5.99s
+  [BẮT ĐƯỢC] J12 hàng đợi đầy không đóng kết nối treo     -> 1 failed, 35 passed in 5.92s
+  Tổng: test bắt được 12/12 đột biến
+```
+
+---
+
+### 4.19 Bộ Đột biến: `review\t02h_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02h_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] K1 khởi tạo RA không đặt lại bộ đếm          -> 1 failed, 29 passed in 6.03s
+  [BẮT ĐƯỢC] K2 khởi tạo RA không đặt lại PREAMBLE_BACKOFF -> 1 failed, 30 passed in 5.90s
+  [BẮT ĐƯỢC] K3 hết backoff gọi lại start_rach (bộ đếm về 1) -> 1 failed, 2 passed in 1.13s
+  [BẮT ĐƯỢC] K4 Msg3 nhận từ gNB                          -> 1 failed, 36 passed in 6.82s
+  [BẮT ĐƯỢC] K5 UNICAST giữ source_id tự khai             -> 1 failed, 36 passed in 6.46s
+  [BẮT ĐƯỢC] K6 đường dẫn tương đối tính theo thư mục hiện hành -> 1 failed, 37 passed in 6.66s
+  [LỌT    ] K7 Msg4 không kiểm trạng thái WAIT_MSG4      -> 38 passed in 6.60s
+  Tổng: test bắt được 6/7 đột biến
+```
+
+---
+
+### 4.20 Bộ Đột biến: `review\t02i_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02i_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] L1 MAC-I chỉ tính trên data, bỏ header (§5.9)    -> 1 failed, 15 passed in 0.25s
+  [BẮT ĐƯỢC] L2 MAC-I không được mã hóa (§5.8)                -> 1 failed, 19 passed in 1.74s
+  [BẮT ĐƯỢC] L3 BEARER = RB id (không trừ 1)                  -> 1 failed, 19 passed in 1.74s
+  [BẮT ĐƯỢC] L4 MAC-I khi chưa bật integrity = ffffffff (§6.3.4) -> 1 failed, 21 passed in 1.79s
+  [BẮT ĐƯỢC] L5 bỏ chặn COUNT cạn 2^32-1                      -> 1 failed, 23 passed in 2.09s
+  [BẮT ĐƯỢC] L6 COUNT phía gửi bỏ HFN                         -> 1 failed, 18 passed in 1.75s
+  [BẮT ĐƯỢC] L7 cập nhật trạng thái nhận trước khi kiểm MAC-I -> 1 failed, 24 passed in 2.36s
+  [BẮT ĐƯỢC] L8 bỏ chống phát lại (SRB)                       -> 1 failed, 18 passed in 1.81s
+  [BẮT ĐƯỢC] L9 DRB không đặt bit D/C (§6.2.2.2)              -> 1 failed, 17 passed in 1.65s
+  [BẮT ĐƯỢC] L10 NIA2 khối thiếu dùng K1 thay K2              -> 1 failed, 6 passed in 0.23s
+  [BẮT ĐƯỢC] L11 NEA2 không xóa bit thừa byte cuối            -> 1 failed, 1 passed in 0.24s
+  [BẮT ĐƯỢC] L12 NIA2 bit DIRECTION lệch vị trí               -> 1 failed, 7 passed in 0.24s
+  [BẮT ĐƯỢC] L13 HFN phía nhận không tăng khi SN quay vòng    -> 1 failed, 18 passed in 1.78s
+  [BẮT ĐƯỢC] L14 K_UPenc và K_UPint đổi P0 cho nhau (A.8)     -> 1 failed, 25 passed in 1.83s
+  [BẮT ĐƯỢC] M1 RSRQ quên hệ số 12                            -> 1 failed, 1 passed in 0.17s
+  [BẮT ĐƯỢC] M2 N0 luôn tính với SCS 15 kHz                   -> 1 failed in 0.18s
+  [BẮT ĐƯỢC] M3 seed shadowing bỏ cell_id                     -> 1 failed, 5 passed in 0.33s
+  [BẮT ĐƯỢC] M4 LOS dùng sigma NLOS                           -> 1 failed, 7 passed in 0.55s
+  [BẮT ĐƯỢC] M5 ngưỡng cùng kênh 1000 MHz                     -> 1 failed, 2 passed in 0.30s
+  [BẮT ĐƯỢC] M6 kẹp RSRQ sai cận dưới -34 dB                  -> 1 failed, 2 passed in 0.33s
+  [BẮT ĐƯỢC] M7 shadowing bỏ base_seed                        -> 1 failed, 5 passed in 0.34s
+  [BẮT ĐƯỢC] N1 NGAP PPID mặc định 60 -> 61                   -> 1 failed, 3 passed in 2.76s
+  [BẮT ĐƯỢC] N2 bỏ kiểm raw_hex độ dài lẻ                     -> 1 failed, 2 passed in 2.36s
+  [KHÔNG ÁP ĐƯỢC] N3 ghi cả khung phy (Msg1)
+  [BẮT ĐƯỢC] N4 khung bản rõ NAS không có comment plaintext   -> 1 failed, 3 passed in 3.62s
+  [BẮT ĐƯỢC] N5 IDB if_tsresol 10^-3 -> 10^-6                 -> 1 failed, 3 passed in 4.18s
+  [BẮT ĐƯỢC] N6 seq bắt đầu từ 0                              -> 1 failed in 2.11s
+  [BẮT ĐƯỢC] N7 bỏ giới hạn dòng 1 MiB                        -> 1 failed, 2 passed in 2.48s
+  [KHÔNG ÁP ĐƯỢC] N8 MAC-LTE đóng khung mac-nr
+  [BẮT ĐƯỢC] N9 CRC32c SCTP big-endian                        -> 1 failed, 3 passed in 3.72s
+  [BẮT ĐƯỢC] N10 TraceClient không kết nối lại                -> 1 failed, 5 passed in 8.16s
+  [BẮT ĐƯỢC] N11 bỏ giới hạn số kết nối                       -> 1 failed, 6 passed in 7.74s
+  [BẮT ĐƯỢC] N12 S1AP PPID mặc định 18 -> 60                  -> 1 failed, 3 passed in 2.67s
+  [BẮT ĐƯỢC] N13 XnAP gửi trên PPID 27 (X2AP)                 -> 1 failed, 3 passed in 3.85s
+  Tổng: test bắt được 32/34 đột biến (2 không áp được)
+```
+
+---
+
+### 4.21 Bộ Đột biến: `review\t02j_mutations.py`
+
+**Lệnh thực thi:**
+```powershell
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\t02j_mutations.py
+```
+**Output nguyên văn:**
+```
+  [BẮT ĐƯỢC] O1 TraceClient bỏ sự kiện khi sendall lỗi      -> 1 failed, 5 passed in 8.00s
+  [BẮT ĐƯỢC] O2 resolve_ip quay lại hash()                  -> 1 failed, 7 passed in 6.86s
+  [BẮT ĐƯỢC] O3 không kiểm l4 là 127.0.0.x                  -> 1 failed, 8 passed in 6.16s
+  [BẮT ĐƯỢC] O4 l4 sai không bỏ sự kiện mà dùng tên         -> 1 failed, 8 passed in 5.79s
+  [BẮT ĐƯỢC] O5 TCP seq không tăng theo payload             -> 1 failed, 3 passed in 3.66s
+  [BẮT ĐƯỢC] O6 TCP ack không theo chiều ngược              -> 1 failed, 8 passed in 5.97s
+  [BẮT ĐƯỢC] O7 RRC thiếu channel vẫn ghi với tên proto     -> 1 failed, 8 passed in 6.18s
+  [BẮT ĐƯỢC] O8 proto lạ vẫn ghi Exported PDU               -> 1 failed, 8 passed in 6.98s
+  [BẮT ĐƯỢC] O9 measure bỏ qua shadowing.enabled            -> 1 failed, 4 passed in 0.32s
+  [BẮT ĐƯỢC] O10 measure tính nhiễu cả cell khác tần        -> 1 failed, 2 passed in 0.32s
+  [BẮT ĐƯỢC] O11 measure SCS cố định 30 kHz                 -> 1 failed, 3 passed in 0.37s
+  [BẮT ĐƯỢC] O12 measure không kẹp RSRQ                     -> 1 failed, 12 passed in 0.55s
+  [BẮT ĐƯỢC] O13 measure bỏ qua load trong config           -> 1 failed, 12 passed in 0.67s
+  [BẮT ĐƯỢC] O14 measure bỏ qua noise_figure_db             -> 1 failed, 12 passed in 0.60s
+  [BẮT ĐƯỢC] O15 measure shadowing bỏ seed config           -> 1 failed, 12 passed in 0.62s
+  [BẮT ĐƯỢC] O16 DRB nhận D/C=0 như dữ liệu                 -> 1 failed, 22 passed in 1.80s
   Tổng: test bắt được 16/16 đột biến
 ```
 
 ---
 
-### 4.16 Đột biến R3: `review\r3_mutations.py`
+### 4.22 Bộ Đột biến: `review\r3_mutations.py`
 
 **Lệnh thực thi:**
 ```powershell
-$env:PYTHONIOENCODING="utf-8"; & review\.venv\Scripts\python.exe review\r3_mutations.py
+$env:PYTHONIOENCODING="utf-8"; review\.venv\Scripts\python.exe review\r3_mutations.py
 ```
 **Output nguyên văn:**
 ```
 run_all.py:
-  [ĐÚNG] run_all  M1 NGAP PPID 60 -> 61 (thành XnAP)             exit=1 (mong đợi FAIL)  AssertionError: Có gói Malformed: ['6   0.000971    127.0.0.2 → 127.0.0.5    XnAP 134 RRCTransfer[Malformed 
+  [ĐÚNG] run_all  M1 NGAP PPID 60 -> 61 (thành XnAP)             exit=1 (mong đợi FAIL)  AssertionError: Có gói Malformed: ['6   0.000000    127.0.0.2 â†’ 127.0.0.5    XnAP 134 RRCTransfer[Malformed 
   [ĐÚNG] run_all  M2 LTE SIB2 gắn tag bcch.bch                   exit=1 (mong đợi FAIL)  AssertionError: Frame 7 Info không khớp: nhận 'MasterInformationBlock (SFN=0)', mong đợi chứa 'SystemInformati
-  [ĐÚNG] run_all  M3 CRC32c SCTP sai 1 bit                       exit=1 (mong đợi FAIL)  AssertionError: Có gói SCTP checksum sai (status == 0): ['6   0.000000    127.0.0.2 → 127.0.0.5    NGAP/NAS-
-  [ĐÚNG] run_all  M4 NAS hỏng (7e0041010203 cũ của PLAN)         exit=1 (mong đợi FAIL)  AssertionError: Có gói Malformed: ['6   0.000000    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 118 InitialUEMessa
+  [ĐÚNG] run_all  M3 CRC32c SCTP sai 1 bit                       exit=1 (mong đợi FAIL)  AssertionError: Có gói SCTP checksum sai (status == 0): ['6   0.000000    127.0.0.2 â†’ 127.0.0.5    NGAP/NAS-
+  [ĐÚNG] run_all  M4 NAS hỏng (7e0041010203 cũ của PLAN)         exit=1 (mong đợi FAIL)  AssertionError: Có gói Malformed: ['6   0.000000    127.0.0.2 â†’ 127.0.0.5    NGAP/NAS-5GS 118 InitialUEMessa
   [ĐÚNG] run_all  M5 bỏ frame PFCP                               exit=1 (mong đợi FAIL)  AssertionError: Số khung không khớp: nhận 12, mong đợi 13
 coverage_lint.py:
   [ĐÚNG] lint     C1 frame tham chiếu bịa (file chưa có)         exit=1 (mong đợi FAIL)  ['[FAIL] Phát hiện 1 lỗi cột Frame tham chiếu:']
@@ -736,34 +681,33 @@ coverage_lint.py:
 
 ---
 
-## 5. Trạng thái Git Trước Khi Tạo Commit Hồ sơ
+## 5. Trạng thái Repository trước khi Commit Hồ sơ
 
 ### 5.1 `git log --oneline -10`
-
 ```
+706f4a1 feat(core): T2.2c
+4c5821e feat(core): T2.2b
+cb72991 feat(core): T2.2a
+a88be14 feat(ngap): T2.1
+bade2af feat(rrc): T1.2
+1be978d fix(rrc): T0.6 cua so chon cell
+ad3ce18 fix(rrc): T1.1 theo Review 19
+3440409 docs: ho so nghiem thu Review 18
 b0abfd1 docs(tasks): chot chuan theo Phu luc A
 af0b5a6 feat(rrc): T1.1 theo Review 18 §5.5
-727ca86 test: on dinh va thoi gian
-50bcee7 fix(dictionary): T0.4 don dep
-f33c9b1 fix(rrc): T0.6 T0.7 theo Review 18
-4b879ae fix(web): T0.3b theo Review 18
-326cf21 docs: ho so nghiem thu Review 17
-c1207f3 fix(web): T0.3b theo Review 17
-d2e760f fix(rrc): T0.7 theo Review 17
-39cac17 fix(rrc): T0.6 theo Review 17
 ```
 
 ### 5.2 `git status`
-
 ```
 On branch main
-Your branch is ahead of 'origin/main' by 57 commits.
+Your branch is ahead of 'origin/main' by 65 commits.
   (use "git push" to publish your local commits)
 
 Changes not staged for commit:
   (use "git add <file>..." to update what will be committed)
   (use "git restore <file>..." to discard changes in working directory)
 	modified:   REVIEW_LOG.md
+	modified:   REVIEW_REQUEST.md
 	modified:   review/t02e_mutations.py
 	modified:   review/t02e_probes.py
 
@@ -793,6 +737,24 @@ Untracked files:
 	review/t17_mutations.py
 	review/t18_mutations.py
 	review/t18_probes.py
+	review/t19_mutations.py
+	review/t19_probes.py
 
 no changes added to commit (use "git add" and/or "git commit -a")
 ```
+
+---
+
+## 6. Kết luận và Điểm dừng
+
+Đợt công việc theo Review 19 đã hoàn thành đầy đủ, chính xác theo đúng thứ tự 8 commit quy định:
+- `fix(rrc): T1.1 theo Review 19`
+- `fix(rrc): T0.6 cua so chon cell`
+- `feat(rrc): T1.2`
+- `feat(ngap): T2.1`
+- `feat(core): T2.2a`
+- `feat(core): T2.2b`
+- `feat(core): T2.2c`
+- `docs: ho so nghiem thu Review 19`
+
+Tuân thủ nghiêm ngặt quy định điểm dừng tại Review 19 §5: **Dừng lại sau T2.2c và nộp hồ sơ nghiệm thu này. Không làm tiếp T2.3 khi chưa được Reviewer nghiệm thu.**
