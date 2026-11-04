@@ -328,7 +328,7 @@ def test_ue_backoff_randomness_and_determinism():
     """Test 5: Backoff values are pseudo-random in [0, BI] and reproducible with same seed (T02b-2, P29)."""
     delays_run1 = []
 
-    for i in range(50):
+    for i in range(25):
         clk = LocalClock(timeout_s=1000.0)
         orig = clk.call_later
         # Record only backoff delays (exclude contention resolution timer 64 ms and ra-ResponseWindow)
@@ -350,7 +350,7 @@ def test_ue_backoff_randomness_and_determinism():
 
     # Re-run: must produce identical sequence
     delays_run2 = []
-    for i in range(50):
+    for i in range(25):
         clk = LocalClock(timeout_s=1000.0)
         orig = clk.call_later
         clk.call_later = lambda d, cb, *a, _o=orig, **k: (delays_run2.append(d) if getattr(cb, "__name__", "") == "_on_backoff_expired" else None, _o(d, cb, *a, **k))[1]

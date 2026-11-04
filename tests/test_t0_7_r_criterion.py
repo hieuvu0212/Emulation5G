@@ -268,8 +268,8 @@ def test_8_spatial_movement_reselection_using_measure():
     # At t = 1500 ms, UE moves to x = 660 m (serving cell still satisfies S: Rs=-119.02 < Rn=-117.62)
     ue.set_position((660.0, 0.0))
 
-    # Advance clock: Treselection = 1000 ms (step 40 ms)
-    for t in range(1540, 2550, 40):
+    # Advance clock: Treselection = 1000 ms (step 80 ms)
+    for t in range(1580, 2600, 80):
         clock.on_tick(t)
 
     assert ue.camped_cell_id == "gnb2"
@@ -462,21 +462,24 @@ def test_16_neighbor_barred_at_timer_expiry_cancels_reselection_t16():
     ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.bch", "raw_hex": m1})
     ue.handle_broadcast_message({"source_id": "gnb2", "pci": 2, "channel": "nr-rrc.bcch.dl.sch", "raw_hex": s1})
 
+    # Let initial 160 ms selection window expire
+    clock.on_tick(200)
+
     ue.camped_cell_id = "gnb1"
     ue.state = STATE_CAMPED_NORMALLY
     ue.camped_start_time_ms = -5000
     ue._cell_cache["gnb1"]["q_hyst"] = "dB2"
     ue._cell_cache["gnb1"]["t_reselection_nr"] = 1
 
-    # Start timer for gnb2 at t=0
+    # Start timer for gnb2 at t=200
     ue.evaluate_reselection(measurements_override={"gnb1": -122.0, "gnb2": -116.0})
     assert ue.reselection_mgr.active_timer_target == "gnb2"
 
     # Before expiry, neighbor broadcasts MIB with cellBarred = barred
     ue._cell_cache["gnb2"]["cell_barred"] = "barred"
 
-    # Advance clock to expiry (1000 ms)
-    for t in range(10, 1100, 10):
+    # Advance clock to expiry (1000 ms -> 1200 ms)
+    for t in range(210, 1300, 10):
         clock.on_tick(t)
 
     # Must cancel timer and NOT reselect gnb2

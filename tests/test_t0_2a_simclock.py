@@ -1267,16 +1267,16 @@ def test_g8_grant_exact_full_id_releases_later_request():
 
 def test_d9_repeating_tick_during_pause_prevents_fallback():
     """Kill D9: repeated TICK with same or lower timestamp keeps LocalClock alive during pause (PLAN §8.3 mục 4)."""
-    clock = LocalClock(timeout_s=0.5)
+    clock = LocalClock(timeout_s=0.25)
     try:
         # First tick syncs to 100 ms
         clock.on_tick(100)
         assert clock.now_ms() == 100
         assert not clock.is_fallback_mode()
 
-        # Master is paused at 100 ms and sends heartbeat TICK 100 every 0.1 s for 1.5 s (> 3x timeout_s)
+        # Master is paused at 100 ms and sends heartbeat TICK 100 every 0.05 s for 0.75 s (> 3x timeout_s)
         for _ in range(15):
-            time.sleep(0.1)
+            time.sleep(0.05)
             clock.on_tick(100)
             assert not clock.is_fallback_mode(), (
                 "LocalClock must not enter fallback while receiving repeated heartbeat TICKs during pause"
@@ -1286,7 +1286,7 @@ def test_d9_repeating_tick_during_pause_prevents_fallback():
 
         # Part 2: After recovering from fallback where local time > master time
         # Let clock timeout into fallback mode
-        time.sleep(0.6)
+        time.sleep(0.35)
         assert clock.is_fallback_mode(), "LocalClock must enter fallback after timeout"
         fb_time = clock.now_ms()
         assert fb_time >= 100
@@ -1296,8 +1296,8 @@ def test_d9_repeating_tick_during_pause_prevents_fallback():
         assert not clock.is_fallback_mode(), "LocalClock must exit fallback upon receiving master TICK"
 
         # Repeated lower ticks (50 ms) must keep LocalClock alive and prevent re-entering fallback
-        for _ in range(7):  # 0.7 s > 0.5 s timeout_s
-            time.sleep(0.1)
+        for _ in range(7):  # 0.35 s > 0.25 s timeout_s
+            time.sleep(0.05)
             clock.on_tick(50)
             assert not clock.is_fallback_mode(), (
                 "Repeating lower ticks after resync must prevent clock from re-entering fallback"
