@@ -26,12 +26,13 @@ from emu5g.common.sbi import SbiServer, make_problem_details
 from emu5g.crypto.kdf import derive_k_ausf, derive_res_star
 from emu5g.crypto.milenage import f1, f1star, f2345, f5star
 from emu5g.nas.suci import parse_suci
+from emu5g.udm.sidf import SubscriptionIdentifierDeconcealingFunction
 
 logger = logging.getLogger(__name__)
 
 UDM_DEFAULT_IP = "127.0.0.9"
 UDM_DEFAULT_PORT = 80
-SUPI_OR_SUCI_REGEX = re.compile(r"^(suci-.*|imsi-\d{5,15})$")
+SUPI_OR_SUCI_REGEX = re.compile(r"^(suci-.*|imsi-\d{5,15}|[0-9a-fA-F]{16,})$")
 
 
 class UdmServer(SbiServer):
@@ -42,10 +43,13 @@ class UdmServer(SbiServer):
         host: str = UDM_DEFAULT_IP,
         port: int = UDM_DEFAULT_PORT,
         subscribers_path: str = "data/subscribers.yaml",
+        keys_dir: str = "data/hn_keys",
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         super().__init__("UDM", host, port, trace_callback=trace_callback)
         self.subscribers_path = subscribers_path
+        self.keys_dir = keys_dir
+        self.sidf = SubscriptionIdentifierDeconcealingFunction(keys_dir=keys_dir)
         self.subscribers: Dict[str, Dict[str, Any]] = {}
         self.injected_rand: Optional[bytes] = None
         self._load_subscribers()
@@ -96,10 +100,9 @@ class UdmServer(SbiServer):
 
         # Resolve SUPI
         supi: Optional[str] = None
-        if supi_or_suci.startswith("suci-"):
+        if supi_or_suci.startswith("suci-") or (len(supi_or_suci) > 15 and not supi_or_suci.startswith("imsi-")):
             try:
-                suci_dict = parse_suci(supi_or_suci)
-                supi = suci_dict.get("supi")
+                supi = self.sidf.deconceal_suci(supi_or_suci)
             except Exception as e:
                 prob = make_problem_details(400, "SUCI_DECONCEAL_ERROR", str(e))
                 self.trace_http_response("127.0.0.8", 80, 400, "Bad Request", prob)

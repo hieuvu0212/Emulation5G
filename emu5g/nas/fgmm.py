@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional, Tuple
 from pycrate_mobile import TS24501_FGMM as FGMM
 from pycrate_mobile import TS24501_IE as IE
 
-from emu5g.nas.suci import build_suci_null, parse_suci
+from emu5g.nas.suci import build_suci, build_suci_null, build_suci_profile_a, parse_suci
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,10 @@ def build_registration_request(
     ngksi: int = 7,
     follow_on_req: bool = True,
     suci_bytes_override: Optional[bytes] = None,
+    suci_protection: str = "null",
+    hn_pub_bytes: Optional[bytes] = None,
+    hnpk_id: int = 1,
+    ephemeral_priv_override: Optional[bytes] = None,
 ) -> bytes:
     """Build raw NAS-PDU Registration Request (TS 24.501 §8.2.6, Table 8.2.6.1.1).
     
@@ -31,7 +35,7 @@ def build_registration_request(
     Mandatory IEs:
     - 5GS registration type: initial registration (1), FOR bit = 1 if follow_on_req else 0.
     - ngKSI: TSC 0, Value 7 (no key available).
-    - 5GS mobile identity: SUCI (null scheme with clear-text MSIN or override).
+    - 5GS mobile identity: SUCI (null scheme with clear-text MSIN or Profile A or override).
     - UE security capability (IEI 0x2E): 5G-EA0, 128-5G-EA2, 128-5G-IA2 (and 5G-IA0).
     """
     req = FGMM.FGMMRegistrationRequest()
@@ -47,7 +51,16 @@ def build_registration_request(
     if suci_bytes_override is not None:
         suci_data = suci_bytes_override
     else:
-        suci_data = build_suci_null(mcc=mcc, mnc=mnc, msin=msin, routing_ind=routing_ind)
+        suci_data = build_suci(
+            mcc=mcc,
+            mnc=mnc,
+            msin=msin,
+            routing_ind=routing_ind,
+            protection_scheme=suci_protection,
+            hn_pub_bytes=hn_pub_bytes,
+            hnpk_id=hnpk_id,
+            ephemeral_priv_override=ephemeral_priv_override,
+        )
     req["5GSID"]["V"].set_val(suci_data)
 
     # UE security capability (IEI 0x2E)

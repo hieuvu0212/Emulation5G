@@ -98,6 +98,9 @@ class UeRrcConnController:
         self.mcc: str = "001"
         self.mnc: str = "01"
         self.msin: str = "0000000001"
+        self.suci_protection: str = "null"
+        self.hnpk_id: int = 1
+        self.hn_pub_bytes: Optional[bytes] = None
 
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
@@ -442,6 +445,9 @@ class UeRrcConnController:
             msin=self.msin,
             ngksi=7,
             follow_on_req=True,
+            suci_protection=self.suci_protection,
+            hnpk_id=self.hnpk_id,
+            hn_pub_bytes=self.hn_pub_bytes,
         )
 
         if self.trace_callback:

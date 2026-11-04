@@ -1,0 +1,8 @@
+# Home Network Keys for Subscription Identifier De-concealing Function (SIDF / UDM)
+# WARNING: Test keys strictly from 3GPP TS 33.501 Annex C.4. For lab and conformance testing only.
+keys:
+  - id: 1
+    scheme: 1  # Profile A (Curve25519)
+    public_key: "5a8d38864820197c3394b92613b20b91633cbd897119273bf8e4a6f4eec0a650"
+    private_key: "c53c22208b61860b06c62e5406a7b330c2b577aa5558981510d128247d38bd1d"
+    description: "Normative test key pair from 3GPP TS 33.501 Annex C.4.3.1 for testing only"

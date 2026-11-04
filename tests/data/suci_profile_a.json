@@ -1,0 +1,20 @@
+{
+  "description": "Normative test vector for ECIES Profile A from 3GPP TS 33.501 Annex C.4.3.1",
+  "standard_version": "3GPP TS 33.501 V16.3.0 (2020-07) Annex C.4.3.1",
+  "source_url": "https://www.etsi.org/deliver/etsi_ts/133500_133599/133501/16.03.00_60/ts_133501v160300p.pdf",
+  "mcc": "274",
+  "mnc": "012",
+  "msin": "001002086",
+  "scheme_input_bcd_hex": "00012080f6",
+  "home_network_public_key_hex": "5a8d38864820197c3394b92613b20b91633cbd897119273bf8e4a6f4eec0a650",
+  "home_network_private_key_hex": "c53c22208b61860b06c62e5406a7b330c2b577aa5558981510d128247d38bd1d",
+  "ephemeral_private_key_hex": "c80949f13ebe61af4ebdbd293ea4f942696b9e815d7e8f0096bbf6ed7de62256",
+  "ephemeral_public_key_hex": "b2e92f836055a255837debf850b528997ce0201cb82adfe4be1f587d07d8457d",
+  "shared_secret_z_hex": "028ddf890ec83cdf163947ce45f6ec1a0e3070ea5fe57e2b1f05139f3e82422a",
+  "enc_key_hex": "2ba342cabd2b3b1e5e4e890da11b65f6",
+  "icb_hex": "e2622cb0cdd08204e721c8ea9b95a7c6",
+  "mac_key_hex": "d9846966fb7cf5fcf11266c5957dea60b83fff2b7c940690a4bfe57b1eb52bd2",
+  "ciphertext_hex": "cb02352410",
+  "mac_tag_hex": "cddd9e730ef3fa87",
+  "scheme_output_hex": "b2e92f836055a255837debf850b528997ce0201cb82adfe4be1f587d07d8457dcb02352410cddd9e730ef3fa87"
+}
