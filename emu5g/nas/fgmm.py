@@ -249,3 +249,93 @@ def decode_authentication_response(raw_bytes: bytes) -> Dict[str, Any]:
         "msg_type": msg_type,
         "res_star": res_star,
     }
+
+
+def build_authentication_failure(cause: int = 20, auts: Optional[bytes] = None) -> bytes:
+    """Build NAS Authentication Failure message (TS 24.501 §8.2.4).
+    
+    Security header type 0 (plain NAS message).
+    Mandatory:
+    - 5GMMCause (1 octet, #20 MAC failure, #21 Synch failure)
+    Optional:
+    - AUTS (IEI 0x30, 14 octets, only for cause #21 Synch failure)
+    """
+    fail = FGMM.FGMMAuthenticationFailure()
+    fail["5GMMHeader"]["SecHdr"].set_val(0)
+    fail["5GMMCause"]["V"].set_val(bytes([cause & 0xFF]))
+    if auts is not None and len(auts) == 14:
+        fail["AUTS"]["V"].set_val(auts)
+        fail["AUTS"].set_trans(False)
+    else:
+        fail["AUTS"].set_trans(True)
+    return fail.to_bytes()
+
+
+def decode_authentication_failure(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS Authentication Failure bytes."""
+    fail = FGMM.FGMMAuthenticationFailure()
+    fail.from_bytes(raw_bytes)
+
+    sec_hdr = fail["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = fail["5GMMHeader"]["Type"].get_val()
+    cause_val = fail["5GMMCause"].get_val()
+    cause = cause_val[0] if isinstance(cause_val, (list, tuple)) and len(cause_val) > 0 else 20
+
+    auts = None
+    if not fail["AUTS"].get_trans():
+        if "V" in fail["AUTS"]._by_name:
+            auts = fail["AUTS"]["V"].to_bytes()
+        else:
+            auts = fail["AUTS"].to_bytes()[2:]
+
+    return {
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "cause": cause,
+        "auts": auts,
+    }
+
+
+def build_authentication_reject() -> bytes:
+    """Build NAS Authentication Reject message (TS 24.501 §8.2.5)."""
+    rej = FGMM.FGMMAuthenticationReject()
+    rej["5GMMHeader"]["SecHdr"].set_val(0)
+    return rej.to_bytes()
+
+
+def decode_authentication_reject(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS Authentication Reject bytes."""
+    rej = FGMM.FGMMAuthenticationReject()
+    rej.from_bytes(raw_bytes)
+    return {
+        "sec_hdr": rej["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": rej["5GMMHeader"]["Type"].get_val(),
+    }
+
+
+def build_identity_request(id_type: int = 1) -> bytes:
+    """Build NAS Identity Request message (TS 24.501 §8.2.10).
+    
+    id_type: 1 = SUCI, 2 = 5G-GUTI, 3 = 5G-S-TMSI, 4 = IMEI.
+    """
+    id_req = FGMM.FGMMIdentityRequest()
+    id_req["5GMMHeader"]["SecHdr"].set_val(0)
+    id_req["5GSIDType"]["V"].set_val(id_type & 0x07)
+    return id_req.to_bytes()
+
+
+def decode_identity_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS Identity Request bytes."""
+    id_req = FGMM.FGMMIdentityRequest()
+    id_req.from_bytes(raw_bytes)
+    id_type_val = id_req["5GSIDType"].get_val()
+    if isinstance(id_type_val, (list, tuple)) and len(id_type_val) > 0:
+        first = id_type_val[0]
+        id_type = first[1] if isinstance(first, (list, tuple)) and len(first) > 1 else int(first)
+    else:
+        id_type = int(id_type_val)
+    return {
+        "sec_hdr": id_req["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": id_req["5GMMHeader"]["Type"].get_val(),
+        "id_type": id_type,
+    }

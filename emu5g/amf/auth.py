@@ -26,7 +26,11 @@ from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.crypto.kdf import derive_k_amf
 from emu5g.nas.fgmm import (
+    build_authentication_reject,
     build_authentication_request,
+    build_authentication_response,
+    build_identity_request,
+    decode_authentication_failure,
     decode_authentication_response,
 )
 
@@ -244,3 +248,80 @@ class AmfAuthController:
 
         logger.info(f"AMF: 5G-AKA authentication SUCCESS for {ctx.supi}, derived K_SEAF and K_AMF")
         return True
+
+    async def handle_authentication_failure(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+        send_nas_callback: Callable[[bytes], Any],
+        mcc: str = "001",
+        mnc: str = "01",
+    ) -> Dict[str, Any]:
+        """Process incoming NAS Authentication Failure (TS 24.501 §5.4.1.3.7).
+        
+        Handles:
+        - Cause #20 (MAC failure):
+            - If identified by 5G-GUTI: starts Identification (Identity Request SUCI).
+            - If identified by SUCI: ends with Authentication Reject.
+        - Cause #21 (Synch failure):
+            - Extracts AUTS and RAND.
+            - Calls AUSF with resynchronizationInfo -> UDM resynchronizes SQN.
+            - Retries authentication procedure with new vector.
+        """
+        self._cancel_t3560()
+
+        fail_dec = decode_authentication_failure(nas_pdu)
+        cause = fail_dec.get("cause", 20)
+        auts = fail_dec.get("auts")
+
+        if cause == 20:  # MAC failure
+            logger.warning(f"AMF: Received Authentication Failure cause #20 (MAC failure) for {ctx.supi or 'UE'}")
+            if ctx.fiveg_guti is not None:
+                # 5G-GUTI identified: run Identification procedure (§5.4.3)
+                logger.info("AMF: UE identified by 5G-GUTI; sending Identity Request (SUCI)")
+                id_req = build_identity_request(id_type=1)
+                res = send_nas_callback(id_req)
+                if asyncio.iscoroutine(res):
+                    await res
+                return {"action": "IDENTITY_REQUEST", "cause": 20}
+            else:
+                # SUCI identified: terminate with Authentication Reject
+                logger.info("AMF: UE identified by SUCI; sending Authentication Reject")
+                rej_nas = build_authentication_reject()
+                ctx.state = "5GMM-DEREGISTERED"
+                res = send_nas_callback(rej_nas)
+                if asyncio.iscoroutine(res):
+                    await res
+                return {"action": "AUTHENTICATION_REJECT", "cause": 20}
+
+        elif cause == 21:  # Synch failure
+            logger.warning(f"AMF: Received Authentication Failure cause #21 (Synch failure) for {ctx.supi or 'UE'}")
+            if not auts or len(auts) != 14 or not ctx.rand:
+                logger.error("AMF: Missing or invalid AUTS/RAND for synch failure")
+                rej_nas = build_authentication_reject()
+                res = send_nas_callback(rej_nas)
+                if asyncio.iscoroutine(res):
+                    await res
+                return {"action": "AUTHENTICATION_REJECT", "cause": 21}
+
+            # Resynchronization with AUSF / UDM
+            resync_info = {
+                "rand": ctx.rand.hex(),
+                "auts": auts.hex(),
+            }
+            logger.info("AMF: Resynchronizing SQN with AUSF/UDM")
+            success = await self.initiate_aka(
+                ctx=ctx,
+                send_nas_callback=send_nas_callback,
+                mcc=mcc,
+                mnc=mnc,
+                resync_info=resync_info,
+            )
+            return {"action": "RESYNCH_INITIATED", "success": success}
+
+        # Unknown cause
+        rej_nas = build_authentication_reject()
+        res = send_nas_callback(rej_nas)
+        if asyncio.iscoroutine(res):
+            await res
+        return {"action": "AUTHENTICATION_REJECT", "cause": cause}
