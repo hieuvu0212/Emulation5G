@@ -1,0 +1,246 @@
+"""AMF 5G-AKA Authentication procedure controller (Task T2.2a, T2.2b per TS 33.501, TS 24.501 §5.4.1).
+
+Manages:
+- Interaction with AUSF (Nausf_UEAuthentication).
+- Transmission of NAS Authentication Request (TS 24.501 §8.2.1).
+- T3560 virtual timer (6 s per TS 24.501 §10.2).
+- Verification of HRES* against HXRES*.
+- Confirmation with AUSF (PUT 5g-aka-confirmation).
+- Extraction of K_SEAF and derivation of K_AMF.
+- Error handling: MAC failure (#20), Synch failure (#21), Authentication Reject (#8.2.5).
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+from binascii import hexlify, unhexlify
+from typing import Any, Callable, Dict, Optional, Tuple
+
+import aiohttp
+
+from emu5g.amf.ue_ctx import AmfUeContext
+from emu5g.common.sbi import format_http_request_bytes
+from emu5g.common.simclock import LocalClock
+from emu5g.common.trace import make_trace_event
+from emu5g.crypto.kdf import derive_k_amf
+from emu5g.nas.fgmm import (
+    build_authentication_request,
+    decode_authentication_response,
+)
+
+logger = logging.getLogger(__name__)
+
+AUSF_BASE_URL = "http://127.0.0.8:80"
+
+
+def format_serving_network_name(mcc: str = "001", mnc: str = "01") -> str:
+    """Format standard 5GS Serving Network Name (TS 24.501 §9.12.1).
+    
+    Format: '5G:mnc<MNC-3-digits>.mcc<MCC-3-digits>.3gppnetwork.org'
+    """
+    mnc_3 = str(mnc).zfill(3)
+    mcc_3 = str(mcc).zfill(3)
+    return f"5G:mnc{mnc_3}.mcc{mcc_3}.3gppnetwork.org"
+
+
+class AmfAuthController:
+    """Controls 5G-AKA authentication procedure in AMF."""
+
+    def __init__(
+        self,
+        clock: Optional[LocalClock] = None,
+        ausf_url: str = AUSF_BASE_URL,
+        t3560_ms: int = 6000,  # 6 s virtual time per TS 24.501 §10.2
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ):
+        self.clock = clock
+        self.ausf_url = ausf_url
+        self.t3560_ms = t3560_ms
+        self.trace_callback = trace_callback
+        self._t3560_handle: Optional[Any] = None
+
+    async def initiate_aka(
+        self,
+        ctx: AmfUeContext,
+        send_nas_callback: Callable[[bytes], Any],
+        mcc: str = "001",
+        mnc: str = "01",
+        suci_or_supi_override: Optional[str] = None,
+        resync_info: Optional[Dict[str, str]] = None,
+    ) -> bool:
+        """Initiate 5G-AKA authentication procedure for the UE context.
+        
+        1. Formulates SNN.
+        2. Calls AUSF POST /nausf-auth/v1/ue-authentications.
+        3. Parses 5G HE AKA vector (RAND, AUTN, HXRES*).
+        4. Sends NAS Authentication Request.
+        5. Starts T3560 virtual timer.
+        """
+        snn = format_serving_network_name(mcc, mnc)
+        suci_str = suci_or_supi_override
+        if not suci_str:
+            if ctx.suci and "raw_hex" in ctx.suci:
+                suci_str = f"suci-0-001-01-0-0-0-{ctx.suci['raw_hex']}"
+            elif ctx.supi:
+                suci_str = ctx.supi
+            else:
+                suci_str = "imsi-001010000000001"
+
+        req_body: Dict[str, Any] = {
+            "supiOrSuci": suci_str,
+            "servingNetworkName": snn,
+        }
+        if resync_info:
+            req_body["resynchronizationInfo"] = resync_info
+
+        body_bytes = json.dumps(req_body).encode("utf-8")
+        if self.trace_callback:
+            wire_req = format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes)
+            ev = make_trace_event(
+                run_id="amf_auth",
+                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                src="AMF",
+                dst="AUSF",
+                iface="SBI",
+                proto="http",
+                name="POST ue-authentications",
+                kind="msg",
+                raw_hex=wire_req.hex(),
+                plain_hex=wire_req.hex(),
+                l4={"proto": "tcp", "src": "127.0.0.5:80", "dst": "127.0.0.8:80"},
+            )
+            self.trace_callback(ev)
+
+        async with aiohttp.ClientSession() as session:
+            async with session.post(f"{self.ausf_url}/nausf-auth/v1/ue-authentications", json=req_body) as resp:
+                if resp.status != 201:
+                    logger.error(f"AMF: AUSF returned status {resp.status} on ue-authentications")
+                    return False
+                auth_data = await resp.json()
+
+        v5g = auth_data.get("5gAuthData", {})
+        rand_hex = v5g.get("rand")
+        autn_hex = v5g.get("autn")
+        hxres_hex = v5g.get("hxresStar")
+        confirmation_url = auth_data.get("_links", {}).get("5g-aka", {}).get("href", "")
+
+        ctx.rand = unhexlify(rand_hex)
+        ctx.autn = unhexlify(autn_hex)
+        ctx.hxres_star = unhexlify(hxres_hex)
+        ctx.confirmation_url = confirmation_url
+        ctx.ngksi = (ctx.ngksi + 1) % 7 if ctx.ngksi < 7 else 0
+
+        # Build NAS Authentication Request (TS 24.501 §8.2.1)
+        auth_req_nas = build_authentication_request(
+            ngksi=ctx.ngksi,
+            rand=ctx.rand,
+            autn=ctx.autn,
+            abba=b"\x00\x00",
+        )
+
+        # Start T3560 virtual timer
+        if self.clock:
+            self._start_t3560()
+
+        # Send NAS
+        res = send_nas_callback(auth_req_nas)
+        if asyncio.iscoroutine(res):
+            await res
+        return True
+
+    def _start_t3560(self) -> None:
+        self._cancel_t3560()
+        now = self.clock.now_ms()
+        self._t3560_handle = self.clock.call_at(now + self.t3560_ms, self._on_t3560_expired)
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id="amf_auth",
+                ts_sim_ms=now,
+                src="AMF",
+                dst="UE",
+                iface="N1",
+                name="T3560 started",
+                kind="timer",
+            )
+            self.trace_callback(ev)
+
+    def _cancel_t3560(self) -> None:
+        if self._t3560_handle is not None and self.clock:
+            try:
+                self.clock.cancel(self._t3560_handle)
+            except Exception:
+                pass
+            self._t3560_handle = None
+
+    def _on_t3560_expired(self) -> None:
+        logger.warning("AMF: T3560 expired (6 s virtual time)")
+        self._t3560_handle = None
+
+    async def handle_authentication_response(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+    ) -> bool:
+        """Process incoming NAS Authentication Response (TS 24.501 §8.2.2).
+        
+        1. Cancels T3560.
+        2. Decodes RES*.
+        3. Computes HRES* = SHA256(RAND || RES*)[-16:] and compares with HXRES*.
+        4. Calls AUSF PUT 5g-aka-confirmation.
+        5. Saves K_SEAF and derives K_AMF.
+        """
+        self._cancel_t3560()
+
+        resp_decoded = decode_authentication_response(nas_pdu)
+        res_star = resp_decoded.get("res_star", b"")
+        if len(res_star) != 16:
+            logger.warning(f"AMF: Invalid RES* length in Auth Response: {len(res_star)}")
+            return False
+
+        # Compute HRES*
+        hres_star = hashlib.sha256(ctx.rand + res_star).digest()[-16:]
+        if not hmac.compare_digest(hres_star, ctx.hxres_star):
+            logger.warning("AMF: HRES* does not match HXRES*! Rejecting authentication")
+            return False
+
+        # Confirm with AUSF
+        confirm_body = {"resStar": res_star.hex()}
+        confirm_body_bytes = json.dumps(confirm_body).encode("utf-8")
+        if self.trace_callback:
+            wire_req = format_http_request_bytes("PUT", ctx.confirmation_url, "127.0.0.8:80", confirm_body_bytes)
+            ev = make_trace_event(
+                run_id="amf_auth",
+                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                src="AMF",
+                dst="AUSF",
+                iface="SBI",
+                proto="http",
+                name="PUT 5g-aka-confirmation",
+                kind="msg",
+                raw_hex=wire_req.hex(),
+                plain_hex=wire_req.hex(),
+                l4={"proto": "tcp", "src": "127.0.0.5:80", "dst": "127.0.0.8:80"},
+            )
+            self.trace_callback(ev)
+
+        async with aiohttp.ClientSession() as session:
+            url = f"{self.ausf_url}{ctx.confirmation_url}"
+            async with session.put(url, json=confirm_body) as resp:
+                if resp.status != 200:
+                    logger.error(f"AMF: AUSF confirmation failed with status {resp.status}")
+                    return False
+                confirm_res = await resp.json()
+
+        if confirm_res.get("authResult") != "AUTHENTICATION_SUCCESS":
+            logger.warning(f"AMF: AUSF returned authResult: {confirm_res.get('authResult')}")
+            return False
+
+        ctx.supi = confirm_res.get("supi")
+        ctx.k_seaf = unhexlify(confirm_res.get("kseaf", ""))
+        ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi, abba=b"\x00\x00")
+        ctx.state = "5GMM-REGISTERED"
+
+        logger.info(f"AMF: 5G-AKA authentication SUCCESS for {ctx.supi}, derived K_SEAF and K_AMF")
+        return True

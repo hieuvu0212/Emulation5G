@@ -1,0 +1,12 @@
+# 3GPP TS 35.208 Test Set 1 subscriber credentials for Emu5G simulation lab
+subscribers:
+  - supi: "imsi-001010000000001"
+    k: "465b5ce8b199b49faa5f0a2ee238a6bc"
+    opc: "cdc202d5123e20f62b6d676ac72cb318"
+    amf: "8000"
+    sqn: "000000000001"
+  - supi: "imsi-001010000000002"
+    k: "465b5ce8b199b49faa5f0a2ee238a6bc"
+    opc: "cdc202d5123e20f62b6d676ac72cb318"
+    amf: "8000"
+    sqn: "000000000001"

@@ -141,3 +141,111 @@ def decode_registration_request(raw_bytes: bytes) -> Dict[str, Any]:
         "ue_sec_cap": sec_cap_dict,
         "raw_hex": raw_bytes.hex(),
     }
+
+
+def build_authentication_request(
+    ngksi: int,
+    rand: bytes,
+    autn: bytes,
+    abba: bytes = b"\x00\x00",
+) -> bytes:
+    """Build NAS Authentication Request message (TS 24.501 §8.2.1).
+    
+    Security header type 0 (plain NAS message).
+    Mandatory:
+    - ngKSI (0..6)
+    - ABBA (default 0x0000)
+    - RAND (IEI 0x21, 16 octets)
+    - AUTN (IEI 0x20, 16 octets)
+    """
+    if len(rand) != 16:
+        raise ValueError(f"RAND must be 16 bytes, got {len(rand)}")
+    if len(autn) != 16:
+        raise ValueError(f"AUTN must be 16 bytes, got {len(autn)}")
+
+    req = FGMM.FGMMAuthenticationRequest()
+    req["5GMMHeader"]["SecHdr"].set_val(0)
+    req["NAS_KSI"]["V"].set_val(ngksi & 0x07)
+    req["ABBA"]["V"].set_val(abba)
+    req["RAND"]["V"].set_val(rand)
+    req["RAND"].set_trans(False)
+    req["AUTN"]["V"].set_val(autn)
+    req["AUTN"].set_trans(False)
+    return req.to_bytes()
+
+
+def decode_authentication_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS Authentication Request bytes."""
+    req = FGMM.FGMMAuthenticationRequest()
+    req.from_bytes(raw_bytes)
+
+    sec_hdr = req["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = req["5GMMHeader"]["Type"].get_val()
+    epd = req["5GMMHeader"]["EPD"].get_val()
+
+    ksi_val = req["NAS_KSI"].get_val()
+    ngksi = ksi_val[0][1] if isinstance(ksi_val, (list, tuple)) and len(ksi_val) > 0 and isinstance(ksi_val[0], (list, tuple)) else 0
+
+    abba_val = req["ABBA"]["V"].to_bytes() if "V" in req["ABBA"]._by_name else req["ABBA"].to_bytes()[1:]
+    rand_val = req["RAND"]["V"].to_bytes() if not req["RAND"].get_trans() else b""
+
+    autn_val = b""
+    if not req["AUTN"].get_trans():
+        if "AUTN" in req["AUTN"]._by_name:
+            autn_val = req["AUTN"]["AUTN"].to_bytes()
+        elif "V" in req["AUTN"]._by_name:
+            autn_val = req["AUTN"]["V"].to_bytes()
+        else:
+            autn_val = req["AUTN"].to_bytes()[2:]
+
+    return {
+        "epd": epd,
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "ngksi": ngksi,
+        "abba": abba_val,
+        "rand": rand_val,
+        "autn": autn_val,
+    }
+
+
+def build_authentication_response(res_star: bytes) -> bytes:
+    """Build NAS Authentication Response message (TS 24.501 §8.2.2).
+    
+    Security header type 0 (plain NAS message).
+    Authentication response parameter (IEI 0x2D): RES* (16 octets).
+    """
+    if len(res_star) != 16:
+        raise ValueError(f"RES* must be 16 bytes, got {len(res_star)}")
+
+    resp = FGMM.FGMMAuthenticationResponse()
+    resp["5GMMHeader"]["SecHdr"].set_val(0)
+    resp["RES"]["V"].set_val(res_star)
+    resp["RES"].set_trans(False)
+    return resp.to_bytes()
+
+
+def decode_authentication_response(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS Authentication Response bytes."""
+    resp = FGMM.FGMMAuthenticationResponse()
+    resp.from_bytes(raw_bytes)
+
+    sec_hdr = resp["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = resp["5GMMHeader"]["Type"].get_val()
+    epd = resp["5GMMHeader"]["EPD"].get_val()
+
+    res_star = b""
+    if not resp["RES"].get_trans():
+        if "V" in resp["RES"]._by_name:
+            res_star = resp["RES"]["V"].to_bytes()
+        elif "RES" in resp["RES"]._by_name:
+            res_star = resp["RES"]["RES"].to_bytes()
+        else:
+            res_star = resp["RES"].to_bytes()[2:]
+
+    return {
+        "epd": epd,
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "res_star": res_star,
+    }

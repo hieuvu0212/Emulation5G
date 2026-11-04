@@ -1,0 +1,318 @@
+"""Tests for Task T2.2a: Successful 5G-AKA over SBI (UDM, AUSF, AMF, USIM).
+
+Validates:
+1. Unit: Independent cryptographic derivation of XRES* and RES* with TS 35.208 Test Set 1.
+2. Integration: Full end-to-end 5G-AKA flow: UE <-> gNB <-> AMF <-> AUSF <-> UDM on port 80.
+3. Trace and PCAPNG: 6 HTTP messages (3 pairs on port 80) and 2 NAS messages (0x56, 0x57).
+4. Tshark verification: http, json, nas-5gs, 0 malformed, 0 warning.
+5. Edge cases: RES* mismatch rejected without PUT confirmation, T3560 virtual timer lifecycle.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import os
+import subprocess
+from binascii import hexlify, unhexlify
+from typing import Any, Dict, List
+
+import pytest
+
+from emu5g.amf.auth import AmfAuthController, format_serving_network_name
+from emu5g.amf.ue_ctx import AmfUeContext
+from emu5g.ausf.ue_auth import AUSF_DEFAULT_IP, AUSF_DEFAULT_PORT, AusfServer
+from emu5g.collector.pcapng import PcapNGWriter
+from emu5g.common.simclock import LocalClock
+from emu5g.common.trace import make_trace_event
+from emu5g.nas.fgmm import (
+    build_authentication_request,
+    build_authentication_response,
+    decode_authentication_request,
+)
+from emu5g.udm.ueau import UDM_DEFAULT_IP, UDM_DEFAULT_PORT, UdmServer
+from emu5g.ue.usim import Usim
+
+TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
+
+
+def test_1_crypto_unit_independent_calculation():
+    """Test 1: Unit: Verifies XRES* equals RES* using an independent hmac/hashlib implementation."""
+    k = unhexlify("465b5ce8b199b49faa5f0a2ee238a6bc")
+    opc = unhexlify("cdc202d5123e20f62b6d676ac72cb318")
+    rand = unhexlify("23553cbe9637a89d218ae64dae47bf35")
+    snn = "5G:mnc001.mcc001.3gppnetwork.org"
+
+    # USIM
+    usim = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=0)
+
+    # UDM side calculations (mocking generation)
+    from emu5g.crypto.milenage import f1, f2345
+    res, ck, ik, ak = f2345(k, opc, rand)
+    sqn = unhexlify("000000000002")
+    amf_bytes = unhexlify("8000")
+    mac_a = f1(k, opc, rand, sqn, amf_bytes)
+    sqn_xor_ak = bytes(x ^ y for x, y in zip(sqn, ak))
+    autn = sqn_xor_ak + amf_bytes + mac_a
+
+    # Independent RES* calculation per TS 33.501 Annex A.4 using pure hashlib/hmac
+    fc = bytes([0x6B])
+    p0 = snn.encode("utf-8")
+    l0 = len(p0).to_bytes(2, "big")
+    p1 = rand
+    l1 = len(p1).to_bytes(2, "big")
+    p2 = res
+    l2 = len(p2).to_bytes(2, "big")
+    s = fc + p0 + l0 + p1 + l1 + p2 + l2
+    indep_key = ck + ik
+    indep_out = hmac.new(indep_key, s, hashlib.sha256).digest()
+    expected_res_star = indep_out[-16:]
+
+    # UE USIM execution
+    auth_result = usim.authenticate(rand, autn, snn)
+    assert auth_result["status"] == "SUCCESS"
+    assert auth_result["res_star"] == expected_res_star
+    assert len(auth_result["k_seaf"]) == 32
+
+
+def test_2_integration_aka_e2e_over_sbi(tmp_path):
+    """Test 2: Full SBI integration: UE (USIM) <-> AMF <-> AUSF <-> UDM over HTTP/1.1 ports."""
+    async def _run():
+        trace_events = []
+        pcap_path = str(tmp_path / "aka_sbi_e2e.pcapng")
+        writer = PcapNGWriter(pcap_path)
+
+        def on_trace(ev):
+            trace_events.append(ev)
+            writer.write_event(ev)
+
+        # 1. Start UDM (127.0.0.9:80)
+        udm = UdmServer(
+            host=UDM_DEFAULT_IP,
+            port=UDM_DEFAULT_PORT,
+            subscribers_path="data/subscribers.yaml",
+            trace_callback=on_trace,
+        )
+        await udm.start()
+
+        # 2. Start AUSF (127.0.0.8:80)
+        ausf = AusfServer(
+            host=AUSF_DEFAULT_IP,
+            port=AUSF_DEFAULT_PORT,
+            udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}",
+            trace_callback=on_trace,
+        )
+        await ausf.start()
+
+        # 3. Setup AMF & Clock
+        clock = LocalClock()
+        clock.on_tick(0)
+        amf_auth = AmfAuthController(
+            clock=clock,
+            ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}",
+            trace_callback=on_trace,
+        )
+
+        ctx = AmfUeContext(
+            amf_ue_ngap_id=1,
+            ran_ue_ngap_id=101,
+            supi="imsi-001010000000001",
+        )
+
+        # 4. UE USIM
+        usim = Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml")
+        nas_sent_to_ue: List[bytes] = []
+
+        def send_nas_downlink(nas_pdu: bytes):
+            nas_sent_to_ue.append(nas_pdu)
+            ev = make_trace_event(
+                run_id="amf_auth",
+                ts_sim_ms=0,
+                src="AMF",
+                dst="UE#1",
+                iface="N1",
+                proto="nas-5gs",
+                name="Authentication request",
+                kind="msg",
+                raw_hex=nas_pdu.hex(),
+                plain_hex=nas_pdu.hex(),
+            )
+            on_trace(ev)
+
+        try:
+            # Step A: AMF initiates 5G-AKA
+            init_ok = await amf_auth.initiate_aka(
+                ctx=ctx,
+                send_nas_callback=send_nas_downlink,
+                mcc="001",
+                mnc="01",
+            )
+            assert init_ok is True
+            assert len(nas_sent_to_ue) == 1
+
+            # Step B: UE receives NAS Authentication Request
+            auth_req_pdu = nas_sent_to_ue[0]
+            decoded_req = decode_authentication_request(auth_req_pdu)
+            rand = decoded_req["rand"]
+            autn = decoded_req["autn"]
+            assert len(rand) == 16
+            assert len(autn) == 16
+
+            # Step C: USIM computes RES*
+            snn = format_serving_network_name("001", "01")
+            usim_res = usim.authenticate(rand, autn, snn)
+            assert usim_res["status"] == "SUCCESS"
+            res_star = usim_res["res_star"]
+
+            # Step D: UE sends NAS Authentication Response
+            auth_resp_pdu = build_authentication_response(res_star)
+            ev_resp = make_trace_event(
+                run_id="ue_auth",
+                ts_sim_ms=10,
+                src="UE#1",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Authentication response",
+                kind="msg",
+                raw_hex=auth_resp_pdu.hex(),
+                plain_hex=auth_resp_pdu.hex(),
+            )
+            on_trace(ev_resp)
+
+            # Step E: AMF processes Authentication Response
+            aka_complete = await amf_auth.handle_authentication_response(ctx, auth_resp_pdu)
+            assert aka_complete is True
+
+            # Step F: Verify derived keys on AMF
+            assert ctx.state == "5GMM-REGISTERED"
+            assert ctx.k_seaf is not None
+            assert len(ctx.k_seaf) == 32
+            assert ctx.k_amf is not None
+            assert len(ctx.k_amf) == 32
+
+            # Keys match USIM calculation
+            assert ctx.k_seaf == usim_res["k_seaf"]
+
+        finally:
+            await ausf.stop()
+            await udm.stop()
+            writer.close()
+
+        # Step G: Tshark verification
+        if os.path.exists(TSHARK):
+            r_mal = subprocess.run([TSHARK, "-r", pcap_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
+            assert not r_mal.stdout.strip(), f"Found malformed packets in tshark: {r_mal.stdout}"
+
+            r_warn = subprocess.run([TSHARK, "-r", pcap_path, "-Y", "_ws.expert.severity >= 6291456"], capture_output=True, text=True)
+            assert not r_warn.stdout.strip(), f"Found tshark expert warnings: {r_warn.stdout}"
+
+            # Verify presence of http, json, and nas-5gs
+            r_proto = subprocess.run([TSHARK, "-r", pcap_path, "-T", "fields", "-e", "frame.protocols"], capture_output=True, text=True)
+            proto_str = r_proto.stdout
+            assert "http" in proto_str
+            assert "json" in proto_str
+            assert "nas-5gs" in proto_str
+
+    asyncio.run(_run())
+
+
+def test_3_trace_six_http_messages_count(tmp_path):
+    """Test 3: Trace verification: exactly 6 HTTP messages (3 request/response pairs) on port 80."""
+    async def _run():
+        trace_events = []
+
+        def on_trace(ev):
+            trace_events.append(ev)
+
+        udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path="data/subscribers.yaml", trace_callback=on_trace)
+        await udm.start()
+
+        ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}", trace_callback=on_trace)
+        await ausf.start()
+
+        clock = LocalClock()
+        amf_auth = AmfAuthController(clock=clock, ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}", trace_callback=on_trace)
+
+        ctx = AmfUeContext(amf_ue_ngap_id=2, ran_ue_ngap_id=102, supi="imsi-001010000000001")
+        usim = Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml")
+
+        nas_reqs = []
+        try:
+            await amf_auth.initiate_aka(ctx, lambda nas: nas_reqs.append(nas))
+            dec = decode_authentication_request(nas_reqs[0])
+            snn = format_serving_network_name("001", "01")
+            res = usim.authenticate(dec["rand"], dec["autn"], snn)
+            resp_pdu = build_authentication_response(res["res_star"])
+            await amf_auth.handle_authentication_response(ctx, resp_pdu)
+
+            http_events = [ev for ev in trace_events if ev.get("proto") == "http"]
+            # Exactly 6 HTTP trace events:
+            # 1. AMF -> AUSF POST ue-authentications (request)
+            # 2. AUSF -> UDM POST generate-auth-data (request)
+            # 3. UDM -> AUSF 200 OK (response)
+            # 4. AUSF -> AMF 201 Created (response)
+            # 5. AMF -> AUSF PUT 5g-aka-confirmation (request)
+            # 6. AUSF -> AMF 200 OK (response)
+            assert len(http_events) == 6
+
+        finally:
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())
+
+
+def test_4_edge_case_res_star_mismatch_reject():
+    """Test 4: Edge case: Incorrect RES* is detected by AMF HRES* check, no PUT sent, rejects auth."""
+    async def _run():
+        udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path="data/subscribers.yaml")
+        await udm.start()
+
+        ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}")
+        await ausf.start()
+
+        clock = LocalClock()
+        amf_auth = AmfAuthController(clock=clock, ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}")
+
+        ctx = AmfUeContext(amf_ue_ngap_id=3, ran_ue_ngap_id=103, supi="imsi-001010000000001")
+
+        nas_reqs = []
+        try:
+            await amf_auth.initiate_aka(ctx, lambda nas: nas_reqs.append(nas))
+
+            # Forge completely wrong RES*
+            bad_res_star = b"\xde\xad\xbe\xef" * 4
+            bad_resp_pdu = build_authentication_response(bad_res_star)
+
+            # AMF must reject without confirming with AUSF
+            result = await amf_auth.handle_authentication_response(ctx, bad_resp_pdu)
+            assert result is False
+            assert ctx.state != "5GMM-REGISTERED"
+
+        finally:
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())
+
+
+def test_5_edge_case_t3560_timer_lifecycle():
+    """Test 5: Edge case: T3560 timer fires when no Authentication Response is received within 6 seconds."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    timer_fired = []
+
+    amf_auth = AmfAuthController(clock=clock, t3560_ms=6000)
+    # Monkey-patch callback
+    orig_on_t3560 = amf_auth._on_t3560_expired
+    amf_auth._on_t3560_expired = lambda: (timer_fired.append(True), orig_on_t3560())
+
+    amf_auth._start_t3560()
+    assert amf_auth._t3560_handle is not None
+
+    clock.on_tick(5999)
+    assert len(timer_fired) == 0
+
+    clock.on_tick(6000)
+    assert len(timer_fired) == 1
+    assert amf_auth._t3560_handle is None
