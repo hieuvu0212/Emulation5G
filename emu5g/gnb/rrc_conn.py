@@ -212,28 +212,29 @@ class GnbRrcConnController:
 
         # Extract PDU bytes
         pdcp_hex = msg.get("pdcp_pdu")
-        raw_hex = msg.get("raw_hex")
+        if not pdcp_hex or not isinstance(pdcp_hex, str):
+            logger.warning(f"gNB {self.cell_id}: Missing or invalid pdcp_pdu in UL-DCCH from C-RNTI {c_rnti}; discarding")
+            return None
+
+        try:
+            pdcp_bytes = unhexlify(pdcp_hex)
+        except Exception as e:
+            logger.warning(f"gNB {self.cell_id}: Malformed PDCP PDU in UL-DCCH: {e}; discarding")
+            return None
+
+        if len(pdcp_bytes) > 9000:
+            logger.warning(f"gNB {self.cell_id}: UL-DCCH PDCP PDU exceeds 9000 bytes; discarding")
+            return None
 
         rrc_bytes: Optional[bytes] = None
-        if pdcp_hex and isinstance(pdcp_hex, str):
+        if srb1_pdcp:
             try:
-                pdcp_bytes = unhexlify(pdcp_hex)
-                if len(pdcp_bytes) > 9000:
-                    logger.warning(f"gNB {self.cell_id}: UL-DCCH PDCP PDU exceeds 9000 bytes; discarding")
-                    return None
-                if srb1_pdcp:
-                    rrc_bytes = srb1_pdcp.receive(pdcp_bytes)
-                else:
-                    rrc_bytes = pdcp_bytes
+                rrc_bytes = srb1_pdcp.receive(pdcp_bytes)
             except Exception as e:
-                logger.warning(f"gNB {self.cell_id}: Malformed PDCP PDU in UL-DCCH: {e}; discarding")
+                logger.warning(f"gNB {self.cell_id}: PDCP receive error: {e}; discarding")
                 return None
-        elif raw_hex and isinstance(raw_hex, str):
-            try:
-                rrc_bytes = unhexlify(raw_hex)
-            except Exception as e:
-                logger.warning(f"gNB {self.cell_id}: Malformed hex in UL-DCCH: {e}; discarding")
-                return None
+        else:
+            rrc_bytes = pdcp_bytes
 
         if not rrc_bytes:
             logger.warning(f"gNB {self.cell_id}: Empty UL-DCCH payload from C-RNTI {c_rnti}; discarding")

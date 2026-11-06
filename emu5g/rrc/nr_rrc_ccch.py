@@ -64,6 +64,7 @@ def encode_rrc_setup_request(
     rand_val: Optional[int] = None,
     establishment_cause: str = "mo-Signalling",
     seed: Optional[int] = None,
+    s_tmsi: Optional[int] = None,
 ) -> Tuple[bytes, int]:
     """Encode RRCSetupRequest into UL-CCCH-Message UPER bytes (6 bytes).
     
@@ -71,15 +72,22 @@ def encode_rrc_setup_request(
         rand_val: 39-bit integer (0..2^39 - 1). If None, generated automatically.
         establishment_cause: 3GPP EstablishmentCause string, default 'mo-Signalling'.
         seed: Optional seed for random value generation if rand_val is None.
+        s_tmsi: Optional 48-bit 5G-S-TMSI integer. If present, ue-Identity uses
+                ng-5G-S-TMSI-Part1 (39 bits LSB) per TS 38.331 §5.3.3.3.
         
     Returns:
-        Tuple of (uper_bytes, rand_val_used).
+        Tuple of (uper_bytes, val_used).
     """
-    if rand_val is None:
-        rand_val = generate_random_value_39(seed)
-    
-    # Value must fit in 39 bits
-    rand_val = rand_val & ((1 << 39) - 1)
+    if s_tmsi is not None:
+        part1 = s_tmsi & ((1 << 39) - 1)
+        ue_identity = ("ng-5G-S-TMSI-Part1", (part1, 39))
+        val_used = part1
+    else:
+        if rand_val is None:
+            rand_val = generate_random_value_39(seed)
+        rand_val = rand_val & ((1 << 39) - 1)
+        ue_identity = ("randomValue", (rand_val, 39))
+        val_used = rand_val
     
     msg3_dict = {
         "message": (
@@ -88,7 +96,7 @@ def encode_rrc_setup_request(
                 "rrcSetupRequest",
                 {
                     "rrcSetupRequest": {
-                        "ue-Identity": ("randomValue", (rand_val, 39)),
+                        "ue-Identity": ue_identity,
                         "establishmentCause": establishment_cause,
                         "spare": (0, 1),
                     }
@@ -101,7 +109,7 @@ def encode_rrc_setup_request(
         NR.UL_CCCH_Message.set_val(msg3_dict)
         raw_bytes = NR.UL_CCCH_Message.to_uper()
         
-    return raw_bytes, rand_val
+    return raw_bytes, val_used
 
 
 def decode_rrc_setup_request(raw_bytes: bytes) -> Dict[str, Any]:
@@ -111,6 +119,7 @@ def decode_rrc_setup_request(raw_bytes: bytes) -> Dict[str, Any]:
     - message_type: 'rrcSetupRequest'
     - ue_identity_type: 'randomValue' or 'ng-5G-S-TMSI-Part1'
     - random_value: integer value if randomValue
+    - s_tmsi_part1: integer value if ng-5G-S-TMSI-Part1
     - establishment_cause: string enum
     """
     if not isinstance(raw_bytes, (bytes, bytearray)):
@@ -136,15 +145,20 @@ def decode_rrc_setup_request(raw_bytes: bytes) -> Dict[str, Any]:
     
     ue_id_type = ue_id_choice[0] if ue_id_choice else ""
     rand_val = None
+    s_tmsi_part1 = None
     if ue_id_type == "randomValue":
         # Pycrate returns tuple (int_value, bit_length)
         rv = ue_id_choice[1]
         rand_val = rv[0] if isinstance(rv, (tuple, list)) else int(rv)
+    elif ue_id_type == "ng-5G-S-TMSI-Part1":
+        rv = ue_id_choice[1]
+        s_tmsi_part1 = rv[0] if isinstance(rv, (tuple, list)) else int(rv)
         
     return {
         "message_type": "rrcSetupRequest",
         "ue_identity_type": ue_id_type,
         "random_value": rand_val,
+        "s_tmsi_part1": s_tmsi_part1,
         "establishment_cause": cause,
     }
 

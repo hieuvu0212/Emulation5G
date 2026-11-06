@@ -64,7 +64,11 @@ def encode_rrc_setup_complete(
         }
 
     if s_tmsi is not None:
-        ies["ng-5G-S-TMSI-Value"] = ("ng-5G-S-TMSI", (s_tmsi, 48))
+        if isinstance(s_tmsi, tuple):
+            ies["ng-5G-S-TMSI-Value"] = s_tmsi
+        else:
+            part2 = (s_tmsi >> 39) & 0x1FF
+            ies["ng-5G-S-TMSI-Value"] = ("ng-5G-S-TMSI-Part2", (part2, 9))
 
     msg_dict = {
         "message": (

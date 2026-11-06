@@ -256,15 +256,134 @@ def test_5_defensive_oversized_and_malformed_ul_dcch():
     }
 
     # 1. Unknown C-RNTI discarded
-    res_unknown = gnb.handle_ul_dcch({"c_rnti": 999, "raw_hex": "00"})
+    res_unknown = gnb.handle_ul_dcch({"c_rnti": 999, "pdcp_pdu": "00"})
     assert res_unknown is None
 
-    # 2. Corrupt hex discarded cleanly
-    res_corrupt = gnb.handle_ul_dcch({"c_rnti": c_rnti, "raw_hex": "not_hex"})
+    # 2. Missing pdcp_pdu discarded cleanly
+    res_no_pdcp = gnb.handle_ul_dcch({"c_rnti": c_rnti, "raw_hex": "00"})
+    assert res_no_pdcp is None
+
+    # 3. Corrupt hex discarded cleanly
+    res_corrupt = gnb.handle_ul_dcch({"c_rnti": c_rnti, "pdcp_pdu": "not_hex"})
     assert res_corrupt is None
 
-    # 3. Oversized payload discarded cleanly
+    # 4. Oversized payload discarded cleanly
     oversized_hex = "00" * 10000
-    res_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti, "raw_hex": oversized_hex})
+    res_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti, "pdcp_pdu": oversized_hex})
     assert res_oversized is None
     assert len(gnb.nas_uplink_queue) == 0
+
+    # 5. Valid RRCSetupComplete with dedicatedNAS-Message > 9000 bytes packed in PDCP discarded (catches V10)
+    c_rnti_valid = 101
+    gnb.ue_contexts[c_rnti_valid] = {
+        "c_rnti": c_rnti_valid,
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        "ue_id": "ue_valid_oversized",
+    }
+    srb1_ue = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    oversized_nas = b"\x7e\x00\x41" + b"\x00" * 8998  # 9001 bytes
+    valid_rrc_oversized = encode_rrc_setup_complete(
+        tx_id=1,
+        selected_plmn_id=1,
+        dedicated_nas_bytes=oversized_nas,
+    )
+    pdcp_pdu_oversized = srb1_ue.send(valid_rrc_oversized)
+    res_valid_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti_valid, "pdcp_pdu": pdcp_pdu_oversized.hex()})
+    assert res_valid_oversized is None
+    assert len(gnb.nas_uplink_queue) == 0
+
+
+def test_6_tx_id_echo_and_no_registered_amf_without_guti():
+    """Test 6: Real UE path echoes RRCSetup tx_id (catches V6), omits registeredAMF when no GUTI (catches V7), ngKSI=7 (catches V12)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    sent = []
+    ue = UeRrcConnController(ue_id="ue_tx_echo", clock=clock, pci=1, seed=7, send_callback=sent.append)
+    assert ue.fiveg_guti is None
+
+    # Step 1: Start connection
+    ue.start_connection()
+    # Step 2: Handle RAR
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 88, "bi": 0})
+    # Step 3: Handle Msg4 RRCSetup with tx_id=2 (non-default tx_id to catch V6)
+    from emu5g.rrc import nr_rrc_ccch as cc
+    setup_pdu = cc.encode_rrc_setup(tx_id=2, srb_id=1, cell_group_id=0)
+    ce_bytes = cc.build_contention_resolution_ce(ue.msg3_bytes)
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": 88,
+        "raw_hex": setup_pdu.hex(),
+        "mac_ce": {"raw_hex": ce_bytes.hex()},
+    })
+
+    # UE state must be connected
+    assert ue.state == STATE_RRC_CONNECTED
+
+    # Verify sent UL-DCCH message
+    ul_msgs = [m for m in sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
+    assert len(ul_msgs) == 1
+    ul_msg = ul_msgs[0]
+
+    # Verify PDCP PDU is present and not bare RRC (catches V9)
+    assert "pdcp_pdu" in ul_msg
+    assert ul_msg["pdcp_pdu"] != ul_msg["raw_hex"]
+
+    # Decode RRCSetupComplete payload
+    decoded_rrc = decode_rrc_setup_complete(bytes.fromhex(ul_msg["raw_hex"]))
+    assert decoded_rrc["tx_id"] == 2, f"RRCSetupComplete tx_id must echo RRCSetup tx_id (expected 2, got {decoded_rrc['tx_id']})"
+    assert decoded_rrc["registered_amf"] is None, "registeredAMF must be absent without 5G-GUTI (catches V7)"
+    assert decoded_rrc["s_tmsi"] is None, "ng-5G-S-TMSI-Value must be absent without 5G-GUTI (catches V7)"
+
+    # Verify NAS Registration Request inside RRCSetupComplete has ngksi == 7 (catches V12)
+    nas_decoded = decode_registration_request(decoded_rrc["dedicated_nas_bytes"])
+    assert nas_decoded["ngksi"] == 7, f"ngKSI must be 7 (catches V12, got {nas_decoded['ngksi']})"
+
+
+def test_7_fiveg_s_tmsi_part1_and_part2():
+    """Test 7: When UE has 5G-GUTI, RRCSetupRequest carries Part1 (39 bits) and RRCSetupComplete carries Part2 (9 bits)."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    sent = []
+    ue = UeRrcConnController(ue_id="ue_s_tmsi", clock=clock, pci=1, seed=8, send_callback=sent.append)
+
+    full_s_tmsi = 0x123456789ABC  # 48-bit value: 0x123 (9 bits MSB), 0x0456789ABC (39 bits LSB)
+    expected_part1 = full_s_tmsi & ((1 << 39) - 1)
+    expected_part2 = (full_s_tmsi >> 39) & 0x1FF
+
+    ue.fiveg_guti = {
+        "guami": {"plmn": {"mcc": "001", "mnc": "01"}, "region_id": 1, "set_id": 1, "pointer": 0},
+        "5g_s_tmsi": full_s_tmsi,
+    }
+
+    # Start connection
+    ue.start_connection()
+    from emu5g.rrc.nr_rrc_ccch import decode_rrc_setup_request
+    req_dec = decode_rrc_setup_request(ue.msg3_bytes)
+    assert req_dec["ue_identity_type"] == "ng-5G-S-TMSI-Part1"
+    assert req_dec["s_tmsi_part1"] == expected_part1
+
+    # Receive RAR and Msg4 RRCSetup with tx_id=3
+    from emu5g.rrc import nr_rrc_ccch as cc
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 99, "bi": 0})
+    setup_pdu = cc.encode_rrc_setup(tx_id=3, srb_id=1, cell_group_id=0)
+    ue.handle_incoming_message({
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": 99,
+        "raw_hex": setup_pdu.hex(),
+        "mac_ce": {"raw_hex": cc.build_contention_resolution_ce(ue.msg3_bytes).hex()},
+    })
+
+    ul_msgs = [m for m in sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
+    assert len(ul_msgs) == 1
+    dec_complete = decode_rrc_setup_complete(bytes.fromhex(ul_msgs[0]["raw_hex"]))
+    assert dec_complete["tx_id"] == 3
+    assert dec_complete["registered_amf"] is not None
+    s_tmsi_val = dec_complete["s_tmsi"]
+    assert isinstance(s_tmsi_val, tuple)
+    assert s_tmsi_val[0] == "ng-5G-S-TMSI-Part2"
+    part2_val = s_tmsi_val[1][0] if isinstance(s_tmsi_val[1], (tuple, list)) else int(s_tmsi_val[1])
+    assert part2_val == expected_part2
+
+    # Reconstitute 48-bit 5G-S-TMSI
+    reconstituted = (expected_part2 << 39) | expected_part1
+    assert reconstituted == full_s_tmsi

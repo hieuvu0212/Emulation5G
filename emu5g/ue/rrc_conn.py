@@ -178,11 +178,13 @@ class UeRrcConnController:
         )
 
         # Generate Msg3 bytes
+        s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else None
         self.random_value = generate_random_value_39(self.seed)
         self.msg3_bytes, _ = encode_rrc_setup_request(
             rand_val=self.random_value,
             establishment_cause=self.establishment_cause,
             seed=self.seed,
+            s_tmsi=s_tmsi,
         )
 
         # Send Msg1 via UeRachController
@@ -229,11 +231,13 @@ class UeRrcConnController:
 
             # Ensure Msg3 bytes are encoded
             if not self.msg3_bytes:
+                s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else None
                 self.random_value = generate_random_value_39(self.seed)
                 self.msg3_bytes, _ = encode_rrc_setup_request(
                     rand_val=self.random_value,
                     establishment_cause=self.establishment_cause,
                     seed=self.seed,
+                    s_tmsi=s_tmsi,
                 )
 
             self.state = STATE_WAIT_MSG4
@@ -520,20 +524,6 @@ class UeRrcConnController:
             hnpk_id=self.hnpk_id,
             hn_pub_bytes=self.hn_pub_bytes,
         )
-
-        if self.trace_callback:
-            ev_nas = make_trace_event(
-                run_id=self.run_id,
-                ts_sim_ms=now_ms,
-                src=f"UE#{self.ue_id}",
-                dst=f"AMF",
-                iface="N1",
-                proto="nas-5gs",
-                name="Registration request",
-                kind="msg",
-                raw_hex=nas_pdu.hex(),
-            )
-            self.trace_callback(ev_nas)
 
         # 4. Build RRCSetupComplete
         registered_amf = None
