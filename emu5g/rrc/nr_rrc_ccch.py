@@ -367,3 +367,73 @@ def verify_contention_resolution_ce(mac_ce: bytes, msg3_sdu: bytes) -> bool:
     if not mac_ce or len(mac_ce) < 6 or not msg3_sdu or len(msg3_sdu) < 6:
         return False
     return mac_ce[:6] == msg3_sdu[:6]
+
+
+def build_mac_dl_sch_pdu(ce: bytes, ccch_sdu: bytes) -> bytes:
+    """Build single MAC PDU DL-SCH containing MAC CE (LCID 62) and CCCH (LCID 0).
+    
+    Format per TS 38.321 §6.1.2:
+    - Subheader for LCID 62: byte 0x3E (fixed 6 octets, no L field)
+    - MAC CE payload: 6 octets (UE Contention Resolution Identity)
+    - Subheader for LCID 0:
+        If len < 256: byte 0x00, byte len
+        If len >= 256: byte 0x40, 2 bytes len
+    - CCCH payload: RRCSetup / RRCReject bytes
+    """
+    if not isinstance(ce, (bytes, bytearray)):
+        raise TypeError(f"ce must be bytes, got {type(ce)}")
+    if not isinstance(ccch_sdu, (bytes, bytearray)):
+        raise TypeError(f"ccch_sdu must be bytes, got {type(ccch_sdu)}")
+    pdu = bytearray([0x3E]) + bytes(ce[:6])
+    sdu_len = len(ccch_sdu)
+    if sdu_len < 256:
+        pdu += bytes([0x00, sdu_len]) + ccch_sdu
+    else:
+        pdu += bytes([0x40]) + sdu_len.to_bytes(2, "big") + ccch_sdu
+    return bytes(pdu)
+
+
+def parse_mac_dl_sch_pdu(pdu: bytes) -> Tuple[Optional[bytes], Optional[bytes]]:
+    """Parse MAC PDU DL-SCH containing MAC CE (LCID 62) and CCCH (LCID 0).
+    
+    Returns (ce, ccch_sdu).
+    """
+    if not isinstance(pdu, (bytes, bytearray)) or len(pdu) < 8:
+        return None, None
+    ce = None
+    ccch_sdu = None
+    offset = 0
+    pdu_len = len(pdu)
+    while offset < pdu_len:
+        b0 = pdu[offset]
+        offset += 1
+        lcid = b0 & 0x3F
+        if lcid == 62:  # 0x3E - UE Contention Resolution Identity (fixed 6 bytes)
+            if offset + 6 <= pdu_len:
+                ce = bytes(pdu[offset:offset+6])
+                offset += 6
+            else:
+                break
+        elif lcid == 0:  # CCCH (variable length with L field)
+            f_bit = (b0 >> 6) & 1
+            if f_bit == 0:
+                if offset < pdu_len:
+                    l_val = pdu[offset]
+                    offset += 1
+                else:
+                    break
+            else:
+                if offset + 2 <= pdu_len:
+                    l_val = int.from_bytes(pdu[offset:offset+2], "big")
+                    offset += 2
+                else:
+                    break
+            if offset + l_val <= pdu_len:
+                ccch_sdu = bytes(pdu[offset:offset+l_val])
+                offset += l_val
+            else:
+                ccch_sdu = bytes(pdu[offset:])
+                offset = pdu_len
+        else:
+            break
+    return ce, ccch_sdu

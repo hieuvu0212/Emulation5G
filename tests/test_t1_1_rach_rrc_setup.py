@@ -12,8 +12,10 @@ Verifies:
 
 from binascii import hexlify, unhexlify
 import os
+import socket
 import subprocess
 import tempfile
+import time
 import pytest
 
 from emu5g.common.simclock import LocalClock
@@ -196,17 +198,18 @@ def test_5_successful_4step_rach_rrc_connected_and_tshark(tmp_path):
 
     # Tshark inspection if available
     if os.path.exists(TSHARK):
+        hf = ["--enable-heuristic", "mac_nr_udp", "--enable-heuristic", "mac_lte_udp"]
         # 1. No malformed packets
-        r_mal = subprocess.run([TSHARK, "-r", pcap_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
+        r_mal = subprocess.run([TSHARK, *hf, "-r", pcap_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
         assert not r_mal.stdout.strip(), f"Found malformed packets in tshark: {r_mal.stdout}"
 
         # 2. No expert warnings
-        r_warn = subprocess.run([TSHARK, "-r", pcap_path, "-Y", "expert.severity >= warning"], capture_output=True, text=True)
+        r_warn = subprocess.run([TSHARK, *hf, "-r", pcap_path, "-Y", "expert.severity >= warning"], capture_output=True, text=True)
         assert not r_warn.stdout.strip(), f"Found tshark expert warnings: {r_warn.stdout}"
 
         # 3. Exactly 2 frames matching RRC Setup Request or RRC Setup
         r_rrc = subprocess.run(
-            [TSHARK, "-r", pcap_path, "-Y", "nr-rrc.rrcSetupRequest_element or nr-rrc.rrcSetup_element"],
+            [TSHARK, *hf, "-r", pcap_path, "-Y", "nr-rrc.rrcSetupRequest_element or nr-rrc.rrcSetup_element"],
             capture_output=True,
             text=True,
         )
@@ -217,6 +220,7 @@ def test_5_successful_4step_rach_rrc_connected_and_tshark(tmp_path):
         r_fields = subprocess.run(
             [
                 TSHARK,
+                *hf,
                 "-r",
                 pcap_path,
                 "-Y",
@@ -231,6 +235,27 @@ def test_5_successful_4step_rach_rrc_connected_and_tshark(tmp_path):
         )
         assert r_fields.stdout.strip() in ("3", "mo-Signalling"), (
             f"Expected establishmentCause 3 (mo-Signalling), got {r_fields.stdout}"
+        )
+
+        # 5. Check Msg4 has MAC CE (LCID 62) and RRCSetup in single frame with rnti-type == 3 (catches V5)
+        r_msg4 = subprocess.run(
+            [
+                TSHARK,
+                *hf,
+                "-r",
+                pcap_path,
+                "-Y",
+                "mac-nr.dlsch.lcid == 62 and nr-rrc.rrcSetup_element",
+                "-T",
+                "fields",
+                "-e",
+                "mac-nr.rnti-type",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r_msg4.stdout.strip() == "3", (
+            f"Expected Msg4 frame with LCID 62 and RRCSetup and rnti-type 3, got {r_msg4.stdout}"
         )
 
 
@@ -268,6 +293,9 @@ def test_6_contention_between_two_ues():
     })
     assert msg4 is not None
 
+    sent2 = []
+    ue2.send_callback = sent2.append
+
     # Step 3: Broadcast Msg4 reaches both UEs (TS 38.321 §5.1.5)
     ue1.handle_incoming_message(msg4)
     ue2.handle_incoming_message(msg4)
@@ -280,6 +308,14 @@ def test_6_contention_between_two_ues():
     assert ue2.state == STATE_BACKOFF
     assert ue2.contention_failed is True
     assert ue2.had_contention_failure is True
+
+    # Verify backoff interval is non-zero and within (0, BI] (catches V2)
+    assert ue2.preamble_backoff_ms == 20
+    clock.on_tick(2)
+    assert len(sent2) == 0, "Msg1 must not be resent before backoff timer expires (catches V2)"
+    clock.on_tick(3)
+    assert len(sent2) == 1, "Msg1 must be resent when backoff timer expires at t=3ms"
+    assert sent2[0].get("msg_type") == "PRACH_MSG1"
 
 
 def test_7_missing_mac_ce_or_ce_mismatch_prevents_connected():
@@ -463,9 +499,49 @@ def test_12_air_integration_rach():
     """Test 12: RACH execution via Air medium with UeRachController and GnbRrcConnController."""
     clock = LocalClock()
     clock.on_tick(0)
-    air_proc = AirProcess(host="127.0.0.1", port=38401, clock=clock)
-    assert air_proc.host == "127.0.0.1"
-    assert air_proc.port == 38401
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    air_proc = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    air_proc.start()
+    try:
+        gnb_client = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, position=(0.0, 0.0), pci=1)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
+
+        def gnb_handler(msg: dict):
+            mtype = msg.get("msg_type")
+            if mtype == "PRACH_MSG1":
+                rar = gnb.handle_msg1(msg)
+                gnb_client.send(rar)
+            elif mtype == "MSG3_RRC_SETUP_REQ":
+                msg4 = gnb.handle_msg3(msg)
+                if msg4:
+                    gnb_client.send(msg4)
+
+        gnb_client.on_message_callback = gnb_handler
+        gnb_client.connect()
+
+        ue_client = AirClient(entity_id="ue_12", entity_type="ue", air_port=port, position=(50.0, 0.0), pci=1)
+        ue_rach = UeRachController(ue_id="12", air_client=ue_client, local_clock=clock, pci=1, seed=42)
+        ue_client.connect()
+
+        setup_pdu, _ = encode_rrc_setup_request(rand_val=0x123456789A, establishment_cause="mo-Signalling", seed=42)
+        connected_info = []
+        ue_rach.on_rach_success = lambda c_rnti, sdu: connected_info.append((c_rnti, sdu))
+
+        ue_rach.start_rach(preamble_index=23, slot=0, msg3_sdu=setup_pdu)
+
+        for _ in range(20):
+            if ue_rach.state == "CONNECTED":
+                break
+            time.sleep(0.05)
+
+        assert ue_rach.state == "CONNECTED"
+        assert ue_rach.c_rnti is not None
+        assert len(connected_info) == 1
+    finally:
+        air_proc.stop()
 
 
 def test_13_defensive_tc_rnti_and_pci_and_srb1():

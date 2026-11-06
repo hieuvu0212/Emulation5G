@@ -626,6 +626,9 @@ class AirClient:
         """Send framed message to Air."""
         if self.sock:
             send_framed_msg(self.sock, msg)
+        send_cb = getattr(self, "send_callback", None)
+        if send_cb:
+            send_cb(msg)
 
     def update_position(self, x: float, y: float) -> None:
         """Update UE position in Air medium."""
@@ -733,6 +736,8 @@ class UeRachController:
         self.had_contention_failure: bool = False
         self.rach_success: bool = False
         self.retransmissions: int = 0
+        self.msg3_sdu: Optional[bytes] = None
+        self.on_rach_success: Optional[Callable[[int, bytes], None]] = None
         self._lock = threading.RLock()
 
         self.air_client.on_message_callback = self._handle_incoming_message
@@ -758,6 +763,7 @@ class UeRachController:
         preamble_index: int = 23,
         slot: int = 0,
         ue_identity: Optional[str] = None,
+        msg3_sdu: Optional[bytes] = None,
     ) -> None:
         """Initiate PRACH procedure (TS 38.321 §5.1.1).
         Resets transmission counter to 1, PREAMBLE_BACKOFF to 0 ms, and retransmissions to 0.
@@ -767,7 +773,8 @@ class UeRachController:
             self.preamble_backoff_ms = 0
             self._has_rar_bi = False
             self.retransmissions = 0
-            self.ue_identity = ue_identity or f"ue_{self.ue_id}"
+            self.msg3_sdu = msg3_sdu
+            self.ue_identity = ue_identity or (msg3_sdu[:6].hex() if msg3_sdu else f"ue_{self.ue_id}")
             self._transmit_msg1(preamble_index, slot)
 
     def _transmit_msg1(self, preamble_index: int, slot: int) -> None:
@@ -875,6 +882,8 @@ class UeRachController:
                     "ue_identity": self.ue_identity,
                     "establishment_cause": "mo-Signalling",
                 }
+                if self.msg3_sdu:
+                    msg3["raw_hex"] = self.msg3_sdu.hex()
             self.air_client.send(msg3)
 
         elif msg_type == "MSG4_RRC_SETUP":
@@ -893,6 +902,15 @@ class UeRachController:
                     self.rach_success = True
                     self.c_rnti = self.tc_rnti
                     self.state = "CONNECTED"
+                on_succ = getattr(self, "on_rach_success", None)
+                if on_succ and self.c_rnti is not None:
+                    raw_sdu = b""
+                    if msg.get("raw_hex"):
+                        try:
+                            raw_sdu = bytes.fromhex(msg["raw_hex"])
+                        except Exception:
+                            pass
+                    on_succ(self.c_rnti, raw_sdu)
             else:
                 with self._lock:
                     if self.state != "WAIT_MSG4":

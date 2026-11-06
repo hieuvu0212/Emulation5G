@@ -22,12 +22,13 @@ from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgmm import build_registration_request
 from emu5g.protocols.pdcp import PdcpEntity
-from emu5g.radio.air import BI_TABLE_MS
+from emu5g.radio.air import AirClient, BI_TABLE_MS, UeRachController
 from emu5g.rrc.nr_rrc_ccch import (
     decode_rrc_reject,
     decode_rrc_setup,
     encode_rrc_setup_request,
     generate_random_value_39,
+    parse_mac_dl_sch_pdu,
     parse_t300_ms,
     verify_contention_resolution_ce,
 )
@@ -90,6 +91,23 @@ class UeRrcConnController:
         else:
             self._rng = random.Random()
 
+        # Air Client and RACH Controller (Task T1.1 via Air)
+        self.air_client = AirClient(
+            entity_id=f"ue_{self.ue_id}",
+            pci=self.pci,
+            local_clock=self.clock,
+        )
+        self.air_client.send_callback = self._on_air_send
+        self.rach_controller = UeRachController(
+            ue_id=self.ue_id,
+            air_client=self.air_client,
+            local_clock=self.clock,
+            pci=self.pci,
+            seed=self.seed,
+        )
+        self.ra_response_window_ms: int = 10
+        self._rar_window_timer_handle: Optional[Any] = None
+
         # 5GMM Registration State (Task T1.2)
         self.fgmm_state: str = "5GMM-DEREGISTERED"
         self._t3510_timer_handle: Optional[Any] = None
@@ -101,6 +119,28 @@ class UeRrcConnController:
         self.suci_protection: str = "null"
         self.hnpk_id: int = 1
         self.hn_pub_bytes: Optional[bytes] = None
+
+    def _on_air_send(self, msg: dict) -> None:
+        """Forward AirClient outgoing message to send_callback if configured."""
+        if self.send_callback:
+            self.send_callback(msg)
+
+    def _cancel_rar_window_timer(self) -> None:
+        if self._rar_window_timer_handle is not None:
+            try:
+                self.clock.cancel(self._rar_window_timer_handle)
+            except Exception:
+                pass
+            self._rar_window_timer_handle = None
+
+    def _on_rar_window_expired(self) -> None:
+        """Callback when ra-ResponseWindow expires without RAR."""
+        if self.state == STATE_WAIT_RAR:
+            self._rar_window_timer_handle = None
+            self.contention_failed = True
+            self.had_contention_failure = True
+            self.state = STATE_BACKOFF
+            self._start_backoff_retry()
 
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
@@ -121,21 +161,43 @@ class UeRrcConnController:
             logger.info(f"UE {self.ue_id}: RRCReject waitTime active; cannot initiate connection yet")
             return
 
+        is_retry = (self.state == STATE_BACKOFF)
+        if not is_retry:
+            self.retransmissions = 0
+
         self.establishment_cause = establishment_cause
         self.state = STATE_WAIT_RAR
         self.contention_failed = False
         self._cancel_t300()
+        self._cancel_rar_window_timer()
 
-        # Send PRACH Msg1
-        msg1 = {
-            "msg_type": "PRACH_MSG1",
-            "ue_id": self.ue_id,
-            "pci": self.pci,
-            "preamble_index": preamble_index,
-            "slot": slot,
-        }
-        if self.send_callback:
-            self.send_callback(msg1)
+        # Start ra-ResponseWindow timer (10 ms)
+        self._rar_window_timer_handle = self.clock.call_later(
+            self.ra_response_window_ms,
+            self._on_rar_window_expired,
+        )
+
+        # Generate Msg3 bytes
+        self.random_value = generate_random_value_39(self.seed)
+        self.msg3_bytes, _ = encode_rrc_setup_request(
+            rand_val=self.random_value,
+            establishment_cause=self.establishment_cause,
+            seed=self.seed,
+        )
+
+        # Send Msg1 via UeRachController
+        if not is_retry:
+            self.rach_controller.start_rach(
+                preamble_index=preamble_index,
+                slot=slot,
+                msg3_sdu=self.msg3_bytes,
+            )
+        else:
+            self.rach_controller._transmit_msg1(
+                preamble_index=preamble_index,
+                slot=slot,
+            )
+        self.rach_controller._cancel_rar_window_timer()
 
     def handle_incoming_message(self, msg: Dict[str, Any]) -> None:
         """Defensively process incoming message from gNB / Air."""
@@ -149,6 +211,7 @@ class UeRrcConnController:
         # 1. RAR (Msg2)
         # -------------------------------------------------------------
         if msg_type == "RAR_MSG2" and self.state == STATE_WAIT_RAR:
+            self._cancel_rar_window_timer()
             rx_pci = msg.get("pci")
             if rx_pci is not None and rx_pci != self.pci:
                 return
@@ -164,13 +227,14 @@ class UeRrcConnController:
                 logger.warning(f"UE {self.ue_id}: RAR missing tc_rnti; ignoring")
                 return
 
-            # Generate 39-bit randomValue and encode Msg3 RRCSetupRequest
-            self.random_value = generate_random_value_39(self.seed)
-            self.msg3_bytes, _ = encode_rrc_setup_request(
-                rand_val=self.random_value,
-                establishment_cause=self.establishment_cause,
-                seed=self.seed,
-            )
+            # Ensure Msg3 bytes are encoded
+            if not self.msg3_bytes:
+                self.random_value = generate_random_value_39(self.seed)
+                self.msg3_bytes, _ = encode_rrc_setup_request(
+                    rand_val=self.random_value,
+                    establishment_cause=self.establishment_cause,
+                    seed=self.seed,
+                )
 
             self.state = STATE_WAIT_MSG4
             now_ms = self.clock.now_ms()
@@ -275,13 +339,54 @@ class UeRrcConnController:
             if rx_tc is not None and self.tc_rnti is not None and rx_tc != self.tc_rnti:
                 return
 
-            raw_hex = msg.get("raw_hex")
-            if not raw_hex:
-                logger.warning(f"UE {self.ue_id}: Msg4 missing raw_hex; discarding")
+            mac_pdu_hex = msg.get("mac_pdu")
+            ce_bytes = None
+            setup_bytes = None
+            if mac_pdu_hex:
+                try:
+                    pdu_b = unhexlify(mac_pdu_hex)
+                    ce_bytes, setup_bytes = parse_mac_dl_sch_pdu(pdu_b)
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Malformed MAC PDU in Msg4: {e}")
+
+            if not ce_bytes:
+                mac_ce_dict = msg.get("mac_ce")
+                ce_hex = None
+                if isinstance(mac_ce_dict, dict):
+                    ce_hex = mac_ce_dict.get("raw_hex")
+                if not ce_hex:
+                    ce_hex = msg.get("contention_resolution_id")
+                if ce_hex:
+                    try:
+                        ce_b = unhexlify(ce_hex)
+                        if len(ce_b) == 7 and ce_b[0] == 0x3E:
+                            ce_b = ce_b[1:]
+                        ce_bytes = ce_b
+                    except Exception:
+                        ce_bytes = None
+
+            if not setup_bytes and msg.get("raw_hex"):
+                try:
+                    setup_bytes = unhexlify(msg["raw_hex"])
+                except Exception:
+                    setup_bytes = None
+
+            # Contention resolution: Check MAC CE BEFORE inspecting RRC payload (TS 38.321 §5.1.5)
+            if not ce_bytes or not verify_contention_resolution_ce(ce_bytes, self.msg3_bytes or b""):
+                logger.info(f"UE {self.ue_id}: Contention resolution identity mismatch; lost contention")
+                self.contention_failed = True
+                self.had_contention_failure = True
+                self._cancel_t300()
+                self.state = STATE_BACKOFF
+                self._start_backoff_retry()
+                return
+
+            # Contention resolution MATCHED -> now inspect RRCSetup
+            if not setup_bytes:
+                logger.warning(f"UE {self.ue_id}: Msg4 missing RRCSetup payload; discarding")
                 return
 
             try:
-                setup_bytes = unhexlify(raw_hex)
                 setup_decoded = decode_rrc_setup(setup_bytes)
             except Exception as e:
                 logger.warning(f"UE {self.ue_id}: Malformed RRCSetup PDU: {e}; discarding")
@@ -294,40 +399,6 @@ class UeRrcConnController:
                 logger.warning(f"UE {self.ue_id}: RRCSetup missing SRB1; rejecting setup")
                 self._cancel_t300()
                 self.state = STATE_RRC_IDLE
-                return
-
-            # Contention resolution: Check MAC CE
-            mac_ce_dict = msg.get("mac_ce")
-            ce_hex = None
-            if isinstance(mac_ce_dict, dict):
-                ce_hex = mac_ce_dict.get("raw_hex")
-            if not ce_hex:
-                ce_hex = msg.get("contention_resolution_id")
-
-            if not ce_hex:
-                logger.warning(f"UE {self.ue_id}: Msg4 lacks MAC CE Contention Resolution Identity; rejecting")
-                self.contention_failed = True
-                self.had_contention_failure = True
-                self._cancel_t300()
-                self.state = STATE_BACKOFF
-                self._start_backoff_retry()
-                return
-
-            try:
-                ce_bytes = unhexlify(ce_hex)
-                if len(ce_bytes) == 7 and ce_bytes[0] == 0x3E:
-                    ce_bytes = ce_bytes[1:]
-            except Exception:
-                ce_bytes = b""
-
-            # Verify MAC CE against first 48 bits of own Msg3
-            if not verify_contention_resolution_ce(ce_bytes, self.msg3_bytes or b""):
-                logger.info(f"UE {self.ue_id}: Contention resolution identity mismatch; lost contention")
-                self.contention_failed = True
-                self.had_contention_failure = True
-                self._cancel_t300()
-                self.state = STATE_BACKOFF
-                self._start_backoff_retry()
                 return
 
             # Contention resolution SUCCESSFUL!
@@ -386,7 +457,7 @@ class UeRrcConnController:
     def _start_backoff_retry(self) -> None:
         """Handle contention failure or missing CE backoff and retransmission (TS 38.321 §5.1.5)."""
         self.retransmissions += 1
-        if self.retransmissions <= self.preamble_trans_max:
+        if self.retransmissions < self.preamble_trans_max:
             backoff_ms = self.preamble_backoff_ms
             if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
                 backoff_val = self._rng.randint(0, int(backoff_ms))

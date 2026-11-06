@@ -20,6 +20,7 @@ from emu5g.common.trace import make_trace_event
 from emu5g.protocols.pdcp import PdcpEntity
 from emu5g.rrc.nr_rrc_ccch import (
     build_contention_resolution_ce,
+    build_mac_dl_sch_pdu,
     decode_rrc_setup_request,
     encode_rrc_reject,
     encode_rrc_setup,
@@ -74,7 +75,7 @@ class GnbRrcConnController:
             "tc_rnti": tc_rnti,
             "rapid": preamble,
             "timing_advance": 0,
-            "bi": 0,
+            "bi": 2,
         }
 
     def handle_msg3(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -141,6 +142,7 @@ class GnbRrcConnController:
         # Extract 48-bit MAC CE Contention Resolution Identity
         ce_bytes = build_contention_resolution_ce(msg3_bytes)
         setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
+        mac_dl_sch_pdu = build_mac_dl_sch_pdu(ce_bytes, setup_bytes)
 
         # Allocate and store UE context
         c_rnti = tc_rnti
@@ -160,24 +162,8 @@ class GnbRrcConnController:
         )
 
         if self.trace_callback:
-            # Emit RRCSetup event
-            ev_setup = make_trace_event(
-                run_id=self.run_id,
-                ts_sim_ms=now_ms,
-                src=f"gNB#{self.pci}",
-                dst=f"UE#{ue_id}",
-                iface="Uu",
-                proto="nr-rrc",
-                channel="nr-rrc.dl.ccch",
-                name="RRCSetup",
-                kind="msg",
-                raw_hex=setup_bytes.hex(),
-            )
-            self.trace_callback(ev_setup)
-
-            # Emit MAC CE event with DL-SCH subheader LCID 62
-            ce_mac_pdu = bytes([0x3E]) + ce_bytes
-            ev_ce = make_trace_event(
+            # Emit single Msg4 MAC PDU DL-SCH event (LCID 62 CE + LCID 0 CCCH RRCSetup)
+            ev_msg4 = make_trace_event(
                 run_id=self.run_id,
                 ts_sim_ms=now_ms,
                 src=f"gNB#{self.pci}",
@@ -186,11 +172,10 @@ class GnbRrcConnController:
                 proto="mac-nr",
                 name="UE Contention Resolution Identity",
                 kind="msg",
-                raw_hex=ce_mac_pdu.hex(),
-                rnti_type=3,
+                raw_hex=mac_dl_sch_pdu.hex(),
                 tc_rnti=tc_rnti,
             )
-            self.trace_callback(ev_ce)
+            self.trace_callback(ev_msg4)
 
         return {
             "msg_type": "MSG4_RRC_SETUP",
@@ -199,6 +184,7 @@ class GnbRrcConnController:
             "pci": self.pci,
             "tc_rnti": tc_rnti,
             "raw_hex": setup_bytes.hex(),
+            "mac_pdu": mac_dl_sch_pdu.hex(),
             "mac_ce": {
                 "type": "UE_CONTENTION_RESOLUTION_IDENTITY",
                 "raw_hex": ce_bytes.hex(),
