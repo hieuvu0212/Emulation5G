@@ -571,7 +571,6 @@ class AirProcess:
             self._enqueue_msg(to_send[0], to_send[1], target_id)
 
 
-Air = AirProcess
 
 
 class AirClient:

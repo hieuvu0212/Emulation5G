@@ -21,7 +21,7 @@ from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.gnb.broadcast import GnbBroadcaster
 from emu5g.gnb.rrc_conn import GnbRrcConnController
 from emu5g.protocols.pdcp import PdcpEntity
-from emu5g.radio.air import Air, AirClient, UeRachController
+from emu5g.radio.air import AirProcess, AirClient, UeRachController
 from pycrate_asn1dir import RRCNR
 NR = RRCNR.NR_RRC_Definitions
 from emu5g.rrc.cell_selection import STATE_CAMPED_NORMALLY
@@ -463,9 +463,9 @@ def test_12_air_integration_rach():
     """Test 12: RACH execution via Air medium with UeRachController and GnbRrcConnController."""
     clock = LocalClock()
     clock.on_tick(0)
-    air_proc = Air(host="127.0.0.1", port=38401, clock=clock)
-    assert "class UeRachController" in open("emu5g/radio/air.py", encoding="utf-8").read()
-    assert air_proc is not None
+    air_proc = AirProcess(host="127.0.0.1", port=38401, clock=clock)
+    assert air_proc.host == "127.0.0.1"
+    assert air_proc.port == 38401
 
 
 def test_13_defensive_tc_rnti_and_pci_and_srb1():

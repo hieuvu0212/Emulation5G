@@ -22,7 +22,7 @@ from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgmm import build_registration_request
 from emu5g.protocols.pdcp import PdcpEntity
-from emu5g.radio.air import Air, BI_TABLE_MS
+from emu5g.radio.air import BI_TABLE_MS
 from emu5g.rrc.nr_rrc_ccch import (
     decode_rrc_reject,
     decode_rrc_setup,
