@@ -852,3 +852,73 @@ def test_25_config_validation_p104_p105_p106():
             clock=clock,
             cell_cfg={"cell_identity": 2},  # matches gnb2 in radio_config.yaml
         )
+
+
+def test_26_p115_cell_suitable_then_barred_mid_window():
+    """Test 26: P115 - Cell suitable at t=0 then mid-window becomes unsuitable/barred -> not camped at t=200."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_p115_barred", clock=clock, position=(50.0, 0.0))
+
+    # At t=0: feed MIB notBarred and SIB1 (suitable)
+    mib_ok = encode_mib(build_default_mib(cell_barred="notBarred")).hex()
+    sib1_hex = encode_sib1(build_default_sib1(q_rxlevmin=-60)).hex()
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "name": "MIB", "raw_hex": mib_ok
+    })
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "name": "SIB1", "raw_hex": sib1_hex
+    })
+    assert "gnb1" in ue._candidate_cells
+
+    # At t=80: mid-window (160ms window), broadcast SIB1 that fails S-criterion
+    clock.on_tick(80)
+    sib1_unsuitable = encode_sib1(build_default_sib1(q_rxlevmin=-22)).hex()  # max q-rxlevmin
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "name": "SIB1", "raw_hex": sib1_unsuitable
+    })
+    # Cell failing S-criterion mid-window must be evicted from candidates (catches V38)
+    assert "gnb1" not in ue._candidate_cells, "Cell failing S-criterion mid-window must be evicted from candidates"
+
+    # Also broadcast MIB barred at t=80
+    mib_barred = encode_mib(build_default_mib(cell_barred="barred")).hex()
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "name": "MIB", "raw_hex": mib_barred
+    })
+
+    # Advance clock to t=200 (past 160 ms window)
+    for t in range(90, 210, 10):
+        clock.on_tick(t)
+
+    assert ue.state == STATE_ANY_CELL_SELECTION
+    assert ue.camped_cell_id is None
+    assert "gnb1" not in ue._candidate_cells, "Barred cell must be evicted from candidates"
+
+
+def test_27_p115_ue_moves_far_mid_window_not_camped():
+    """Test 27: UE moves far away mid-window (RSRP at window close < threshold) -> not camped."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    ue = UeIdleController(ue_id="ue_p115_far", clock=clock, position=(50.0, 0.0))
+
+    # At t=0: suitable
+    mib_ok = encode_mib(build_default_mib(cell_barred="notBarred")).hex()
+    sib1_hex = encode_sib1(build_default_sib1(q_rxlevmin=-60)).hex()
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.bch", "name": "MIB", "raw_hex": mib_ok
+    })
+    ue.handle_broadcast_message({
+        "source_id": "gnb1", "pci": 1, "channel": "nr-rrc.bcch.dl.sch", "name": "SIB1", "raw_hex": sib1_hex
+    })
+
+    # At t=80: UE moves far away (100 km), so RSRP drops way below q_rxlevmin
+    clock.on_tick(80)
+    ue.position = (100000.0, 0.0)
+
+    # Advance clock past selection window
+    for t in range(90, 210, 10):
+        clock.on_tick(t)
+
+    assert ue.state == STATE_ANY_CELL_SELECTION
+    assert ue.camped_cell_id is None
+    assert "gnb1" not in ue._candidate_cells, "Cell that became unsuitable must be evicted from candidates"

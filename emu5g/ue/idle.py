@@ -102,8 +102,17 @@ class UeIdleController:
         old_state = self.state
 
         # Re-evaluate all candidate cells with latest cache state (barred, fresh measure())
+        try:
+            m_res = measure(self.ue_id, self.position, cfg="radio_config.yaml")
+        except Exception:
+            m_res = {}
         valid_candidates = {}
         for cell_id in list(self._candidate_cells.keys()):
+            cache = self._cell_cache.get(cell_id, {})
+            if cell_id in m_res and isinstance(m_res[cell_id], dict):
+                cache["rsrp_dbm"] = float(m_res[cell_id].get("rsrp", cache.get("rsrp_dbm", -140.0)))
+                if "rsrq" in m_res[cell_id]:
+                    cache["rsrq_db"] = float(m_res[cell_id]["rsrq"])
             suitable, s_rxlev = self.evaluate_cell(cell_id, update_state=False)
             if suitable:
                 valid_candidates[cell_id] = (s_rxlev, self._cell_cache.get(cell_id, {}).get("pci", 1))
