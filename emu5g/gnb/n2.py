@@ -110,6 +110,10 @@ class GnbN2Client:
             self._retry_task.cancel()
         if self._read_task:
             self._read_task.cancel()
+            try:
+                await self._read_task
+            except (asyncio.CancelledError, Exception):
+                pass
         if self.writer:
             try:
                 self.writer.close()

@@ -471,28 +471,31 @@ def test_11_integration_camped_idle_to_rrc_connected():
     )
     gnb_bcast.start()
 
-    # Close initial cell selection window (160 ms)
-    clock.on_tick(0)
-    clock.on_tick(160)
-    assert ue.state == STATE_CAMPED_NORMALLY
-    assert ue.camped_cell_id == "gnb1"
+    try:
+        # Close initial cell selection window (160 ms)
+        clock.on_tick(0)
+        clock.on_tick(160)
+        assert ue.state == STATE_CAMPED_NORMALLY
+        assert ue.camped_cell_id == "gnb1"
 
-    # Setup gNB RRC controller
-    gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=events.append)
+        # Setup gNB RRC controller
+        gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=events.append)
 
-    # UE initiates RRC connection
-    def ue_tx(msg):
-        if msg.get("msg_type") == "PRACH_MSG1":
-            rar = gnb_rrc.handle_msg1(msg)
-            ue.rrc_conn.handle_incoming_message(rar)
-        elif msg.get("msg_type") == "MSG3_RRC_SETUP_REQ":
-            msg4 = gnb_rrc.handle_msg3(msg)
-            if msg4:
-                ue.rrc_conn.handle_incoming_message(msg4)
+        # UE initiates RRC connection
+        def ue_tx(msg):
+            if msg.get("msg_type") == "PRACH_MSG1":
+                rar = gnb_rrc.handle_msg1(msg)
+                ue.rrc_conn.handle_incoming_message(rar)
+            elif msg.get("msg_type") == "MSG3_RRC_SETUP_REQ":
+                msg4 = gnb_rrc.handle_msg3(msg)
+                if msg4:
+                    ue.rrc_conn.handle_incoming_message(msg4)
 
-    rrc = ue.start_rrc_setup(establishment_cause="mo-Signalling", send_callback=ue_tx)
-    assert rrc.state == STATE_RRC_CONNECTED
-    assert rrc.c_rnti in gnb_rrc.ue_contexts
+        rrc = ue.start_rrc_setup(establishment_cause="mo-Signalling", send_callback=ue_tx)
+        assert rrc.state == STATE_RRC_CONNECTED
+        assert rrc.c_rnti in gnb_rrc.ue_contexts
+    finally:
+        gnb_bcast.stop()
 
 
 def test_12_air_integration_rach():

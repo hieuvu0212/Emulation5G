@@ -135,17 +135,19 @@ def test_1_full_e2e_aka_success(tmp_path):
             ue_rrc.start_connection()
 
             # Allow async network exchanges to complete (Air Uu, N2 TCP & SBI HTTP)
-            for _ in range(60):
-                await asyncio.sleep(0.05)
-                if ue_rrc.nas and ue_rrc.nas.k_seaf is not None and amf.ue_contexts:
-                    ctx = list(amf.ue_contexts.values())[0]
-                    if ctx.k_seaf is not None:
-                        break
+            async def _wait_for_keys():
+                while True:
+                    if ue_rrc.nas and ue_rrc.nas.k_seaf is not None and amf.ue_contexts:
+                        ctx = list(amf.ue_contexts.values())[0]
+                        if ctx.k_seaf is not None:
+                            return ctx
+                    await asyncio.sleep(0.02)
+
+            amf_ctx = await asyncio.wait_for(_wait_for_keys(), timeout=5.0)
 
             # 8. Assertions
             assert ue_rrc.state == STATE_RRC_CONNECTED
             assert len(amf.ue_contexts) == 1
-            amf_ctx = list(amf.ue_contexts.values())[0]
 
             assert amf_ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
             assert amf_ctx.k_seaf is not None
@@ -234,16 +236,20 @@ def test_2_e2e_mac_failure_causes_authentication_reject(tmp_path):
             ue_rrc.start_connection()
 
             # Wait for failure and reject exchange
-            for _ in range(60):
-                await asyncio.sleep(0.05)
-                if bad_usim.is_valid is False:
-                    break
+            async def _wait_for_reject():
+                while True:
+                    if bad_usim.is_valid is False and amf.ue_contexts:
+                        ctx = list(amf.ue_contexts.values())[0]
+                        if ctx.state == "5GMM-DEREGISTERED":
+                            return ctx
+                    await asyncio.sleep(0.02)
+
+            amf_ctx = await asyncio.wait_for(_wait_for_reject(), timeout=5.0)
 
             # Verification: USIM marked invalid, AMF state deregistered
             assert bad_usim.is_valid is False
             assert ue_rrc.nas.state == "5GMM-DEREGISTERED"
             assert len(amf.ue_contexts) == 1
-            amf_ctx = list(amf.ue_contexts.values())[0]
             assert amf_ctx.state == "5GMM-DEREGISTERED"
 
         finally:
@@ -300,16 +306,18 @@ def test_3_e2e_synch_failure_resynchronization(tmp_path):
             ue_rrc.start_connection()
 
             # Wait for resync and eventual AKA completion (wait for BOTH UE and AMF k_seaf)
-            for _ in range(60):
-                await asyncio.sleep(0.05)
-                if ue_rrc.nas and ue_rrc.nas.k_seaf is not None and amf.ue_contexts:
-                    ctx = list(amf.ue_contexts.values())[0]
-                    if ctx.k_seaf is not None:
-                        break
+            async def _wait_for_synch_keys():
+                while True:
+                    if ue_rrc.nas and ue_rrc.nas.k_seaf is not None and amf.ue_contexts:
+                        ctx = list(amf.ue_contexts.values())[0]
+                        if ctx.k_seaf is not None:
+                            return ctx
+                    await asyncio.sleep(0.02)
+
+            amf_ctx = await asyncio.wait_for(_wait_for_synch_keys(), timeout=5.0)
 
             assert ue_rrc.nas.k_seaf is not None
             assert len(amf.ue_contexts) == 1
-            amf_ctx = list(amf.ue_contexts.values())[0]
             assert amf_ctx.k_seaf == ue_rrc.nas.k_seaf
             assert amf_ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
 

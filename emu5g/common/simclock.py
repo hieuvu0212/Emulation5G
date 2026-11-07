@@ -574,7 +574,7 @@ class SimClockServer:
             if sleep_t > 0:
                 time.sleep(sleep_t)
             else:
-                if -sleep_t > self.tick_interval_s * 5:
+                if -sleep_t > 0.5:
                     next_deadline = time.monotonic()
 
     def stop(self) -> None:

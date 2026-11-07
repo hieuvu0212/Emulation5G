@@ -240,6 +240,7 @@ def test_7_intra_freq_measurement_rule_s_intrasearch_p():
     assert ue.reselection_mgr.active_timer_target == "gnb2", "UE failed to measure neighbors when Srxlev <= SIntraSearchP!"
 
 
+@pytest.mark.slow
 def test_8_spatial_movement_reselection_using_measure():
     """Test 8: Realistic spatial movement using real GnbBroadcasters and measure() per §5.5."""
     clock = LocalClock(timeout_s=10.0)
@@ -256,25 +257,29 @@ def test_8_spatial_movement_reselection_using_measure():
     b1.start()
     b2.start()
 
-    # Initial tick at t=0 and t=160 ms for initial cell selection window to close
-    clock.on_tick(0)
-    clock.on_tick(160)
-    assert ue.camped_cell_id == "gnb1"
-    assert ue.state == STATE_CAMPED_NORMALLY
+    try:
+        # Initial tick at t=0 and t=160 ms for initial cell selection window to close
+        clock.on_tick(0)
+        clock.on_tick(160)
+        assert ue.camped_cell_id == "gnb1"
+        assert ue.state == STATE_CAMPED_NORMALLY
 
-    # Advance clock to t = 1500 ms (camped > 1 s)
-    clock.on_tick(1500)
+        # Advance clock to t = 1500 ms (camped > 1 s)
+        clock.on_tick(1500)
 
-    # At t = 1500 ms, UE moves to x = 660 m (serving cell still satisfies S: Rs=-119.02 < Rn=-117.62)
-    ue.set_position((660.0, 0.0))
+        # At t = 1500 ms, UE moves to x = 660 m (serving cell still satisfies S: Rs=-119.02 < Rn=-117.62)
+        ue.set_position((660.0, 0.0))
 
-    # Advance clock: Treselection = 1000 ms (step 80 ms)
-    for t in range(1580, 2600, 80):
-        clock.on_tick(t)
+        # Advance clock: Treselection = 1000 ms (step 80 ms)
+        for t in range(1580, 2600, 80):
+            clock.on_tick(t)
 
-    assert ue.camped_cell_id == "gnb2"
-    assert ue.camped_pci == 2
-    assert ue.state == STATE_CAMPED_NORMALLY
+        assert ue.camped_cell_id == "gnb2"
+        assert ue.camped_pci == 2
+        assert ue.state == STATE_CAMPED_NORMALLY
+    finally:
+        b1.stop()
+        b2.stop()
 
 
 def test_9_q_offset_cell_db4_blocks_reselection():

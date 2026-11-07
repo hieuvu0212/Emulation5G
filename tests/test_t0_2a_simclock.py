@@ -26,6 +26,8 @@ from typing import Any, List, Tuple
 
 import pytest
 
+import pytest
+
 from emu5g.common.simclock import (
     LocalClock,
     SimClock,
@@ -200,6 +202,7 @@ def _worker_process_proc(
     })
 
 
+@pytest.mark.slow
 def test_simclock_two_real_processes_pause_resume():
     """Test d: 2 TIẾN TRÌNH thật + master TCP loopback: đặt timer 6000 ms, pause >= 8s, resume."""
     host = "127.0.0.100"
@@ -285,6 +288,7 @@ def test_simclock_two_real_processes_pause_resume():
 # ==============================================================================
 # e. tắt master -> LocalClock in WARNING trong <= 3.5 s đồng hồ thật
 # ==============================================================================
+@pytest.mark.slow
 def test_simclock_master_stop_triggers_warning_within_3_5s():
     """Test e: tắt master -> LocalClock in WARNING trong <= 3.5 s đồng hồ thật."""
     host = "127.0.0.100"

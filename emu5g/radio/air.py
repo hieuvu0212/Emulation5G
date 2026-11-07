@@ -617,7 +617,9 @@ class AirClient:
         """Connect to Air process and register."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
+            sock.settimeout(0.05)
             sock.connect((self.air_host, self.air_port))
+            sock.settimeout(None)
             self.sock = sock
             self._running = True
 

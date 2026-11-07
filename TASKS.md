@@ -11,6 +11,7 @@
    - Mọi file `.pcapng` sinh ra phải thỏa mãn đồng thời 4 điều kiện kiểm chứng của tshark:
      $$\text{Malformed} = 0, \quad \text{Expert Severity} \ge \text{Warning} = 0, \quad \text{Data Fallback} = 0, \quad \text{Protocols/Info khớp danh mục}$$
 4. **Quy trình Quản lý Tiến độ:** Khi hoàn thành một mốc, cập nhật bảng trạng thái trong `README.md`, lập file `REVIEW_REQUEST.md` (chứa toàn bộ log thực thi thật) và **dừng chờ Reviewer Claude nghiệm thu**. Tuyệt đối không tự ý đánh dấu xong hoặc tự ý git push khi chưa qua nghiệm thu.
+5. **Quy ước Thời gian Thực thi Test Suite (Review 21 §4.4):** Bộ test tổng thể phải đảm bảo thực thi nhanh (< 55s) và ổn định. Các ca kiểm thử tích hợp đo thời gian thực hoặc tiến trình dài (bao gồm `test_simclock_two_real_processes_pause_resume`, `test_simclock_master_stop_triggers_warning_within_3_5s`, `test_8_spatial_movement_reselection_using_measure`) được đánh dấu `@pytest.mark.slow`. Khi chạy CI hoặc kiểm thử nghiệm thu nhanh, sử dụng lệnh `pytest tests -m "not slow" -q` (hoặc `pytest tests -q` khi chạy toàn bộ).
 
 ---
 

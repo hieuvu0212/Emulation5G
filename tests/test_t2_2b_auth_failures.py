@@ -20,6 +20,7 @@ from emu5g.common.simclock import LocalClock
 from emu5g.crypto.milenage import compute_opc, f1star, f5star
 from emu5g.nas.fgmm import (
     build_authentication_failure,
+    build_authentication_request,
     build_authentication_response,
     decode_authentication_failure,
     decode_authentication_reject,
