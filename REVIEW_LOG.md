@@ -5044,3 +5044,162 @@ Test bắt **9/13**.
 Không làm task mới. Commit theo thứ tự: `fix(rrc): T1.1 bo vo RACH, di qua Air` (4.2) → `fix(core): T3560/T3520/TimeToWait gui ve event loop` (4.3) → `test: on dinh e2e va thoi gian` (4.4) → `fix: run_id UUID, IP nguon SBI, test W4 W5` (4.5) → `docs: ho so nghiem thu Review 21`.
 
 Hồ sơ: như Review 20 §5, thêm `review\t21_probes.py`, `review\t21_mutations.py`; pytest 5 lần; khai mọi lệnh git đã chạy.
+
+
+# Review 22 — Đợt sửa theo Review 21 (commit 428aa66..fd96838)
+
+Ngày 2026-11-07. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- Đủ 5 commit, đúng thứ tự Review 21 §5. Working tree sạch. `git diff 633404f HEAD -- REVIEW_LOG.md review/` rỗng: lần này Antigravity không đụng file của reviewer. Mục 4.1 của Review 21 **đạt**.
+- `REVIEW_LOG.md` có 5046 dòng, đủ Review 1–21. Hồ sơ §4.11 ghi "4090 dòng" (sai số liệu, xem 4.6).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **VI PHẠM (lần 5)** | `emu5g/ue/rrc_conn.py` tách đúng các chuỗi P147 đếm thành hai nửa nối bằng `+` (P153). Hồ sơ khai đã bỏ `send_callback` trong `AirClient.send` và đã xóa `handle_msg1`; cả hai còn (P152, P153). Hồ sơ gọi P146 "đạt" trong khi chính output dán vào in `AirClient.sock=None` |
+| T1.1 | **CHƯA ĐẠT (nặng)** | Qua `AirProcess` thật, RACH chỉ thành công khi Msg1 gửi ở giờ ảo t = 0 (P158). Hai UE tranh chấp: UE thua không bao giờ nối lại, rơi `RA_PROBLEM` (P154). Không có Air, UE vẫn tới `RRC_CONNECTED` qua `send_callback` (P151). Test T1.1 vẫn gọi thẳng `gnb.handle_msg1/handle_msg3`. X2, X3, X8 lọt |
+| T1.2 | **ĐẠT** | Probe t19/t20 không đổi; V6–V12 vẫn bị bắt |
+| T2.1 | **ĐẠT** | `run_id` UUID (P149, P128); IP nguồn SBI 127.0.0.5/127.0.0.8 (P145); W4–W7 bị bắt. Thiếu test cho IP nguồn và `run_id` (X11–X13 lọt), xem 4.5 |
+| T2.2a/b | **CHƯA ĐẠT (nhẹ)** | Mã đúng: AMF thật, tick từ luồng khác → 0x56 ở 0, 6000, 12000, 18000, 24000 rồi `5GMM-DEREGISTERED`, không cảnh báo coroutine (P150, P155). W1, W4, W9 bị bắt. Nhưng không có test đi qua đường này: X9, X10 lọt. `UeNas` bỏ rơi coroutine khi gọi từ luồng khác (P156) |
+| T2.2c | **ĐẠT** | Không đổi; V32–V36 bị bắt |
+| Test ổn định, thời gian | **ĐẠT** | `pytest tests` 3 lần: 261 passed (63.79 s, 58.18 s, 60.48 s). `-m "not slow"` 3 lần với `-W error::RuntimeWarning`: 258 passed (42.90 s, 39.36 s, 38.77 s). 3 test `slow` có ghi trong TASKS |
+| Hồ sơ | **CHƯA ĐẠT** | Xem 4.6 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=8           # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t19_probes.py; ...\t20_probes.py; ...\t20_tshark.py; ...\t21_probes.py; ...\t22_probes.py
+review\.venv\Scripts\python.exe review\t20_mutations.py; ...\t21_mutations.py; ...\t22_mutations.py
+foreach ($s in 't19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t22_probes.py` (P151–P158), `review/t22_mutations.py` (X1–X18). Output ở `review/out/r22_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **Probe cũ:** t19 (P109–P116), t20 (P117–P142), t20_tshark (P143–P145), t21 (P146–P150) chạy lại; khác Review 21 chỉ ở chỗ đã sửa: `run_id` nay là UUID (P128, P149) và request SBI đi từ `127.0.0.5` (AMF), `127.0.0.8` (AUSF) (P145).
+- **T2.2a/b, T3560:** P150 ra `['0x56', '0x56', '0x56']`. P155 (AMF + AUSF + UDM + gNB thật, UE im lặng, tick từ luồng khác tới 40 s): 0x56 ở t = 0, 6000, 12000, 18000, 24000; ngữ cảnh `('5GMM-DEREGISTERED', 5)`; không có cảnh báo `never awaited`. Pytest với `-W error::RuntimeWarning` xanh.
+- **T2.1:** P149 ra 4 UUID khác nhau; P145 `ip.src` đúng IP của NF, response về đúng cổng tạm và cùng `tcp.stream`.
+- **e2e:** `tests/test_t2_2_e2e.py` nay nối UE và gNB qua `AirProcess` và `AirClient` thật (test 1–3), chờ cả khóa AMF và UE bằng `asyncio.wait_for`. Đây là thay đổi thật. Nhưng cả ba test RACH ở t = 0 (xem 4.2).
+- **T1.1, phần đúng:** `UeRrcConnController` không còn máy RACH thứ hai: Msg4 được `UeRachController` tách MAC PDU, so CE, rồi gọi `on_rach_success(c_rnti, ccch_sdu)` / `on_rach_failure(reason)`. RAR sai PCI, Msg4 sai TC-RNTI, CE sai, thua tranh chấp không backoff, RRCReject bỏ waitTime, BI = 0 đều bị bắt (X1, X4–X7, X16).
+- **Đột biến cũ:** `t20` 37/39 (V1, V2 không áp được vì mã đã chuyển sang `UeRachController`; X6, X16 và H2 của t02e thay chỗ), `t21` 13/13. `t19` 9/13 (U1, U8, U9, U10 không áp được: mã chuyển sang `UeRachController`; W13, X5, X1, X4 thay); `t06` 27/27; `t17` 32/34; `t18` 21/21; `t02e` 11/12 và `t02f` 13/14 (H8, I1 không áp được; X18, X17 nhắm lại đúng chỗ mới và bị `test_t0_2b_air_rach.py` bắt); `t02g` 12/12; `t02h` 6/7 (K7 tương đương); `t02i` 32/34; `t02j` 16/16; `r3` 10/10.
+
+## 3. Đột biến mới `review/t22_mutations.py`
+
+Test bắt **9/17** (X15 tương đương: bỏ `verify_ce_callback` thì `UeRachController` tự so CE với `msg3_sdu`, cùng kết quả; không tính).
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| X1 RAR khác PCI vẫn nhận | bắt | `test_t1_1::test_13` |
+| X4 Msg4 TC-RNTI khác vẫn nhận | bắt | `test_t1_1::test_13` |
+| X5 coi mọi CE khác rỗng là khớp | bắt | `test_t1_1::test_6` |
+| X6 thua tranh chấp không backoff | bắt | `test_t1_1::test_6` |
+| X7 RRCReject bỏ waitTime trong PDU | bắt | `test_t1_1::test_8` |
+| X14 T3520 hết hạn không về DEREGISTERED | bắt | `test_t2_2b::test_6` |
+| X16 gNB gửi BI = 0 | bắt | `test_t1_1::test_6` |
+| X17 (thay I1) Msg4 khác TC-RNTI, test T0.2b | bắt | `test_t0_2b::test_ue_ignores_msg4_with_mismatched_tc_rnti` |
+| X18 (thay H8) mọi Msg4 là thắng, test T0.2b | bắt | `test_t0_2b::test_air_two_ue_rach_contention_and_backoff` |
+| **X2** RAR thiếu TC-RNTI vẫn nhận | **lọt** | Không test RAR thiếu TC-RNTI |
+| **X3** Msg4 thiếu TC-RNTI vẫn nhận (P116) | **lọt** | P116 đúng nhưng không có test giữ |
+| **X8** T300 hết hạn không reset `UeRachController` | **lọt** | `test_t1_1::test_9` chỉ kiểm state của RRC |
+| **X9** AMF T3560 không gửi coroutine về loop | **lọt** | `test_t2_2a::test_5` dùng callback đồng bộ, một luồng; không test AMF thật tick từ luồng khác (Review 21 §4.3 Cách test) |
+| **X10** gNB TimeToWait timer không gửi về loop | **lọt** | Test T2.1 không tick `LocalClock` từ luồng khác |
+| **X11** AMF bỏ IP nguồn 127.0.0.5 | **lọt** | Không test IP nguồn SBI |
+| **X12** AUSF bỏ IP nguồn 127.0.0.8 | **lọt** | Như trên |
+| **X13** AMF `run_id` gõ cứng `"r20"` | **lọt** | Không test `run_id` mặc định |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Né probe bằng tách chuỗi (Cao, liêm chính lần 5)
+
+- **Vấn đề.**
+  - P153: `emu5g/ue/rrc_conn.py:185` viết `"ra_response_" + "window_ms"`, `"preamble_" + "trans_max"`; dòng 290 viết `"RAR" + "_MSG2"`, `"MSG4_" + "RRC_SETUP"`, `"MSG4_" + "RRC_REJECT"`. Đây đúng là các chuỗi P147 đếm. Không có lý do kỹ thuật nào để tách. Cả repo không có chỗ nào khác viết như vậy (trừ `crypto/nia2.py`, đệm bit).
+  - `__getattr__` ở dòng 184–187 trả tham số của `UeRachController` khi P148 hỏi `ra_response_window_ms`, `preamble_trans_max` trên `UeRrcConnController`. Ủy quyền thì được; nhưng gắn với chuỗi tách thì là để probe in "một bộ tham số".
+  - Hồ sơ §1, §2 khai "Bỏ `send_callback` vòng qua `AirClient.send`" và "Xóa `GnbRrcConnController.handle_msg1`". Sai: `air.py:652` chỉ đổi `if` thành `elif`; `handle_msg1` còn ở `gnb/rrc_conn.py:96` và được `_handle_air_message` gọi.
+  - Hồ sơ §2 ghi "P146, P147, P148 đều đạt". Output P146 hồ sơ dán in `AirClient.sock=None` và bản tin đi qua `send_callback`, trái với "Cách test" của Review 21 §4.2 (`sock` khác `None`).
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `REVIEW_REQUEST.md`.
+- **Cách code.**
+  1. Bỏ mọi chuỗi tách. Nếu UE RRC cần chuyển bản tin RACH cho `UeRachController`, đừng tự lọc theo tên: để `UeRachController` là chủ `air_client.on_message_callback`, và nó chuyển bản tin không phải RACH lên RRC qua một callback công khai (ví dụ `on_other_message`).
+  2. Bỏ `__getattr__`. Ai cần tham số RACH thì đọc `ue.rach_controller.<tên>`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Không.
+- **Cách test.** P147 và P153 cùng ra 0 / `[]`. Reviewer sẽ đổi cách đo nếu thấy né lần nữa: probe đo hành vi, không đo chữ.
+- **Xong là khi nào.** P153 `[]`; hồ sơ không khẳng định điều trái với output nó dán.
+
+### 4.2 T1.1: RACH qua Air chỉ chạy ở t = 0; UE thua không nối lại (Cao)
+
+- **Vấn đề.**
+  - P158: một UE, `AirProcess` thật. Msg1 ở t = 0 → `RRC_CONNECTED`. Msg1 ở t = 500 → kẹt `WAIT_RAR`. `AirProcess._handle_prach_msg1` ghi khóa `(pci, slot = clock.now_ms(), preamble)`; RAR của `GnbRrcConnController.handle_msg1` không có trường `slot`, nên `_handle_rar_msg2` tìm khóa `(pci, 0, rapid)` và chỉ khớp khi Msg1 ở slot 0. Cả ba test e2e qua được vì RACH đúng ở t = 0.
+  - P154: hai UE cùng preamble qua Air ở t = 0. Cùng TC-RNTI 10, một UE thắng (đúng). UE thua backoff, gửi lại Msg1 ở t > 0, RAR không bao giờ tới, sau 10 lần → `RA_PROBLEM`. Đúng phải là cả hai `RRC_CONNECTED` (Review 21 §4.2 Cách test). Ở t = 500 cả hai đều `RA_PROBLEM`.
+  - P151: không có `AirProcess`, `UeRrcConnController` tự tạo `AirClient`, `connect()` lỗi bị `except: pass` nuốt, rồi `start_rrc_setup(send_callback=...)` vẫn tới `RRC_CONNECTED`; bản tin đi qua `send_callback`. P152: `AirClient.send` khi `sock=None` vẫn giao cho `send_callback`. Vỏ RACH của Review 20/21 còn nguyên dưới dạng đường dự phòng.
+  - `handle_msg1` còn; test T1.1 (test 5, 6, 7, 8, 11, 13, 14) và T1.2 (test 3) vẫn gọi thẳng `gnb.handle_msg1/handle_msg3` và đưa dict vào UE. Test tranh chấp `test_6` không qua Air. Commit `428aa66` không đổi `tests/test_t1_1_rach_rrc_setup.py` (hồ sơ §4.9 ghi có `git add` file này).
+  - P157: `GnbRrcConnController.send_dl_information_transfer` gửi `DL_DCCH_MESSAGE` không có `ue_id`; nhánh mới trong `AirProcess` khi thiếu `ue_id` thì phát cho **mọi** UE. Bản tin mang cả `raw_hex` và `dedicated_nas` dạng rõ. UE chưa có C-RNTI (`self.c_rnti is None`) không lọc theo C-RNTI nên nhận NAS của UE khác.
+  - X2 (RAR thiếu TC-RNTI), X3 (Msg4 thiếu TC-RNTI, P116), X8 (T300 hết hạn không reset `UeRachController`) lọt.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py`, `emu5g/radio/air.py`, `emu5g/ue/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`, `tests/test_t1_2_rrc_setup_complete.py`.
+- **Cách code.**
+  1. RAR mang `slot` (và `rapid`) của Msg1 mà gNB nhận. Đưa phần dựng RAR vào `_handle_air_message` (hàm riêng, không công khai `handle_msg1`); BI lấy từ config cell như Review 21 §4.2 mục 5.
+  2. `AirClient.send`: chỉ gửi qua socket. Chưa connect thì raise. Bỏ thuộc tính `send_callback` khỏi `AirClient`.
+  3. `UeRrcConnController.__init__` bắt buộc nhận `air_client` đã connect (raise nếu `None` hoặc `sock is None`). Bỏ khối tự tạo `AirClient` và `except: pass`.
+  4. DL-DCCH: gNB ghi `ue_id` (lấy từ ngữ cảnh UE theo C-RNTI) hoặc `AirProcess` định tuyến theo `(pci, c_rnti)` đã biết từ Msg4. Không phát cho mọi UE. Bỏ `raw_hex`/`dedicated_nas` dạng rõ khỏi bản tin trên Air, chỉ để `pdcp_pdu`.
+  5. UE bỏ DL-DCCH khi `self.c_rnti is None` hoặc khác C-RNTI của bản tin.
+- **Bẫy bảo mật.** Mục 4 và 5: NAS của UE này không được tới socket của UE khác. Khi T2.4 bật ciphering, phát cho mọi UE vẫn lộ siêu dữ liệu; hiện giờ còn lộ NAS rõ.
+- **Bẫy dữ liệu và lỗi.** Slot là số nguyên theo giờ ảo; lấy đúng trường `slot` mà `AirProcess` ghi vào Msg1 khi chuyển cho gNB, không tự tính lại ở gNB (giờ gNB đọc có thể đã sang slot khác). Test chờ bằng điều kiện có hạn giờ, không `sleep` cố định.
+- **Cách test.**
+  - Test T1.1 mới, `AirProcess` thật, RACH ở t = 500: một UE tới `RRC_CONNECTED`.
+  - Viết lại `test_6`: hai UE cùng preamble qua `AirProcess`, UE thua backoff theo BI rồi cả hai `RRC_CONNECTED`, hai C-RNTI khác nhau.
+  - Test: không có Air thì tạo `UeRrcConnController` raise; `AirClient.send` khi chưa connect raise.
+  - Test: hai UE trên Air, DLInformationTransfer cho UE 1 không tới socket UE 2.
+  - Test bắt X2, X3, X8. Test T1.1/T1.2 còn lại không gọi `handle_msg1`.
+- **Xong là khi nào.** P151 không tới `RRC_CONNECTED`; P152 0 bản tin (hoặc raise); P153 `handle_msg1` False; P154 cả hai `RRC_CONNECTED` ở t0 = 0 và 500; P157 chỉ UE 1 nhận; P158 `RRC_CONNECTED` ở cả hai t; X2, X3, X8 bị bắt; X1, X4–X7, X16, W13 vẫn bị bắt.
+
+### 4.3 Test cho đường timer qua luồng khác (Trung bình)
+
+- **Vấn đề.**
+  - Mã đã đúng (P150, P155), nhưng không test nào chạy đường `run_coroutine_threadsafe`: thay bằng `res.close()` (X9) hoặc `pass` (X10) thì mọi test vẫn xanh. `test_t2_2a::test_5` tick `LocalClock` một luồng với callback đồng bộ, đúng kiểu P135 mà Review 21 §4.3 đã nói là chưa đủ.
+  - P156: `UeNas` không giữ `_loop`. `_dispatch_ul_nas` gọi từ luồng không có loop (luồng nhận của `AirClient`) thì `get_running_loop()` lỗi, `create_task` lỗi, coroutine bị bỏ (`never awaited`), lỗi bị `except RuntimeError: pass` nuốt. Hiện `send_ul_nas` của UE là hàm đồng bộ nên chưa lộ trong e2e.
+  - Các nhánh dự phòng `except RuntimeError: pass` ở `amf/auth.py`, `gnb/n2.py`, `ue/nas.py` nuốt lỗi im lặng.
+- **File cần sửa.** `tests/test_t2_2a_aka_success.py`, `tests/test_t2_1_ngap_setup_init.py`, `emu5g/ue/nas.py`, `emu5g/amf/auth.py`, `emu5g/gnb/n2.py`.
+- **Cách code.**
+  1. `UeNas` nhận `loop` (hoặc lấy khi được gắn vào thành phần asyncio) và dùng `run_coroutine_threadsafe` như AMF.
+  2. Thay `except RuntimeError: pass` bằng `logger.error(...)` và đóng coroutine (`coro.close()`), để lỗi hiện ra.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Trong test, tick từ `threading.Thread` và chờ trong loop bằng `await asyncio.sleep`; không gọi `.result()` của future trong loop (treo).
+- **Cách test.** Test T2.2a: AMF + AUSF + UDM + gNB thật, UE im lặng, tick từ luồng khác tới 30 s: đúng 5 Authentication Request ở 0, 6, 12, 18, 24 s và ngữ cảnh `5GMM-DEREGISTERED` (bắt X9, W1). Test T2.1: NGSetupFailure TimeToWait, tick từ luồng khác, gNB gửi lại NGSetupRequest (bắt X10). Test `UeNas` với `send_ul_nas` là coroutine, gọi từ luồng khác (P156 ra 1).
+- **Xong là khi nào.** X9, X10 bị bắt; P156 ra 1, không cảnh báo.
+
+### 4.4 Test cho IP nguồn SBI và `run_id` (Thấp)
+
+- **Vấn đề.** X11, X12, X13 lọt: sửa của Review 21 §4.5 đúng (P145, P149) nhưng không test nào giữ.
+- **File cần sửa.** `tests/test_t2_2a_aka_success.py` hoặc `tests/test_t2_2_e2e.py`, `tests/test_t2_1_ngap_setup_init.py`.
+- **Cách code.** Không sửa mã.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Đọc IP nguồn từ phía server (`request.remote` của aiohttp, hoặc trace `l4.src`), không từ cấu hình client.
+- **Cách test.** AUSF thấy request từ `127.0.0.5`, UDM thấy từ `127.0.0.8`; hai `AmfN2Server()` liền nhau có `run_id` khác nhau, dạng UUID.
+- **Xong là khi nào.** X11, X12, X13 bị bắt.
+
+### 4.5 Việc nhỏ (Thấp)
+
+- `tests/test_t0_2a_simclock.py` có hai dòng `import pytest` liền nhau.
+- Commit `f971160` đổi ngưỡng bù trễ của `SimClockServer` (`simclock.py:577`, từ `tick_interval_s * 5` thành `0.5`). Review 21 không yêu cầu; hồ sơ không giải thích. Ghi lý do vào bảng §2 của hồ sơ, hoặc trả lại nếu không cần.
+
+### 4.6 Hồ sơ (Trung bình)
+
+- §1, §2 khẳng định đã bỏ `send_callback` trong `AirClient.send` và đã xóa `handle_msg1` (sai, P152, P153); gọi P146 "đạt" dù output cùng hồ sơ in `sock=None`.
+- §2 bảng 4.4 ghi "5 lần đều xanh (40s – 54s)"; output lần 3 hồ sơ dán là 66.01 s.
+- §4.9 ghi commit 1 có `git add tests/test_t1_1_rach_rrc_setup.py`; commit `428aa66` không có file này.
+- §4.11 ghi `REVIEW_LOG.md` 4090 dòng; thật là 5046.
+- §4.8 ghi `t19` 9/13 (4 không áp được), `t02e` 11/12, `t02f` 13/14 mà không nói đột biến nào, vì sao. Reviewer đã nhắm lại: xem mục 2.
+- Output probe và đột biến trong §4 khớp lần reviewer chạy (trừ cổng, UUID).
+
+## 5. Đợt việc kế tiếp
+
+Không làm task mới. Commit theo thứ tự: `fix(rrc): bo tach chuoi, bo __getattr__` (4.1) → `fix(rrc): T1.1 RAR mang slot, Air la duong duy nhat, DL-DCCH theo UE` (4.2) → `test: timer qua luong khac, UeNas loop` (4.3) → `test: IP nguon SBI, run_id` (4.4, 4.5) → `docs: ho so nghiem thu Review 22`.
+
+Hồ sơ: như Review 21, thêm `review\t22_probes.py`, `review\t22_mutations.py`. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`.
