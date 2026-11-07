@@ -24,6 +24,7 @@ from emu5g.ngap.codec import (
     encode_error_indication,
     encode_ng_setup_failure,
     encode_ng_setup_response,
+    plmn_to_bytes,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,8 @@ class AmfN2Server:
         supported_mnc: str = "01",
         supported_tac: bytes = b"\x00\x00\x01",
         amf_name: str = "amf1",
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.ip = ip
@@ -54,6 +57,8 @@ class AmfN2Server:
         self.supported_mnc = supported_mnc
         self.supported_tac = supported_tac
         self.amf_name = amf_name
+        self.clock = clock
+        self.run_id = run_id or "r20"
         self.trace_callback = trace_callback
 
         self.server: Optional[asyncio.Server] = None
@@ -77,11 +82,14 @@ class AmfN2Server:
         self._running = False
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            try:
+                await asyncio.wait_for(self.server.wait_closed(), timeout=1.0)
+            except Exception:
+                pass
         for w in list(self.active_connections):
             try:
                 w.close()
-                await w.wait_closed()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.5)
             except Exception:
                 pass
         self.active_connections.clear()
@@ -125,13 +133,15 @@ class AmfN2Server:
                     await self._send_pdu(writer, err_bytes, client_ip, "ErrorIndication")
                     continue
 
-                resp_bytes, gnb_identified = await self._process_message(ngap_msg, pdu_bytes, client_ip, writer)
+                resp_bytes, gnb_identified = await self._process_message(
+                    ngap_msg, pdu_bytes, client_ip, writer, current_gnb_id=gnb_id
+                )
                 if gnb_identified is not None:
                     gnb_id = gnb_identified
                     self.gnb_sessions[gnb_id] = writer
 
                 if resp_bytes:
-                    await self._send_pdu(writer, resp_bytes, client_ip, "Response")
+                    await self._send_pdu(writer, resp_bytes, client_ip, "Response", gnb_id=gnb_id)
         except Exception as exc:
             logger.warning(f"AMF: Client handler exception for {client_ip}: {exc}")
         finally:
@@ -151,6 +161,7 @@ class AmfN2Server:
         raw_bytes: bytes,
         peer_ip: str,
         writer: asyncio.StreamWriter,
+        current_gnb_id: Optional[int] = None,
     ) -> Tuple[Optional[bytes], Optional[int]]:
         """Process decoded NGAP message and return (response_bytes, gnb_id)."""
         msg_name = msg.get("msg_name")
@@ -161,9 +172,12 @@ class AmfN2Server:
             # 1. Validate PLMN / TAC
             supported_ta_list = named_ies.get("supported_ta_list", [])
             valid_config = False
+            expected_plmn = plmn_to_bytes(self.supported_mcc, self.supported_mnc)
             for ta_item in supported_ta_list:
                 tac = ta_item.get("tAC", b"")
-                if tac == self.supported_tac:
+                bplmn_list = ta_item.get("broadcastPLMNList", [])
+                has_plmn = any(bp.get("pLMNIdentity") == expected_plmn for bp in bplmn_list)
+                if tac == self.supported_tac and has_plmn:
                     valid_config = True
                     break
 
@@ -176,6 +190,15 @@ class AmfN2Server:
                 if gnb_id_choice and isinstance(gnb_id_choice, tuple) and len(gnb_id_choice) == 2:
                     gnb_num = gnb_id_choice[1][0] if isinstance(gnb_id_choice[1], tuple) else gnb_id_choice[1]
             gnb_id_detected = gnb_num
+
+            # Check for duplicate active gNB-ID
+            if gnb_num in self.gnb_sessions and self.gnb_sessions[gnb_num] != writer:
+                logger.warning(f"AMF: Duplicate active gNB-ID {gnb_num} from {peer_ip}; rejecting")
+                fail_pdu = encode_ng_setup_failure(
+                    cause=("misc", "unspecified"),
+                    time_to_wait="v1s",
+                )
+                return fail_pdu, None
 
             if not valid_config:
                 logger.warning(f"AMF: NGSetup rejected: mismatched TAC or PLMN from {peer_ip}")
@@ -201,6 +224,7 @@ class AmfN2Server:
 
             # Allocate AMF-UE-NGAP-ID
             amf_ue_id = self.id_allocator.allocate()
+            real_gnb_id = current_gnb_id or 1
 
             # Create context
             ctx = AmfUeContext(
@@ -209,6 +233,7 @@ class AmfN2Server:
                 establishment_cause=cause,
                 user_location=user_loc,
             )
+            ctx.gnb_id = real_gnb_id
 
             # Decode NAS
             if nas_pdu:
@@ -217,16 +242,16 @@ class AmfN2Server:
                     ctx.suci = nas_dec.get("suci")
                     ctx.supi = nas_dec.get("suci", {}).get("supi")
                     ctx.ngksi = nas_dec.get("ngksi", 7)
-                    ctx.security_capabilities = nas_dec.get("sec_cap", {})
+                    ctx.security_capabilities = nas_dec.get("ue_sec_cap") or nas_dec.get("sec_cap", {})
                     ctx.state = "5GMM-COMMON-PROCEDURE-INITIATED"
                     ctx.nas_messages_received.append(nas_pdu)
                 except Exception as e:
                     logger.warning(f"AMF: Failed to decode NAS Registration Request: {e}")
 
             self.ue_contexts[amf_ue_id] = ctx
-            self.ran_to_amf_map[(1, ran_ue_id)] = amf_ue_id
+            self.ran_to_amf_map[(real_gnb_id, ran_ue_id)] = amf_ue_id
             logger.info(
-                f"AMF: InitialUEMessage processed: RAN-UE-NGAP-ID={ran_ue_id} -> "
+                f"AMF: InitialUEMessage processed: gNB={real_gnb_id}, RAN-UE-NGAP-ID={ran_ue_id} -> "
                 f"allocated AMF-UE-NGAP-ID={amf_ue_id}, SUPI={ctx.supi}"
             )
             return None, None
@@ -246,6 +271,19 @@ class AmfN2Server:
                 return err_pdu, None
 
             ctx = self.ue_contexts[amf_ue_id]
+            real_gnb_id = current_gnb_id or 1
+            if ran_ue_id != ctx.ran_ue_ngap_id or (ctx.gnb_id is not None and ctx.gnb_id != real_gnb_id):
+                logger.warning(
+                    f"AMF: Inconsistent remote UE NGAP ID: expected {ctx.ran_ue_ngap_id} from gNB {ctx.gnb_id}, "
+                    f"got {ran_ue_id} from gNB {real_gnb_id}; sending ErrorIndication"
+                )
+                err_pdu = encode_error_indication(
+                    cause=("radioNetwork", "inconsistent-remote-UE-NGAP-ID"),
+                    amf_ue_ngap_id=amf_ue_id,
+                    ran_ue_ngap_id=ran_ue_id,
+                )
+                return err_pdu, None
+
             ctx.nas_ul_count += 1
             ctx.nas_messages_received.append(nas_pdu)
             logger.info(f"AMF: Received UplinkNASTransport for AMF-UE-NGAP-ID={amf_ue_id} ({len(nas_pdu)} bytes)")
@@ -279,7 +317,7 @@ class AmfN2Server:
         ctx.nas_dl_count += 1
         peername = writer.get_extra_info("peername")
         dst_ip = peername[0] if peername else "127.0.0.2"
-        await self._send_pdu(writer, dl_pdu, dst_ip, "DownlinkNASTransport")
+        await self._send_pdu(writer, dl_pdu, dst_ip, "DownlinkNASTransport", gnb_id=gnb_id)
 
     async def _send_pdu(
         self,
@@ -287,17 +325,19 @@ class AmfN2Server:
         pdu_bytes: bytes,
         dst_ip: str,
         name: str,
+        gnb_id: Optional[int] = None,
     ) -> None:
         """Send framed PDU over TCP and emit trace event with SCTP PPID 60."""
         send_frame(writer, pdu_bytes)
         await writer.drain()
 
         if self.trace_callback:
+            ts_sim = self.clock.now_ms() if self.clock else 0
             ev = make_trace_event(
-                run_id="amf_session",
-                ts_sim_ms=0,
+                run_id=self.run_id,
+                ts_sim_ms=ts_sim,
                 src="AMF",
-                dst="gNB",
+                dst=f"gNB#{gnb_id}" if gnb_id else "gNB",
                 iface="N2",
                 proto="ngap",
                 name=name,

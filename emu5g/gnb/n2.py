@@ -30,6 +30,15 @@ AMF_DEFAULT_IP = "127.0.0.5"
 AMF_DEFAULT_PORT = 38412
 MAX_FRAME_SIZE = 1024 * 1024
 
+TIME_TO_WAIT_MS = {
+    "v1s": 1000,
+    "v2s": 2000,
+    "v5s": 5000,
+    "v10s": 10000,
+    "v20s": 20000,
+    "v60s": 60000,
+}
+
 
 class GnbN2Client:
     """gNodeB N2 interface client connected to AMF."""
@@ -44,6 +53,8 @@ class GnbN2Client:
         tac: bytes = b"\x00\x00\x01",
         mcc: str = "001",
         mnc: str = "01",
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         dl_nas_callback: Optional[Callable[[int, bytes], None]] = None,
     ):
@@ -55,6 +66,8 @@ class GnbN2Client:
         self.tac = tac
         self.mcc = mcc
         self.mnc = mnc
+        self.clock = clock
+        self.run_id = run_id or "r20"
         self.trace_callback = trace_callback
         self.dl_nas_callback = dl_nas_callback
 
@@ -73,6 +86,8 @@ class GnbN2Client:
         self.pending_initial_ue_queue: List[Dict[str, Any]] = []
         self._read_task: Optional[asyncio.Task] = None
         self.last_ng_setup_response: Optional[Dict[str, Any]] = None
+        self._setup_event: Optional[asyncio.Event] = None
+        self._retry_task: Optional[asyncio.Task] = None
 
     async def connect(self) -> None:
         """Establish TCP connection to AMF from local_ip."""
@@ -89,12 +104,14 @@ class GnbN2Client:
         """Disconnect from AMF."""
         self.is_connected = False
         self.is_ng_setup_complete = False
+        if self._retry_task and not self._retry_task.done():
+            self._retry_task.cancel()
         if self._read_task:
             self._read_task.cancel()
         if self.writer:
             try:
                 self.writer.close()
-                await self.writer.wait_closed()
+                await asyncio.wait_for(self.writer.wait_closed(), timeout=0.5)
             except Exception:
                 pass
         logger.info(f"gNB {self.gnb_id} disconnected from AMF")
@@ -104,6 +121,7 @@ class GnbN2Client:
         if not self.is_connected:
             await self.connect()
 
+        self._setup_event = asyncio.Event()
         req_pdu = encode_ng_setup_request(
             gnb_id=self.gnb_id,
             mcc=self.mcc,
@@ -113,13 +131,37 @@ class GnbN2Client:
         )
         await self._send_pdu(req_pdu, "NGSetupRequest")
 
-        # Wait for setup response (polling with short interval for asynchronous response)
-        for _ in range(50):
-            if self.is_ng_setup_complete:
-                break
-            await asyncio.sleep(0.02)
+        # Wait for setup response or failure with timeout
+        try:
+            await asyncio.wait_for(self._setup_event.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            pass
 
         return self.is_ng_setup_complete
+
+    def _schedule_retry(self, delay_ms: int) -> None:
+        if self.clock and hasattr(self.clock, "call_at"):
+            self.clock.call_at(self.clock.now_ms() + delay_ms, lambda: asyncio.create_task(self._retry_setup()))
+        else:
+            self._retry_task = asyncio.create_task(self._delayed_retry(delay_ms / 1000.0))
+
+    async def _delayed_retry(self, delay_sec: float) -> None:
+        try:
+            await asyncio.sleep(delay_sec)
+            await self._retry_setup()
+        except asyncio.CancelledError:
+            pass
+
+    async def _retry_setup(self) -> None:
+        if self.is_connected and not self.is_ng_setup_complete:
+            req_pdu = encode_ng_setup_request(
+                gnb_id=self.gnb_id,
+                mcc=self.mcc,
+                mnc=self.mnc,
+                tac=self.tac,
+                default_paging_drx="v128",
+            )
+            await self._send_pdu(req_pdu, "NGSetupRequest")
 
     async def send_initial_ue_message(
         self,
@@ -209,10 +251,11 @@ class GnbN2Client:
             sockname = self.writer.get_extra_info("sockname")
             src_str = f"{sockname[0]}:{sockname[1]}" if sockname else f"{self.local_ip}:38412"
 
+            ts_sim = self.clock.now_ms() if self.clock else 0
             ev = make_trace_event(
-                run_id="gnb_session",
-                ts_sim_ms=0,
-                src="gNB",
+                run_id=self.run_id,
+                ts_sim_ms=ts_sim,
+                src=f"gNB#{self.gnb_id}",
                 dst="AMF",
                 iface="N2",
                 proto="ngap",
@@ -256,6 +299,8 @@ class GnbN2Client:
                     self.is_ng_setup_complete = True
                     self.last_ng_setup_response = msg
                     logger.info(f"gNB {self.gnb_id}: NGSetup successful with AMF '{named_ies.get('amf_name')}'")
+                    if self._setup_event:
+                        self._setup_event.set()
 
                     # Flush any queued InitialUEMessages
                     while self.pending_initial_ue_queue:
@@ -267,6 +312,10 @@ class GnbN2Client:
                     cause = named_ies.get("cause")
                     time_to_wait = named_ies.get("time_to_wait")
                     logger.warning(f"gNB {self.gnb_id}: NGSetup rejected by AMF. Cause: {cause}, TimeToWait: {time_to_wait}")
+                    if self._setup_event:
+                        self._setup_event.set()
+                    if time_to_wait in TIME_TO_WAIT_MS:
+                        self._schedule_retry(TIME_TO_WAIT_MS[time_to_wait])
 
                 elif msg_name == "DownlinkNASTransport":
                     amf_ue_id = named_ies.get("amf_ue_ngap_id")

@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import aiohttp
 
 from emu5g.amf.ue_ctx import AmfUeContext
-from emu5g.common.sbi import format_http_request_bytes
+from emu5g.common.sbi import format_http_request_bytes, TracedConnector
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.crypto.kdf import derive_k_amf
@@ -55,15 +55,35 @@ class AmfAuthController:
     def __init__(
         self,
         clock: Optional[LocalClock] = None,
+        run_id: Optional[str] = None,
         ausf_url: str = AUSF_BASE_URL,
         t3560_ms: int = 6000,  # 6 s virtual time per TS 24.501 §10.2
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.clock = clock
+        self.run_id = run_id or "r20"
         self.ausf_url = ausf_url
         self.t3560_ms = t3560_ms
         self.trace_callback = trace_callback
         self._t3560_handle: Optional[Any] = None
+
+    def _emit_trace(self, wire_req: bytes, name: str, src_ep: Tuple[str, int], dst_ep: Tuple[str, int]) -> None:
+        if not self.trace_callback:
+            return
+        ev = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+            src="AMF",
+            dst="AUSF",
+            iface="SBI",
+            proto="http",
+            name=name,
+            kind="msg",
+            raw_hex=wire_req.hex(),
+            plain_hex=wire_req.hex(),
+            l4={"proto": "tcp", "src": f"{src_ep[0]}:{src_ep[1]}", "dst": f"{dst_ep[0]}:{dst_ep[1]}"},
+        )
+        self.trace_callback(ev)
 
     async def initiate_aka(
         self,
@@ -100,24 +120,16 @@ class AmfAuthController:
             req_body["resynchronizationInfo"] = resync_info
 
         body_bytes = json.dumps(req_body).encode("utf-8")
-        if self.trace_callback:
-            wire_req = format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes)
-            ev = make_trace_event(
-                run_id="amf_auth",
-                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
-                src="AMF",
-                dst="AUSF",
-                iface="SBI",
-                proto="http",
+        conn = TracedConnector(
+            on_connect=lambda ep: self._emit_trace(
+                wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes),
                 name="POST ue-authentications",
-                kind="msg",
-                raw_hex=wire_req.hex(),
-                plain_hex=wire_req.hex(),
-                l4={"proto": "tcp", "src": "127.0.0.5:80", "dst": "127.0.0.8:80"},
-            )
-            self.trace_callback(ev)
+                src_ep=ep,
+                dst_ep=("127.0.0.8", 80),
+            ) if self.trace_callback else None
+        )
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(connector=conn) as session:
             async with session.post(f"{self.ausf_url}/nausf-auth/v1/ue-authentications", json=req_body) as resp:
                 if resp.status != 201:
                     logger.error(f"AMF: AUSF returned status {resp.status} on ue-authentications")
@@ -212,24 +224,16 @@ class AmfAuthController:
         # Confirm with AUSF
         confirm_body = {"resStar": res_star.hex()}
         confirm_body_bytes = json.dumps(confirm_body).encode("utf-8")
-        if self.trace_callback:
-            wire_req = format_http_request_bytes("PUT", ctx.confirmation_url, "127.0.0.8:80", confirm_body_bytes)
-            ev = make_trace_event(
-                run_id="amf_auth",
-                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
-                src="AMF",
-                dst="AUSF",
-                iface="SBI",
-                proto="http",
+        conn = TracedConnector(
+            on_connect=lambda ep: self._emit_trace(
+                wire_req=format_http_request_bytes("PUT", ctx.confirmation_url, "127.0.0.8:80", confirm_body_bytes),
                 name="PUT 5g-aka-confirmation",
-                kind="msg",
-                raw_hex=wire_req.hex(),
-                plain_hex=wire_req.hex(),
-                l4={"proto": "tcp", "src": "127.0.0.5:80", "dst": "127.0.0.8:80"},
-            )
-            self.trace_callback(ev)
+                src_ep=ep,
+                dst_ep=("127.0.0.8", 80),
+            ) if self.trace_callback else None
+        )
 
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(connector=conn) as session:
             url = f"{self.ausf_url}{ctx.confirmation_url}"
             async with session.put(url, json=confirm_body) as resp:
                 if resp.status != 200:

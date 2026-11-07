@@ -10,11 +10,28 @@ Provides:
 import json
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
-from aiohttp import web, ClientSession
+from aiohttp import web, ClientSession, TCPConnector
 
 from emu5g.common.trace import make_trace_event
 
 logger = logging.getLogger(__name__)
+
+
+class TracedConnector(TCPConnector):
+    """TCPConnector tracking client ephemeral port for SBI trace emission."""
+
+    def __init__(self, on_connect: Optional[Callable[[Tuple[str, int]], None]] = None, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.last_sockname: Optional[Tuple[str, int]] = None
+        self.on_connect = on_connect
+
+    async def connect(self, req: Any, traces: Any, timeout: Any) -> Any:
+        conn = await super().connect(req, traces, timeout)
+        if conn.transport:
+            self.last_sockname = conn.transport.get_extra_info("sockname")
+            if self.on_connect and self.last_sockname:
+                self.on_connect(self.last_sockname)
+        return conn
 
 
 def make_problem_details(
@@ -93,11 +110,15 @@ class SbiServer:
         name: str,
         host: str,
         port: int = 80,
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.name = name
         self.host = host
         self.port = port
+        self.clock = clock
+        self.run_id = run_id or f"sbi_{name.lower()}"
         self.trace_callback = trace_callback
         self.app = web.Application()
         self.runner: Optional[web.AppRunner] = None
@@ -105,8 +126,8 @@ class SbiServer:
 
     def trace_http_response(
         self,
-        client_ip: str,
-        client_port: int,
+        client_ip: Any,
+        client_port: Any,
         status_code: int,
         status_text: str,
         body_dict: Any,
@@ -115,6 +136,15 @@ class SbiServer:
         """Emit TraceEvent for HTTP response (server is the sender)."""
         if not self.trace_callback:
             return
+
+        if hasattr(client_ip, "transport"):
+            peername = client_ip.transport.get_extra_info("peername") if client_ip.transport else None
+            actual_ip = peername[0] if peername else "127.0.0.1"
+            actual_port = peername[1] if peername else 80
+        else:
+            actual_ip = str(client_ip)
+            actual_port = int(client_port)
+
         body_bytes = json.dumps(body_dict).encode("utf-8") if body_dict is not None else b""
         wire_bytes = format_http_response_bytes(
             status_code=status_code,
@@ -122,9 +152,10 @@ class SbiServer:
             body=body_bytes,
             extra_headers=headers,
         )
+        ts_sim = self.clock.now_ms() if getattr(self, "clock", None) else 0
         ev = make_trace_event(
-            run_id=f"sbi_{self.name.lower()}",
-            ts_sim_ms=0,
+            run_id=self.run_id,
+            ts_sim_ms=ts_sim,
             src=self.name,
             dst="Client",
             iface="SBI",
@@ -136,7 +167,7 @@ class SbiServer:
             l4={
                 "proto": "tcp",
                 "src": f"{self.host}:{self.port}",
-                "dst": f"{client_ip}:{client_port}",
+                "dst": f"{actual_ip}:{actual_port}",
             },
         )
         self.trace_callback(ev)

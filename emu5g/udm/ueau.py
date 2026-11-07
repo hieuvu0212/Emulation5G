@@ -44,9 +44,11 @@ class UdmServer(SbiServer):
         port: int = UDM_DEFAULT_PORT,
         subscribers_path: str = "data/subscribers.yaml",
         keys_dir: str = "data/hn_keys",
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
-        super().__init__("UDM", host, port, trace_callback=trace_callback)
+        super().__init__("UDM", host, port, clock=clock, run_id=run_id, trace_callback=trace_callback)
         self.subscribers_path = subscribers_path
         self.keys_dir = keys_dir
         self.sidf = SubscriptionIdentifierDeconcealingFunction(keys_dir=keys_dir)
@@ -82,20 +84,20 @@ class UdmServer(SbiServer):
         # Defensive validation
         if not SUPI_OR_SUCI_REGEX.match(supi_or_suci):
             prob = make_problem_details(400, "INVALID_SUPI_OR_SUCI", f"Malformed identifier: {supi_or_suci}")
-            self.trace_http_response("127.0.0.8", 80, 400, "Bad Request", prob)
+            self.trace_http_response(request, None, 400, "Bad Request", prob)
             return web.json_response(prob, status=400)
 
         try:
             req_json = await request.json()
         except Exception:
             prob = make_problem_details(400, "MALFORMED_JSON", "Request body is not valid JSON")
-            self.trace_http_response("127.0.0.8", 80, 400, "Bad Request", prob)
+            self.trace_http_response(request, None, 400, "Bad Request", prob)
             return web.json_response(prob, status=400)
 
         snn = req_json.get("servingNetworkName", "")
         if not snn:
             prob = make_problem_details(400, "MANDATORY_IE_MISSING", "servingNetworkName is required")
-            self.trace_http_response("127.0.0.8", 80, 400, "Bad Request", prob)
+            self.trace_http_response(request, None, 400, "Bad Request", prob)
             return web.json_response(prob, status=400)
 
         # Resolve SUPI
@@ -105,14 +107,14 @@ class UdmServer(SbiServer):
                 supi = self.sidf.deconceal_suci(supi_or_suci)
             except Exception as e:
                 prob = make_problem_details(400, "SUCI_DECONCEAL_ERROR", str(e))
-                self.trace_http_response("127.0.0.8", 80, 400, "Bad Request", prob)
+                self.trace_http_response(request, None, 400, "Bad Request", prob)
                 return web.json_response(prob, status=400)
         else:
             supi = supi_or_suci
 
         if not supi or supi not in self.subscribers:
             prob = make_problem_details(404, "USER_NOT_FOUND", f"Subscriber {supi} not found in UDM")
-            self.trace_http_response("127.0.0.8", 80, 404, "Not Found", prob)
+            self.trace_http_response(request, None, 404, "Not Found", prob)
             return web.json_response(prob, status=404)
 
         sub = self.subscribers[supi]
@@ -142,7 +144,7 @@ class UdmServer(SbiServer):
 
                 if not hmac.compare_digest(mac_s, xmac_s):
                     prob = make_problem_details(403, "SYNCH_FAILURE_REJECT", "MAC-S verification failed")
-                    self.trace_http_response("127.0.0.8", 80, 403, "Forbidden", prob)
+                    self.trace_http_response(request, None, 403, "Forbidden", prob)
                     return web.json_response(prob, status=403)
 
                 # Resynchronization success: update SQN to SQN_MS
@@ -150,7 +152,7 @@ class UdmServer(SbiServer):
                 logger.info(f"UDM: Resynchronized SQN for {supi} to {sub['sqn']}")
             except Exception as e:
                 prob = make_problem_details(403, "SYNCH_FAILURE_REJECT", str(e))
-                self.trace_http_response("127.0.0.8", 80, 403, "Forbidden", prob)
+                self.trace_http_response(request, None, 403, "Forbidden", prob)
                 return web.json_response(prob, status=403)
 
         # Generate RAND
@@ -185,5 +187,5 @@ class UdmServer(SbiServer):
             "supi": supi,
         }
 
-        self.trace_http_response("127.0.0.8", 80, 200, "OK", resp_data)
+        self.trace_http_response(request, None, 200, "OK", resp_data)
         return web.json_response(resp_data, status=200)

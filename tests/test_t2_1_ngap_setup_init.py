@@ -10,6 +10,7 @@ Validates:
 
 import asyncio
 import os
+import struct
 import subprocess
 from typing import List
 
@@ -17,6 +18,7 @@ import pytest
 
 from emu5g.amf.n2 import AMF_DEFAULT_IP, AMF_DEFAULT_PORT, AmfN2Server
 from emu5g.collector.pcapng import PcapNGWriter
+from emu5g.common.framing import async_read_frame
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
 from emu5g.gnb.n2 import GnbN2Client
@@ -275,7 +277,32 @@ def test_3_bidirectional_nas_transport():
 def test_4_defensive_and_edge_cases():
     """Test 4: Defensive checks: Unauthorized IP, mismatched TAC, malformed PDU, unknown UE ID."""
     async def _run():
-        # AMF only allows 127.0.0.2
+        # AMF only allows 127.0.0.99 (so 127.0.0.2 is unauthorized)
+        amf_unauth = AmfN2Server(
+            ip=AMF_DEFAULT_IP,
+            port=38413,
+            allowed_gnb_ips={"127.0.0.99"},
+            supported_tac=b"\x00\x00\x01",
+        )
+        await amf_unauth.start()
+        try:
+            r_unauth, w_unauth = await asyncio.wait_for(
+                asyncio.open_connection(AMF_DEFAULT_IP, 38413, local_addr=("127.0.0.2", 0)),
+                timeout=2.0,
+            )
+            try:
+                data = await asyncio.wait_for(r_unauth.read(10), timeout=1.0)
+                assert len(data) == 0  # connection closed by AMF
+            finally:
+                w_unauth.close()
+                try:
+                    await asyncio.wait_for(w_unauth.wait_closed(), timeout=0.5)
+                except Exception:
+                    pass
+        finally:
+            await amf_unauth.stop()
+
+        # AMF allows 127.0.0.2
         amf = AmfN2Server(
             ip=AMF_DEFAULT_IP,
             port=AMF_DEFAULT_PORT,
@@ -285,23 +312,6 @@ def test_4_defensive_and_edge_cases():
         await amf.start()
 
         try:
-            # 1. Unauthorized IP (simulate by trying to connect from 127.0.0.4)
-            try:
-                r_unauth, w_unauth = await asyncio.open_connection(
-                    AMF_DEFAULT_IP,
-                    AMF_DEFAULT_PORT,
-                    local_addr=("127.0.0.4", 0),
-                )
-                # Server should close connection immediately
-                await asyncio.sleep(0.05)
-                data = await r_unauth.read()
-                assert len(data) == 0  # connection closed
-                w_unauth.close()
-                await w_unauth.wait_closed()
-            except OSError:
-                # If 127.0.0.4 is not routable in some environments, connection refused
-                pass
-
             # 2. Mismatched TAC in NGSetupRequest -> NGSetupFailure
             gnb_bad_tac = GnbN2Client(
                 gnb_id=2,
@@ -310,10 +320,28 @@ def test_4_defensive_and_edge_cases():
                 amf_port=AMF_DEFAULT_PORT,
                 tac=b"\x99\x99\x99",
             )
-            setup_bad = await gnb_bad_tac.setup()
-            assert setup_bad is False
-            assert gnb_bad_tac.is_ng_setup_complete is False
-            await gnb_bad_tac.disconnect()
+            try:
+                setup_bad = await asyncio.wait_for(gnb_bad_tac.setup(), timeout=3.0)
+                assert setup_bad is False
+                assert gnb_bad_tac.is_ng_setup_complete is False
+            finally:
+                await gnb_bad_tac.disconnect()
+
+            # 2b. Mismatched PLMN -> NGSetupFailure
+            gnb_bad_plmn = GnbN2Client(
+                gnb_id=3,
+                local_ip="127.0.0.2",
+                amf_ip=AMF_DEFAULT_IP,
+                amf_port=AMF_DEFAULT_PORT,
+                mcc="999",
+                mnc="99",
+            )
+            try:
+                setup_bad_plmn = await asyncio.wait_for(gnb_bad_plmn.setup(), timeout=3.0)
+                assert setup_bad_plmn is False
+                assert gnb_bad_plmn.is_ng_setup_complete is False
+            finally:
+                await gnb_bad_plmn.disconnect()
 
             # 3. Normal gNB connects
             gnb = GnbN2Client(
@@ -323,22 +351,30 @@ def test_4_defensive_and_edge_cases():
                 amf_port=AMF_DEFAULT_PORT,
                 tac=b"\x00\x00\x01",
             )
-            assert await gnb.setup() is True
+            try:
+                assert await asyncio.wait_for(gnb.setup(), timeout=3.0) is True
 
-            # 4. Unknown AMF-UE-NGAP-ID in UplinkNASTransport -> ErrorIndication
-            gnb.c_rnti_to_ran_id[0x9999] = 999
-            gnb.ran_id_to_amf_id[999] = 88888  # unallocated on AMF
-            await gnb.send_uplink_nas_transport(c_rnti=0x9999, nas_pdu=b"\x7e\x00\x01")
-            await asyncio.sleep(0.05)
+                # 4. Unknown AMF-UE-NGAP-ID in UplinkNASTransport -> ErrorIndication
+                gnb.c_rnti_to_ran_id[0x9999] = 999
+                gnb.ran_id_to_amf_id[999] = 88888  # unallocated on AMF
+                await gnb.send_uplink_nas_transport(c_rnti=0x9999, nas_pdu=b"\x7e\x00\x01")
+                await asyncio.sleep(0.05)
 
-            # 5. Multi-UE: 2 UEs get distinct IDs
-            id1 = await gnb.send_initial_ue_message(c_rnti=0x1111, nas_pdu=build_registration_request(msin="0000000001"))
-            id2 = await gnb.send_initial_ue_message(c_rnti=0x2222, nas_pdu=build_registration_request(msin="0000000002"))
-            assert id1 != id2
-            await asyncio.sleep(0.05)
-            assert len(amf.ue_contexts) == 2
+                # 5. Multi-UE: 2 UEs get distinct IDs
+                id1 = await gnb.send_initial_ue_message(c_rnti=0x1111, nas_pdu=build_registration_request(msin="0000000001"))
+                id2 = await gnb.send_initial_ue_message(c_rnti=0x2222, nas_pdu=build_registration_request(msin="0000000002"))
+                assert id1 != id2
+                await asyncio.sleep(0.05)
+                assert len(amf.ue_contexts) == 2
+            finally:
+                await gnb.disconnect()
 
-            await gnb.disconnect()
+            # 6. Oversized frame > 1 MiB rejected
+            reader_oversized = asyncio.StreamReader()
+            reader_oversized.feed_data(struct.pack(">I", 2 * 1024 * 1024))
+            reader_oversized.feed_eof()
+            with pytest.raises(ValueError, match="exceeds"):
+                await asyncio.wait_for(async_read_frame(reader_oversized, max_len=1024 * 1024), timeout=1.0)
 
         finally:
             await amf.stop()
@@ -381,6 +417,100 @@ def test_5_ngsetup_pending_queue():
 
         finally:
             await gnb.disconnect()
+            await amf.stop()
+
+    asyncio.run(_run())
+
+
+def test_6_r20_p124_to_p128_validation():
+    """Test 6: Validates Review 20 §4.5 fixes (P124-P128)."""
+    async def _run():
+        clock = LocalClock()
+        clock.on_tick(100)
+        amf = AmfN2Server(
+            ip=AMF_DEFAULT_IP,
+            port=AMF_DEFAULT_PORT,
+            allowed_gnb_ips={"127.0.0.2", "127.0.0.3"},
+            supported_mcc="001",
+            supported_mnc="01",
+            supported_tac=b"\x00\x00\x01",
+            clock=clock,
+            run_id="test_r20",
+        )
+        await amf.start()
+
+        try:
+            # P124: PLMN mismatch -> setup fails with unknown-PLMN-or-SNPN
+            g_bad_plmn = GnbN2Client(gnb_id=7, mcc="999", mnc="99", local_ip="127.0.0.2")
+            try:
+                ok_plmn = await asyncio.wait_for(g_bad_plmn.setup(), timeout=3.0)
+                assert ok_plmn is False
+            finally:
+                await g_bad_plmn.disconnect()
+
+            # P125: TAC failure -> TimeToWait v1s causes gNB retry
+            evs_retry = []
+            g_tac = GnbN2Client(gnb_id=8, tac=b"\x00\x00\x09", local_ip="127.0.0.2", trace_callback=evs_retry.append)
+            try:
+                ok_tac = await asyncio.wait_for(g_tac.setup(), timeout=3.0)
+                assert ok_tac is False
+                await asyncio.sleep(1.5)  # wait for v1s retry
+                req_names = [e["name"] for e in evs_retry if e["name"] == "NGSetupRequest"]
+                assert len(req_names) >= 2, f"Expected gNB to retry NGSetupRequest, got: {req_names}"
+            finally:
+                await g_tac.disconnect()
+
+            # P126: 2 gNBs, each 1 UE -> separate contexts, gnb_id correctly tracked, security_capabilities present
+            ev1, ev2, dl = [], [], []
+            g1 = GnbN2Client(gnb_id=1, local_ip="127.0.0.2", clock=clock, run_id="run_g1", trace_callback=ev1.append, dl_nas_callback=lambda c, n: dl.append(n))
+            g2 = GnbN2Client(gnb_id=2, local_ip="127.0.0.3", clock=clock, run_id="run_g2", trace_callback=ev2.append)
+            try:
+                assert await asyncio.wait_for(g1.setup(), timeout=3.0) is True
+                assert await asyncio.wait_for(g2.setup(), timeout=3.0) is True
+
+                nas1 = build_registration_request(mcc="001", mnc="01", msin="0000000001")
+                nas2 = build_registration_request(mcc="001", mnc="01", msin="0000000002")
+                r1 = await g1.send_initial_ue_message(c_rnti=0x11, nas_pdu=nas1)
+                r2 = await g2.send_initial_ue_message(c_rnti=0x11, nas_pdu=nas2)
+                await asyncio.sleep(0.1)
+
+                assert len(amf.ue_contexts) == 2
+                assert (1, r1) in amf.ran_to_amf_map
+                assert (2, r2) in amf.ran_to_amf_map
+                ctx1 = amf.ue_contexts[amf.ran_to_amf_map[(1, r1)]]
+                ctx2 = amf.ue_contexts[amf.ran_to_amf_map[(2, r2)]]
+                assert ctx1.gnb_id == 1
+                assert ctx2.gnb_id == 2
+                assert ctx1.security_capabilities.get("5G-EA0") == 1 or ctx1.security_capabilities.get("ea0") is True or "5G-EA0" in str(ctx1.security_capabilities)
+
+                # P127: UplinkNASTransport with mismatched RAN-UE-NGAP-ID 999 rejected
+                before_count = ctx1.nas_ul_count
+                await g1._send_pdu(
+                    encode_uplink_nas_transport(
+                        amf_ue_ngap_id=ctx1.amf_ue_ngap_id,
+                        ran_ue_ngap_id=999,  # Mismatched! Expected r1
+                        nas_pdu=b"\x7e\x00\x57",
+                        cell_identity=1,
+                        tac=b"\x00\x00\x01",
+                        mcc="001",
+                        mnc="01",
+                    ),
+                    "UplinkNASTransport",
+                )
+                await asyncio.sleep(0.1)
+                assert ctx1.nas_ul_count == before_count
+
+                # P128: Trace events verification
+                assert len(ev1) > 0
+                for e in ev1:
+                    assert e["src"] == "gNB#1"
+                    assert e["run_id"] == "run_g1"
+                    assert e["ts_sim_ms"] == 100
+            finally:
+                await g1.disconnect()
+                await g2.disconnect()
+
+        finally:
             await amf.stop()
 
     asyncio.run(_run())
