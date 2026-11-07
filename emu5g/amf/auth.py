@@ -17,6 +17,7 @@ import json
 import logging
 from binascii import hexlify, unhexlify
 from typing import Any, Callable, Dict, Optional, Tuple
+import uuid
 
 import aiohttp
 
@@ -62,7 +63,7 @@ class AmfAuthController:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.clock = clock
-        self.run_id = run_id or "r20"
+        self.run_id = run_id or str(uuid.uuid4())
         self.ausf_url = ausf_url
         self.t3560_ms = t3560_ms
         self.trace_callback = trace_callback
@@ -130,6 +131,7 @@ class AmfAuthController:
 
         body_bytes = json.dumps(req_body).encode("utf-8")
         conn = TracedConnector(
+            local_addr=("127.0.0.5", 0),
             on_connect=lambda ep: self._emit_trace(
                 wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes),
                 name="POST ue-authentications",
@@ -315,6 +317,7 @@ class AmfAuthController:
         confirm_body = {"resStar": res_star.hex()}
         confirm_body_bytes = json.dumps(confirm_body).encode("utf-8")
         conn = TracedConnector(
+            local_addr=("127.0.0.5", 0),
             on_connect=lambda ep: self._emit_trace(
                 wire_req=format_http_request_bytes("PUT", ctx.confirmation_url, "127.0.0.8:80", confirm_body_bytes),
                 name="PUT 5g-aka-confirmation",

@@ -12,6 +12,7 @@ Encapsulates NGAP APER PDUs, handles:
 import asyncio
 import logging
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+import uuid
 
 from emu5g.amf.auth import AmfAuthController
 from emu5g.amf.ue_ctx import AmfUeContext
@@ -61,7 +62,7 @@ class AmfN2Server:
         self.supported_tac = supported_tac
         self.amf_name = amf_name
         self.clock = clock
-        self.run_id = run_id or "r20"
+        self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
         self.auth = auth or AmfAuthController(
             clock=clock,

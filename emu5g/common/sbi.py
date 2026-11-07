@@ -10,6 +10,7 @@ Provides:
 import json
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
+import uuid
 from aiohttp import web, ClientSession, TCPConnector
 
 from emu5g.common.trace import make_trace_event
@@ -118,7 +119,7 @@ class SbiServer:
         self.host = host
         self.port = port
         self.clock = clock
-        self.run_id = run_id or f"sbi_{name.lower()}"
+        self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
         self.app = web.Application()
         self.runner: Optional[web.AppRunner] = None

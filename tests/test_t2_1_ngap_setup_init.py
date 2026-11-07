@@ -500,6 +500,23 @@ def test_6_r20_p124_to_p128_validation():
                 await asyncio.sleep(0.1)
                 assert ctx1.nas_ul_count == before_count
 
+                # W5 check: UplinkNASTransport from wrong gNB connection rejected
+                before_count_g2 = ctx1.nas_ul_count
+                await g2._send_pdu(
+                    encode_uplink_nas_transport(
+                        amf_ue_ngap_id=ctx1.amf_ue_ngap_id,
+                        ran_ue_ngap_id=r1,  # Matching RAN-UE-ID of ctx1, but sent from gNB 2!
+                        nas_pdu=b"\x7e\x00\x57",
+                        cell_identity=2,
+                        tac=b"\x00\x00\x01",
+                        mcc="001",
+                        mnc="01",
+                    ),
+                    "UplinkNASTransport",
+                )
+                await asyncio.sleep(0.1)
+                assert ctx1.nas_ul_count == before_count_g2, "UplinkNASTransport from wrong gNB must be rejected (catches W5)"
+
                 # P128: Trace events verification
                 assert len(ev1) > 0
                 for e in ev1:

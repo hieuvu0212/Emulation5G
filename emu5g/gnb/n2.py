@@ -12,6 +12,7 @@ Manages N2 connection to AMF (127.0.0.5:38412):
 import asyncio
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
+import uuid
 
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
@@ -67,7 +68,7 @@ class GnbN2Client:
         self.mcc = mcc
         self.mnc = mnc
         self.clock = clock
-        self.run_id = run_id or "r20"
+        self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
         self.dl_nas_callback = dl_nas_callback
 

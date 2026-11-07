@@ -11,6 +11,7 @@ Handles:
 import asyncio
 import logging
 from typing import Any, Callable, Dict, Optional
+import uuid
 
 from emu5g.amf.auth import format_serving_network_name
 from emu5g.common.simclock import LocalClock
@@ -36,7 +37,7 @@ class UeNas:
         pci: int = 1,
         mcc: str = "001",
         mnc: str = "01",
-        run_id: str = "r20",
+        run_id: Optional[str] = None,
         send_ul_nas: Optional[Callable[[bytes], Any]] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         t3520_ms: int = 15000,  # 15 s per TS 24.501 §10.2
@@ -47,7 +48,7 @@ class UeNas:
         self.pci = pci
         self.mcc = mcc
         self.mnc = mnc
-        self.run_id = run_id
+        self.run_id = run_id or str(uuid.uuid4())
         self.send_ul_nas = send_ul_nas
         self.trace_callback = trace_callback
         self.t3520_ms = t3520_ms

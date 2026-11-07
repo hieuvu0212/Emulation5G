@@ -378,3 +378,47 @@ def test_5_edge_case_t3560_timer_lifecycle():
     assert c1.state == "5GMM-DEREGISTERED"
     assert c1.t3560_count >= 5
     assert len(sent_nas) == 4
+
+
+def test_6_ausf_confirmation_single_use_context():
+    """Test 6: Catch W4: AUSF removes auth context after confirmation PUT; second PUT returns 404."""
+    import aiohttp
+    async def _test():
+        udm = UdmServer(host="127.0.0.9", port=80)
+        ausf = AusfServer(host="127.0.0.8", port=80, udm_url="http://127.0.0.9:80")
+        await udm.start()
+        await ausf.start()
+        try:
+            # 1. Post authentication request to AUSF
+            async with aiohttp.ClientSession() as session:
+                req_body = {
+                    "supiOrSuci": "imsi-001010000000001",
+                    "servingNetworkName": "5G:mnc001.mcc001.3gppnetwork.org",
+                }
+                async with session.post("http://127.0.0.8:80/nausf-auth/v1/ue-authentications", json=req_body) as resp:
+                    assert resp.status == 201
+                    data = await resp.json()
+                    confirm_path = data["_links"]["5g-aka"]["href"]
+                    v5g = data.get("5gAuthData", {})
+                    # Calculate RES*
+                    k = unhexlify("465b5ce8b199b49faa5f0a2ee238a6bc")
+                    opc = unhexlify("cd63cb71954a9f4e48a5994e37a02baf")
+                    usim = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=0)
+                    res = usim.authenticate(bytes.fromhex(v5g["rand"]), bytes.fromhex(v5g["autn"]), "5G:mnc001.mcc001.3gppnetwork.org")
+                    res_star = res["res_star"]
+
+                # 2. First PUT confirmation -> 200 OK
+                confirm_url = f"http://127.0.0.8:80{confirm_path}"
+                async with session.put(confirm_url, json={"resStar": res_star.hex()}) as resp1:
+                    assert resp1.status == 200
+
+                # 3. Second PUT confirmation with same auth_ctx_id -> 404 Not Found (catches W4)
+                async with session.put(confirm_url, json={"resStar": res_star.hex()}) as resp2:
+                    assert resp2.status == 404, f"Expected 404 on second PUT confirmation, got {resp2.status}"
+        finally:
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_test())
+
+

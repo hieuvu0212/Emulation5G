@@ -88,6 +88,7 @@ class AusfServer(SbiServer):
         wire_req = format_http_request_bytes("POST", f"/nudm-ueau/v1/{supi_or_suci}/security-information/generate-auth-data", "127.0.0.9:80", udm_body_bytes)
 
         conn = TracedConnector(
+            local_addr=("127.0.0.8", 0),
             on_connect=lambda ep: self.trace_callback(
                 make_trace_event(
                     run_id=self.run_id,
