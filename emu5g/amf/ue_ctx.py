@@ -23,3 +23,14 @@ class AmfUeContext:
     nas_ul_count: int = 0
     nas_dl_count: int = 0
     nas_messages_received: list = field(default_factory=list)
+    t3560_handle: Optional[Any] = None
+    t3560_count: int = 0
+    t3560_deadline_ms: int = 0
+    resync_count: int = 0
+    last_auth_request_nas: Optional[bytes] = None
+    send_nas_callback: Optional[Any] = None
+    auth_ctx_id: Optional[str] = None
+    rand: Optional[bytes] = None
+    autn: Optional[bytes] = None
+    hxres_star: Optional[bytes] = None
+    confirmation_url: Optional[str] = None

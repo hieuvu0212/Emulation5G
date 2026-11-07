@@ -30,11 +30,13 @@ class Usim:
         k: Optional[bytes] = None,
         opc: Optional[bytes] = None,
         sqn_ms: int = 0,
+        delta: int = 1 << 28,
         subscribers_path: str = "data/subscribers.yaml",
     ):
         self.supi = supi
         self.is_valid = True
         self.sqn_ms = sqn_ms
+        self.delta = delta
 
         if k is not None and opc is not None:
             self.k = k
@@ -105,12 +107,26 @@ class Usim:
                 "cause": 20,
             }
 
+        # Check separation bit (bit 0 of AMF, TS 33.501 §6.1.3.2)
+        if not (amf[0] & 0x80):
+            logger.warning(f"USIM {self.supi}: Non-5G authentication unacceptable! AMF separation bit 0 is 0: {amf.hex()}")
+            return {
+                "status": "NON_5G_AUTH_UNACCEPTABLE",
+                "cause": 26,
+            }
+
         # 3. Check SQN freshness
         sqn_int = int.from_bytes(sqn, "big")
         # TS 33.102 Annex C: SQN is fresh if SQN > SQN_MS (within wrap-around range)
+        is_synch_failure = False
         if sqn_int <= self.sqn_ms:
+            is_synch_failure = True
+        elif (sqn_int - self.sqn_ms) > self.delta:
+            is_synch_failure = True
+
+        if is_synch_failure:
             logger.warning(
-                f"USIM {self.supi}: Synch failure! Network SQN={sqn_int} <= USIM SQN_MS={self.sqn_ms}"
+                f"USIM {self.supi}: Synch failure! Network SQN={sqn_int} <= USIM SQN_MS={self.sqn_ms} or diff > delta"
             )
             # Compute AUTS = (SQN_MS ^ AK*) || MAC-S
             ak_star = f5star(self.k, self.opc, rand)

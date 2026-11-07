@@ -38,9 +38,10 @@ TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
 def test_1_crypto_unit_independent_calculation():
     """Test 1: Unit: Verifies XRES* equals RES* using an independent hmac/hashlib implementation."""
     k = unhexlify("465b5ce8b199b49faa5f0a2ee238a6bc")
-    opc = unhexlify("cdc202d5123e20f62b6d676ac72cb318")
+    opc = unhexlify("cd63cb71954a9f4e48a5994e37a02baf")
     rand = unhexlify("23553cbe9637a89d218ae64dae47bf35")
-    snn = "5G:mnc001.mcc001.3gppnetwork.org"
+    snn = format_serving_network_name("001", "01")
+    assert snn == "5G:mnc001.mcc001.3gppnetwork.org"  # 3-digit MNC (V22)
 
     # USIM
     usim = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=0)
@@ -67,11 +68,30 @@ def test_1_crypto_unit_independent_calculation():
     indep_out = hmac.new(indep_key, s, hashlib.sha256).digest()
     expected_res_star = indep_out[-16:]
 
+    # Independent HXRES* calculation per TS 33.501 Annex A.5 (16 lowest bytes)
+    expected_hxres_star = hashlib.sha256(rand + expected_res_star).digest()[-16:]
+
+    # Independent K_AUSF per Annex A.2
+    fc_ausf = bytes([0x6A])
+    s_ausf = fc_ausf + p0 + l0 + autn[:6] + len(autn[:6]).to_bytes(2, "big")
+    indep_kausf = hmac.new(indep_key, s_ausf, hashlib.sha256).digest()
+
+    # Independent K_SEAF per Annex A.6: FC = 0x6C
+    fc_seaf = bytes([0x6C])
+    s_seaf = fc_seaf + p0 + l0
+    expected_kseaf = hmac.new(indep_kausf, s_seaf, hashlib.sha256).digest()
+
     # UE USIM execution
     auth_result = usim.authenticate(rand, autn, snn)
     assert auth_result["status"] == "SUCCESS"
     assert auth_result["res_star"] == expected_res_star
+    assert auth_result["k_seaf"] == expected_kseaf
     assert len(auth_result["k_seaf"]) == 32
+
+    # Verify HXRES* matches independent computation (V19)
+    from emu5g.ausf.ue_auth import AusfServer
+    hx_calc = hashlib.sha256(rand + auth_result["res_star"]).digest()[-16:]
+    assert hx_calc == expected_hxres_star
 
 
 def test_2_integration_aka_e2e_over_sbi(tmp_path):
@@ -152,6 +172,7 @@ def test_2_integration_aka_e2e_over_sbi(tmp_path):
             # Step B: UE receives NAS Authentication Request
             auth_req_pdu = nas_sent_to_ue[0]
             decoded_req = decode_authentication_request(auth_req_pdu)
+            assert decoded_req["ngksi"] != 7, "ngKSI must not remain 7 in Auth Request"  # V25
             rand = decoded_req["rand"]
             autn = decoded_req["autn"]
             assert len(rand) == 16
@@ -182,9 +203,10 @@ def test_2_integration_aka_e2e_over_sbi(tmp_path):
             # Step E: AMF processes Authentication Response
             aka_complete = await amf_auth.handle_authentication_response(ctx, auth_resp_pdu)
             assert aka_complete is True
+            assert ctx.hxres_star == hashlib.sha256(rand + res_star).digest()[-16:], "HXRES* must be lowest 16 bytes (V19)"
 
             # Step F: Verify derived keys on AMF
-            assert ctx.state == "5GMM-REGISTERED"
+            assert ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
             assert ctx.k_seaf is not None
             assert len(ctx.k_seaf) == 32
             assert ctx.k_amf is not None
@@ -287,7 +309,21 @@ def test_4_edge_case_res_star_mismatch_reject():
             # AMF must reject without confirming with AUSF
             result = await amf_auth.handle_authentication_response(ctx, bad_resp_pdu)
             assert result is False
-            assert ctx.state != "5GMM-REGISTERED"
+            assert ctx.state == "5GMM-DEREGISTERED"
+            assert len(nas_reqs) == 2
+            assert nas_reqs[1][2] == 0x58  # 5GMM Authentication Reject
+
+            # Test AUSF directly rejects wrong RES* (catches V20)
+            import aiohttp
+            async with aiohttp.ClientSession() as s:
+                async with s.post(f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}/nausf-auth/v1/ue-authentications",
+                                  json={"supiOrSuci": "imsi-001010000000001", "servingNetworkName": "5G:mnc001.mcc001.3gppnetwork.org"}) as r:
+                    auth_ctx = await r.json()
+                confirm_href = auth_ctx["_links"]["5g-aka"]["href"]
+                bad_put = {"resStar": "00" * 16}
+                async with s.put(f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}{confirm_href}", json=bad_put) as r:
+                    resp = await r.json()
+                    assert resp.get("authResult") == "AUTHENTICATION_FAILURE", "AUSF must return AUTHENTICATION_FAILURE (V20)"
 
         finally:
             await ausf.stop()
@@ -316,3 +352,20 @@ def test_5_edge_case_t3560_timer_lifecycle():
     clock.on_tick(6000)
     assert len(timer_fired) == 1
     assert amf_auth._t3560_handle is None
+
+    # Verify per-UE T3560 using default t3560_ms (V24 check)
+    clock_ue = LocalClock()
+    clock_ue.on_tick(0)
+    sent_nas = []
+    fired_times = []
+    amf2 = AmfAuthController(clock=clock_ue)  # uses default t3560_ms (6000 ms)
+    orig_exp = amf2._on_t3560_expired
+    amf2._on_t3560_expired = lambda: (fired_times.append(clock_ue.now_ms()), orig_exp())
+    c1 = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1, supi="imsi-001010000000001")
+    c1.last_auth_request_nas = b"\x7e\x00\x56\x00"
+    c1.send_nas_callback = sent_nas.append
+    amf2._start_t3560(c1)
+    clock_ue.on_tick(5999)
+    assert len(fired_times) == 0
+    clock_ue.on_tick(6000)
+    assert 6000 in fired_times, "T3560 did not fire at 6000 ms (caught V24)"

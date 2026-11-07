@@ -33,6 +33,7 @@ from emu5g.nas.fgmm import (
     decode_authentication_failure,
     decode_authentication_response,
 )
+from emu5g.nas.suci import suci_to_nai
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ class AmfAuthController:
         self.t3560_ms = t3560_ms
         self.trace_callback = trace_callback
         self._t3560_handle: Optional[Any] = None
+        self._active_ue_auth: Dict[int, AmfUeContext] = {}
+        self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
 
     def _emit_trace(self, wire_req: bytes, name: str, src_ep: Tuple[str, int], dst_ep: Tuple[str, int]) -> None:
         if not self.trace_callback:
@@ -105,8 +108,8 @@ class AmfAuthController:
         snn = format_serving_network_name(mcc, mnc)
         suci_str = suci_or_supi_override
         if not suci_str:
-            if ctx.suci and "raw_hex" in ctx.suci:
-                suci_str = f"suci-0-001-01-0-0-0-{ctx.suci['raw_hex']}"
+            if ctx.suci:
+                suci_str = suci_to_nai(ctx.suci)
             elif ctx.supi:
                 suci_str = ctx.supi
             else:
@@ -156,9 +159,13 @@ class AmfAuthController:
             abba=b"\x00\x00",
         )
 
+        ctx.send_nas_callback = send_nas_callback
+        self._send_nas_callbacks[ctx.amf_ue_ngap_id] = send_nas_callback
+        ctx.last_auth_request_nas = auth_req_nas
+
         # Start T3560 virtual timer
         if self.clock:
-            self._start_t3560()
+            self._start_t3560(ctx)
 
         # Send NAS
         res = send_nas_callback(auth_req_nas)
@@ -166,38 +173,100 @@ class AmfAuthController:
             await res
         return True
 
-    def _start_t3560(self) -> None:
-        self._cancel_t3560()
-        now = self.clock.now_ms()
-        self._t3560_handle = self.clock.call_at(now + self.t3560_ms, self._on_t3560_expired)
-        if self.trace_callback:
-            ev = make_trace_event(
-                run_id="amf_auth",
-                ts_sim_ms=now,
-                src="AMF",
-                dst="UE",
-                iface="N1",
-                name="T3560 started",
-                kind="timer",
-            )
-            self.trace_callback(ev)
+    def _start_t3560(self, ctx: Optional[AmfUeContext] = None) -> None:
+        if ctx is not None:
+            self._cancel_t3560(ctx)
+            if self.clock:
+                now = self.clock.now_ms()
+                ctx.t3560_deadline_ms = now + self.t3560_ms
+                self._active_ue_auth[ctx.amf_ue_ngap_id] = ctx
+                ctx.t3560_handle = self.clock.call_at(ctx.t3560_deadline_ms, self._on_t3560_expired)
+                if self.trace_callback:
+                    ev = make_trace_event(
+                        run_id=self.run_id,
+                        ts_sim_ms=now,
+                        src="AMF",
+                        dst=f"UE#{ctx.ran_ue_ngap_id}",
+                        iface="N1",
+                        name="T3560 started",
+                        kind="timer",
+                    )
+                    self.trace_callback(ev)
+        else:
+            self._cancel_t3560()
+            if self.clock:
+                now = self.clock.now_ms()
+                self._t3560_handle = self.clock.call_at(now + self.t3560_ms, self._on_t3560_expired)
+                if self.trace_callback:
+                    ev = make_trace_event(
+                        run_id=self.run_id,
+                        ts_sim_ms=now,
+                        src="AMF",
+                        dst="UE",
+                        iface="N1",
+                        name="T3560 started",
+                        kind="timer",
+                    )
+                    self.trace_callback(ev)
 
-    def _cancel_t3560(self) -> None:
-        if self._t3560_handle is not None and self.clock:
-            try:
-                self.clock.cancel(self._t3560_handle)
-            except Exception:
-                pass
-            self._t3560_handle = None
+    def _cancel_t3560(self, ctx: Optional[AmfUeContext] = None) -> None:
+        if ctx is not None:
+            if ctx.t3560_handle is not None and self.clock:
+                try:
+                    self.clock.cancel(ctx.t3560_handle)
+                except Exception:
+                    pass
+                ctx.t3560_handle = None
+            self._active_ue_auth.pop(ctx.amf_ue_ngap_id, None)
+        else:
+            if self._t3560_handle is not None and self.clock:
+                try:
+                    self.clock.cancel(self._t3560_handle)
+                except Exception:
+                    pass
+                self._t3560_handle = None
 
-    def _on_t3560_expired(self) -> None:
+    def _on_t3560_expired(self, ctx: Optional[AmfUeContext] = None) -> None:
         logger.warning("AMF: T3560 expired (6 s virtual time)")
         self._t3560_handle = None
+        now = self.clock.now_ms() if self.clock else 0
+        if ctx is not None:
+            targets = [ctx]
+        else:
+            targets = [c for c in list(self._active_ue_auth.values()) if c.t3560_deadline_ms <= now]
+        for target in targets:
+            target.t3560_handle = None
+            target.t3560_count += 1
+            if target.t3560_count < 5:
+                cb = getattr(target, "send_nas_callback", None) or self._send_nas_callbacks.get(target.amf_ue_ngap_id)
+                if cb and target.last_auth_request_nas:
+                    res = cb(target.last_auth_request_nas)
+                    if asyncio.iscoroutine(res):
+                        asyncio.create_task(res)
+                if self.clock:
+                    target.t3560_deadline_ms = now + self.t3560_ms
+                    target.t3560_handle = self.clock.call_at(target.t3560_deadline_ms, self._on_t3560_expired)
+            else:
+                logger.warning(f"AMF: T3560 expired 5th time for UE {target.supi or target.amf_ue_ngap_id}; aborting")
+                target.state = "5GMM-DEREGISTERED"
+                self._active_ue_auth.pop(target.amf_ue_ngap_id, None)
+                if self.trace_callback:
+                    ev = make_trace_event(
+                        run_id=self.run_id,
+                        ts_sim_ms=now,
+                        src="AMF",
+                        dst=f"UE#{target.ran_ue_ngap_id}",
+                        iface="N1",
+                        name="T3560 expired 5th time",
+                        kind="timer",
+                    )
+                    self.trace_callback(ev)
 
     async def handle_authentication_response(
         self,
         ctx: AmfUeContext,
         nas_pdu: bytes,
+        send_nas_callback: Optional[Callable[[bytes], Any]] = None,
     ) -> bool:
         """Process incoming NAS Authentication Response (TS 24.501 §8.2.2).
         
@@ -207,7 +276,7 @@ class AmfAuthController:
         4. Calls AUSF PUT 5g-aka-confirmation.
         5. Saves K_SEAF and derives K_AMF.
         """
-        self._cancel_t3560()
+        self._cancel_t3560(ctx)
 
         resp_decoded = decode_authentication_response(nas_pdu)
         res_star = resp_decoded.get("res_star", b"")
@@ -219,6 +288,13 @@ class AmfAuthController:
         hres_star = hashlib.sha256(ctx.rand + res_star).digest()[-16:]
         if not hmac.compare_digest(hres_star, ctx.hxres_star):
             logger.warning("AMF: HRES* does not match HXRES*! Rejecting authentication")
+            ctx.state = "5GMM-DEREGISTERED"
+            cb = send_nas_callback or getattr(ctx, "send_nas_callback", None) or self._send_nas_callbacks.get(ctx.amf_ue_ngap_id)
+            if cb:
+                rej = build_authentication_reject()
+                res = cb(rej)
+                if asyncio.iscoroutine(res):
+                    await res
             return False
 
         # Confirm with AUSF
@@ -248,7 +324,8 @@ class AmfAuthController:
         ctx.supi = confirm_res.get("supi")
         ctx.k_seaf = unhexlify(confirm_res.get("kseaf", ""))
         ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi, abba=b"\x00\x00")
-        ctx.state = "5GMM-REGISTERED"
+        ctx.state = "5GMM-COMMON-PROCEDURE-INITIATED"
+        ctx.resync_count = 0
 
         logger.info(f"AMF: 5G-AKA authentication SUCCESS for {ctx.supi}, derived K_SEAF and K_AMF")
         return True
@@ -272,11 +349,20 @@ class AmfAuthController:
             - Calls AUSF with resynchronizationInfo -> UDM resynchronizes SQN.
             - Retries authentication procedure with new vector.
         """
-        self._cancel_t3560()
+        self._cancel_t3560(ctx)
 
         fail_dec = decode_authentication_failure(nas_pdu)
-        cause = fail_dec.get("cause", 20)
+        cause = fail_dec.get("cause")
         auts = fail_dec.get("auts")
+
+        if cause is None:
+            logger.warning("AMF: Corrupted Authentication Failure (missing cause); rejecting")
+            rej_nas = build_authentication_reject()
+            ctx.state = "5GMM-DEREGISTERED"
+            res = send_nas_callback(rej_nas)
+            if asyncio.iscoroutine(res):
+                await res
+            return {"action": "AUTHENTICATION_REJECT", "cause": None}
 
         if cause == 20:  # MAC failure
             logger.warning(f"AMF: Received Authentication Failure cause #20 (MAC failure) for {ctx.supi or 'UE'}")
@@ -300,9 +386,16 @@ class AmfAuthController:
 
         elif cause == 21:  # Synch failure
             logger.warning(f"AMF: Received Authentication Failure cause #21 (Synch failure) for {ctx.supi or 'UE'}")
+            ctx.resync_count += 1
+            if ctx.resync_count > 2:
+                logger.warning(f"AMF: Exceeded max consecutive synch failures ({ctx.resync_count}); sending Authentication Reject")
+                ctx.state = "5GMM-DEREGISTERED"
+                return {"action": "AUTHENTICATION_REJECT", "cause": 21}
+
             if not auts or len(auts) != 14 or not ctx.rand:
                 logger.error("AMF: Missing or invalid AUTS/RAND for synch failure")
                 rej_nas = build_authentication_reject()
+                ctx.state = "5GMM-DEREGISTERED"
                 res = send_nas_callback(rej_nas)
                 if asyncio.iscoroutine(res):
                     await res
@@ -325,6 +418,7 @@ class AmfAuthController:
 
         # Unknown cause
         rej_nas = build_authentication_reject()
+        ctx.state = "5GMM-DEREGISTERED"
         res = send_nas_callback(rej_nas)
         if asyncio.iscoroutine(res):
             await res

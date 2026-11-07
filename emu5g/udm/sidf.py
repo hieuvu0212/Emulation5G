@@ -102,14 +102,18 @@ class SubscriptionIdentifierDeconcealingFunction:
             scheme_id: 1 for Profile A
         """
         if scheme_id == 0:
-            msin = scheme_output.decode("utf-8", errors="ignore")
-            return f"imsi-{mcc}{mnc}{msin}"
+            msin_hex = scheme_output.hex()
+            if msin_hex.endswith("f") or msin_hex.endswith("F"):
+                msin_hex = msin_hex[:-1]
+            return f"imsi-{mcc}{mnc}{msin_hex}"
 
         if scheme_id == 1:
             if hnpk_id not in self.keys:
                 raise ValueError(f"Unknown Home Network Public Key Identifier: {hnpk_id}")
 
             key_data = self.keys[hnpk_id]
+            if key_data.get("scheme") and key_data["scheme"] not in ("ProfileA", "profileA", 1):
+                raise ValueError(f"Home network key {hnpk_id} scheme mismatch: {key_data.get('scheme')}")
             priv_bytes = key_data["priv_bytes"]
 
             # Validate minimum length: 32 bytes eph_pub + at least 1 byte ciphertext + 8 bytes MAC = 41 bytes

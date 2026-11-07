@@ -278,7 +278,6 @@ def test_3_integration_profile_a_aka_flow_and_tshark(tmp_path):
                 send_nas_callback=lambda nas: nas_requests.append(nas),
                 mcc=mcc,
                 mnc=mnc,
-                suci_or_supi_override=nai_suci,
             )
             assert init_ok is True
             assert len(nas_requests) == 1
@@ -297,7 +296,7 @@ def test_3_integration_profile_a_aka_flow_and_tshark(tmp_path):
             # 7. AMF completes authentication with AUSF
             aka_complete = await amf_auth.handle_authentication_response(ctx, resp_pdu)
             assert aka_complete is True
-            assert ctx.state == "5GMM-REGISTERED"
+            assert ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
             assert ctx.k_seaf is not None
             assert ctx.supi == supi, f"Final SUPI {ctx.supi} != expected {supi}"
 

@@ -172,7 +172,9 @@ class AusfServer(SbiServer):
     async def confirm_authentication(self, request: web.Request) -> web.Response:
         """Handle PUT /nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation (TS 29.509 §5.2.2.2.3)."""
         auth_ctx_id = request.match_info.get("authCtxId", "")
-        if auth_ctx_id not in self.auth_contexts:
+        # Single-use authentication context (TS 29.509)
+        ctx = self.auth_contexts.pop(auth_ctx_id, None)
+        if ctx is None:
             prob = make_problem_details(404, "CONTEXT_NOT_FOUND", f"Auth context {auth_ctx_id} not found")
             self.trace_http_response(request, None, 404, "Not Found", prob)
             return web.json_response(prob, status=404)
@@ -192,14 +194,16 @@ class AusfServer(SbiServer):
             self.trace_http_response(request, None, 400, "Bad Request", prob)
             return web.json_response(prob, status=400)
 
-        ctx = self.auth_contexts[auth_ctx_id]
         xres_star_bytes = ctx["xresStar"]
 
         # Constant-time comparison
         if not hmac.compare_digest(res_star_bytes, xres_star_bytes):
-            prob = make_problem_details(400, "AUTHENTICATION_REJECTED", "RES* does not match XRES*")
-            self.trace_http_response(request, None, 400, "Bad Request", prob)
-            return web.json_response(prob, status=400)
+            resp_data = {
+                "authResult": "AUTHENTICATION_FAILURE",
+                "supi": ctx["supi"],
+            }
+            self.trace_http_response(request, None, 200, "OK", resp_data)
+            return web.json_response(resp_data, status=200)
 
         resp_data = {
             "authResult": "AUTHENTICATION_SUCCESS",

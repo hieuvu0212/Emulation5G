@@ -65,7 +65,7 @@ def test_2_mac_failure_handling():
         ctx_suci = AmfUeContext(amf_ue_ngap_id=10, ran_ue_ngap_id=201, supi="imsi-001010000000001", fiveg_guti=None)
         # UE with wrong key K
         bad_k = unhexlify("11111111111111111111111111111111")
-        opc = unhexlify("cdc202d5123e20f62b6d676ac72cb318")
+        opc = unhexlify("cd63cb71954a9f4e48a5994e37a02baf")
         usim_bad = Usim(supi="imsi-001010000000001", k=bad_k, opc=opc, sqn_ms=0)
 
         nas_downlink = []
@@ -159,6 +159,14 @@ def test_3_synch_failure_resynchronization():
             auts = auth_res["auts"]
             assert len(auts) == 14
 
+            # Verify normative AUTS construction per TS 33.102 §6.3.3 / TS 35.208
+            exp_ak_star = f5star(k, opc, req1["rand"])
+            sqn_ms_bytes = target_sqn_ms.to_bytes(6, "big")
+            exp_conc_sqn = bytes(x ^ y for x, y in zip(sqn_ms_bytes, exp_ak_star))
+            exp_mac_s = f1star(k, opc, req1["rand"], sqn_ms_bytes, b"\x00\x00")
+            assert auts[:6] == exp_conc_sqn, "AUTS conc SQN_MS must use f5star (catches V28)"
+            assert auts[6:] == exp_mac_s, "AUTS MAC-S must use amf_star=0x0000 (catches V27)"
+
             # 3. UE sends Authentication Failure cause #21
             fail_pdu = build_authentication_failure(cause=21, auts=auts)
 
@@ -185,7 +193,7 @@ def test_3_synch_failure_resynchronization():
             resp2 = build_authentication_response(auth_res2["res_star"])
             aka_done = await amf_auth.handle_authentication_response(ctx, resp2)
             assert aka_done is True
-            assert ctx.state == "5GMM-REGISTERED"
+            assert ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
 
         finally:
             await ausf.stop()
@@ -240,3 +248,71 @@ def test_4_corrupted_auts_rejected_without_infinite_loop():
             await udm.stop()
 
     asyncio.run(_run())
+
+
+def test_5_usim_separation_bit_and_sqn_checks():
+    """Test 5: Validates Review 20 §4.4 USIM checks (bit separation, replay SQN==SQN_MS, DELTA, resync limit)."""
+    from emu5g.crypto.milenage import f1, f2345
+    k = unhexlify("465b5ce8b199b49faa5f0a2ee238a6bc")
+    opc = unhexlify("cd63cb71954a9f4e48a5994e37a02baf")
+    snn = format_serving_network_name("001", "01")
+
+    # 1. AMF separation bit 0 is 0 (0x0000 instead of 0x8000) -> cause 26 (catches V23)
+    usim = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=5)
+    rand = unhexlify("112233445566778899aabbccddeeff00")
+    res, ck, ik, ak = f2345(k, opc, rand)
+    sqn_good = (6).to_bytes(6, "big")
+    amf_bad = b"\x00\x00"  # separation bit = 0
+    mac_a = f1(k, opc, rand, sqn_good, amf_bad)
+    autn_bad_amf = bytes(x ^ y for x, y in zip(sqn_good, ak)) + amf_bad + mac_a
+    r_sep = usim.authenticate(rand, autn_bad_amf, snn)
+    assert r_sep["status"] == "NON_5G_AUTH_UNACCEPTABLE", "AMF bit 0 is 0 must yield NON_5G_AUTH_UNACCEPTABLE"
+    assert r_sep["cause"] == 26
+
+    # 2. Replay SQN: SQN == SQN_MS -> must be rejected as SYNCH_FAILURE (catches V26)
+    usim_sqn = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=10)
+    sqn_replay = (10).to_bytes(6, "big")  # exactly equal to sqn_ms
+    amf_good = b"\x80\x00"
+    mac_replay = f1(k, opc, rand, sqn_replay, amf_good)
+    autn_replay = bytes(x ^ y for x, y in zip(sqn_replay, ak)) + amf_good + mac_replay
+    r_replay = usim_sqn.authenticate(rand, autn_replay, snn)
+    assert r_replay["status"] == "SYNCH_FAILURE", "SQN == SQN_MS must yield SYNCH_FAILURE (V26)"
+    assert r_replay["cause"] == 21
+
+    # 3. SQN difference > DELTA (2**28) -> SYNCH_FAILURE
+    big_sqn = ((1 << 47)).to_bytes(6, "big")
+    mac_big = f1(k, opc, rand, big_sqn, amf_good)
+    autn_big = bytes(x ^ y for x, y in zip(big_sqn, ak)) + amf_good + mac_big
+    r_big = usim_sqn.authenticate(rand, autn_big, snn)
+    assert r_big["status"] == "SYNCH_FAILURE"
+    assert r_big["cause"] == 21
+
+    # 4. AMF consecutive synch failure limit: 3rd synch failure -> AUTHENTICATION_REJECT
+    async def _test_resync_limit():
+        clock = LocalClock()
+        clock.on_tick(0)
+        amf_auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:80")
+        amf_auth.initiate_aka = lambda *a, **kw: asyncio.sleep(0, result=True)
+        ctx = AmfUeContext(amf_ue_ngap_id=50, ran_ue_ngap_id=501, supi="imsi-001010000000001")
+        ctx.rand = rand
+
+        from emu5g.crypto.milenage import f1star, f5star
+        ak_s = f5star(k, opc, rand)
+        sqn_0 = (0).to_bytes(6, "big")
+        mac_s = f1star(k, opc, rand, sqn_0, b"\x00\x00")
+        auts_valid = bytes(x ^ y for x, y in zip(sqn_0, ak_s)) + mac_s
+        fail_pdu = build_authentication_failure(cause=21, auts=auts_valid)
+
+        sent = []
+        for i in range(3):
+            # Simulate failure handler
+            action = await amf_auth.handle_authentication_failure(ctx, fail_pdu, sent.append)
+            if i < 2:
+                # 1st and 2nd attempt
+                assert action["action"] == "RESYNCH_INITIATED"
+            else:
+                # 3rd attempt must terminate with Authentication Reject
+                assert action["action"] == "AUTHENTICATION_REJECT"
+                assert ctx.state == "5GMM-DEREGISTERED"
+
+    asyncio.run(_test_resync_limit())
