@@ -316,3 +316,36 @@ def test_5_usim_separation_bit_and_sqn_checks():
                 assert ctx.state == "5GMM-DEREGISTERED"
 
     asyncio.run(_test_resync_limit())
+
+
+def test_6_ue_nas_t3520_timer_lifecycle():
+    """Test 6: UeNas starts T3520 upon Authentication Failure, and aborts upon expiry (TS 24.501 §5.4.1.3.7)."""
+    from emu5g.ue.nas import UeNas
+    clock = LocalClock()
+    clock.on_tick(0)
+    k = unhexlify("465b5ce8b199b49faa5f0a2ee238a6bc")
+    opc = unhexlify("cd63cb71954a9f4e48a5994e37a02baf")
+    usim = Usim(supi="imsi-001010000000001", k=k, opc=opc, sqn_ms=0)
+
+    sent_ul = []
+    ue_nas = UeNas(usim=usim, clock=clock, ue_id=1, send_ul_nas=sent_ul.append, t3520_ms=15000)
+    ue_nas.state = "5GMM-REGISTERED-INITIATED"
+
+    # Send Authentication Request with invalid AUTN (MAC failure)
+    bad_autn = b"\x00" * 16
+    rand = b"\x11" * 16
+    req_pdu = build_authentication_request(ngksi=1, rand=rand, autn=bad_autn)
+    ue_nas.handle_dl_nas(req_pdu)
+
+    # Verify Authentication Failure was sent and T3520 was started
+    assert len(sent_ul) == 1
+    assert ue_nas.t3520_handle is not None, "T3520 must be started upon Authentication Failure"
+
+    # Advance clock to 14999 ms: not expired yet
+    clock.on_tick(14999)
+    assert ue_nas.t3520_handle is not None
+
+    # Advance clock to 15000 ms: T3520 expires -> aborts, state=5GMM-DEREGISTERED
+    clock.on_tick(15000)
+    assert ue_nas.t3520_handle is None
+    assert ue_nas.state == "5GMM-DEREGISTERED"

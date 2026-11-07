@@ -83,6 +83,9 @@ class AmfN2Server:
     async def start(self) -> None:
         """Start listening on N2 TCP socket."""
         self._running = True
+        self._loop = asyncio.get_running_loop()
+        if hasattr(self.auth, "_loop"):
+            self.auth._loop = self._loop
         self.server = await asyncio.start_server(self._handle_client, self.ip, self.port)
         logger.info(f"AMF N2 server listening on {self.ip}:{self.port}")
 

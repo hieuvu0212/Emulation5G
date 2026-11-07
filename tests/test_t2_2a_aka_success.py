@@ -369,3 +369,12 @@ def test_5_edge_case_t3560_timer_lifecycle():
     assert len(fired_times) == 0
     clock_ue.on_tick(6000)
     assert 6000 in fired_times, "T3560 did not fire at 6000 ms (caught V24)"
+    # Retransmissions up to 4 times (5 total attempts), then 5th expiry aborts (TS 24.501 §5.4.1.3.7)
+    clock_ue.on_tick(12000)
+    clock_ue.on_tick(18000)
+    clock_ue.on_tick(24000)
+    assert len(sent_nas) == 4, f"Expected 4 retransmissions, got {len(sent_nas)}"
+    clock_ue.on_tick(30000)
+    assert c1.state == "5GMM-DEREGISTERED"
+    assert c1.t3560_count >= 5
+    assert len(sent_nas) == 4

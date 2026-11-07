@@ -69,6 +69,7 @@ class AmfAuthController:
         self._t3560_handle: Optional[Any] = None
         self._active_ue_auth: Dict[int, AmfUeContext] = {}
         self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _emit_trace(self, wire_req: bytes, name: str, src_ep: Tuple[str, int], dst_ep: Tuple[str, int]) -> None:
         if not self.trace_callback:
@@ -106,6 +107,11 @@ class AmfAuthController:
         5. Starts T3560 virtual timer.
         """
         snn = format_serving_network_name(mcc, mnc)
+        if self._loop is None:
+            try:
+                self._loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
         suci_str = suci_or_supi_override
         if not suci_str:
             if ctx.suci:
@@ -242,7 +248,15 @@ class AmfAuthController:
                 if cb and target.last_auth_request_nas:
                     res = cb(target.last_auth_request_nas)
                     if asyncio.iscoroutine(res):
-                        asyncio.create_task(res)
+                        loop = getattr(self, "_loop", None)
+                        if loop is not None and loop.is_running():
+                            asyncio.run_coroutine_threadsafe(res, loop)
+                        else:
+                            try:
+                                running_loop = asyncio.get_running_loop()
+                                running_loop.create_task(res)
+                            except RuntimeError:
+                                pass
                 if self.clock:
                     target.t3560_deadline_ms = now + self.t3560_ms
                     target.t3560_handle = self.clock.call_at(target.t3560_deadline_ms, self._on_t3560_expired)

@@ -141,11 +141,27 @@ class GnbN2Client:
 
         return self.is_ng_setup_complete
 
+    def _on_retry_timer(self) -> None:
+        if self._loop and self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._retry_setup(), self._loop)
+        else:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._retry_setup())
+            except RuntimeError:
+                pass
+
     def _schedule_retry(self, delay_ms: int) -> None:
         if self.clock and hasattr(self.clock, "call_at"):
-            self.clock.call_at(self.clock.now_ms() + delay_ms, lambda: asyncio.create_task(self._retry_setup()))
+            self.clock.call_at(self.clock.now_ms() + delay_ms, self._on_retry_timer)
         else:
-            self._retry_task = asyncio.create_task(self._delayed_retry(delay_ms / 1000.0))
+            if self._loop and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(self._delayed_retry(delay_ms / 1000.0), self._loop)
+            else:
+                try:
+                    self._retry_task = asyncio.create_task(self._delayed_retry(delay_ms / 1000.0))
+                except RuntimeError:
+                    pass
 
     async def _delayed_retry(self, delay_sec: float) -> None:
         try:

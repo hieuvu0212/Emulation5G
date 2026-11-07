@@ -88,6 +88,7 @@ class UeNas:
     def _on_t3520_expired(self) -> None:
         logger.warning(f"UE {self.ue_id}: T3520 expired (15 s virtual time)")
         self.t3520_handle = None
+        self.state = "5GMM-DEREGISTERED"
         if self.trace_callback:
             ev = make_trace_event(
                 run_id=self.run_id,
@@ -99,6 +100,24 @@ class UeNas:
                 kind="timer",
             )
             self.trace_callback(ev)
+
+    def _dispatch_ul_nas(self, pdu: bytes) -> None:
+        if self.send_ul_nas:
+            res = self.send_ul_nas(pdu)
+            if asyncio.iscoroutine(res):
+                loop = getattr(self, "_loop", None)
+                if loop is None:
+                    try:
+                        loop = asyncio.get_running_loop()
+                    except RuntimeError:
+                        pass
+                if loop is not None and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(res, loop)
+                else:
+                    try:
+                        asyncio.create_task(res)
+                    except RuntimeError:
+                        pass
 
     def handle_dl_nas(self, raw_bytes: bytes) -> Optional[bytes]:
         """Process incoming downlink NAS message from DLInformationTransfer.
@@ -165,10 +184,7 @@ class UeNas:
                     )
                     self.trace_callback(ev)
 
-                if self.send_ul_nas:
-                    res = self.send_ul_nas(resp_pdu)
-                    if asyncio.iscoroutine(res):
-                        asyncio.create_task(res)
+                self._dispatch_ul_nas(resp_pdu)
                 return resp_pdu
 
             else:
@@ -197,10 +213,7 @@ class UeNas:
                     )
                     self.trace_callback(ev)
 
-                if self.send_ul_nas:
-                    res = self.send_ul_nas(fail_pdu)
-                    if asyncio.iscoroutine(res):
-                        asyncio.create_task(res)
+                self._dispatch_ul_nas(fail_pdu)
                 return fail_pdu
 
         # -------------------------------------------------------------
@@ -212,21 +225,6 @@ class UeNas:
             self.state = "5GMM-DEREGISTERED"
             # TS 24.501 §5.4.1.3.5: UICC/USIM is considered invalid until UE restart
             self.usim.is_valid = False
-
-            if self.trace_callback:
-                ev = make_trace_event(
-                    run_id=self.run_id,
-                    ts_sim_ms=now_ms,
-                    src="AMF",
-                    dst=f"UE#{self.ue_id}",
-                    iface="N1",
-                    proto="nas-5gs",
-                    name="Authentication reject",
-                    kind="msg",
-                    raw_hex=raw_bytes.hex(),
-                    plain_hex=raw_bytes.hex(),
-                )
-                self.trace_callback(ev)
             return None
 
         else:
