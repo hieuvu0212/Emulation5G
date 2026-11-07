@@ -299,7 +299,7 @@ def test_6_contention_between_two_ues():
         assert ues[0].rach_controller.tc_rnti == ues[1].rach_controller.tc_rnti
 
         # Wait until Msg4 is processed (one connects, one enters backoff)
-        wait(lambda: any(ue.state == STATE_RRC_CONNECTED for ue in ues), 2.0)
+        wait(lambda: any(ue.state == STATE_RRC_CONNECTED for ue in ues) and any(ue.had_contention_failure for ue in ues), 2.0)
         failures = [ue.had_contention_failure for ue in ues]
         assert failures.count(True) == 1, "Exactly one UE must experience contention failure (catches X5)"
         assert failures.count(False) == 1

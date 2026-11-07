@@ -26,8 +26,6 @@ from typing import Any, List, Tuple
 
 import pytest
 
-import pytest
-
 from emu5g.common.simclock import (
     LocalClock,
     SimClock,

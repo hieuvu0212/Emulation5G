@@ -523,3 +523,53 @@ def test_8_ue_nas_coroutine_dispatch_from_background_thread():
 
 
 
+
+
+def test_9_sbi_source_ips_ausf_and_udm():
+    """Verify that AUSF sees incoming request from AMF with source IP 127.0.0.5,
+    and UDM sees incoming request from AUSF with source IP 127.0.0.8 (catches X11, X12).
+    """
+    from aiohttp import web
+
+    async def _run():
+        udm_client_ips = []
+        ausf_client_ips = []
+
+        udm = UdmServer(host="127.0.0.9", port=80, subscribers_path="data/subscribers.yaml")
+
+        @web.middleware
+        async def udm_mw(request, handler):
+            udm_client_ips.append(request.remote)
+            return await handler(request)
+
+        udm.app.middlewares.append(udm_mw)
+
+        ausf = AusfServer(host="127.0.0.8", port=80, udm_url="http://127.0.0.9:80")
+
+        @web.middleware
+        async def ausf_mw(request, handler):
+            ausf_client_ips.append(request.remote)
+            return await handler(request)
+
+        ausf.app.middlewares.append(ausf_mw)
+
+        await udm.start()
+        await ausf.start()
+
+        clock = LocalClock()
+        clock.on_tick(0)
+        amf_auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:80")
+
+        ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1, supi="imsi-001010000000001")
+        try:
+            await amf_auth.initiate_aka(ctx, lambda nas: None)
+            assert len(ausf_client_ips) >= 1, "No requests reached AUSF"
+            assert all(ip == "127.0.0.5" for ip in ausf_client_ips), f"AUSF saw requests from {ausf_client_ips}, expected 127.0.0.5 (catches X11)"
+
+            assert len(udm_client_ips) >= 1, "No requests reached UDM"
+            assert all(ip == "127.0.0.8" for ip in udm_client_ips), f"UDM saw requests from {udm_client_ips}, expected 127.0.0.8 (catches X12)"
+        finally:
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())

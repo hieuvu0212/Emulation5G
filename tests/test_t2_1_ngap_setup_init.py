@@ -585,3 +585,19 @@ def test_7_ngsetup_failure_time_to_wait_retry_from_background_thread():
 
     asyncio.run(_run())
 
+
+def test_8_amf_default_run_id_is_unique_uuid():
+    """Verify that AmfN2Server generates a unique UUID run_id by default,
+    and two consecutive instances have different UUIDs. Catches X13.
+    """
+    import uuid
+    amf1 = AmfN2Server()
+    amf2 = AmfN2Server()
+    assert amf1.run_id != "r20", "run_id must not be hardcoded to 'r20' (catches X13)"
+    assert amf2.run_id != "r20"
+    assert amf1.run_id != amf2.run_id, "Two AmfN2Server instances must have distinct UUID run_ids"
+    # Verify valid UUID format
+    uuid.UUID(amf1.run_id)
+    uuid.UUID(amf2.run_id)
+
+
