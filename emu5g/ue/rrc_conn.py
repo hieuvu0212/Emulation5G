@@ -32,7 +32,11 @@ from emu5g.rrc.nr_rrc_ccch import (
     parse_t300_ms,
     verify_contention_resolution_ce,
 )
-from emu5g.rrc.nr_rrc_dcch import encode_rrc_setup_complete
+from emu5g.rrc.nr_rrc_dcch import (
+    decode_dl_information_transfer,
+    encode_rrc_setup_complete,
+    encode_ul_information_transfer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,14 @@ class UeRrcConnController:
         send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         run_id: Optional[str] = None,
+        mcc: str = "001",
+        mnc: str = "01",
+        msin: str = "0000000001",
+        suci_protection: str = "null",
+        hnpk_id: int = 1,
+        hn_pub_bytes: Optional[bytes] = None,
+        usim: Optional[Any] = None,
+        nas: Optional[Any] = None,
     ):
         self.ue_id = ue_id
         self.clock = clock
@@ -113,12 +125,46 @@ class UeRrcConnController:
         self._t3510_timer_handle: Optional[Any] = None
         self.t3510_ms: int = 15000  # 15 s per TS 24.501 §10.2
         self.fiveg_guti: Optional[Dict[str, Any]] = None
-        self.mcc: str = "001"
-        self.mnc: str = "01"
-        self.msin: str = "0000000001"
-        self.suci_protection: str = "null"
-        self.hnpk_id: int = 1
-        self.hn_pub_bytes: Optional[bytes] = None
+        self.mcc = mcc
+        self.mnc = mnc
+        self.msin = msin
+        self.suci_protection = suci_protection
+        self.hnpk_id = hnpk_id
+        self.hn_pub_bytes = hn_pub_bytes
+        self.usim = usim
+
+        # If USIM provided and has SUPI, parse MCC/MNC/MSIN from SUPI
+        if self.usim is not None and getattr(self.usim, "supi", None):
+            supi_str = self.usim.supi
+            if supi_str.startswith("imsi-"):
+                digits = supi_str[5:]
+                if len(digits) >= 5:
+                    self.mcc = digits[:3]
+                    self.mnc = digits[3:5]
+                    self.msin = digits[5:]
+
+        # NAS layer (Task T2.2 / Review 20 §4.3)
+        self.nas = nas
+        if self.nas is None and self.usim is not None:
+            from emu5g.ue.nas import UeNas
+            ue_num = 1
+            if isinstance(self.ue_id, str) and self.ue_id.isdigit():
+                ue_num = int(self.ue_id)
+            elif isinstance(self.ue_id, int):
+                ue_num = self.ue_id
+            self.nas = UeNas(
+                usim=self.usim,
+                clock=self.clock,
+                ue_id=ue_num,
+                pci=self.pci,
+                mcc=self.mcc,
+                mnc=self.mnc,
+                run_id=self.run_id,
+                send_ul_nas=self.send_ul_information_transfer,
+                trace_callback=self.trace_callback,
+            )
+        elif self.nas is not None:
+            self.nas.send_ul_nas = self.send_ul_information_transfer
 
     def _on_air_send(self, msg: dict) -> None:
         """Forward AirClient outgoing message to send_callback if configured."""
@@ -431,6 +477,37 @@ class UeRrcConnController:
             # Initiate RRCSetupComplete with Registration Request (Task T1.2)
             self.send_rrc_setup_complete(tx_id=setup_decoded.get("tx_id", 1))
 
+        # -------------------------------------------------------------
+        # 3. DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
+        # -------------------------------------------------------------
+        if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE") or msg.get("channel") == "nr-rrc.dl.dcch":
+            c_rnti = msg.get("c_rnti")
+            if c_rnti is not None and self.c_rnti is not None and c_rnti != self.c_rnti:
+                return  # not for this UE
+            pdcp_hex = msg.get("pdcp_pdu")
+            if not pdcp_hex:
+                logger.warning(f"UE {self.ue_id}: DL-DCCH missing pdcp_pdu; discarding")
+                return
+            try:
+                pdcp_bytes = unhexlify(pdcp_hex)
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Malformed DL-DCCH PDCP hex: {e}; discarding")
+                return
+
+            rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes
+            if not rrc_bytes:
+                return
+
+            try:
+                decoded = decode_dl_information_transfer(rrc_bytes)
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode DLInformationTransfer: {e}; discarding")
+                return
+
+            nas_bytes = decoded.get("dedicated_nas_bytes", b"")
+            if self.nas and nas_bytes:
+                self.nas.handle_dl_nas(nas_bytes)
+
     def _on_t300_expired(self) -> None:
         """Callback when T300 timer expires without Msg4 (TS 38.331 §5.3.3.7)."""
         if self.state == STATE_WAIT_MSG4:
@@ -589,3 +666,40 @@ class UeRrcConnController:
                 kind="timer",
             )
             self.trace_callback(ev_exp)
+
+    def send_ul_information_transfer(self, nas_pdu: bytes) -> Optional[bytes]:
+        """Transmit ULInformationTransfer over SRB1 (UL-DCCH) carrying dedicated NAS (TS 38.331 §5.3.7.3)."""
+        now_ms = self.clock.now_ms() if self.clock else 0
+        rrc_pdu = encode_ul_information_transfer(dedicated_nas_bytes=nas_pdu)
+        pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
+
+        if self.trace_callback:
+            ev_rrc = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="ULInformationTransfer",
+                kind="msg",
+                raw_hex=rrc_pdu.hex(),
+                plain_hex=rrc_pdu.hex(),
+            )
+            self.trace_callback(ev_rrc)
+
+        msg = {
+            "msg_type": "UL_DCCH_MESSAGE",
+            "ue_id": self.ue_id,
+            "pci": self.pci,
+            "c_rnti": self.c_rnti,
+            "channel": "nr-rrc.ul.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+            "raw_hex": rrc_pdu.hex(),
+            "dedicated_nas": nas_pdu.hex(),
+        }
+        if self.send_callback:
+            self.send_callback(msg)
+
+        return rrc_pdu

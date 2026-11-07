@@ -13,6 +13,7 @@ import asyncio
 import logging
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from emu5g.amf.auth import AmfAuthController
 from emu5g.amf.ue_ctx import AmfUeContext
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
@@ -49,6 +50,8 @@ class AmfN2Server:
         clock: Optional[Any] = None,
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        auth: Optional[Any] = None,
+        ausf_url: str = "http://127.0.0.8:80",
     ):
         self.ip = ip
         self.port = port
@@ -60,6 +63,12 @@ class AmfN2Server:
         self.clock = clock
         self.run_id = run_id or "r20"
         self.trace_callback = trace_callback
+        self.auth = auth or AmfAuthController(
+            clock=clock,
+            run_id=self.run_id,
+            ausf_url=ausf_url,
+            trace_callback=trace_callback,
+        )
 
         self.server: Optional[asyncio.Server] = None
         self.id_allocator = IdAllocator("amf_ue_ngap_id", start=1, max_val=(1 << 40) - 1)
@@ -133,7 +142,7 @@ class AmfN2Server:
                     await self._send_pdu(writer, err_bytes, client_ip, "ErrorIndication")
                     continue
 
-                resp_bytes, gnb_identified = await self._process_message(
+                resp_bytes, gnb_identified, resp_name = await self._process_message(
                     ngap_msg, pdu_bytes, client_ip, writer, current_gnb_id=gnb_id
                 )
                 if gnb_identified is not None:
@@ -141,7 +150,7 @@ class AmfN2Server:
                     self.gnb_sessions[gnb_id] = writer
 
                 if resp_bytes:
-                    await self._send_pdu(writer, resp_bytes, client_ip, "Response", gnb_id=gnb_id)
+                    await self._send_pdu(writer, resp_bytes, client_ip, resp_name or "Response", gnb_id=gnb_id)
         except Exception as exc:
             logger.warning(f"AMF: Client handler exception for {client_ip}: {exc}")
         finally:
@@ -162,8 +171,8 @@ class AmfN2Server:
         peer_ip: str,
         writer: asyncio.StreamWriter,
         current_gnb_id: Optional[int] = None,
-    ) -> Tuple[Optional[bytes], Optional[int]]:
-        """Process decoded NGAP message and return (response_bytes, gnb_id)."""
+    ) -> Tuple[Optional[bytes], Optional[int], Optional[str]]:
+        """Process decoded NGAP message and return (response_bytes, gnb_id, response_name)."""
         msg_name = msg.get("msg_name")
         named_ies = msg.get("named_ies", {})
         gnb_id_detected = None
@@ -198,7 +207,7 @@ class AmfN2Server:
                     cause=("misc", "unspecified"),
                     time_to_wait="v1s",
                 )
-                return fail_pdu, None
+                return fail_pdu, None, "NGSetupFailure"
 
             if not valid_config:
                 logger.warning(f"AMF: NGSetup rejected: mismatched TAC or PLMN from {peer_ip}")
@@ -206,14 +215,14 @@ class AmfN2Server:
                     cause=("misc", "unknown-PLMN-or-SNPN"),
                     time_to_wait="v1s",
                 )
-                return fail_pdu, None
+                return fail_pdu, None, "NGSetupFailure"
 
             resp_pdu = encode_ng_setup_response(
                 amf_name=self.amf_name,
                 mcc=self.supported_mcc,
                 mnc=self.supported_mnc,
             )
-            return resp_pdu, gnb_id_detected
+            return resp_pdu, gnb_id_detected, "NGSetupResponse"
 
         elif msg_name == "InitialUEMessage":
             ran_ue_id = named_ies.get("ran_ue_ngap_id")
@@ -254,7 +263,23 @@ class AmfN2Server:
                 f"AMF: InitialUEMessage processed: gNB={real_gnb_id}, RAN-UE-NGAP-ID={ran_ue_id} -> "
                 f"allocated AMF-UE-NGAP-ID={amf_ue_id}, SUPI={ctx.supi}"
             )
-            return None, None
+
+            # Trigger 5G-AKA authentication (Review 20 §4.3 item 2)
+            if self.auth:
+                asyncio.create_task(
+                    self.auth.initiate_aka(
+                        ctx=ctx,
+                        send_nas_callback=lambda b: self.send_downlink_nas_transport(
+                            amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                            nas_pdu=b,
+                            gnb_id=real_gnb_id,
+                        ),
+                        mcc=self.supported_mcc,
+                        mnc=self.supported_mnc,
+                    )
+                )
+
+            return None, None, None
 
         elif msg_name == "UplinkNASTransport":
             amf_ue_id = named_ies.get("amf_ue_ngap_id")
@@ -268,7 +293,7 @@ class AmfN2Server:
                     amf_ue_ngap_id=amf_ue_id,
                     ran_ue_ngap_id=ran_ue_id,
                 )
-                return err_pdu, None
+                return err_pdu, None, "ErrorIndication"
 
             ctx = self.ue_contexts[amf_ue_id]
             real_gnb_id = current_gnb_id or 1
@@ -282,22 +307,58 @@ class AmfN2Server:
                     amf_ue_ngap_id=amf_ue_id,
                     ran_ue_ngap_id=ran_ue_id,
                 )
-                return err_pdu, None
+                return err_pdu, None, "ErrorIndication"
 
             ctx.nas_ul_count += 1
             ctx.nas_messages_received.append(nas_pdu)
             logger.info(f"AMF: Received UplinkNASTransport for AMF-UE-NGAP-ID={amf_ue_id} ({len(nas_pdu)} bytes)")
-            return None, None
 
-        return None, None
+            # Dispatch NAS 5GMM message (Review 20 §4.3 item 2)
+            if len(nas_pdu) >= 3 and nas_pdu[0] == 0x7E:
+                msg_type = nas_pdu[2]
+                if msg_type == 0x57:  # Authentication Response
+                    if self.auth:
+                        asyncio.create_task(
+                            self.auth.handle_authentication_response(
+                                ctx=ctx,
+                                nas_pdu=nas_pdu,
+                                send_nas_callback=lambda b: self.send_downlink_nas_transport(
+                                    amf_ue_id=ctx.amf_ue_ngap_id,
+                                    nas_pdu=b,
+                                    gnb_id=ctx.gnb_id,
+                                ),
+                            )
+                        )
+                elif msg_type == 0x59:  # Authentication Failure
+                    if self.auth:
+                        asyncio.create_task(
+                            self.auth.handle_authentication_failure(
+                                ctx=ctx,
+                                nas_pdu=nas_pdu,
+                                send_nas_callback=lambda b: self.send_downlink_nas_transport(
+                                    amf_ue_id=ctx.amf_ue_ngap_id,
+                                    nas_pdu=b,
+                                    gnb_id=ctx.gnb_id,
+                                ),
+                                mcc=self.supported_mcc,
+                                mnc=self.supported_mnc,
+                            )
+                        )
+
+            return None, None, None
+
+        return None, None, None
 
     async def send_downlink_nas_transport(
         self,
-        amf_ue_ngap_id: int,
-        nas_pdu: bytes,
+        amf_ue_ngap_id: int = 0,
+        nas_pdu: bytes = b"",
         gnb_id: int = 1,
+        amf_ue_id: Optional[int] = None,
     ) -> None:
         """Transmit DownlinkNASTransport message to gNB for the given UE."""
+        if amf_ue_id is not None:
+            amf_ue_ngap_id = amf_ue_id
         ctx = self.ue_contexts.get(amf_ue_ngap_id)
         if not ctx:
             raise KeyError(f"No AMF UE context for AMF-UE-NGAP-ID {amf_ue_ngap_id}")

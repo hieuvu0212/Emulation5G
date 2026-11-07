@@ -10,6 +10,7 @@ Handles:
 - TraceEvent emission for collector and pcapng generation.
 """
 
+import asyncio
 from binascii import unhexlify
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -25,7 +26,11 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_reject,
     encode_rrc_setup,
 )
-from emu5g.rrc.nr_rrc_dcch import decode_rrc_setup_complete
+from emu5g.rrc.nr_rrc_dcch import (
+    decode_rrc_setup_complete,
+    decode_ul_information_transfer,
+    encode_dl_information_transfer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +47,8 @@ class GnbRrcConnController:
         reject_wait_time_s: int = 2,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         run_id: Optional[str] = None,
+        n2_client: Optional[Any] = None,
+        send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.cell_id = cell_id
         self.clock = clock
@@ -50,6 +57,11 @@ class GnbRrcConnController:
         self.reject_wait_time_s = reject_wait_time_s
         self.trace_callback = trace_callback
         self.run_id = run_id or str(uuid.uuid4())
+        self.n2_client = n2_client
+        self.send_callback = send_callback
+
+        if self.n2_client is not None:
+            self.n2_client.dl_nas_callback = self.send_dl_information_transfer
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
@@ -192,6 +204,48 @@ class GnbRrcConnController:
             "contention_resolution_id": ce_bytes.hex(),
         }
 
+    def send_dl_information_transfer(self, c_rnti: int, nas_pdu: bytes) -> Optional[bytes]:
+        """Transmit DLInformationTransfer carrying dedicated NAS over SRB1 (TS 38.331 §5.3.7.2)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            logger.warning(f"gNB {self.cell_id}: send_dl_information_transfer for unknown C-RNTI 0x{c_rnti:04x}")
+            return None
+
+        rrc_pdu = encode_dl_information_transfer(dedicated_nas_bytes=nas_pdu)
+        srb1_pdcp = ctx.get("srb1_pdcp")
+        pdcp_pdu = srb1_pdcp.send(rrc_pdu) if srb1_pdcp else rrc_pdu
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst=f"UE#{c_rnti}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.dl.dcch",
+                name="DLInformationTransfer",
+                kind="msg",
+                raw_hex=rrc_pdu.hex(),
+                plain_hex=rrc_pdu.hex(),
+            )
+            self.trace_callback(ev)
+
+        msg = {
+            "msg_type": "DL_DCCH_MESSAGE",
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+            "raw_hex": rrc_pdu.hex(),
+            "dedicated_nas": nas_pdu.hex(),
+        }
+        if self.send_callback:
+            self.send_callback(msg)
+
+        return pdcp_pdu
+
     def handle_ul_dcch(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming UL-DCCH message (e.g. RRCSetupComplete) from UE over SRB1.
         
@@ -244,37 +298,80 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: UL-DCCH RRC PDU exceeds 9000 bytes ({len(rrc_bytes)}); discarding")
             return None
 
+        # 1. Try decoding as RRCSetupComplete
         try:
             decoded = decode_rrc_setup_complete(rrc_bytes)
+            dedicated_nas = decoded.get("dedicated_nas_bytes", b"")
+            if len(dedicated_nas) > 9000:
+                logger.warning(f"gNB {self.cell_id}: dedicatedNAS-Message exceeds 9000 bytes ({len(dedicated_nas)}); discarding")
+                return None
+
+            ctx["rrc_setup_complete"] = decoded
+            ctx["dedicated_nas_bytes"] = dedicated_nas
+            nas_entry = {
+                "c_rnti": c_rnti,
+                "ue_id": ctx.get("ue_id", f"ue_{c_rnti}"),
+                "selected_plmn_id": decoded.get("selected_plmn_id", 1),
+                "nas_pdu": dedicated_nas,
+                "registered_amf": decoded.get("registered_amf"),
+                "s_tmsi": decoded.get("s_tmsi"),
+            }
+            self.nas_uplink_queue.append(nas_entry)
+
+            logger.info(
+                f"gNB {self.cell_id}: Received RRCSetupComplete from C-RNTI=0x{c_rnti:04x}, "
+                f"queued NAS PDU ({len(dedicated_nas)} bytes) for AMF"
+            )
+
+            # If connected to AMF via N2, dispatch InitialUEMessage (TS 38.413 §8.6.1)
+            if self.n2_client and dedicated_nas:
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(
+                        self.n2_client.send_initial_ue_message(
+                            c_rnti=c_rnti,
+                            nas_pdu=dedicated_nas,
+                            establishment_cause=ctx.get("establishment_cause", "mo-Signalling"),
+                            fiveg_s_tmsi=decoded.get("s_tmsi"),
+                        )
+                    )
+                except RuntimeError:
+                    pass
+
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "selected_plmn_id": decoded.get("selected_plmn_id"),
+                "dedicated_nas": dedicated_nas,
+            }
+        except Exception:
+            pass
+
+        # 2. Try decoding as ULInformationTransfer
+        try:
+            decoded_ul = decode_ul_information_transfer(rrc_bytes)
+            dedicated_nas = decoded_ul.get("dedicated_nas_bytes", b"")
+            logger.info(
+                f"gNB {self.cell_id}: Received ULInformationTransfer from C-RNTI=0x{c_rnti:04x} "
+                f"({len(dedicated_nas)} bytes NAS)"
+            )
+            # If connected to AMF via N2, forward over UplinkNASTransport (TS 38.413 §8.6.3)
+            if self.n2_client and dedicated_nas:
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(
+                        self.n2_client.send_uplink_nas_transport(
+                            c_rnti=c_rnti,
+                            nas_pdu=dedicated_nas,
+                        )
+                    )
+                except RuntimeError:
+                    pass
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "dedicated_nas": dedicated_nas,
+            }
         except Exception as e:
-            logger.warning(f"gNB {self.cell_id}: Failed to decode RRCSetupComplete: {e}; discarding")
+            logger.warning(f"gNB {self.cell_id}: Failed to decode UL-DCCH as RRCSetupComplete or ULInformationTransfer: {e}; discarding")
             return None
-
-        dedicated_nas = decoded.get("dedicated_nas_bytes", b"")
-        if len(dedicated_nas) > 9000:
-            logger.warning(f"gNB {self.cell_id}: dedicatedNAS-Message exceeds 9000 bytes ({len(dedicated_nas)}); discarding")
-            return None
-
-        # Store in UE context and queue for AMF
-        ctx["rrc_setup_complete"] = decoded
-        ctx["dedicated_nas_bytes"] = dedicated_nas
-        nas_entry = {
-            "c_rnti": c_rnti,
-            "ue_id": ctx.get("ue_id", f"ue_{c_rnti}"),
-            "selected_plmn_id": decoded.get("selected_plmn_id", 1),
-            "nas_pdu": dedicated_nas,
-            "registered_amf": decoded.get("registered_amf"),
-            "s_tmsi": decoded.get("s_tmsi"),
-        }
-        self.nas_uplink_queue.append(nas_entry)
-
-        logger.info(
-            f"gNB {self.cell_id}: Received RRCSetupComplete from C-RNTI=0x{c_rnti:04x}, "
-            f"queued NAS PDU ({len(dedicated_nas)} bytes) for AMF"
-        )
-        return {
-            "status": "OK",
-            "c_rnti": c_rnti,
-            "selected_plmn_id": decoded.get("selected_plmn_id"),
-            "dedicated_nas": dedicated_nas,
-        }
