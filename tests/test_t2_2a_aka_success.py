@@ -422,3 +422,104 @@ def test_6_ausf_confirmation_single_use_context():
     asyncio.run(_test())
 
 
+def test_7_t3560_retransmissions_from_background_thread():
+    """Test 7: Real AMF + AUSF + UDM + gNB, UE silent: tick LocalClock from background thread up to 30s.
+    Verifies exactly 5 Authentication Requests (at 0, 6000, 12000, 18000, 24000 ms),
+    then transitions to 5GMM-DEREGISTERED. Catches X9 and W1.
+    """
+    import threading
+    import time
+    from emu5g.amf.n2 import AmfN2Server
+    from emu5g.gnb.n2 import GnbN2Client
+    from emu5g.ausf.ue_auth import AusfServer
+    from emu5g.udm.ueau import UdmServer
+    from emu5g.nas.fgmm import build_registration_request
+
+    async def _run():
+        clock = LocalClock()
+        clock.on_tick(0)
+        udm = UdmServer(host="127.0.0.9", port=80, subscribers_path="data/subscribers.yaml")
+        ausf = AusfServer(host="127.0.0.8", port=80, udm_url="http://127.0.0.9:80")
+        amf = AmfN2Server(clock=clock)
+        await udm.start()
+        await ausf.start()
+        await amf.start()
+
+        dl = []
+        g = GnbN2Client(
+            amf_ip="127.0.0.5",
+            amf_port=38412,
+            clock=clock,
+            dl_nas_callback=lambda c, n: dl.append((clock.now_ms(), n[2] if len(n) > 2 else None)),
+        )
+        try:
+            await g.setup()
+            await g.send_initial_ue_message(
+                c_rnti=0x21,
+                nas_pdu=build_registration_request(mcc="001", mnc="01", msin="0000000001"),
+            )
+            # Wait for first DL NAS (Auth Request)
+            for _ in range(40):
+                await asyncio.sleep(0.05)
+                if dl:
+                    break
+            assert len(dl) >= 1, "Initial Authentication Request not received"
+            assert dl[0][1] == 0x56
+
+            # Background thread ticks virtual clock up to 30000 ms
+            def ticker():
+                for t in range(10, 31000, 10):
+                    clock.on_tick(t)
+                    if t % 6000 == 0:
+                        time.sleep(0.12)
+
+            th = threading.Thread(target=ticker)
+            th.start()
+            while th.is_alive():
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.4)
+
+            auth_reqs = [msg for msg in dl if msg[1] == 0x56]
+            assert len(auth_reqs) == 5, f"Expected exactly 5 Authentication Requests, got {len(auth_reqs)}: {auth_reqs}"
+
+            ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
+            assert ctx is not None
+            assert getattr(ctx, "state", None) == "5GMM-DEREGISTERED"
+            assert getattr(ctx, "t3560_count", None) == 5
+        finally:
+            await g.disconnect()
+            await amf.stop()
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())
+
+
+def test_8_ue_nas_coroutine_dispatch_from_background_thread():
+    """Verify UeNas._dispatch_ul_nas successfully schedules coroutine send_ul_nas
+    onto the running event loop when called from a thread without an event loop.
+    """
+    import threading
+    from emu5g.ue.nas import UeNas
+    from emu5g.ue.usim import Usim
+
+    async def _run():
+        done = []
+        async def send(pdu):
+            done.append(pdu)
+
+        n = UeNas(
+            usim=Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml"),
+            clock=LocalClock(),
+            send_ul_nas=send,
+        )
+        th = threading.Thread(target=lambda: n._dispatch_ul_nas(b"\x7e\x00\x57"))
+        th.start()
+        th.join()
+        await asyncio.sleep(0.2)
+        assert len(done) == 1, f"Expected 1 UL NAS sent, got {len(done)}"
+
+    asyncio.run(_run())
+
+
+

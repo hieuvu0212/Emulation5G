@@ -41,6 +41,7 @@ class UeNas:
         send_ul_nas: Optional[Callable[[bytes], Any]] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         t3520_ms: int = 15000,  # 15 s per TS 24.501 §10.2
+        loop: Optional[asyncio.AbstractEventLoop] = None,
     ):
         self.usim = usim
         self.clock = clock
@@ -56,6 +57,12 @@ class UeNas:
         self.t3520_handle: Optional[Any] = None
         self.k_seaf: Optional[bytes] = None
         self.last_rx_nas: Optional[bytes] = None
+        if loop is None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+        self._loop = loop
 
     @property
     def serving_network_name(self) -> str:
@@ -115,10 +122,8 @@ class UeNas:
                 if loop is not None and loop.is_running():
                     asyncio.run_coroutine_threadsafe(res, loop)
                 else:
-                    try:
-                        asyncio.create_task(res)
-                    except RuntimeError:
-                        pass
+                    logger.error(f"UE {self.ue_id}: no running event loop for UL NAS coroutine")
+                    res.close()
 
     def handle_dl_nas(self, raw_bytes: bytes) -> Optional[bytes]:
         """Process incoming downlink NAS message from DLInformationTransfer.

@@ -154,7 +154,7 @@ class GnbN2Client:
                 loop = asyncio.get_running_loop()
                 loop.create_task(self._retry_setup())
             except RuntimeError:
-                pass
+                logger.error("gNB N2: no running event loop for _retry_setup")
 
     def _schedule_retry(self, delay_ms: int) -> None:
         if self.clock and hasattr(self.clock, "call_at"):
@@ -166,7 +166,7 @@ class GnbN2Client:
                 try:
                     self._retry_task = asyncio.create_task(self._delayed_retry(delay_ms / 1000.0))
                 except RuntimeError:
-                    pass
+                    logger.error("gNB N2: no running event loop for _delayed_retry")
 
     async def _delayed_retry(self, delay_sec: float) -> None:
         try:

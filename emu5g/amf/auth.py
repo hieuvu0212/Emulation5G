@@ -258,7 +258,8 @@ class AmfAuthController:
                                 running_loop = asyncio.get_running_loop()
                                 running_loop.create_task(res)
                             except RuntimeError:
-                                pass
+                                logger.error("AMF: no running event loop for T3560 retransmission coroutine")
+                                res.close()
                 if self.clock:
                     target.t3560_deadline_ms = now + self.t3560_ms
                     target.t3560_handle = self.clock.call_at(target.t3560_deadline_ms, self._on_t3560_expired)

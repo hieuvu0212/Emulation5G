@@ -531,3 +531,57 @@ def test_6_r20_p124_to_p128_validation():
             await amf.stop()
 
     asyncio.run(_run())
+
+
+def test_7_ngsetup_failure_time_to_wait_retry_from_background_thread():
+    """Test 7: NGSetupFailure with TimeToWait when LocalClock is ticked from background thread.
+    Asserts gNB schedules _retry_setup via run_coroutine_threadsafe on its event loop and retries NGSetupRequest.
+    Catches X10.
+    """
+    import threading
+    import time
+
+    async def _run():
+        clock = LocalClock()
+        clock.on_tick(0)
+        amf = AmfN2Server(clock=clock)
+        await amf.start()
+
+        evs_retry = []
+        # g_tac has mismatched TAC -> AMF sends NGSetupFailure with TimeToWait v1s (1000 ms)
+        g_tac = GnbN2Client(
+            gnb_id=88,
+            tac=b"\x00\x00\x09",
+            local_ip="127.0.0.2",
+            clock=clock,
+            trace_callback=evs_retry.append,
+        )
+        try:
+            ok_tac = await asyncio.wait_for(g_tac.setup(), timeout=3.0)
+            assert ok_tac is False
+
+            # Initial NGSetupRequest sent
+            req_names = [e["name"] for e in evs_retry if e["name"] == "NGSetupRequest"]
+            assert len(req_names) == 1
+
+            # Tick clock from background thread up to 2000 ms
+            def ticker():
+                for t in range(10, 2010, 10):
+                    clock.on_tick(t)
+                    if t % 500 == 0:
+                        time.sleep(0.05)
+
+            th = threading.Thread(target=ticker)
+            th.start()
+            while th.is_alive():
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.3)
+
+            req_names_after = [e["name"] for e in evs_retry if e["name"] == "NGSetupRequest"]
+            assert len(req_names_after) >= 2, f"Expected gNB to retry NGSetupRequest, got: {req_names_after}"
+        finally:
+            await g_tac.disconnect()
+            await amf.stop()
+
+    asyncio.run(_run())
+
