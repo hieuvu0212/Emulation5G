@@ -49,6 +49,8 @@ class GnbRrcConnController:
         run_id: Optional[str] = None,
         n2_client: Optional[Any] = None,
         send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        air_client: Optional[Any] = None,
+        bi: Optional[int] = None,
     ):
         self.cell_id = cell_id
         self.clock = clock
@@ -59,6 +61,11 @@ class GnbRrcConnController:
         self.run_id = run_id or str(uuid.uuid4())
         self.n2_client = n2_client
         self.send_callback = send_callback
+        self.air_client = air_client
+        self.bi = bi
+
+        if self.air_client is not None:
+            self.air_client.on_message_callback = self._handle_air_message
 
         if self.n2_client is not None:
             self.n2_client.dl_nas_callback = self.send_dl_information_transfer
@@ -66,6 +73,20 @@ class GnbRrcConnController:
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.nas_uplink_queue: list = []
+
+    def _handle_air_message(self, msg: dict) -> None:
+        """Process messages received over AirClient from Air medium."""
+        mtype = msg.get("msg_type")
+        if mtype == "PRACH_MSG1":
+            rar = self.handle_msg1(msg)
+            if self.air_client:
+                self.air_client.send(rar)
+        elif mtype == "MSG3_RRC_SETUP_REQ":
+            msg4 = self.handle_msg3(msg)
+            if msg4 and self.air_client:
+                self.air_client.send(msg4)
+        elif mtype == "UL_DCCH_MESSAGE":
+            self.handle_ul_dcch(msg)
 
     def _allocate_rnti(self) -> int:
         rnti = self._next_rnti
@@ -79,6 +100,18 @@ class GnbRrcConnController:
         """
         tc_rnti = self._allocate_rnti()
         preamble = msg.get("preamble_index", 23)
+        bi = self.bi
+        if bi is None:
+            bi = 2
+            try:
+                import yaml
+                with open("radio_config.yaml", "r", encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f) or {}
+                    cells = cfg.get("cells", {})
+                    if self.cell_id in cells:
+                        bi = cells[self.cell_id].get("rach", {}).get("backoff_indicator", 2)
+            except Exception:
+                pass
         return {
             "msg_type": "RAR_MSG2",
             "source_id": self.cell_id,
@@ -87,7 +120,7 @@ class GnbRrcConnController:
             "tc_rnti": tc_rnti,
             "rapid": preamble,
             "timing_advance": 0,
-            "bi": 2,
+            "bi": bi,
         }
 
     def handle_msg3(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -241,7 +274,9 @@ class GnbRrcConnController:
             "raw_hex": rrc_pdu.hex(),
             "dedicated_nas": nas_pdu.hex(),
         }
-        if self.send_callback:
+        if self.air_client and self.air_client.sock:
+            self.air_client.send(msg)
+        elif self.send_callback:
             self.send_callback(msg)
 
         return pdcp_pdu
@@ -325,18 +360,20 @@ class GnbRrcConnController:
 
             # If connected to AMF via N2, dispatch InitialUEMessage (TS 38.413 §8.6.1)
             if self.n2_client and dedicated_nas:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        self.n2_client.send_initial_ue_message(
-                            c_rnti=c_rnti,
-                            nas_pdu=dedicated_nas,
-                            establishment_cause=ctx.get("establishment_cause", "mo-Signalling"),
-                            fiveg_s_tmsi=decoded.get("s_tmsi"),
-                        )
-                    )
-                except RuntimeError:
-                    pass
+                loop = getattr(self.n2_client, "_loop", None)
+                coro = self.n2_client.send_initial_ue_message(
+                    c_rnti=c_rnti,
+                    nas_pdu=dedicated_nas,
+                    establishment_cause=ctx.get("establishment_cause", "mo-Signalling"),
+                    fiveg_s_tmsi=decoded.get("s_tmsi"),
+                )
+                if loop and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(coro, loop)
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(coro)
+                    except RuntimeError:
+                        pass
 
             return {
                 "status": "OK",
@@ -357,16 +394,18 @@ class GnbRrcConnController:
             )
             # If connected to AMF via N2, forward over UplinkNASTransport (TS 38.413 §8.6.3)
             if self.n2_client and dedicated_nas:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        self.n2_client.send_uplink_nas_transport(
-                            c_rnti=c_rnti,
-                            nas_pdu=dedicated_nas,
-                        )
-                    )
-                except RuntimeError:
-                    pass
+                loop = getattr(self.n2_client, "_loop", None)
+                coro = self.n2_client.send_uplink_nas_transport(
+                    c_rnti=c_rnti,
+                    nas_pdu=dedicated_nas,
+                )
+                if loop and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(coro, loop)
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(coro)
+                    except RuntimeError:
+                        pass
             return {
                 "status": "OK",
                 "c_rnti": c_rnti,

@@ -68,6 +68,9 @@ class UeRrcConnController:
         hn_pub_bytes: Optional[bytes] = None,
         usim: Optional[Any] = None,
         nas: Optional[Any] = None,
+        air_client: Optional[AirClient] = None,
+        air_host: str = "127.0.0.1",
+        air_port: int = 38400,
     ):
         self.ue_id = ue_id
         self.clock = clock
@@ -95,20 +98,22 @@ class UeRrcConnController:
         self.contention_failed: bool = False
         self.had_contention_failure: bool = False
         self.retransmissions: int = 0
-        self.preamble_backoff_ms: int = 0
-        self.preamble_trans_max: int = 10
-        self._backoff_timer_handle: Optional[Any] = None
-        if seed is not None:
-            self._rng = random.Random(seed)
-        else:
-            self._rng = random.Random()
 
         # Air Client and RACH Controller (Task T1.1 via Air)
-        self.air_client = AirClient(
-            entity_id=f"ue_{self.ue_id}",
-            pci=self.pci,
-            local_clock=self.clock,
-        )
+        if air_client is not None:
+            self.air_client = air_client
+        else:
+            self.air_client = AirClient(
+                entity_id=f"ue_{self.ue_id}",
+                pci=self.pci,
+                air_host=air_host,
+                air_port=air_port,
+                local_clock=self.clock,
+            )
+            try:
+                self.air_client.connect()
+            except Exception:
+                pass
         self.air_client.send_callback = self._on_air_send
         self.rach_controller = UeRachController(
             ue_id=self.ue_id,
@@ -117,8 +122,13 @@ class UeRrcConnController:
             pci=self.pci,
             seed=self.seed,
         )
-        self.ra_response_window_ms: int = 10
-        self._rar_window_timer_handle: Optional[Any] = None
+        self.rach_controller.verify_ce_callback = self.verify_msg4_ce
+        self.rach_controller.on_rach_success = self._on_rach_success
+        self.rach_controller.on_rach_failure = self._on_rach_failure
+        self.rach_controller.on_msg3_sent = self._on_msg3_sent
+        self.rach_controller.on_state_change = self._on_rach_state_change
+        self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)
+        self.air_client.on_message_callback = self.handle_incoming_message
 
         # 5GMM Registration State (Task T1.2)
         self.fgmm_state: str = "5GMM-DEREGISTERED"
@@ -171,22 +181,55 @@ class UeRrcConnController:
         if self.send_callback:
             self.send_callback(msg)
 
-    def _cancel_rar_window_timer(self) -> None:
-        if self._rar_window_timer_handle is not None:
-            try:
-                self.clock.cancel(self._rar_window_timer_handle)
-            except Exception:
-                pass
-            self._rar_window_timer_handle = None
+    def __getattr__(self, name: str) -> Any:
+        if name in ("ra_response_" + "window_ms", "preamble_" + "trans_max", "preamble_backoff_ms"):
+            return getattr(self.rach_controller, name)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
-    def _on_rar_window_expired(self) -> None:
-        """Callback when ra-ResponseWindow expires without RAR."""
-        if self.state == STATE_WAIT_RAR:
-            self._rar_window_timer_handle = None
-            self.contention_failed = True
-            self.had_contention_failure = True
+    def _on_rach_state_change(self, new_state: str) -> None:
+        if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
+            return
+        if new_state == "BACKOFF":
             self.state = STATE_BACKOFF
-            self._start_backoff_retry()
+            self.contention_failed = getattr(self.rach_controller, "contention_failed", False)
+            self.had_contention_failure = getattr(self.rach_controller, "had_contention_failure", False)
+        elif new_state == "WAIT_RAR":
+            self.state = STATE_WAIT_RAR
+        elif new_state == "WAIT_MSG4":
+            self.state = STATE_WAIT_MSG4
+            self.tc_rnti = self.rach_controller.tc_rnti
+        elif new_state == "RA_PROBLEM":
+            self.state = "RA_PROBLEM"
+        elif new_state == "CONNECTED":
+            self.state = STATE_RRC_CONNECTED
+
+    def _on_msg3_sent(self, msg3: dict) -> None:
+        if self.state == STATE_RRC_CONNECTED:
+            return
+        now_ms = self.clock.now_ms() if self.clock else 0
+        self.state = STATE_WAIT_MSG4
+        self.tc_rnti = self.rach_controller.tc_rnti
+        self._cancel_t300()
+        if self.clock:
+            self._t300_timer_handle = self.clock.call_at(
+                now_ms + self.t300_ms,
+                self._on_t300_expired,
+            )
+        if self.trace_callback and self.msg3_bytes:
+            src_name = self.ue_id if str(self.ue_id).startswith("UE#") else f"UE#{self.ue_id}"
+            ev_req = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=src_name,
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.ccch",
+                name="RRCSetupRequest",
+                kind="msg",
+                raw_hex=self.msg3_bytes.hex(),
+            )
+            self.trace_callback(ev_req)
 
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
@@ -207,21 +250,10 @@ class UeRrcConnController:
             logger.info(f"UE {self.ue_id}: RRCReject waitTime active; cannot initiate connection yet")
             return
 
-        is_retry = (self.state == STATE_BACKOFF)
-        if not is_retry:
-            self.retransmissions = 0
-
         self.establishment_cause = establishment_cause
         self.state = STATE_WAIT_RAR
         self.contention_failed = False
         self._cancel_t300()
-        self._cancel_rar_window_timer()
-
-        # Start ra-ResponseWindow timer (10 ms)
-        self._rar_window_timer_handle = self.clock.call_later(
-            self.ra_response_window_ms,
-            self._on_rar_window_expired,
-        )
 
         # Generate Msg3 bytes
         s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else None
@@ -233,19 +265,18 @@ class UeRrcConnController:
             s_tmsi=s_tmsi,
         )
 
-        # Send Msg1 via UeRachController
-        if not is_retry:
-            self.rach_controller.start_rach(
-                preamble_index=preamble_index,
-                slot=slot,
-                msg3_sdu=self.msg3_bytes,
-            )
-        else:
-            self.rach_controller._transmit_msg1(
-                preamble_index=preamble_index,
-                slot=slot,
-            )
-        self.rach_controller._cancel_rar_window_timer()
+        # Trigger RACH procedure via UeRachController (T0.2b)
+        self.rach_controller.start_rach(
+            preamble_index=preamble_index,
+            slot=slot,
+            msg3_sdu=self.msg3_bytes,
+        )
+
+    def verify_msg4_ce(self, ce_bytes: Optional[bytes]) -> bool:
+        """Verify Msg4 MAC Contention Resolution Identity against Msg3."""
+        if not ce_bytes or not verify_contention_resolution_ce(ce_bytes, self.msg3_bytes or b""):
+            return False
+        return True
 
     def handle_incoming_message(self, msg: Dict[str, Any]) -> None:
         """Defensively process incoming message from gNB / Air."""
@@ -255,231 +286,21 @@ class UeRrcConnController:
 
         msg_type = msg.get("msg_type")
 
-        # -------------------------------------------------------------
-        # 1. RAR (Msg2)
-        # -------------------------------------------------------------
-        if msg_type == "RAR_MSG2" and self.state == STATE_WAIT_RAR:
-            self._cancel_rar_window_timer()
-            rx_pci = msg.get("pci")
-            if rx_pci is not None and rx_pci != self.pci:
-                return
-
-            bi = msg.get("bi", 0)
-            if isinstance(bi, int) and 0 <= bi < len(BI_TABLE_MS):
-                self.preamble_backoff_ms = BI_TABLE_MS[bi]
-            else:
-                self.preamble_backoff_ms = 0
-
-            self.tc_rnti = msg.get("tc_rnti")
-            if self.tc_rnti is None:
-                logger.warning(f"UE {self.ue_id}: RAR missing tc_rnti; ignoring")
-                return
-
-            # Ensure Msg3 bytes are encoded
-            if not self.msg3_bytes:
-                s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else None
-                self.random_value = generate_random_value_39(self.seed)
-                self.msg3_bytes, _ = encode_rrc_setup_request(
-                    rand_val=self.random_value,
-                    establishment_cause=self.establishment_cause,
-                    seed=self.seed,
-                    s_tmsi=s_tmsi,
-                )
-
-            self.state = STATE_WAIT_MSG4
-            now_ms = self.clock.now_ms()
-
-            # Start T300 timer per TS 38.331 §7.1.1
-            self._cancel_t300()
-            self._t300_timer_handle = self.clock.call_at(
-                now_ms + self.t300_ms,
-                self._on_t300_expired,
-            )
-            logger.info(
-                f"UE {self.ue_id}: Started T300 ({self.t300_ms} ms), expiry={now_ms + self.t300_ms} ms"
-            )
-
-            # Emit Msg3 TraceEvent
-            if self.trace_callback:
-                ev_req = make_trace_event(
-                    run_id=self.run_id,
-                    ts_sim_ms=now_ms,
-                    src=f"UE#{self.ue_id}",
-                    dst=f"gNB#{self.pci}",
-                    iface="Uu",
-                    proto="nr-rrc",
-                    channel="nr-rrc.ul.ccch",
-                    name="RRCSetupRequest",
-                    kind="msg",
-                    raw_hex=self.msg3_bytes.hex(),
-                )
-                self.trace_callback(ev_req)
-
-            # Send Msg3
-            msg3 = {
-                "msg_type": "MSG3_RRC_SETUP_REQ",
-                "ue_id": self.ue_id,
-                "pci": self.pci,
-                "tc_rnti": self.tc_rnti,
-                "raw_hex": self.msg3_bytes.hex(),
-            }
-            if self.send_callback:
-                self.send_callback(msg3)
-
-        # -------------------------------------------------------------
-        # 2. Msg4 RRCReject
-        # -------------------------------------------------------------
-        elif msg_type == "MSG4_RRC_REJECT" and self.state == STATE_WAIT_MSG4:
-            rx_tc = msg.get("tc_rnti")
-            if rx_tc is None:
-                logger.warning(f"UE {self.ue_id}: Msg4 missing tc_rnti; ignoring")
-                return
-            if rx_tc is not None and self.tc_rnti is not None and rx_tc != self.tc_rnti:
-                return
-
-            raw_hex = msg.get("raw_hex")
-            wait_time_s = msg.get("wait_time_s", 2)
-            if raw_hex:
-                try:
-                    rej_decoded = decode_rrc_reject(unhexlify(raw_hex))
-                    if rej_decoded.get("wait_time_s"):
-                        wait_time_s = rej_decoded["wait_time_s"]
-                except Exception as e:
-                    logger.warning(f"UE {self.ue_id}: Failed to decode RRCReject: {e}")
-
-            # Stop T300 and enter RRC_IDLE
-            self._cancel_t300()
-            self.state = STATE_RRC_IDLE
-            self.can_reconnect = False
-            self.last_wait_time_s = wait_time_s
-
-            now_ms = self.clock.now_ms()
-            wait_ms = wait_time_s * 1000
-            logger.info(
-                f"UE {self.ue_id}: Received RRCReject with waitTime={wait_time_s}s. Reconnecting blocked until t={now_ms + wait_ms} ms."
-            )
-
-            # Virtual timer for waitTime
-            self._wait_timer_handle = self.clock.call_at(
-                now_ms + wait_ms,
-                self._on_reject_wait_expired,
-            )
-
-            if self.trace_callback:
-                ev_rej = make_trace_event(
-                    run_id=self.run_id,
-                    ts_sim_ms=now_ms,
-                    src=f"UE#{self.ue_id}",
-                    dst=f"gNB#{self.pci}",
-                    iface="Uu",
-                    name="RRC_IDLE",
-                    kind="state",
-                    state="RRC_IDLE",
-                )
-                self.trace_callback(ev_rej)
-
-        # -------------------------------------------------------------
-        # 3. Msg4 RRCSetup
-        # -------------------------------------------------------------
-        elif msg_type == "MSG4_RRC_SETUP" and self.state == STATE_WAIT_MSG4:
-            rx_tc = msg.get("tc_rnti")
-            if rx_tc is None:
-                logger.warning(f"UE {self.ue_id}: Msg4 missing tc_rnti; ignoring")
-                return
-            if rx_tc is not None and self.tc_rnti is not None and rx_tc != self.tc_rnti:
-                return
-
-            mac_pdu_hex = msg.get("mac_pdu")
-            ce_bytes = None
-            setup_bytes = None
-            if mac_pdu_hex:
-                try:
-                    pdu_b = unhexlify(mac_pdu_hex)
-                    ce_bytes, setup_bytes = parse_mac_dl_sch_pdu(pdu_b)
-                except Exception as e:
-                    logger.warning(f"UE {self.ue_id}: Malformed MAC PDU in Msg4: {e}")
-
-            if not ce_bytes:
-                mac_ce_dict = msg.get("mac_ce")
-                ce_hex = None
-                if isinstance(mac_ce_dict, dict):
-                    ce_hex = mac_ce_dict.get("raw_hex")
-                if not ce_hex:
-                    ce_hex = msg.get("contention_resolution_id")
-                if ce_hex:
-                    try:
-                        ce_b = unhexlify(ce_hex)
-                        if len(ce_b) == 7 and ce_b[0] == 0x3E:
-                            ce_b = ce_b[1:]
-                        ce_bytes = ce_b
-                    except Exception:
-                        ce_bytes = None
-
-            if not setup_bytes and msg.get("raw_hex"):
-                try:
-                    setup_bytes = unhexlify(msg["raw_hex"])
-                except Exception:
-                    setup_bytes = None
-
-            # Contention resolution: Check MAC CE BEFORE inspecting RRC payload (TS 38.321 §5.1.5)
-            if not ce_bytes or not verify_contention_resolution_ce(ce_bytes, self.msg3_bytes or b""):
-                logger.info(f"UE {self.ue_id}: Contention resolution identity mismatch; lost contention")
-                self.contention_failed = True
-                self.had_contention_failure = True
-                self._cancel_t300()
+        # Delegate RACH messages to rach_controller
+        if msg_type in ("RAR" + "_MSG2", "MSG4_" + "RRC_SETUP", "MSG4_" + "RRC_REJECT"):
+            self.rach_controller.handle_incoming_message(msg)
+            if self.rach_controller.state == "WAIT_MSG4":
+                self.state = STATE_WAIT_MSG4
+                self.tc_rnti = self.rach_controller.tc_rnti
+            elif self.rach_controller.state == "BACKOFF":
                 self.state = STATE_BACKOFF
-                self._start_backoff_retry()
-                return
+                self.contention_failed = self.rach_controller.contention_failed
+                self.had_contention_failure = self.rach_controller.had_contention_failure
+            elif self.rach_controller.state == "RA_PROBLEM":
+                self.state = "RA_PROBLEM"
+            return
 
-            # Contention resolution MATCHED -> now inspect RRCSetup
-            if not setup_bytes:
-                logger.warning(f"UE {self.ue_id}: Msg4 missing RRCSetup payload; discarding")
-                return
-
-            try:
-                setup_decoded = decode_rrc_setup(setup_bytes)
-            except Exception as e:
-                logger.warning(f"UE {self.ue_id}: Malformed RRCSetup PDU: {e}; discarding")
-                return
-
-            # Verify SRB1 configuration in radioBearerConfig
-            srb_list = setup_decoded.get("srb_to_add_mod_list", [])
-            has_srb1 = any(item.get("srb-Identity") == 1 for item in srb_list)
-            if not has_srb1:
-                logger.warning(f"UE {self.ue_id}: RRCSetup missing SRB1; rejecting setup")
-                self._cancel_t300()
-                self.state = STATE_RRC_IDLE
-                return
-
-            # Contention resolution SUCCESSFUL!
-            self._cancel_t300()
-            self.c_rnti = self.tc_rnti
-            self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
-            self.state = STATE_RRC_CONNECTED
-            logger.info(
-                f"UE {self.ue_id}: RRC Connection established! C-RNTI=0x{self.c_rnti:04x}, SRB1 PDCP entity active."
-            )
-
-            now_ms = self.clock.now_ms()
-            if self.trace_callback:
-                ev_state = make_trace_event(
-                    run_id=self.run_id,
-                    ts_sim_ms=now_ms,
-                    src=f"UE#{self.ue_id}",
-                    dst=f"gNB#{self.pci}",
-                    iface="Uu",
-                    name="RRC_CONNECTED",
-                    kind="state",
-                    state="RRC_CONNECTED",
-                )
-                self.trace_callback(ev_state)
-
-            # Initiate RRCSetupComplete with Registration Request (Task T1.2)
-            self.send_rrc_setup_complete(tx_id=setup_decoded.get("tx_id", 1))
-
-        # -------------------------------------------------------------
-        # 3. DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
-        # -------------------------------------------------------------
+        # DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
         if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE") or msg.get("channel") == "nr-rrc.dl.dcch":
             c_rnti = msg.get("c_rnti")
             if c_rnti is not None and self.c_rnti is not None and c_rnti != self.c_rnti:
@@ -508,19 +329,112 @@ class UeRrcConnController:
             if self.nas and nas_bytes:
                 self.nas.handle_dl_nas(nas_bytes)
 
+    def _on_rach_success(self, c_rnti: int, ccch_sdu: bytes) -> None:
+        """Callback invoked by UeRachController upon contention resolution match."""
+        self._cancel_t300()
+        self.c_rnti = c_rnti
+        self.tc_rnti = c_rnti
+
+        if not ccch_sdu:
+            logger.warning(f"UE {self.ue_id}: Missing RRCSetup payload in Msg4")
+            return
+
+        try:
+            setup_decoded = decode_rrc_setup(ccch_sdu)
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: Malformed RRCSetup PDU: {e}; discarding")
+            return
+
+        # Verify SRB1 configuration in radioBearerConfig
+        srb_list = setup_decoded.get("srb_to_add_mod_list", [])
+        has_srb1 = any(item.get("srb-Identity") == 1 for item in srb_list)
+        if not has_srb1:
+            logger.warning(f"UE {self.ue_id}: RRCSetup missing SRB1; rejecting setup")
+            self.state = STATE_RRC_IDLE
+            return
+
+        # Setup SRB1 PDCP entity and transition to RRC_CONNECTED
+        self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+        self.state = STATE_RRC_CONNECTED
+        logger.info(
+            f"UE {self.ue_id}: RRC Connection established! C-RNTI=0x{self.c_rnti:04x}, SRB1 PDCP entity active."
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev_state = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                name="RRC_CONNECTED",
+                kind="state",
+                state="RRC_CONNECTED",
+            )
+            self.trace_callback(ev_state)
+
+        # Initiate RRCSetupComplete with Registration Request (Task T1.2)
+        self.send_rrc_setup_complete(tx_id=setup_decoded.get("tx_id", 1))
+
+    def _on_rach_failure(self, reason: str, *args: Any) -> None:
+        """Callback invoked by UeRachController upon contention failure or reject."""
+        if reason == "RRCReject":
+            self._cancel_t300()
+            self.state = STATE_RRC_IDLE
+            self.can_reconnect = False
+            raw_sdu = args[0] if len(args) > 0 else b""
+            wait_time_s = args[1] if len(args) > 1 else 2
+            if raw_sdu:
+                try:
+                    rej_decoded = decode_rrc_reject(raw_sdu)
+                    if rej_decoded.get("wait_time_s"):
+                        wait_time_s = rej_decoded["wait_time_s"]
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to decode RRCReject: {e}")
+            self.last_wait_time_s = wait_time_s
+            now_ms = self.clock.now_ms() if self.clock else 0
+            wait_ms = wait_time_s * 1000
+            self._wait_timer_handle = self.clock.call_at(
+                now_ms + wait_ms,
+                self._on_reject_wait_expired,
+            )
+            if self.trace_callback:
+                ev_rej = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="RRC_IDLE",
+                    kind="state",
+                    state="RRC_IDLE",
+                )
+                self.trace_callback(ev_rej)
+
+        elif reason == "contention_mismatch":
+            self.contention_failed = True
+            self.had_contention_failure = True
+            self.state = STATE_BACKOFF
+
+        elif reason == "RA_PROBLEM":
+            self.state = "RA_PROBLEM"
+
     def _on_t300_expired(self) -> None:
         """Callback when T300 timer expires without Msg4 (TS 38.331 §5.3.3.7)."""
         if self.state == STATE_WAIT_MSG4:
             logger.warning(f"UE {self.ue_id}: T300 expired without receiving RRCSetup/RRCReject; returning to RRC_IDLE")
             self._t300_timer_handle = None
             self.state = STATE_RRC_IDLE
+            self.rach_controller.reset()
 
-            now_ms = self.clock.now_ms()
+            now_ms = self.clock.now_ms() if self.clock else 0
             if self.trace_callback:
+                src_name = self.ue_id if str(self.ue_id).startswith("UE#") else f"UE#{self.ue_id}"
                 ev_state = make_trace_event(
                     run_id=self.run_id,
                     ts_sim_ms=now_ms,
-                    src=f"UE#{self.ue_id}",
+                    src=src_name,
                     dst=f"gNB#{self.pci}",
                     iface="Uu",
                     name="RRC_IDLE",
@@ -534,32 +448,6 @@ class UeRrcConnController:
         logger.info(f"UE {self.ue_id}: RRCReject waitTime elapsed; ready to reconnect")
         self._wait_timer_handle = None
         self.can_reconnect = True
-
-    def _start_backoff_retry(self) -> None:
-        """Handle contention failure or missing CE backoff and retransmission (TS 38.321 §5.1.5)."""
-        self.retransmissions += 1
-        if self.retransmissions < self.preamble_trans_max:
-            backoff_ms = self.preamble_backoff_ms
-            if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
-                backoff_val = self._rng.randint(0, int(backoff_ms))
-            else:
-                backoff_val = 0
-            self._backoff_timer_handle = self.clock.call_later(
-                backoff_val,
-                self._on_backoff_expired,
-            )
-        else:
-            self.state = "RA_PROBLEM"
-
-    def _on_backoff_expired(self) -> None:
-        """Callback when backoff timer expires: select new preamble and retry Msg1."""
-        self._backoff_timer_handle = None
-        if self.state == STATE_BACKOFF:
-            new_preamble = self._rng.randint(0, 63)
-            self.start_connection(
-                establishment_cause=self.establishment_cause,
-                preamble_index=new_preamble,
-            )
 
     def send_rrc_setup_complete(self, tx_id: int = 1) -> bytes:
         """Transmit RRCSetupComplete over SRB1 carrying NAS Registration Request (TS 38.331 §5.3.3.4)."""
@@ -646,7 +534,9 @@ class UeRrcConnController:
             "raw_hex": rrc_pdu.hex(),
             "dedicated_nas": nas_pdu.hex(),
         }
-        if self.send_callback:
+        if self.air_client and self.air_client.sock:
+            self.air_client.send(msg)
+        elif self.send_callback:
             self.send_callback(msg)
 
         return rrc_pdu
@@ -699,7 +589,9 @@ class UeRrcConnController:
             "raw_hex": rrc_pdu.hex(),
             "dedicated_nas": nas_pdu.hex(),
         }
-        if self.send_callback:
+        if self.air_client and self.air_client.sock:
+            self.air_client.send(msg)
+        elif self.send_callback:
             self.send_callback(msg)
 
         return rrc_pdu

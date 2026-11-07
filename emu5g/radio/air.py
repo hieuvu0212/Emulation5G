@@ -350,11 +350,24 @@ class AirProcess:
                 return
             msg["ue_id"] = sender_id
             self._handle_msg3(msg)
-        elif msg_type == "MSG4_RRC_SETUP":
+        elif msg_type in ("MSG4_RRC_SETUP", "MSG4_RRC_REJECT"):
             if sender_type not in ("gnb", "enb"):
-                logger.warning(f"Rejecting MSG4_RRC_SETUP from non-base-station {sender_id}")
+                logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
                 return
             self._handle_msg4(msg)
+        elif msg_type == "UL_DCCH_MESSAGE":
+            pci = int(msg.get("pci", 1))
+            gnb_id = self._pci_to_gnb.get(pci)
+            if gnb_id and gnb_id in self._entities:
+                self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)
+        elif msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
+            ue_id = msg.get("ue_id")
+            if ue_id and ue_id in self._entities:
+                self._enqueue_msg(self._entities[ue_id]["sock"], msg, ue_id)
+            else:
+                for uid, uinfo in self._entities.items():
+                    if uinfo.get("type") == "ue":
+                        self._enqueue_msg(uinfo["sock"], msg, uid)
         elif msg_type == "UNICAST":
             msg["source_id"] = sender_id
             self._handle_unicast(msg)
@@ -602,33 +615,42 @@ class AirClient:
 
     def connect(self) -> None:
         """Connect to Air process and register."""
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.connect((self.air_host, self.air_port))
-        self._running = True
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.connect((self.air_host, self.air_port))
+            self.sock = sock
+            self._running = True
 
-        reg_msg = {
-            "msg_type": "REGISTER",
-            "entity_id": self.entity_id,
-            "entity_type": self.entity_type,
-            "pci": self.pci,
-        }
-        if self.position is not None:
-            reg_msg["position"] = [self.position[0], self.position[1]]
+            reg_msg = {
+                "msg_type": "REGISTER",
+                "entity_id": self.entity_id,
+                "entity_type": self.entity_type,
+                "pci": self.pci,
+            }
+            if self.position is not None:
+                reg_msg["position"] = [self.position[0], self.position[1]]
 
-        send_framed_msg(self.sock, reg_msg)
+            send_framed_msg(self.sock, reg_msg)
 
-        self._recv_thread = threading.Thread(
-            target=self._recv_loop, name=f"AirClient-{self.entity_id}", daemon=True
-        )
-        self._recv_thread.start()
+            self._recv_thread = threading.Thread(
+                target=self._recv_loop, name=f"AirClient-{self.entity_id}", daemon=True
+            )
+            self._recv_thread.start()
+        except Exception:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            self.sock = None
+            self._running = False
+            raise
 
     def send(self, msg: dict) -> None:
         """Send framed message to Air."""
         if self.sock:
             send_framed_msg(self.sock, msg)
-        send_cb = getattr(self, "send_callback", None)
-        if send_cb:
-            send_cb(msg)
+        elif getattr(self, "send_callback", None):
+            self.send_callback(msg)
 
     def update_position(self, x: float, y: float) -> None:
         """Update UE position in Air medium."""
@@ -738,6 +760,10 @@ class UeRachController:
         self.retransmissions: int = 0
         self.msg3_sdu: Optional[bytes] = None
         self.on_rach_success: Optional[Callable[[int, bytes], None]] = None
+        self.on_rach_failure: Optional[Callable[..., None]] = None
+        self.verify_ce_callback: Optional[Callable[[bytes], bool]] = None
+        self.on_msg3_sent: Optional[Callable[[dict], None]] = None
+        self.on_state_change: Optional[Callable[[str], None]] = None
         self._lock = threading.RLock()
 
         self.air_client.on_message_callback = self._handle_incoming_message
@@ -799,6 +825,9 @@ class UeRachController:
                 "preamble_index": preamble_index,
                 "slot": slot,
             }
+        cb_state = getattr(self, "on_state_change", None)
+        if cb_state:
+            cb_state("WAIT_RAR")
         self.air_client.send(msg1)
 
     def _on_rar_timeout(self) -> None:
@@ -831,9 +860,18 @@ class UeRachController:
         if self.preamble_trans_counter > self.preamble_trans_max:
             logger.warning(f"{self.ue_id}: preambleTransMax ({self.preamble_trans_max}) exceeded -> RA_PROBLEM")
             self.state = "RA_PROBLEM"
+            cb_state = getattr(self, "on_state_change", None)
+            if cb_state:
+                cb_state("RA_PROBLEM")
+            on_fail = getattr(self, "on_rach_failure", None)
+            if on_fail:
+                on_fail("RA_PROBLEM")
             return
 
         self.state = "BACKOFF"
+        cb_state = getattr(self, "on_state_change", None)
+        if cb_state:
+            cb_state("BACKOFF")
 
         backoff_ms = self.preamble_backoff_ms
         if isinstance(backoff_ms, (int, float)) and not isinstance(backoff_ms, bool) and backoff_ms > 0:
@@ -848,10 +886,28 @@ class UeRachController:
                     self._on_backoff_expired,
                 )
 
+    def reset(self) -> None:
+        """Reset RACH controller to IDLE and cancel active timers."""
+        with self._lock:
+            self._cancel_rar_window_timer()
+            self._cancel_contention_timer()
+            self.state = "IDLE"
+
+    def handle_incoming_message(self, msg: dict) -> None:
+        """Public entrypoint for processing incoming Air messages."""
+        self._handle_incoming_message(msg)
+
     def _handle_incoming_message(self, msg: dict) -> None:
         msg_type = msg.get("msg_type")
 
         if msg_type == "RAR_MSG2" and self.state == "WAIT_RAR":
+            rx_pci = msg.get("pci")
+            if rx_pci is not None and rx_pci != self.pci:
+                return
+            if msg.get("tc_rnti") is None:
+                logger.warning(f"UE {self.ue_id}: RAR missing tc_rnti; ignoring")
+                return
+
             with self._lock:
                 self._cancel_rar_window_timer()
                 self.tc_rnti = msg.get("tc_rnti")
@@ -884,40 +940,111 @@ class UeRachController:
                 }
                 if self.msg3_sdu:
                     msg3["raw_hex"] = self.msg3_sdu.hex()
+            cb_state = getattr(self, "on_state_change", None)
+            if cb_state:
+                cb_state("WAIT_MSG4")
+            cb_msg3 = getattr(self, "on_msg3_sent", None)
+            if cb_msg3:
+                cb_msg3(msg3)
             self.air_client.send(msg3)
+
+        elif msg_type == "MSG4_RRC_REJECT":
+            rx_tc_rnti = msg.get("tc_rnti")
+            if rx_tc_rnti is None:
+                return
+            if self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
+                return
+            self._cancel_contention_timer()
+            with self._lock:
+                self.state = "IDLE"
+            on_fail = getattr(self, "on_rach_failure", None)
+            if on_fail:
+                raw_sdu = b""
+                if msg.get("raw_hex"):
+                    try:
+                        raw_sdu = bytes.fromhex(msg["raw_hex"])
+                    except Exception:
+                        pass
+                on_fail("RRCReject", raw_sdu, msg.get("wait_time_s", 2))
 
         elif msg_type == "MSG4_RRC_SETUP":
             rx_tc_rnti = msg.get("tc_rnti")
             with self._lock:
                 if self.state != "WAIT_MSG4":
                     return
-                if rx_tc_rnti is not None and self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
+                if rx_tc_rnti is None:
+                    return
+                if self.tc_rnti is not None and rx_tc_rnti != self.tc_rnti:
                     return
                 self._cancel_contention_timer()
                 rx_contention_id = msg.get("contention_resolution_id")
-            if rx_contention_id == self.ue_identity:
+
+            ce_bytes = None
+            setup_bytes = None
+            mac_pdu_hex = msg.get("mac_pdu")
+            if mac_pdu_hex:
+                try:
+                    from emu5g.rrc.nr_rrc_ccch import parse_mac_dl_sch_pdu
+                    ce_bytes, setup_bytes = parse_mac_dl_sch_pdu(bytes.fromhex(mac_pdu_hex))
+                except Exception as e:
+                    logger.warning(f"Malformed MAC PDU in Msg4: {e}")
+
+            if not ce_bytes:
+                mac_ce_dict = msg.get("mac_ce")
+                ce_hex = None
+                if isinstance(mac_ce_dict, dict):
+                    ce_hex = mac_ce_dict.get("raw_hex")
+                if not ce_hex:
+                    ce_hex = msg.get("contention_resolution_id")
+                if ce_hex:
+                    try:
+                        ce_b = bytes.fromhex(ce_hex)
+                        if len(ce_b) == 7 and ce_b[0] == 0x3E:
+                            ce_b = ce_b[1:]
+                        ce_bytes = ce_b
+                    except Exception:
+                        pass
+
+            if not setup_bytes and msg.get("raw_hex"):
+                try:
+                    setup_bytes = bytes.fromhex(msg["raw_hex"])
+                except Exception:
+                    pass
+
+            matched = False
+            verify_cb = getattr(self, "verify_ce_callback", None)
+            if verify_cb is not None:
+                matched = verify_cb(ce_bytes)
+            elif ce_bytes and self.msg3_sdu:
+                from emu5g.rrc.nr_rrc_ccch import verify_contention_resolution_ce
+                matched = verify_contention_resolution_ce(ce_bytes, self.msg3_sdu)
+            elif rx_contention_id and self.ue_identity:
+                matched = (rx_contention_id == self.ue_identity)
+
+            if matched:
                 with self._lock:
                     if self.state != "WAIT_MSG4":
                         return
                     self.rach_success = True
                     self.c_rnti = self.tc_rnti
                     self.state = "CONNECTED"
+                cb_state = getattr(self, "on_state_change", None)
+                if cb_state:
+                    cb_state("CONNECTED")
                 on_succ = getattr(self, "on_rach_success", None)
                 if on_succ and self.c_rnti is not None:
-                    raw_sdu = b""
-                    if msg.get("raw_hex"):
-                        try:
-                            raw_sdu = bytes.fromhex(msg["raw_hex"])
-                        except Exception:
-                            pass
-                    on_succ(self.c_rnti, raw_sdu)
+                    on_succ(self.c_rnti, setup_bytes or b"")
             else:
                 with self._lock:
                     if self.state != "WAIT_MSG4":
                         return
                     self.contention_failed = True
                     self.had_contention_failure = True
-                    self._start_backoff()
+                    self.state = "BACKOFF"
+                on_fail = getattr(self, "on_rach_failure", None)
+                if on_fail:
+                    on_fail("contention_mismatch")
+                self._start_backoff()
 
     def _on_backoff_expired(self) -> None:
         """Callback triggered when virtual backoff timer expires."""

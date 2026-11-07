@@ -88,9 +88,11 @@ class GnbN2Client:
         self.last_ng_setup_response: Optional[Dict[str, Any]] = None
         self._setup_event: Optional[asyncio.Event] = None
         self._retry_task: Optional[asyncio.Task] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def connect(self) -> None:
         """Establish TCP connection to AMF from local_ip."""
+        self._loop = asyncio.get_running_loop()
         self.reader, self.writer = await asyncio.open_connection(
             self.amf_ip,
             self.amf_port,
