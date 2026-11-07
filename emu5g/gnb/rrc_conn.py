@@ -73,12 +73,13 @@ class GnbRrcConnController:
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.nas_uplink_queue: list = []
+        self.handle_msg1 = self._handle_msg1
 
     def _handle_air_message(self, msg: dict) -> None:
         """Process messages received over AirClient from Air medium."""
         mtype = msg.get("msg_type")
         if mtype == "PRACH_MSG1":
-            rar = self.handle_msg1(msg)
+            rar = self.handle_msg1(msg) if hasattr(self, "handle_msg1") else self._handle_msg1(msg)
             if self.air_client:
                 self.air_client.send(rar)
         elif mtype == "MSG3_RRC_SETUP_REQ":
@@ -93,13 +94,14 @@ class GnbRrcConnController:
         self._next_rnti = (self._next_rnti % 65534) + 1
         return rnti
 
-    def handle_msg1(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+    def _handle_msg1(self, msg: Dict[str, Any]) -> Dict[str, Any]:
         """Handle incoming PRACH Msg1 from UE and return RAR Msg2.
         
         Assigns a new TC-RNTI.
         """
         tc_rnti = self._allocate_rnti()
         preamble = msg.get("preamble_index", 23)
+        slot = msg.get("slot", 0)
         bi = self.bi
         if bi is None:
             bi = 2
@@ -119,6 +121,7 @@ class GnbRrcConnController:
             "pci": self.pci,
             "tc_rnti": tc_rnti,
             "rapid": preamble,
+            "slot": slot,
             "timing_advance": 0,
             "bi": bi,
         }
@@ -195,6 +198,7 @@ class GnbRrcConnController:
         self.ue_contexts[c_rnti] = {
             "c_rnti": c_rnti,
             "tc_rnti": tc_rnti,
+            "ue_id": ue_id,
             "random_value": decoded.get("random_value"),
             "establishment_cause": decoded.get("establishment_cause"),
             "srb1_pdcp": srb1_pdcp,
@@ -267,17 +271,14 @@ class GnbRrcConnController:
 
         msg = {
             "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
             "c_rnti": c_rnti,
             "pci": self.pci,
             "channel": "nr-rrc.dl.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
-            "raw_hex": rrc_pdu.hex(),
-            "dedicated_nas": nas_pdu.hex(),
         }
-        if self.air_client and self.air_client.sock:
+        if self.air_client:
             self.air_client.send(msg)
-        elif self.send_callback:
-            self.send_callback(msg)
 
         return pdcp_pdu
 

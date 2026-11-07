@@ -12,8 +12,10 @@ Verifies:
 
 from binascii import unhexlify
 import os
+import socket
 import subprocess
 import tempfile
+import time
 import pytest
 
 from emu5g.collector.pcapng import PcapNGWriter
@@ -23,6 +25,7 @@ from emu5g.gnb.rrc_conn import GnbRrcConnController
 from emu5g.nas.fgmm import build_registration_request, decode_registration_request
 from emu5g.nas.suci import build_suci_null, parse_suci
 from emu5g.protocols.pdcp import PdcpEntity
+from emu5g.radio.air import AirProcess, AirClient
 from emu5g.rrc.cell_selection import STATE_CAMPED_NORMALLY
 from emu5g.rrc.nr_rrc_dcch import decode_rrc_setup_complete, encode_rrc_setup_complete
 from emu5g.ue.idle import UeIdleController
@@ -32,6 +35,21 @@ from emu5g.ue.rrc_conn import (
 )
 
 TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait(cond, t=3.0):
+    end = time.time() + t
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
 
 
 def test_1_codec_nas_registration_request_and_suci(tmp_path):
@@ -145,48 +163,54 @@ def test_3_integration_rrc_setup_to_complete_e2e(tmp_path):
         events.append(ev)
         writer.write_event(ev)
 
-    # 1. Broadcaster and UE Idle Controller
-    ue_idle = UeIdleController(ue_id="ue_t12", clock=clock, position=(50.0, 0.0), trace_callback=on_trace)
-    bcast = GnbBroadcaster(cell_id="gnb1", clock=clock, broadcast_callback=ue_idle.handle_broadcast_message, q_rxlevmin_field=-60)
-    bcast.start()
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
 
-    clock.on_tick(0)
-    clock.on_tick(200)
-    assert ue_idle.state == STATE_CAMPED_NORMALLY
+    try:
+        # 1. Broadcaster and UE Idle Controller
+        ue_idle = UeIdleController(ue_id="ue_t12", clock=clock, position=(50.0, 0.0), trace_callback=on_trace)
+        bcast = GnbBroadcaster(cell_id="gnb1", clock=clock, broadcast_callback=ue_idle.handle_broadcast_message, q_rxlevmin_field=-60)
+        bcast.start()
 
-    # 2. gNodeB Controller
-    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=on_trace)
+        clock.on_tick(0)
+        clock.on_tick(200)
+        assert ue_idle.state == STATE_CAMPED_NORMALLY
 
-    # 3. Channel dispatch callback
-    def ue_tx(msg):
-        mtype = msg.get("msg_type")
-        if mtype == "PRACH_MSG1":
-            rar = gnb.handle_msg1(msg)
-            if ue_idle.rrc_conn:
-                ue_idle.rrc_conn.handle_incoming_message(rar)
-        elif mtype == "MSG3_RRC_SETUP_REQ":
-            msg4 = gnb.handle_msg3(msg)
-            if msg4 and ue_idle.rrc_conn:
-                ue_idle.rrc_conn.handle_incoming_message(msg4)
-        elif mtype == "UL_DCCH_MESSAGE":
-            gnb.handle_ul_dcch(msg)
+        # 2. gNodeB Controller
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga, trace_callback=on_trace)
 
-    # 4. UE initiates RRC connection
-    ue_rrc = ue_idle.start_rrc_setup(establishment_cause="mo-Signalling", send_callback=ue_tx)
+        # 3. UE initiates RRC connection over Air
+        ua = AirClient(entity_id="ue_t12", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect(); clients.append(ua)
 
-    # Verify UE state
-    assert ue_rrc.state == STATE_RRC_CONNECTED
-    assert ue_rrc.fgmm_state == "5GMM-REGISTERED-INITIATED"
+        ue_rrc = ue_idle.start_rrc_setup(establishment_cause="mo-Signalling", air_client=ua)
+        wait(lambda: ue_rrc.state == STATE_RRC_CONNECTED and len(gnb.nas_uplink_queue) == 1, 2.0)
 
-    # Verify gNodeB received and queued NAS Registration Request for AMF
-    assert len(gnb.nas_uplink_queue) == 1
-    nas_item = gnb.nas_uplink_queue[0]
-    assert nas_item["c_rnti"] == ue_rrc.c_rnti
-    assert len(nas_item["nas_pdu"]) > 0
+        # Verify UE state
+        assert ue_rrc.state == STATE_RRC_CONNECTED
+        assert ue_rrc.fgmm_state == "5GMM-REGISTERED-INITIATED"
 
-    # Decoded NAS from gNB queue matches UE's identity
-    nas_decoded = decode_registration_request(nas_item["nas_pdu"])
-    assert nas_decoded["suci"]["msin"] == ue_rrc.msin
+        # Verify gNodeB received and queued NAS Registration Request for AMF
+        assert len(gnb.nas_uplink_queue) == 1
+        nas_item = gnb.nas_uplink_queue[0]
+        assert nas_item["c_rnti"] == ue_rrc.c_rnti
+        assert len(nas_item["nas_pdu"]) > 0
+
+        # Decoded NAS from gNB queue matches UE's identity
+        nas_decoded = decode_registration_request(nas_item["nas_pdu"])
+        assert nas_decoded["suci"]["msin"] == ue_rrc.msin
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+        bcast.stop()
 
     writer.close()
 

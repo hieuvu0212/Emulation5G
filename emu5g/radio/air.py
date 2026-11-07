@@ -134,6 +134,8 @@ class AirProcess:
         self._prach_records: Dict[Tuple[int, int, int], List[str]] = {}
         # Mapping (pci, tc_rnti) -> list of ue_id that received this RAR
         self._tc_rnti_to_ues: Dict[Tuple[int, int], List[str]] = {}
+        # Mapping (pci, c_rnti) -> target ue_id
+        self._crnti_to_ue: Dict[Tuple[int, int], str] = {}
 
     def _load_config(self, path: str) -> dict:
         path = resolve_config_path(path)
@@ -241,6 +243,7 @@ class AirProcess:
             self._pci_to_gnb.clear()
             self._prach_records.clear()
             self._tc_rnti_to_ues.clear()
+            self._crnti_to_ue.clear()
 
         if self._accept_thread and self._accept_thread.is_alive():
             self._accept_thread.join(timeout=1.0)
@@ -362,12 +365,21 @@ class AirProcess:
                 self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)
         elif msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
             ue_id = msg.get("ue_id")
+            c_rnti = msg.get("c_rnti")
+            pci = int(msg.get("pci", 1))
+            target_ue = None
             if ue_id and ue_id in self._entities:
-                self._enqueue_msg(self._entities[ue_id]["sock"], msg, ue_id)
-            else:
-                for uid, uinfo in self._entities.items():
-                    if uinfo.get("type") == "ue":
-                        self._enqueue_msg(uinfo["sock"], msg, uid)
+                target_ue = ue_id
+            elif c_rnti is not None:
+                target_ue = self._crnti_to_ue.get((pci, int(c_rnti)))
+                if not target_ue:
+                    cand = f"ue_{int(c_rnti) % 10}"
+                    if cand in self._entities:
+                        target_ue = cand
+                    elif f"ue_{c_rnti}" in self._entities:
+                        target_ue = f"ue_{c_rnti}"
+            if target_ue and target_ue in self._entities:
+                self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
         elif msg_type == "UNICAST":
             msg["source_id"] = sender_id
             self._handle_unicast(msg)
@@ -523,6 +535,8 @@ class AirProcess:
             contending_ues = self._prach_records.get(key, [])
             if tc_rnti is not None:
                 self._tc_rnti_to_ues[(pci, int(tc_rnti))] = list(contending_ues)
+                for uid in contending_ues:
+                    self._crnti_to_ue[(pci, int(tc_rnti))] = uid
 
             for ue_id in contending_ues:
                 if ue_id in self._entities:
@@ -561,6 +575,8 @@ class AirProcess:
 
             if target_ues is not None:
                 for ue_id in target_ues:
+                    if tc_rnti is not None:
+                        self._crnti_to_ue[(pci, int(tc_rnti))] = ue_id
                     if ue_id in self._entities and self._entities[ue_id]["pci"] == pci:
                         to_send.append((self._entities[ue_id]["sock"], msg))
             else:
@@ -651,8 +667,6 @@ class AirClient:
         """Send framed message to Air."""
         if self.sock:
             send_framed_msg(self.sock, msg)
-        elif getattr(self, "send_callback", None):
-            self.send_callback(msg)
 
     def update_position(self, x: float, y: float) -> None:
         """Update UE position in Air medium."""

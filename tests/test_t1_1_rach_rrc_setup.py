@@ -35,6 +35,7 @@ from emu5g.rrc.nr_broadcast import (
 )
 from emu5g.rrc.nr_rrc_ccch import (
     build_contention_resolution_ce,
+    build_mac_dl_sch_pdu,
     decode_rrc_reject,
     decode_rrc_setup,
     decode_rrc_setup_request,
@@ -57,6 +58,21 @@ from emu5g.ue.rrc_conn import (
 )
 
 TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait(cond, t=3.0):
+    end = time.time() + t
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
 
 
 def test_1_codec_rrc_setup_request_uper_length_and_fields():
@@ -144,55 +160,46 @@ def test_5_successful_4step_rach_rrc_connected_and_tshark(tmp_path):
         trace_events.append(ev)
         writer.write_event(ev)
 
-    # 1. Setup gNB controller
-    gnb = GnbRrcConnController(
-        cell_id="gnb1",
-        clock=clock,
-        pci=1,
-        trace_callback=on_trace,
-    )
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga, trace_callback=on_trace)
 
-    # 2. Setup UE controller
-    ue = UeRrcConnController(
-        ue_id="UE#1",
-        clock=clock,
-        pci=1,
-        t300_ms=1000,
-        seed=123456,
-        trace_callback=on_trace,
-    )
+        ua = AirClient(entity_id="ue_1", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect(); clients.append(ua)
+        ue = UeRrcConnController(ue_id="1", clock=clock, pci=1, t300_ms=1000, seed=123456, air_client=ua, trace_callback=on_trace)
 
-    # Wire send callbacks
-    def ue_to_gnb(msg):
-        if msg.get("msg_type") == "PRACH_MSG1":
-            rar = gnb.handle_msg1(msg)
-            ue.handle_incoming_message(rar)
-        elif msg.get("msg_type") == "MSG3_RRC_SETUP_REQ":
-            msg4 = gnb.handle_msg3(msg)
-            if msg4:
-                ue.handle_incoming_message(msg4)
+        time.sleep(0.1)
+        clock.on_tick(100)
+        ue.start_connection(establishment_cause="mo-Signalling")
+        wait(lambda: ue.state == STATE_RRC_CONNECTED, 2.0)
 
-    ue.send_callback = ue_to_gnb
+        # Verify UE transitioned to RRC_CONNECTED
+        assert ue.state == STATE_RRC_CONNECTED, f"Expected RRC_CONNECTED, got {ue.state}"
+        assert ue.c_rnti is not None
+        assert ue.c_rnti == ue.tc_rnti
+        assert ue.srb1_pdcp is not None
+        assert isinstance(ue.srb1_pdcp, PdcpEntity)
+        assert ue.srb1_pdcp.rb_id == 1
+        assert ue.srb1_pdcp.is_srb is True
 
-    # Start connection at t=100 ms
-    clock.on_tick(100)
-    ue.start_connection(establishment_cause="mo-Signalling")
-
-    # Verify UE transitioned to RRC_CONNECTED
-    assert ue.state == STATE_RRC_CONNECTED, f"Expected RRC_CONNECTED, got {ue.state}"
-    assert ue.c_rnti is not None
-    assert ue.c_rnti == ue.tc_rnti
-    assert ue.srb1_pdcp is not None
-    assert isinstance(ue.srb1_pdcp, PdcpEntity)
-    assert ue.srb1_pdcp.rb_id == 1
-    assert ue.srb1_pdcp.is_srb is True
-
-    # Verify gNB stored UE context
-    assert ue.c_rnti in gnb.ue_contexts
-    ctx = gnb.ue_contexts[ue.c_rnti]
-    assert ctx["random_value"] == ue.random_value
-    assert ctx["state"] == "RRC_CONNECTED"
-    assert ctx["srb1_pdcp"].rb_id == 1
+        # Verify gNB stored UE context
+        assert ue.c_rnti in gnb.ue_contexts
+        ctx = gnb.ue_contexts[ue.c_rnti]
+        assert ctx["random_value"] == ue.random_value
+        assert ctx["state"] == "RRC_CONNECTED"
+        assert ctx["srb1_pdcp"].rb_id == 1
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
 
     writer.close()
 
@@ -260,62 +267,64 @@ def test_5_successful_4step_rach_rrc_connected_and_tshark(tmp_path):
 
 
 def test_6_contention_between_two_ues():
-    """Test 6: Contention resolution between two UEs with identical preamble.
+    """Test 6: Contention resolution between two UEs with identical preamble over AirProcess.
     
-    Only the UE matching MAC CE transitions to RRC_CONNECTED; the other detects contention failure and backs off.
+    Both UEs transmit identical preamble at same slot. One wins contention resolution (MAC CE match),
+    the other detects contention mismatch, enters BACKOFF (using BI from cell config), backs off,
+    and retransmits. Eventually both UEs reach RRC_CONNECTED with distinct C-RNTIs.
     """
     clock = LocalClock(timeout_s=10.0)
     clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
 
-    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
+        ues = []
+        for i in (1, 2):
+            ua = AirClient(entity_id=f"ue_{i}", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+            ua.connect(); clients.append(ua)
+            ues.append(UeRrcConnController(ue_id=str(i), clock=clock, pci=1, seed=100 + i, air_client=ua))
 
-    ue1 = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=111)
-    ue2 = UeRrcConnController(ue_id="UE#2", clock=clock, pci=1, seed=222)
+        time.sleep(0.1)
+        for ue in ues:
+            ue.start_connection(preamble_index=23, slot=0)
 
-    # Step 1: Both UEs send Msg1 with preamble 23
-    ue1.start_connection(preamble_index=23)
-    ue2.start_connection(preamble_index=23)
-    rar = gnb.handle_msg1({"preamble_index": 23})
+        # Wait until RAR is processed by both
+        wait(lambda: all(ue.state != STATE_WAIT_RAR for ue in ues), 2.0)
+        assert ues[0].rach_controller.tc_rnti == ues[1].rach_controller.tc_rnti
 
-    # Both UEs receive the same RAR (same TC-RNTI)
-    ue1.handle_incoming_message(rar)
-    ue2.handle_incoming_message(rar)
+        # Wait until Msg4 is processed (one connects, one enters backoff)
+        wait(lambda: any(ue.state == STATE_RRC_CONNECTED for ue in ues), 2.0)
+        failures = [ue.had_contention_failure for ue in ues]
+        assert failures.count(True) == 1, "Exactly one UE must experience contention failure (catches X5)"
+        assert failures.count(False) == 1
 
-    assert ue1.state == STATE_WAIT_MSG4
-    assert ue2.state == STATE_WAIT_MSG4
-    assert ue1.random_value != ue2.random_value
+        loser = next(ue for ue in ues if ue.had_contention_failure)
+        assert loser.rach_controller.preamble_backoff_ms == 20, "Loser must receive BI=2 -> 20ms backoff (catches X16)"
 
-    # Step 2: gNB receives UE1's Msg3 first and answers with Msg4
-    msg4 = gnb.handle_msg3({
-        "ue_id": ue1.ue_id,
-        "tc_rnti": ue1.tc_rnti,
-        "raw_hex": ue1.msg3_bytes.hex(),
-    })
-    assert msg4 is not None
+        # Advance virtual clock through backoff and retransmission
+        for t in range(10, 3000, 10):
+            clock.on_tick(t)
+            time.sleep(0.002)
+            if all(ue.state == STATE_RRC_CONNECTED for ue in ues):
+                break
 
-    sent2 = []
-    ue2.send_callback = sent2.append
-
-    # Step 3: Broadcast Msg4 reaches both UEs (TS 38.321 §5.1.5)
-    ue1.handle_incoming_message(msg4)
-    ue2.handle_incoming_message(msg4)
-
-    # UE1 matched MAC CE -> RRC_CONNECTED
-    assert ue1.state == STATE_RRC_CONNECTED
-    assert ue1.contention_failed is False
-
-    # UE2 mismatched MAC CE -> BACKOFF, contention failure
-    assert ue2.state == STATE_BACKOFF
-    assert ue2.contention_failed is True
-    assert ue2.had_contention_failure is True
-
-    # Verify backoff interval is non-zero and within (0, BI] (catches V2)
-    assert ue2.preamble_backoff_ms == 20
-    clock.on_tick(2)
-    assert len(sent2) == 0, "Msg1 must not be resent before backoff timer expires (catches V2)"
-    clock.on_tick(3)
-    assert len(sent2) == 1, "Msg1 must be resent when backoff timer expires at t=3ms"
-    assert sent2[0].get("msg_type") == "PRACH_MSG1"
+        wait(lambda: all(ue.state == STATE_RRC_CONNECTED for ue in ues), 2.0)
+        assert all(ue.state == STATE_RRC_CONNECTED for ue in ues), "Both UEs must reach RRC_CONNECTED after backoff retry (catches X6)"
+        assert ues[0].c_rnti != ues[1].c_rnti
+        assert loser.rach_controller.retransmissions >= 1
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
 
 
 def test_7_missing_mac_ce_or_ce_mismatch_prevents_connected():
@@ -327,7 +336,7 @@ def test_7_missing_mac_ce_or_ce_mismatch_prevents_connected():
     ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=999)
 
     ue.start_connection(preamble_index=5)
-    rar = gnb.handle_msg1({"preamble_index": 5})
+    rar = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 10, "rapid": 5, "slot": 0, "bi": 2}
     ue.handle_incoming_message(rar)
     assert ue.state == STATE_WAIT_MSG4
 
@@ -364,7 +373,7 @@ def test_8_rrc_reject_wait_time():
     ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=777)
 
     ue.start_connection(preamble_index=12)
-    rar = gnb.handle_msg1({"preamble_index": 12})
+    rar = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 10, "rapid": 12, "slot": 0, "bi": 2}
     ue.handle_incoming_message(rar)
     assert ue.state == STATE_WAIT_MSG4
 
@@ -422,6 +431,7 @@ def test_9_t300_timer_expiry_returns_to_idle():
     # Advance clock past t=410 ms -> T300 expires
     clock.on_tick(420)
     assert ue.state == STATE_RRC_IDLE, f"UE must return to RRC_IDLE upon T300 expiry, got {ue.state}"
+    assert ue.rach_controller.state == "IDLE", f"RACH controller must be reset to IDLE upon T300 expiry, got {ue.rach_controller.state}"
 
     # Verify RRC_IDLE state event was emitted
     idle_events = [ev for ev in trace_events if ev.get("kind") == "state" and ev.get("state") == "RRC_IDLE"]
@@ -450,7 +460,7 @@ def test_10_defensive_decoding_corrupt_messages():
 
 
 def test_11_integration_camped_idle_to_rrc_connected():
-    """Test 11: End-to-end integration: UeIdleController camps normally and initiates RRC setup."""
+    """Test 11: End-to-end integration: UeIdleController camps normally and initiates RRC setup over Air."""
     clock = LocalClock(timeout_s=10.0)
     clock.on_tick(0)
 
@@ -471,6 +481,11 @@ def test_11_integration_camped_idle_to_rrc_connected():
     )
     gnb_bcast.start()
 
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+
     try:
         # Close initial cell selection window (160 ms)
         clock.on_tick(0)
@@ -478,23 +493,24 @@ def test_11_integration_camped_idle_to_rrc_connected():
         assert ue.state == STATE_CAMPED_NORMALLY
         assert ue.camped_cell_id == "gnb1"
 
-        # Setup gNB RRC controller
-        gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=events.append)
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga, trace_callback=events.append)
 
-        # UE initiates RRC connection
-        def ue_tx(msg):
-            if msg.get("msg_type") == "PRACH_MSG1":
-                rar = gnb_rrc.handle_msg1(msg)
-                ue.rrc_conn.handle_incoming_message(rar)
-            elif msg.get("msg_type") == "MSG3_RRC_SETUP_REQ":
-                msg4 = gnb_rrc.handle_msg3(msg)
-                if msg4:
-                    ue.rrc_conn.handle_incoming_message(msg4)
+        ua = AirClient(entity_id="ue_e2e", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect(); clients.append(ua)
 
-        rrc = ue.start_rrc_setup(establishment_cause="mo-Signalling", send_callback=ue_tx)
+        rrc = ue.start_rrc_setup(establishment_cause="mo-Signalling", air_client=ua)
+        wait(lambda: rrc.state == STATE_RRC_CONNECTED, 2.0)
         assert rrc.state == STATE_RRC_CONNECTED
         assert rrc.c_rnti in gnb_rrc.ue_contexts
     finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
         gnb_bcast.stop()
 
 
@@ -510,19 +526,7 @@ def test_12_air_integration_rach():
     air_proc.start()
     try:
         gnb_client = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, position=(0.0, 0.0), pci=1)
-        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
-
-        def gnb_handler(msg: dict):
-            mtype = msg.get("msg_type")
-            if mtype == "PRACH_MSG1":
-                rar = gnb.handle_msg1(msg)
-                gnb_client.send(rar)
-            elif mtype == "MSG3_RRC_SETUP_REQ":
-                msg4 = gnb.handle_msg3(msg)
-                if msg4:
-                    gnb_client.send(msg4)
-
-        gnb_client.on_message_callback = gnb_handler
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=gnb_client)
         gnb_client.connect()
 
         ue_client = AirClient(entity_id="ue_12", entity_type="ue", air_port=port, position=(50.0, 0.0), pci=1)
@@ -633,7 +637,6 @@ def test_13_defensive_tc_rnti_and_pci_and_srb1():
     # 8. Contention failure triggers backoff and retry
     ue.start_connection()
     ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 200, "bi": 0})
-    n_before = len(sent_msgs)
     ue.handle_incoming_message({
         "msg_type": "MSG4_RRC_SETUP",
         "tc_rnti": 200,
@@ -642,9 +645,9 @@ def test_13_defensive_tc_rnti_and_pci_and_srb1():
     })
     assert ue.state == STATE_BACKOFF
     assert ue.contention_failed is True
-    # Tick clock forward: backoff expires and sends new Msg1
+    # Tick clock forward: backoff expires and retries Msg1
     clock.on_tick(50)
-    assert len(sent_msgs) > n_before
+    assert ue.rach_controller.preamble_trans_counter > 1
     assert ue.state == STATE_WAIT_RAR
 
 
@@ -674,4 +677,109 @@ def test_14_t300_from_sib1_ms400():
 
     rrc = ue.start_rrc_setup(send_callback=lambda m: None)
     assert rrc.t300_ms == 400
+
+
+def test_15_rach_at_t500_over_air_process():
+    """Test 15: Single UE initiates RACH over AirProcess at virtual time t=500 -> reaches RRC_CONNECTED."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(500)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
+
+        ua = AirClient(entity_id="ue_1", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect(); clients.append(ua)
+        ue = UeRrcConnController(ue_id="1", clock=clock, pci=1, seed=42, air_client=ua)
+
+        time.sleep(0.1)
+        ue.start_connection(preamble_index=23, slot=0)
+        wait(lambda: ue.state == STATE_RRC_CONNECTED, 2.0)
+        assert ue.state == STATE_RRC_CONNECTED
+        assert ue.c_rnti is not None
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+
+
+def test_16_two_ues_dl_information_transfer_isolation():
+    """Test 16: Verify DLInformationTransfer for UE 1 is delivered only to UE 1, not UE 2."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    got = {1: [], 2: []}
+    clients = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
+
+        for i in (1, 2):
+            ua = AirClient(entity_id=f"ue_{i}", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+            ua.on_message_callback = got[i].append
+            ua.connect(); clients.append(ua)
+
+        time.sleep(0.1)
+        gnb.ue_contexts[0x10] = {
+            "c_rnti": 0x10,
+            "tc_rnti": 0x10,
+            "ue_id": "ue_1",
+            "state": "RRC_CONNECTED",
+        }
+        gnb.send_dl_information_transfer(c_rnti=0x10, nas_pdu=b"\x7e\x00\x56")
+        time.sleep(0.2)
+        assert len(got[1]) == 1
+        assert got[1][0].get("msg_type") == "DL_DCCH_MESSAGE"
+        assert got[1][0].get("c_rnti") == 0x10
+        assert len(got[2]) == 0
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+
+
+def test_17_rar_missing_tc_rnti_discarded():
+    """Test 17 (X2): RAR missing tc_rnti must be discarded by UE, remaining in WAIT_RAR."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    ue = UeRrcConnController(ue_id="UE#x2", clock=clock, pci=1)
+    ue.start_connection()
+    assert ue.state == STATE_WAIT_RAR
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "rapid": 23, "tc_rnti": None})
+    assert ue.state == STATE_WAIT_RAR
+    assert ue.rach_controller.state == "WAIT_RAR"
+
+
+def test_18_msg4_missing_tc_rnti_discarded():
+    """Test 18 (X3): Msg4 missing tc_rnti must be discarded by UE, remaining in WAIT_MSG4."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    ue = UeRrcConnController(ue_id="UE#x3", clock=clock, pci=1, seed=5)
+    ue.start_connection()
+    ue.rach_controller.state = "WAIT_MSG4"
+    ue.rach_controller.tc_rnti = None
+    ue.state = STATE_WAIT_MSG4
+    setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
+    ce_bytes = build_contention_resolution_ce(ue.msg3_bytes or b"\x00" * 6)
+    mac_pdu = build_mac_dl_sch_pdu(ce_bytes, setup_bytes)
+    msg4 = {
+        "msg_type": "MSG4_RRC_SETUP",
+        "mac_pdu": mac_pdu.hex(),
+    }
+    ue.handle_incoming_message(msg4)
+    assert ue.state == STATE_WAIT_MSG4
+    assert ue.rach_controller.state == "WAIT_MSG4"
 

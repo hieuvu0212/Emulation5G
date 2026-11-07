@@ -114,7 +114,6 @@ class UeRrcConnController:
                 self.air_client.connect()
             except Exception:
                 pass
-        self.air_client.send_callback = self._on_air_send
         self.rach_controller = UeRachController(
             ue_id=self.ue_id,
             air_client=self.air_client,
@@ -175,11 +174,6 @@ class UeRrcConnController:
             )
         elif self.nas is not None:
             self.nas.send_ul_nas = self.send_ul_information_transfer
-
-    def _on_air_send(self, msg: dict) -> None:
-        """Forward AirClient outgoing message to send_callback if configured."""
-        if self.send_callback:
-            self.send_callback(msg)
 
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
@@ -285,7 +279,7 @@ class UeRrcConnController:
         # DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
         if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE") or msg.get("channel") == "nr-rrc.dl.dcch":
             c_rnti = msg.get("c_rnti")
-            if c_rnti is not None and self.c_rnti is not None and c_rnti != self.c_rnti:
+            if self.c_rnti is None or c_rnti is None or c_rnti != self.c_rnti:
                 return  # not for this UE
             pdcp_hex = msg.get("pdcp_pdu")
             if not pdcp_hex:

@@ -477,6 +477,7 @@ class UeIdleController:
         self,
         establishment_cause: str = "mo-Signalling",
         send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        air_client: Optional[Any] = None,
     ) -> UeRrcConnController:
         """Trigger RRC connection setup from camped state (Task T1.1)."""
         if self.state != STATE_CAMPED_NORMALLY or not self.camped_cell_id:
@@ -493,6 +494,7 @@ class UeIdleController:
             clock=self.clock,
             pci=self.camped_pci or 1,
             t300_ms=parse_t300_ms(t300_str),
+            air_client=air_client or getattr(self, "air_client", None),
             send_callback=send_callback,
             trace_callback=self.trace_callback,
             run_id=self.run_id,
