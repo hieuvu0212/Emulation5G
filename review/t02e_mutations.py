@@ -9,8 +9,8 @@ MUTS = [
  ("H1 phát lại Msg1 ngay, không chờ backoff", A,
   "                self.local_clock.call_later(\n                    backoff_ms,",
   "                self.local_clock.call_later(\n                    0,"),
- ("H2 backoff cố định 0 ms bỏ qua mạng", A,
-  "backoff_ms = msg.get(\"backoff_ms\", 20)", "backoff_ms = 0"),
+ ("H2 backoff cố định 0 ms bỏ qua mạng", A,  # Review 12: dòng cũ đọc backoff_ms của Msg4 phải bị xóa, nhắm vào bước chọn ngẫu nhiên
+  "self._rng.randint(0, int(backoff_ms))", "0"),
  ("H3 ngưỡng nhạy thu >= thành >", C,
   "return rsrp_dbm >= sensitivity_threshold_dbm", "return rsrp_dbm > sensitivity_threshold_dbm"),
  ("H4 bỏ kẹp d2D tối thiểu 10 m", A,

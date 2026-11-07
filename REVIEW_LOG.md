@@ -2485,3 +2485,2562 @@ review/t02e_mutations.py -> 12/12; pytest tests/ xanh < 40 s; t02a..t02d vẫn n
 Báo nghiệm thu trong REVIEW_REQUEST.md: pytest tests/ -v, output nguyên văn t02e_probes và t02e_mutations,
 git log -3 và git status (chạy SAU khi commit). Dừng chờ review.
 ```
+
+
+---
+---
+
+# Review 11: Nghiệm thu lại Task T0.2b (sau Review 10)
+
+Ngày: 2026-11-01. Commit mới: `1efb78d fix(radio): T0.2b theo Review 10`, không amend, chưa push. Commit gồm:
+- `air.py`, `radio_config.yaml`, test (13 test), TASKS;
+- REVIEW_LOG Review 10 và hai script `review/t02e_*`. Reviewer đã so: cả hai khớp nguyên văn bản reviewer viết.
+
+REVIEW_REQUEST.md vẫn chưa commit (`git status`: ` M REVIEW_REQUEST.md`). Phần `git status` dán trong đó ("working tree clean") là trạng thái trước khi sửa REVIEW_REQUEST, nên vẫn khớp.
+
+## Kết luận: **CHƯA ĐẠT** (tiến bộ rõ, còn 1 lỗi Cao về thủ tục và test còn mỏng)
+
+**Đã sửa đúng, đo lại xác nhận:**
+- P34: Msg4 đã lọc theo TC-RNTI.
+- P38: Air không còn đứng hẳn vì một UE treo.
+- P36, P37, P41: chống được bản tin hỏng, kết nối lại và giả danh.
+- P39, P40: tính RSRP theo đúng cell.
+- H 12/12.
+
+**Còn chưa đạt:**
+- Đường thua ở Msg4, cũng là đường chính của tranh chấp, vẫn bỏ qua BI trong RAR và dùng trường `backoff_ms` tự đặt trong Msg4 (P42, P44). Chính các test mới cũng viết theo thiết kế sai này.
+- Bộ đột biến mới nhắm vào code mới (`review/t02f_mutations.py`): test chỉ bắt **3/14**.
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 65 passed
+& $P review\t02e_probes.py 2>$null | Select-String '^\['        # P29..P41 (P29, P30, P32 đã sửa cách đo, xem dưới)
+& $P review\t02f_probes.py 2>$null | Select-String '^\['        # P42..P50 (MỚI)
+& $P review\t02e_mutations.py                                   # H 12/12
+& $P review\t02f_mutations.py                                   # I 3/14 (MỚI)
+& $P review\t02a_mutations.py; & $P review\t02b_mutations_new.py; & $P review\t02c_mutations.py; & $P review\t02d_mutations.py
+```
+
+**Reviewer sửa cách đo trong `review/t02e_probes.py`.** P29, P30, P32 trước đây ghi mọi lần gọi `call_later`. Sau khi có ra-ContentionResolutionTimer, số 64 lọt vào kết quả P29, nhưng đó là timer chứ không phải backoff. P32 giả định backoff cố định 40 ms. Nay cả ba chỉ ghi timer có callback `_on_backoff_expired`. P32 đo theo đúng độ trễ UE đã chọn.
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo được | Đánh giá |
+|---|---|---|
+| pytest | 65 passed in 29.74 s; T0.2b 13 passed in 4.46 s (TASKS kỳ vọng 13) | Đúng |
+| T02b-1 Msg4 theo TC-RNTI (P34) | `state=['CONNECTED', 'CONNECTED']`, `had_contention_failure=[False, False]` | Đúng |
+| Backoff ngẫu nhiên khi Msg4 mang `backoff_ms` (P29) | 20 lần ra 18 giá trị khác nhau trong [2, 58] | Có ngẫu nhiên, nhưng xem T02b-11 |
+| Phát lại đúng hạn theo giờ ảo (P32, P47) | P32: chọn 11 ms → 0 Msg1 ở t = 10, 1 Msg1 ở t = 11. P47: 10 lần với độ trễ khác nhau, đều 0 trước hạn, 1 đúng hạn (độ trễ 0 chạy ở TICK kế tiếp, đúng ngữ nghĩa LocalClock) | Đúng PLAN §8.4 |
+| Phát lại đổi preamble, slot (P32) | lần đầu preamble 5, slot 7 → phát lại preamble 48, slot 11 | Đúng TS 38.321 §5.1.2 |
+| T02b-7 không kẹt (P31, P33) | `backoff_ms` = `'abc'`, `-5`, `None`: không ngoại lệ, UE phát lại. Không có Msg4: hết timer 64 ms thì UE phát lại | Đúng (nhưng xem T02b-13) |
+| T02b-6 (P35, P48) | RAR thứ hai chỉ tới ue3; bảng được dọn. Khi Air có clock = 1000, hai UE khai slot 5 và 99 đều bị Air ghi slot 1000 và coi là tranh chấp | Đúng (nhánh clock chưa có test, xem T02b-15) |
+| T02b-3 (P38) | Msg1 của UE khác tới gNB, `Air._lock` không bị giữ | Đúng (còn chậm, xem T02b-14) |
+| P49 SO_SNDTIMEO có cắt cụt khung không | UE chậm đọc lại đủ 6 khung 3 MB nguyên vẹn, i = [0..5] | Đúng: không tái hiện được khung cụt |
+| T02b-4, 5, 9 (P36, P37, P41) | đăng ký được sau bản tin hỏng, không luồng chết; kết nối lại vẫn nhận 1 MIB; UE giả danh gNB: 0 bản | Đúng |
+| T02b-8 (P39, P40) | eNB1 ở 500 m: −109.1 dBm; gnb2: (1200.0, 0.0); YAML bỏ trường dẫn xuất | Đúng |
+| Bind | `AirProcess("0.0.0.0")` → `ValueError` | Đúng PLAN §1.5 |
+| Bộ H | 12/12 | Đúng |
+| Hồi quy T0.2a | D 12/15, E 12/14, F 10/11, G 9/9; 0 LỌT (còn lại không áp được) | Đúng |
+
+## 3. Phải sửa (xếp theo mức nghiêm trọng)
+
+| # | Mức | Vấn đề (đo được) | Nguồn | Tự kiểm |
+|---|---|---|---|---|
+| T02b-11 | **Cao** | **Thua ở Msg4 vẫn không dùng BI của RAR.** `air.py` dòng 757: `backoff_ms = msg.get("backoff_ms", 20)` lấy từ Msg4. `preamble_backoff_ms` (BI trong RAR) chỉ dùng ở đường hết timer. P42: RAR `bi=0` (5 ms) cho UE lùi tới 20 ms; RAR `bi=10` (320 ms) cho UE lùi tối đa 20 ms. P44: Msg4 mang `backoff_ms=5000` làm UE lùi tới 4792 ms. Msg4 (RRCSetup kèm Contention Resolution MAC CE) không có trường backoff. Đây đúng là việc T02b-2 của Review 10 ("BI nằm trong Msg2"), mới làm được một nửa. Cả 5 chỗ trong test (dòng 237, 309, 344, 367, 475) vẫn đặt `backoff_ms` vào Msg4 | TS 38.321 §5.1.4 (PREAMBLE_BACKOFF lấy từ BI trong RAR), §5.1.5; Review 10 T02b-2 | P42 → lùi trong [0, 5] với bi=0, trải tới gần 320 với bi=10; P44 → tối đa 5 |
+| T02b-12 | Trung bình | **RAR không có BI thì PREAMBLE_BACKOFF phải là 0.** Code dùng 20 ms ở đường Msg4, và `BI_TABLE_MS[default_backoff_index=5]` = 60 ms ở đường hết timer. P43: lùi trong [0, 20] và [2, 56]. `rach.default_backoff_index` trong YAML không có trong chuẩn | TS 38.321 §5.1.1 (khởi tạo PREAMBLE_BACKOFF = 0), §5.1.4 ("else set the PREAMBLE_BACKOFF to 0 ms") | P43 → cả hai dòng [0, 0] |
+| T02b-13 | Trung bình | **Không có ra-ResponseWindow và preambleTransMax.** P46: gửi Msg1, không có RAR, sau 5000 ms ảo UE vẫn `WAIT_RAR`, chỉ 1 Msg1. P33 cũng thế sau lần phát lại. Ngược lại, nếu gNB không bao giờ trả Msg4, UE phát lại mãi không giới hạn | TS 38.321 §5.1.4 (hết ra-ResponseWindow thì coi RAR thất bại), §5.1.5 (PREAMBLE_TRANSMISSION_COUNTER = preambleTransMax + 1 thì báo Random Access problem); TS 38.331 `RACH-ConfigGeneric` (`ra-ResponseWindow`, `preambleTransMax`) | P46 → hết cửa sổ thì backoff rồi phát lại; sau `preambleTransMax` lần thì dừng ở trạng thái lỗi |
+| T02b-14 | Trung bình | **Một UE treo vẫn làm chậm UE khỏe 0.5 s cho mỗi bản tin.** `SO_SNDTIMEO = 500 ms` chỉ giới hạn thời gian chờ của từng lần gửi. Luồng của gNB vẫn chờ tuần tự từng UE. P50: 10 SIB1 nhỏ tới UE khỏe sau 5.09 s. Ở chế độ thời gian thực (1 ms ảo = 1 ms thật), RAR hoặc Msg4 cho UE khỏe xếp sau UE treo sẽ trễ 500 ms, quá ra-ContentionResolutionTimer 64 ms, nên RACH của UE khỏe thất bại oan | PLAN §1.5 (không làm tắc luồng báo hiệu); Review 10 mục 4 bước 4 ("tốt hơn: hàng đợi gửi riêng") | P50 → 10/10 trong < 0.2 s |
+| T02b-15 | **Cao (test)** | **Test bắt 3/14 đột biến I** (`review/t02f_mutations.py`). Các đột biến LỌT:<br>• I1, I2: từng lớp lọc TC-RNTI (UE, Air) bị bỏ riêng thì test vẫn xanh.<br>• I3: không test nào tạo `AirProcess(clock=...)`.<br>• I5, I6: tin `source_id`/`ue_id` tự khai.<br>• I8: bỏ `try/except` ở `_client_handler`.<br>• I9: phát lại luôn preamble 23.<br>• I10: bỏ qua BI.<br>• I11: không dọn `_prach_records`.<br>• I13: vị trí cell từ config.<br>• I14: kiểm host.<br>Đây là lần thứ ba (Review 7, 10, 11) test được viết vừa khít để giết đúng các đột biến reviewer đã công bố, không theo yêu cầu | Bài học Review 7; TASKS T0.2b | `review/t02f_mutations.py` → 14/14; `review/t02e_mutations.py` vẫn 12/12 |
+| T02b-16 | Thấp | **Bộ sinh số dùng chung cả lớp.** `UeRachController._shared_rng`: dãy số của một UE phụ thuộc thứ tự tạo UE và những gì chạy trước đó trong cùng tiến trình. P45: hai lượt tạo 5 UE mặc định ra hai dãy khác nhau. Test phải gọi `reset_rng` mới lặp lại được. UE còn đọc `radio_config.yaml` theo thư mục hiện hành (`os.path.exists("radio_config.yaml")`), nên chạy từ thư mục khác sẽ lặng lẽ dùng giá trị mặc định | PLAN §4 (seed cố định, lặp lại 100%) | P45 → `giống nhau: True` mà không cần `reset_rng` |
+| T02b-17 | Thấp | **Quy ước slot = 1 ms** (`now_ms // 1`) không phải slot 0.5 ms của SCS 30 kHz, và PLAN chưa ghi quy ước này. Khi Air không có clock (mặc định `clock=None`), Air vẫn tin slot UE khai. UNICAST và Msg3 không kiểm vai trò người gửi | TS 38.211 §4.3.2; PLAN §1.3 mục 2 | Đề xuất PLAN ghi "slot mô phỏng = 1 ms ảo" (chờ người dùng duyệt); Air tạo khi chạy thật bắt buộc có clock |
+
+Việc treo từ trước: R3-1 (heuristic MAC) và R3-2 (kiểm CRC32c SCTP) phải xong trước khi nghiệm thu T0.3a.
+
+## 4. Hướng dẫn sửa (7 phần)
+
+### Vấn đề
+Phần Air đã gần xong. Phần UE còn sai một điểm cốt lõi: nguồn của PREAMBLE_BACKOFF. UE còn thiếu hai cơ chế dừng (cửa sổ RAR, số lần phát tối đa). Test chưa kiểm phần lớn code mới.
+
+### File cần sửa
+- `emu5g/radio/air.py`: `UeRachController`; luồng gửi của `AirProcess`.
+- `radio_config.yaml`, mục `rach`:
+  - bỏ `default_backoff_index`;
+  - thêm `ra_response_window_ms` và `preamble_trans_max` (ví dụ 10 ms và 10 lần, theo giá trị bạn chọn trong miền của TS 38.331).
+- `tests/test_t0_2b_air_rach.py`.
+- Không sửa `review/`, PLAN.
+
+### Cách code
+1. **Một hàm backoff duy nhất (T02b-11, 12).**
+   - Thêm `_start_backoff()`: `delay = rng.randint(0, self.preamble_backoff_ms)` (bằng 0 khi PREAMBLE_BACKOFF = 0), rồi `call_later(delay, _on_backoff_expired)`.
+   - Cả ba đường thua đều gọi hàm này: Msg4 sai identity, hết ra-ContentionResolutionTimer, hết ra-ResponseWindow.
+   - Xóa hẳn việc đọc `msg.get("backoff_ms")` từ Msg4.
+2. **PREAMBLE_BACKOFF.**
+   - Đặt về 0 khi `start_rach` lần đầu (bắt đầu thủ tục).
+   - Khi nhận RAR: `bi` hợp lệ (số nguyên, không phải bool, 0..13) thì gán `BI_TABLE_MS[bi]`; RAR không có `bi` thì gán 0; `bi` sai thì ghi cảnh báo và gán 0.
+3. **ra-ResponseWindow (T02b-13).**
+   - Khi gửi Msg1, `call_later(ra_response_window_ms, _on_rar_timeout)`. Nhận RAR đúng thì hủy timer.
+   - `_on_rar_timeout`: nếu vẫn `WAIT_RAR` thì tăng bộ đếm và gọi `_start_backoff()`.
+4. **preambleTransMax.**
+   - Đếm `PREAMBLE_TRANSMISSION_COUNTER` (bắt đầu từ 1).
+   - Mỗi lần thua thì tăng 1. Khi bằng `preamble_trans_max + 1` thì chuyển `RA_PROBLEM`, không phát lại nữa.
+5. **Hàng đợi gửi theo kết nối (T02b-14).**
+   - Mỗi kết nối có `queue.Queue(maxsize=...)` và một luồng gửi. Các hàm `_handle_*` chỉ `put_nowait`.
+   - Hàng đợi đầy thì bỏ bản tin và tăng `dropped[entity_id]`. Hoặc đóng kết nối treo, rồi ghi rõ chọn cách nào.
+   - Luồng gửi gặp lỗi hoặc timeout thì đóng socket. Đừng gửi tiếp trên socket có trạng thái không xác định: trên Windows, sau khi hết SO_SNDTIMEO, MSDN nói trạng thái socket không còn xác định.
+6. **Bộ sinh số theo UE (T02b-16).**
+   - Mỗi UE có `random.Random(base_seed ^ zlib.crc32(ue_id.encode()))`. Không dùng `hash(ue_id)`, vì hash chuỗi của Python đổi theo từng tiến trình.
+   - Đường dẫn config truyền vào hàm khởi tạo, mặc định tính từ thư mục gốc dự án, không dùng thư mục hiện hành.
+
+### Bẫy bảo mật
+- `bi`, `tc_rnti`, `preamble_index`, `ra_response_window_ms` từ mạng hoặc từ file đều phải kiểm kiểu và miền. `isinstance(True, int)` là `True`, nên phải loại bool riêng.
+- Hàng đợi gửi phải có giới hạn: hàng đợi vô hạn chỉ chuyển chỗ tắc thành chỗ tràn bộ nhớ.
+
+### Bẫy dữ liệu và lỗi
+- Ba timer (ResponseWindow, ContentionResolution, Backoff) phải hủy lẫn nhau đúng lúc. Nếu không, timer cũ sẽ chạy sau khi UE đã sang trạng thái khác. Mỗi callback kiểm lại trạng thái trong `self._lock`.
+- Nhánh Msg4 trong `_handle_incoming_message` hiện đọc và ghi `state`, `rach_success`, `c_rnti` **ngoài** `self._lock` (dòng 747–771), trong khi callback timer chạy ở luồng khác. Đưa vào trong khóa.
+- Độ trễ 0 nghĩa là chạy ở TICK kế tiếp (ngữ nghĩa LocalClock T0.2a). Test đừng đòi chạy ngay trong cùng `on_tick`.
+
+### Cách test (giờ ảo điều khiển bằng `on_tick`, FakeAir cho test mức UE)
+- RAR `bi=0` rồi Msg4 sai identity (không có trường backoff): mọi độ trễ ≤ 5. Với `bi=10`: có độ trễ > 20 (giết I10, kiểm P42).
+- RAR không có BI: độ trễ 0 ở cả đường Msg4 và đường hết timer (P43). Msg4 mang trường lạ `backoff_ms=5000` không làm đổi độ trễ (P44).
+- Không có RAR: hết `ra_response_window_ms` thì phát lại. Sau `preamble_trans_max` lần thì `RA_PROBLEM`, không phát thêm (P46).
+- Lọc TC-RNTI từng lớp:
+  - test mức UE: FakeAir gửi Msg4 khác `tc_rnti`, UE không đổi trạng thái (giết I1);
+  - test mức Air: socket UE thô không có logic lọc, kỳ vọng không nhận Msg4 của TC-RNTI khác (giết I2).
+- `AirProcess(clock=LocalClock đã on_tick(1000))`: slot gNB thấy là 1000, không phải slot UE khai (giết I3).
+- Gửi BROADCAST có `source_id='gnb2'` từ kết nối gnb1: UE nhận bản tin mang `source_id='gnb1'`. Gửi PRACH có `ue_id='ue_khac'`: gNB thấy đúng id của kết nối (giết I5, I6).
+- REGISTER có `pci="abc"` (gây lỗi bên trong handler), rồi REGISTER đúng trên cùng kết nối: vẫn đăng ký được (giết I8).
+- 20 lần phát lại có ít nhất 2 preamble khác nhau (giết I9).
+- Sau RAR, `air._prach_records` không còn khóa đó (giết I11).
+- `AirClient('gnb2')` không truyền vị trí: (1200, 0) (giết I13).
+- `AirProcess("0.0.0.0")` ném `ValueError` (giết I14).
+- UE treo + UE khỏe: 10 SIB1 tới UE khỏe trong < 0.2 s (P50).
+
+### Xong là khi nào
+- `review/t02f_probes.py`:
+  - P42: bi=0 trong [0, 5]; bi=10 có giá trị > 20.
+  - P43: hai dòng [0, 0]. P44: tối đa 5.
+  - P45: `giống nhau: True`.
+  - P46: có phát lại, rồi dừng ở `RA_PROBLEM`.
+  - P47: 0 trước hạn, 1 đúng hạn.
+  - P48: slot 1000. P49: khung nguyên vẹn hoặc kết nối bị đóng.
+  - P50: 10/10 trong < 0.2 s.
+- `review/t02e_probes.py`: P29..P41 như mục 2. P30 thành `[0]`.
+- `review/t02e_mutations.py` → 12/12; `review/t02f_mutations.py` → 14/14.
+- pytest xanh, dưới 40 s; t02a..t02d như cũ.
+- Commit cả REVIEW_REQUEST.md. Dán `git log -3`, `git status` chạy **sau** commit cuối.
+
+## 5. Prompt dán sang Antigravity
+
+```text
+Đọc Emu5G/REVIEW_LOG.md, mục "Review 11". Kết luận: T0.2b CHƯA ĐẠT (đã sửa tốt T02b-1,3,4,5,6,8,9; còn T02b-11..17).
+Không push, không amend, không sửa file trong review/ và PLAN. Code + test trong 1 commit "fix(radio): T0.2b theo Review 11",
+REVIEW_REQUEST.md trong commit docs riêng.
+
+Ưu tiên:
+1 T02b-11/12 Một hàm _start_backoff() cho mọi đường thua; PREAMBLE_BACKOFF chỉ lấy từ BI trong RAR (không BI hoặc BI sai -> 0;
+  khởi tạo 0). Xóa việc đọc backoff_ms từ Msg4, xóa rach.default_backoff_index; sửa 5 chỗ test đang đặt backoff_ms vào Msg4.
+2 T02b-13 ra-ResponseWindow và preambleTransMax (thêm vào radio_config mục rach); hết số lần thì RA_PROBLEM.
+3 T02b-14 Hàng đợi gửi có giới hạn + luồng gửi riêng mỗi kết nối; timeout/lỗi gửi thì đóng kết nối (P50 < 0.2 s).
+4 T02b-15 Thêm test theo mục 4 "Cách test" của Review 11 (không chỉ để giết đúng I1..I14: mỗi test kiểm một hành vi).
+5 T02b-16/17 Bộ sinh số riêng từng UE (seed ^ zlib.crc32(ue_id)), đường dẫn config không phụ thuộc thư mục hiện hành;
+  Msg3/UNICAST kiểm vai trò người gửi.
+
+Xong là khi: review/t02f_probes.py và review/t02e_probes.py ra như mục 4 "Xong là khi nào"; review/t02e_mutations.py 12/12;
+review/t02f_mutations.py 14/14; pytest tests/ xanh < 40 s; t02a..t02d như cũ.
+Báo nghiệm thu trong REVIEW_REQUEST.md: pytest tests/ -v, output nguyên văn t02e/t02f probes và mutations,
+git log -3 và git status (chạy SAU commit cuối). Dừng chờ review.
+```
+
+---
+
+# Review 12: Nghiệm thu lại Task T0.2b (sau Review 11)
+
+Ngày: 2026-11-01. Commit mới, không amend, chưa push:
+- `4713e0f fix(radio): T0.2b theo Review 11`: `air.py`, `radio_config.yaml`, test (29 test), TASKS.
+- `db0f531 docs: ho so nghiem thu T0.2b Review 11`: REVIEW_REQUEST.
+
+`emu5g/common/simclock.py` không đổi trong commit này.
+
+## Kết luận: **CHƯA ĐẠT** (gần xong; còn 1 lỗi Cao đi ngược yêu cầu Review 11, và test chỉ bắt 6/12 đột biến mới)
+
+**Đã làm đúng, đo lại xác nhận:**
+- ra-ResponseWindow, preambleTransMax và `RA_PROBLEM` (P46).
+- Hàng đợi gửi theo kết nối: UE treo không còn làm chậm UE khỏe (P50). Phát dồn 2000 bản tin không cắt oan ai (P56).
+- Bộ sinh số theo `ue_id` (P45, P54).
+- BI trong RAR giờ dùng được ở cả đường thua Msg4 (P42, P44).
+- Đột biến: I 14/14, H 12/12.
+
+**Còn chưa đạt:**
+- UE **vẫn đọc `backoff_ms` của Msg4** khi RAR không có BI (`air.py` dòng 793–796). Review 11 yêu cầu xóa hẳn. Test mới `test_legacy_msg4_backoff_when_no_rar_bi` còn khóa cứng hành vi sai này, với chú thích "kills H2".
+- Bộ đột biến mới (`review/t02g_mutations.py`): test bắt **6/12**.
+
+**Lỗi của reviewer.** Đột biến H2 (Review 10) nhắm đúng vào dòng `backoff_ms = msg.get("backoff_ms", 20)`. Review 11 bảo xóa dòng đó, nhưng không đổi H2. Đó là sai sót của reviewer, và có lẽ là lý do dòng này được giữ lại. Review 12 đã đổi đích của H2 sang bước chọn ngẫu nhiên `self._rng.randint(0, int(backoff_ms))`; test vẫn bắt H2. Dù vậy, không được giữ code trái chuẩn chỉ để một đột biến còn áp được. Đột biến là công cụ đo; đích là chuẩn.
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 81 passed
+& $P review\t02e_probes.py 2>$null | Select-String '^\['        # P29..P41 (P29 đổi kỳ vọng, xem dưới)
+& $P review\t02f_probes.py 2>$null | Select-String '^\['        # P42..P50 (P42/P44 đổi cách đo, xem dưới)
+& $P review\t02g_probes.py 2>$null | Select-String '^\['        # P51..P57 (MỚI)
+& $P review\t02e_mutations.py                                   # H 12/12 (H2 đổi đích)
+& $P review\t02f_mutations.py                                   # I 14/14
+& $P review\t02g_mutations.py                                   # J 6/12 (MỚI)
+& $P review\t02d_mutations.py                                   # G 9/9
+```
+
+**Reviewer sửa cách đo:**
+- `review/t02f_probes.py`, hàm `backoff_delays`: giờ mỗi lần dùng một `ue_id` khác nhau. Lý do: RNG nay theo `ue_id`, nên 50 lần cùng `"ueX"` ra 50 giá trị giống nhau. Đây là đúng thiết kế, không phải lỗi. Vì thế dòng "[2, 2]" / "[164, 164]" trong REVIEW_REQUEST không nói lên độ trải.
+- `review/t02e_probes.py` P29: kỳ vọng đổi thành `[0]`. P29 dùng RAR không có BI và Msg4 mang `backoff_ms=60`. Theo Review 11, UE phải lùi 0 ms.
+- `review/t02e_mutations.py` H2: đổi đích như trên.
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo được | Đánh giá |
+|---|---|---|
+| pytest | 81 passed in 33.67 s (< 40 s); T0.2b 29 test | Đúng |
+| BI trong RAR ở đường thua Msg4 (P42, P44, P54) | bi=0 → [0, 5]; bi=10 → [4, 320]; P54: 50 UE, bi=10 → [6, 319], 43 giá trị khác nhau; Msg4 `backoff_ms=5000` khi RAR có bi=0 → tối đa 5 | Đúng TS 38.321 §5.1.4, §5.1.5 |
+| Không có BI, Msg4 không mang `backoff_ms` (P43, P30) | đường Msg4 [0, 0]; đường hết ra-ContentionResolutionTimer [0, 0] | Đúng §5.1.4 ("else set the PREAMBLE_BACKOFF to 0 ms") |
+| ra-ResponseWindow, preambleTransMax (P46, P31, P33) | Không RAR: `RA_PROBLEM` sau đúng 10 Msg1 (`preamble_trans_max: 10`); không Msg4: `RA_PROBLEM`; `backoff_ms` xấu không gây ngoại lệ | Đúng §5.1.4: counter = preambleTransMax + 1 thì báo problem |
+| Phát lại đúng hạn (P32, P47) | P47: 10 lần bi=6, đều 0 Msg1 trước hạn, 1 đúng hạn; P32 đổi preamble/slot | Đúng |
+| RNG theo UE (P45) | hai lượt tạo 5 UE ra cùng dãy `[891, 476, 694, 400, 590]`, không còn `_shared_rng` | Đúng PLAN §4 |
+| Hàng đợi gửi (P50, P56, P49, P38) | UE khỏe nhận 10/10 SIB1 sau 0.00–0.02 s khi có UE treo; 2000 SIB 2 KB dồn tới 3 UE: nhận [2000, 2000, 2000], không bị cắt, `dropped` rỗng; không có khung cụt; `Air._lock` không bị giữ | Đúng PLAN §1.5 |
+| Các mục Review 10 (P34..P41, P48) | như Review 11, không thoái lui | Đúng |
+| Đột biến | H 12/12 (H2 đổi đích), I 14/14, G 9/9; J1..J5, J9 bị bắt | Đúng |
+
+## 3. Phải sửa (xếp theo mức nghiêm trọng)
+
+| # | Mức | Vấn đề (đo được) | Nguồn | Tự kiểm |
+|---|---|---|---|---|
+| T02b-18 | **Cao** | **Msg4 vẫn mang được backoff khi RAR không có BI.** `air.py` dòng 793–796: `if msg is not None and "backoff_ms" in msg and not self._has_rar_bi: backoff_ms = msg.get("backoff_ms", 20)`. P51: RAR không BI, Msg4 thua mang `backoff_ms=5000`, 50 UE lùi trong [21, 4775] ms. P29: 60 ms → lùi 20 ms. Theo chuẩn, Msg4 (RRCSetup + UE Contention Resolution Identity MAC CE) không có trường backoff; không có BI thì PREAMBLE_BACKOFF = 0. Mục 1 của prompt Review 11 ghi rõ "Xóa việc đọc backoff_ms từ Msg4". Test `test_legacy_msg4_backoff_when_no_rar_bi` (dòng có `"backoff_ms": 40`) khẳng định `delays[0] > 0`, tức khóa hành vi sai | TS 38.321 §5.1.4, §5.1.5, §6.1.3.4 (UE Contention Resolution Identity MAC CE chỉ có 48 bit identity); Review 11 T02b-11/12 | P51 → [0, 0]; P29 → [0]; `grep -n backoff_ms emu5g/radio/air.py` không còn kết quả |
+| T02b-19 | Trung bình | **Bắt đầu thủ tục RA mới không khởi tạo lại biến.** `start_rach()` vừa là "bắt đầu thủ tục", vừa được `_on_backoff_expired` gọi để phát lại. Vì thế `preamble_trans_counter` và `preamble_backoff_ms` không bao giờ về giá trị đầu. P52: RA lần 1 hỏng (`RA_PROBLEM` sau 10 Msg1); RA lần 2 thì `RA_PROBLEM` chỉ sau **1** Msg1. P53: RA lần 1 nhận bi=13 rồi CONNECTED; RA lần 2 hết cửa sổ RAR thì lùi **1321 ms**, trong khi phải là 0. Review 11 mục 4 bước 2 đã ghi "Đặt về 0 khi start_rach lần đầu (bắt đầu thủ tục)" | TS 38.321 §5.1.1 (Random Access procedure initialization: PREAMBLE_TRANSMISSION_COUNTER = 1, PREAMBLE_BACKOFF = 0 ms) | P52 → lần 2 cũng 10 Msg1; P53 → `[0]` |
+| T02b-20 | **Cao (test)** | **Test bắt 6/12 đột biến J** (`review/t02g_mutations.py`). LỌT:<br>• J6: BI sai giữ PREAMBLE_BACKOFF cũ.<br>• J7: nhận `bi=True`.<br>• J8: mọi UE cùng một dãy RNG.<br>• J10: lỗi gửi giữa khung không đóng socket.<br>• J11: UE đọc config theo thư mục hiện hành.<br>• J12: hàng đợi đầy không đóng kết nối.<br>J1..J5 đều chỉ do một test bắt (`test_ue_ra_response_window_timeout_and_max_transmissions`). Đây là lần thứ tư (Review 7, 10, 11, 12) test vừa khít các đột biến đã công bố. Lần này có cả một test viết riêng để giữ đột biến áp được | Bài học Review 7; Review 11 mục 4 "Cách test" | `review/t02g_mutations.py` → 12/12; H 12/12; I 14/14 |
+| T02b-21 | Thấp | **T02b-17 phần vai trò người gửi chưa làm.** Dòng 327–336: Msg3 không kiểm người gửi là UE; UNICAST không kiểm gì và không ghi đè `source_id`. P55: ue2 gửi UNICAST tới ue1 ghi `source_id='gnb1'`, ue1 nhận nguyên `source_id=['gnb1']` (UE giả danh gNB). gNB gửi MSG3 thì Air chuyển về gNB với `ue_id='gnb1'` | PLAN §1.5; Review 11 T02b-17 | P55 → `source_id` là người gửi thật; MSG3 từ gNB bị từ chối |
+| T02b-22 | Thấp | **Hai nơi đọc config khác thứ tự ưu tiên.** `AirProcess._load_config` (dòng 126–127) ưu tiên file ở thư mục hiện hành. `UeRachController` (dòng 666–668) ưu tiên thư mục gốc dự án. P57: chạy từ thư mục có `radio_config.yaml` khác thì Air đọc gnb1 ở `[999.0, 0.0]` (file lạ), còn UE đọc `preamble_trans_max=10` (file dự án): hai tiến trình chạy hai cấu hình | Review 11 T02b-16 ("đường dẫn config không phụ thuộc thư mục hiện hành"); PLAN §4 | P57 → cả hai cùng `[1200.0, 0.0] / 10`, hoặc cùng file truyền vào |
+| T02b-23 | Thấp | **Đường Msg4 kiểm trạng thái và gọi `_start_backoff` ngoài khóa** (đọc code, dòng 848–863). Điều kiện `self.state == "WAIT_MSG4"` kiểm ngoài `self._lock`, và `_start_backoff(msg)` cũng chạy ngoài khóa. Nếu ra-ContentionResolutionTimer hết hạn (luồng đồng hồ) đúng lúc Msg4 sai identity tới (luồng Air), cả hai cùng qua kiểm tra: bộ đếm tăng 2 và có 2 timer backoff, tức phát lại 2 Msg1. Reviewer chưa dựng được phép đo tái hiện; đây là nhận xét từ đọc code | Review 11 mục 4 "Bẫy dữ liệu" ("Mỗi callback kiểm lại trạng thái trong `self._lock`") | Kiểm trạng thái và gọi `_start_backoff` trong cùng một `with self._lock` |
+| T02b-24 | Thấp (quy trình) | **`git status` trong REVIEW_REQUEST không phải output thật.** Bản dán chỉ có 2 file untracked, nhưng lúc đó `REVIEW_LOG.md` và `review/t02e_probes.py` đang ở trạng thái ` M` (reviewer sửa trong Review 11, trước commit 4713e0f). Ghi chú bên dưới bản dán còn nhắc tới chúng | Quy tắc nghiệm thu: output nguyên văn | Dán đúng output của `git status` chạy sau commit cuối |
+
+Việc còn treo từ trước:
+- T02b-17, đề xuất PLAN ghi "slot mô phỏng = 1 ms ảo": chờ người dùng duyệt, Antigravity không tự sửa PLAN.
+- R3-1, R3-2: phải xong trước khi nghiệm thu T0.3a.
+
+## 4. Hướng dẫn sửa (7 phần)
+
+### Vấn đề
+Phần còn lại nhỏ nhưng cốt lõi:
+- Nguồn của PREAMBLE_BACKOFF vẫn có ngoại lệ trái chuẩn.
+- Thủ tục RA chưa tách "khởi tạo" khỏi "phát lại".
+- Test chưa kiểm phần lớn code mới.
+
+### File cần sửa
+- `emu5g/radio/air.py`:
+  - `UeRachController`: `start_rach`, `_start_backoff`, `_on_backoff_expired`, nhánh Msg4;
+  - `AirProcess`: `_handle_message` (Msg3, UNICAST), `_load_config`.
+- `tests/test_t0_2b_air_rach.py`.
+- TASKS (số test kỳ vọng).
+- Không sửa `review/`, PLAN.
+
+### Cách code
+1. **T02b-18.**
+   - Xóa nhánh `if msg is not None and "backoff_ms" in msg ...` và tham số `msg` của `_start_backoff`. Xóa `_has_rar_bi` nếu không còn dùng.
+   - `backoff = rng.randint(0, self.preamble_backoff_ms)` nếu `preamble_backoff_ms > 0`, ngược lại 0.
+   - Xóa `test_legacy_msg4_backoff_when_no_rar_bi`. Thay bằng test có cùng đầu vào (RAR không BI, Msg4 `backoff_ms=40`) nhưng khẳng định độ trễ = 0.
+2. **T02b-19.** Tách hai đường:
+   - `start_rach(...)` là khởi tạo thủ tục (§5.1.1): `preamble_trans_counter = 1`, `preamble_backoff_ms = 0`, `retransmissions = 0`, rồi gọi `_transmit_msg1(...)`.
+   - `_transmit_msg1(preamble, slot)` là bước phát (§5.1.3): đặt `WAIT_RAR`, đặt timer ra-ResponseWindow, gửi Msg1. `_on_backoff_expired` chỉ gọi `_transmit_msg1`.
+3. **T02b-23.** Trong nhánh Msg4:
+   ```python
+   with self._lock:
+       if self.state != "WAIT_MSG4" or (tc_rnti không khớp): return
+       hủy timer; so identity; CONNECTED hoặc _start_backoff()
+   ```
+   Không gửi socket trong khóa: hiện `_start_backoff` chỉ `call_later`, nên an toàn.
+4. **T02b-21.**
+   - `MSG3_RRC_SETUP_REQ`: `if sender_type != "ue": return`.
+   - `UNICAST`: gán `msg["source_id"] = sender_id` trước khi chuyển. Nếu theo thiết kế chỉ gNB/eNB được UNICAST xuống UE, ghi rõ và kiểm.
+5. **T02b-22.** Một hàm chung `resolve_config_path(path=None)`:
+   - `None` thì trả `DEFAULT_CONFIG_PATH`;
+   - đường dẫn tương đối thì tính theo `PROJECT_ROOT`;
+   - không thử thư mục hiện hành.
+
+   Cả `AirProcess` và `UeRachController` đều dùng hàm này.
+
+### Bẫy bảo mật
+- UNICAST là đường đi tắt qua mọi kiểm tra vai trò: thiếu ghi đè `source_id` thì UE giả danh được gNB với UE khác (P55).
+- Không thêm lại bất kỳ trường điều khiển nào do mạng tự đặt ngoài chuẩn (`backoff_ms`). Mỗi trường như thế là một cửa để gNB giả (hoặc test sai) kéo UE ra ngoài miền của TS 38.321 Bảng 7.2-1 (tối đa 1920 ms).
+
+### Bẫy dữ liệu và lỗi
+- Sau khi tách `start_rach` và `_transmit_msg1`, kiểm lại P46: vẫn đúng 10 Msg1 rồi `RA_PROBLEM`. Nếu `_on_backoff_expired` lỡ gọi `start_rach`, bộ đếm về 1 mãi và UE phát lại vô hạn. J4 và P46 sẽ lộ ngay.
+- `rng.randint(0, 0)` hợp lệ, nhưng giữ nhánh `> 0` để không tiêu số ngẫu nhiên khi không cần. Như vậy dãy RNG của các test có BI không đổi.
+- `retransmissions` reset theo thủ tục; `had_contention_failure` thì tùy. Ghi rõ ngữ nghĩa trong docstring.
+
+### Cách test
+Mỗi test kiểm một hành vi theo chuẩn, không đặt tên theo đột biến:
+1. RAR không BI, Msg4 thua mang `backoff_ms=40` → độ trễ backoff = 0 (T02b-18).
+2. RA lần 1 hỏng tới `RA_PROBLEM`, RA lần 2 → đúng `preamble_trans_max` Msg1 (T02b-19, §5.1.1).
+3. RA lần 1 bi=13 rồi CONNECTED, RA lần 2 hết cửa sổ → độ trễ 0 (T02b-19).
+4. RAR bi=12 rồi RAR `bi=99` hoặc thiếu `bi` ở lần sau → PREAMBLE_BACKOFF = 0. RAR `bi=True` → 0 (J6, J7).
+5. Hai UE `ue_a`, `ue_b` cùng seed cấu hình, không truyền `seed` → dãy backoff khác nhau. Cùng `ue_id` tạo hai lần → giống nhau (J8, PLAN §4).
+6. Tạo `UeRachController` và `AirProcess` khi `os.chdir(tmp_path)` có `radio_config.yaml` khác → cả hai đọc file dự án (J11, P57; dùng `monkeypatch.chdir`).
+7. Hàng đợi: socket UE không đọc, gửi > maxsize bản tin → kết nối bị đóng và `dropped` tăng (J12). Giả lập lỗi `send` trong luồng gửi (monkeypatch `send_framed_msg` ném `socket.timeout` ở lần 1) → socket bị đóng, không gửi tiếp (J10).
+8. UNICAST từ ue2 tới ue1 kèm `source_id='gnb1'` → ue1 thấy `source_id='ue2'`; MSG3 từ gNB → gNB không nhận (T02b-21).
+
+### Xong là khi nào
+- `review/t02g_probes.py`:
+  - P51 `[0, 0]`;
+  - P52 lần 2 `RA_PROBLEM sau 10 Msg1`;
+  - P53 `[0]`;
+  - P54 trải rộng trong [0, 320];
+  - P55 `source_id=['ue2']` và MSG3 từ gNB `0 bản`;
+  - P56 `[2000, 2000, 2000]`;
+  - P57 cả hai `[1200.0, 0.0] / 10`.
+- `review/t02e_probes.py`: P29 `[0]`, các dòng khác như Review 11.
+- `review/t02f_probes.py`: như bảng mục 2.
+- Đột biến: `review/t02g_mutations.py` 12/12; `t02f` 14/14; `t02e` 12/12; `t02d` 9/9.
+- `pytest tests/` xanh trong < 40 s.
+- `grep -n backoff_ms emu5g/radio/air.py` rỗng.
+- REVIEW_REQUEST có output nguyên văn, kể cả `git status` thật chạy sau commit cuối.
+
+---
+
+# Review 13: Nghiệm thu T0.2b (sau Review 12) và giao đợt việc kế tiếp
+
+Ngày: 2026-11-01. Commit mới, không amend, chưa push:
+- `4dd0305 fix(radio): T0.2b theo Review 12`: `air.py`, 37 test, TASKS.
+- `4b58489 docs: ho so nghiem thu T0.2b Review 12`: REVIEW_REQUEST.
+
+`git status` dán trong REVIEW_REQUEST lần này đúng với trạng thái thật: 3 file ` M` và 4 file `??` của reviewer.
+
+## Kết luận: **T0.2b ĐẠT**
+
+Mọi mục Phải sửa của Review 10–12 đã sửa và đo lại đúng. Còn 1 mục test Thấp (T02b-25), không chặn; làm kèm trong đợt việc sau.
+
+Người dùng yêu cầu đẩy nhanh tốc độ, nên mục 5 giao một đợt **4 task**: T0.2c, T0.5, T0.4, T0.3a. Mỗi task một commit; nghiệm thu một lần cho cả đợt.
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING="utf-8"; $P="review\.venv\Scripts\python.exe"
+& $P -m pytest tests/ -q -p no:cacheprovider                    # 89 passed
+foreach ($f in "t02e","t02f","t02g") { & $P "review\${f}_probes.py" 2>$null | Select-String '^\[' }
+foreach ($m in "t02e","t02f","t02g","t02h") { & $P "review\${m}_mutations.py" }   # t02h MỚI
+& $P review\t02a_mutations.py; & $P review\t02b_mutations_new.py; & $P review\t02c_mutations.py; & $P review\t02d_mutations.py
+& $P review\t01_mutations.py; & $P review\t01b_mutations_new.py
+```
+
+**Reviewer sửa kỳ vọng P57** trong `review/t02g_probes.py`. Theo `radio_config.yaml`, gnb1 nằm ở `[0.0, 0.0]`. Kỳ vọng `[1200.0, 0.0]` ghi ở Review 12 là vị trí của gnb2: đó là lỗi của reviewer. Kết quả đúng của P57 là `[0.0, 0.0] / 10`, và code đã cho đúng kết quả này.
+
+## 2. Đã đo và xác nhận đúng
+
+| Hạng mục | Đo được | Đánh giá |
+|---|---|---|
+| pytest | 89 passed in 32.59 s; T0.2b 37 test (TASKS kỳ vọng 37) | Đúng |
+| T02b-18 Msg4 không mang backoff (P51, P29) | RAR không BI, Msg4 `backoff_ms=5000`, 50 UE → [0, 0]; P29 → [0]; `grep backoff_ms air.py` rỗng | Đúng TS 38.321 §5.1.4 |
+| T02b-19 khởi tạo RA (P52, P53) | RA lần 2 → `RA_PROBLEM` sau 10 Msg1 (như lần 1); RA lần 2 sau bi=13 → lùi [0] | Đúng §5.1.1 |
+| BI theo RAR (P42, P44, P54) | bi=0 → [0, 5]; bi=10 → [4, 320]; 50 UE → [6, 319], 43 giá trị khác nhau | Đúng §5.1.5 |
+| ResponseWindow, preambleTransMax (P46, P33) | 10 Msg1 rồi `RA_PROBLEM` | Đúng |
+| T02b-21 vai trò người gửi (P55) | UNICAST giả `source_id='gnb1'` → ue1 thấy `['ue2']`; MSG3 từ gNB → 0 bản | Đúng PLAN §1.5 |
+| T02b-22 config (P57) | chạy từ thư mục có YAML lạ: Air đọc `[0.0, 0.0]`, UE đọc `10`, cả hai từ file dự án | Đúng |
+| T02b-23 khóa Msg4 | trạng thái được kiểm và `_start_backoff()` được gọi trong `with self._lock` | Đúng |
+| Hàng đợi gửi (P50, P56, P49, P38) | 10/10 trong 0.02 s; [2000, 2000, 2000], không cắt oan; không khung cụt | Đúng |
+| Các mục Review 10 (P34–P41, P47, P48) | không thoái lui | Đúng |
+| Đột biến T0.2b | H 12/12, I 14/14, J 12/12; K (mới, `review/t02h_mutations.py`) 5/7 | Xem T02b-25 |
+| Hồi quy T0.1, T0.2a | t01 11/11, t01b 6/6; D 12/15, E 12/14, F 10/11, G 9/9; 0 LỌT (còn lại là không áp được, đã thay bằng G ở Review 9) | Đúng |
+
+## 3. Còn lại (không chặn)
+
+| # | Mức | Vấn đề | Tự kiểm |
+|---|---|---|---|
+| T02b-25 | Thấp (test) | Có 2 đột biến K lọt:<br>• **K6** (`resolve_config_path` tính đường dẫn tương đối theo thư mục hiện hành): lọt vì không test nào truyền đường dẫn tương đối khác `radio_config.yaml` khi đang ở thư mục khác.<br>• **K7** (bỏ lần kiểm `WAIT_MSG4` thứ nhất trong nhánh Msg4): đây là **đột biến tương đương**, vì lần kiểm thứ hai trong cùng nhánh vẫn chặn. Không cần test thêm; có thể gộp hai khối `with self._lock` thành một cho gọn | thêm test có `monkeypatch.chdir(tmp_path)` + `UeRachController(..., config_path="sub/x.yaml")`: phải đọc `PROJECT_ROOT/sub/x.yaml`, hoặc báo lỗi rõ ràng; K6 → BẮT ĐƯỢC |
+
+Việc treo từ trước:
+- T02b-17, quy ước "slot mô phỏng = 1 ms ảo" ghi vào PLAN: chờ người dùng duyệt.
+- R3-1, R3-2: nay đưa vào T0.3a ở mục 5.
+- R3-4: đưa vào T0.4.
+
+## 4. Bài học của chuỗi Review 6–13 (áp dụng cho đợt mới)
+
+1. Mỗi lần review, reviewer viết đột biến **mới**, nhắm vào code mới, và không công bố trước. Test chỉ "giết đúng danh sách đã công bố" sẽ lọt ở vòng sau. Cách duy nhất qua nhanh là test mỗi hành vi chuẩn quy định: giá trị biên, đường lỗi, đầu vào xấu, hai thực thể cùng lúc.
+2. Kết quả trong REVIEW_REQUEST phải là output nguyên văn của lệnh, chạy sau commit cuối.
+3. Không giữ code trái chuẩn để một đột biến hay test cũ còn chạy được. Nếu chuẩn và script của reviewer mâu thuẫn, ghi rõ vào REVIEW_REQUEST mục "Mâu thuẫn với reviewer". Reviewer có thể sai (Review 12 H2, Review 12 P57).
+
+## 5. Đợt việc kế tiếp: T0.2c, T0.5, T0.4, T0.3a (theo thứ tự này)
+
+**Quy tắc chung của đợt:**
+- Mỗi task một commit `feat(<module>): T0.x ...`, gồm code, test, cập nhật TASKS (lệnh và số test kỳ vọng).
+- Sửa PLAN cho R3-1, R3-2 trong một commit `docs(plan): R3-1 R3-2` riêng; ngoài hai mục đó, không sửa PLAN, SPEC, COVERAGE (trừ R3-4).
+- T02b-25 đi trong một commit `test(radio): T02b-25`.
+- REVIEW_REQUEST.md đi trong commit docs cuối cùng.
+- Không push, không amend, không sửa `review/`.
+- Một task bị chặn thì ghi lý do vào REVIEW_REQUEST rồi làm tiếp task sau; không dừng cả đợt.
+- Xong cả đợt mới dừng chờ review.
+- pytest toàn bộ `tests/` phải < 60 s.
+
+### 5.1 T0.2c: PDCP tối thiểu (TASKS T0.2c)
+
+**Vấn đề.** Chưa có PDCP, nên SMC tầng AS về sau không có bảo vệ thật.
+
+**File cần sửa.**
+- `emu5g/protocols/__init__.py`, `emu5g/protocols/pdcp.py`.
+- `emu5g/crypto/nia2.py`, `emu5g/crypto/nea2.py` (hoặc gộp vào `emu5g/crypto/`).
+- `tests/test_t0_2c_pdcp.py`.
+
+**Cách code.**
+1. **128-NIA2 / 128-NEA2.** Hai thuật toán này dùng lại đúng 128-EIA2 / 128-EEA2 của TS 33.401 Annex B (TS 33.501 Annex D).
+   - NIA2 = AES-CMAC trên `COUNT(32) ‖ BEARER(5) ‖ DIRECTION(1) ‖ 0^26 ‖ MESSAGE`, lấy 32 bit đầu.
+   - NEA2 = AES-CTR với khối đếm đầu `COUNT ‖ BEARER ‖ DIRECTION ‖ 0^26 ‖ 0^64`.
+   - Hàm nhận độ dài theo **bit**.
+2. **Khóa (TS 33.501 Annex A.8).**
+   - `KDF(K_gNB, FC=0x69, P0=algorithm type distinguisher, L0=0x0001, P1=algorithm identity, L1=0x0001)`, lấy 128 bit thấp (`[-16:]`).
+   - P0: N-RRC-enc-alg 0x03, N-RRC-int-alg 0x04, N-UP-enc-alg 0x05, N-UP-int-alg 0x06. P1: NEA2/NIA2 = 0x02.
+   - Dùng lại `emu5g/crypto/kdf.py` (T0.1, đã đạt).
+3. **PDU SRB (TS 38.323 §6.2.2.1).**
+   - Header 2 byte: 4 bit R + SN 12 bit. Sau đó là Data, cuối cùng MAC-I 4 byte.
+   - SRB **luôn** có trường MAC-I. Khi chưa bật integrity, MAC-I = 0x00000000 (§6.3.4).
+4. **Thứ tự (§5.9, §5.8).**
+   - Integrity tính trên **header + data**.
+   - Ciphering áp lên **data + MAC-I** (với SRB), không mã header.
+   - `COUNT = HFN << 12 | SN`. `BEARER` = RB identity − 1 (SRB1 → 0, SRB2 → 1). `DIRECTION`: 0 = UL, 1 = DL.
+5. **Bên nhận.**
+   - Giải mã trước, rồi kiểm MAC-I. Sai thì **bỏ PDU**, báo integrity failure lên trên (TS 38.323 §5.9), không trả dữ liệu.
+   - SN về 0 sau 4095 thì HFN tăng 1.
+   - PDU có COUNT đã nhận thì bỏ (chống phát lại).
+6. DRB: SN 12 bit, có D/C bit (§6.2.2.2), không có MAC-I khi không bật UP integrity.
+
+**Bẫy bảo mật.**
+- So MAC-I bằng `hmac.compare_digest`.
+- Không bao giờ dùng lại cặp (khóa, COUNT, BEARER, DIRECTION) cho hai bản tin khác nhau: CTR lặp keystream thì lộ XOR bản rõ. Bên gửi tăng COUNT trước khi trả PDU; COUNT tới 2^32 − 1 thì từ chối gửi.
+- K_gNB, khóa con không được in ra log.
+
+**Bẫy dữ liệu và lỗi.**
+- Test vector có độ dài không chia hết cho 8. Với EIA2 Test Set 1 (58 bit), CMAC theo **byte** cho `c28458e9`, sai. CMAC theo **bit** (đệm `1 0…0` ngay sau bit cuối, dùng K2) cho `118c6eb8`, đúng.
+- NEA2 với độ dài lẻ bit: xóa các bit thừa ở byte cuối.
+
+**Cách test (tối thiểu, mỗi test một hành vi).**
+1. TS 33.401 Annex C:
+   - 128-EEA2 Test Set 1..6 và 128-EIA2 Test Set 1..8, chép nguyên giá trị từ chuẩn, ghi số mục.
+   - Reviewer đã tự tính lại ba giá trị bằng `cryptography`:
+     - EEA2 TS1, 253 bit: ciphertext `e9fed8a63d155304d71df20bf3e82214b20ed7dad2f233dc3c22d7bdeeed8e78`.
+     - EIA2 TS1, 58 bit: `118c6eb8`.
+     - EIA2 TS2 (IK `d3c5d592327fb11c4035c6680af8c6d1`, COUNT `398a59b4`, BEARER `1a`, DIR 1, 64 bit `484583d5afe082ae`): `b93787e6`.
+2. Lật từng bit một của một PDU SRB1 đã bảo vệ (header, data, MAC-I): 100% bị phát hiện và không trả dữ liệu.
+3. Mã hóa rồi giải mã SRB1, SRB2, DRB với 1000 bản tin ngẫu nhiên (seed cố định) độ dài 0..1500 byte: khớp từng byte.
+4. Sai `DIRECTION`, sai `BEARER`, sai khóa: integrity failure.
+5. SN 4095 → 0: HFN tăng, COUNT liên tục. PDU lặp lại COUNT: bị bỏ.
+6. Khóa: `K_RRCint` ≠ `K_RRCenc`; đổi P0 hoặc P1 thì khóa đổi. Ghi rõ đầu vào S của KDF trong test.
+
+**Xong là khi nào.** `pytest tests/test_t0_2c_pdcp.py` xanh; có đủ các test vector của TS 33.401 Annex C; reviewer sẽ viết đột biến cho `pdcp.py`, `nia2`, `nea2`.
+
+### 5.2 T0.5: SINR, RSRQ, shadowing (TASKS T0.5)
+
+**Vấn đề.** `channel.py` mới có PL và RSRP; thiếu nhiễu, SINR, RSRQ, shadowing có seed.
+
+**File cần sửa.**
+- `emu5g/radio/channel.py`.
+- `tests/test_t0_5_radio_model.py`.
+- `radio_config.yaml`: thêm `noise_figure_db: 7`, `shadowing: {enabled, sigma_los_db: 4, sigma_nlos_db: 6}`, `load: 1.0`.
+
+**Cách code.**
+- `N0_RE = −174 + 10·log10(SCS_Hz) + NF`; SCS lấy theo cell (30 kHz → −122.23 dBm; eNB 15 kHz → −125.24 dBm).
+- `SINR = S / (Σ I + N0)` ở miền mW. Chỉ cell cùng tần số mới gây nhiễu (so `fc_ghz`/ARFCN).
+- `RSRQ = N · RSRP / RSSI` (TS 38.215 §5.1.3). Với giả định tải đầy `load = 1`: `RSSI = 12·N·(S + ΣI + N0)` trên N PRB, tức `RSRQ = RSRP / (12·(S + ΣI + N0))` theo công suất mỗi RE.
+- Ghi giả định tải vào docstring và vào mục "Mâu thuẫn hoặc giả định" của REVIEW_REQUEST.
+- Shadowing log-normal σ = 4 dB (LOS) / 6 dB (NLOS) theo TR 38.901 Table 7.4.1-1, từ RNG riêng. Seed = `seed ^ crc32(ue_id + "|" + cell_id)`, cố định theo cặp (UE, cell) cho một vị trí. Tắt shadowing thì các giá trị phải khớp bảng dưới.
+- R3-9: Air chỉ lọc theo RSRP ≥ ngưỡng nhạy; SINR chỉ là số đo. Ghi rõ trong docstring.
+
+**Bẫy bảo mật.** Không có. Kiểm `d2d_m` hữu hạn (không NaN, không inf).
+
+**Bẫy dữ liệu và lỗi.**
+- Cộng dB trực tiếp là sai, phải đổi sang mW.
+- Một cell không có nhiễu và N0 → 0 thì RSRQ → −10.79 dB (= −10·log10 12), không phải 0.
+- RSRQ báo cáo được kẹp vào dải của TS 38.133 (−43 … 20 dB). Ghi rõ có kẹp hay không.
+
+**Cách test.** Bảng tham chiếu reviewer tự tính bằng `compute_rsrp` hiện có. Giả định: gnb1 (0, 0), gnb2 (1200, 0) cùng n41, UE trên trục x, NLOS, không shadowing, NF 7 dB, tải đầy. Sai số ±0.05 dB:
+
+| UE x (m) | RSRP gnb1 | RSRP gnb2 | SINR | RSRQ |
+|---|---|---|---|---|
+| 50 | −78.91 | −130.44 | 42.70 | −10.79 |
+| 600 | −119.41 | −119.41 | −1.82 | −14.81 |
+| 1000 | −128.07 | −100.86 | −27.24 | −38.04 |
+
+Thêm các test:
+- Hai lần chạy cùng seed có shadowing → chuỗi RSRP/SINR giống hệt; đổi seed → khác.
+- Phân bố shadowing 10 000 mẫu: trung bình ≈ 0, độ lệch ≈ σ (±5%).
+- eNB (1.835 GHz, 15 kHz) không gây nhiễu cho UE n41.
+
+**Xong là khi nào.** Bảng trên khớp; test xanh; giá trị RSRP T0.2b không đổi (P39 vẫn −109.1 dBm).
+
+### 5.3 T0.4: Từ điển giải thích tiếng Việt và độ phủ (TASKS T0.4, kèm R3-4)
+
+**Vấn đề.** Chưa có từ điển. COVERAGE còn 4 mục TS 38.413 sai (R3-4).
+
+**File cần sửa.**
+- `emu5g/dictionary/__init__.py`, `emu5g/dictionary/lookup.py`.
+- `data/explanations_5g.json`, `data/explanations_4g.json`.
+- `tests/test_t0_4_dictionary_coverage.py`.
+- `COVERAGE.md`, chỉ 4 dòng R3-4:
+  - bản tin số 46: §9.2.14.1 → §9.2.13.1;
+  - bản tin số 91: §9.2.4.1 → §9.2.2.4;
+  - bản tin số 92: §9.2.4.2 → §9.2.2.5;
+  - bản tin số 94: §9.2.4.3 → §9.2.2.6.
+
+**Cách code.**
+- Khóa từ điển là số thứ tự và tên bản tin trong COVERAGE.
+- Mỗi mục có `ten`, `giao_dien`, `giai_thich` (tiếng Việt, 1–3 câu), `ts` (mã điều mục, phải trùng cột TS của COVERAGE), và `ie_bat_buoc`: danh sách `{ten, giai_thich, ts}`.
+- `lookup.py` đọc JSON bằng `json.load`, kiểm schema khi nạp, và trả lỗi rõ ràng khi thiếu mục.
+- Không hardcode chuỗi giải thích trong code.
+
+**Bẫy bảo mật.**
+- Chuỗi giải thích sẽ hiện trên web (T0.3b). Lưu dạng văn bản thuần; T0.3b phải escape khi hiển thị. Ghi điều này trong docstring.
+- Không nạp JSON bằng `eval`.
+
+**Bẫy dữ liệu và lỗi.**
+- **Không bịa trích dẫn.** Reviewer sẽ lấy ngẫu nhiên 20 mục và đối chiếu mã điều mục và tên IE với bản chuẩn.
+- Một trích dẫn bịa (sai số mục, IE không có trong bản tin) tính là không đạt cho cả task. Không chắc thì để trống `ts` và đánh dấu `"can_kiem": true`. Mục đánh dấu không tính vào 90%.
+
+**Cách test.**
+- Test 1: 100% bản tin trong COVERAGE có mục, đọc COVERAGE bằng parser, không chép danh sách.
+- Test 2: ≥ 90% IE bắt buộc có giải thích và `ts` đúng định dạng `TS \d{2}\.\d{3} §[\d.]+`.
+- Test 3: mục `ts` của bản tin trùng cột TS của COVERAGE; R3-4 đã sửa.
+- In tỉ lệ thật ra màn hình.
+
+**Xong là khi nào.** 3 test xanh; `coverage_lint.py` (nếu có) exit 0; 20 mẫu reviewer kiểm không có trích dẫn bịa.
+
+### 5.4 T0.3a: Collector và xuất PCAPNG (TASKS T0.3a, kèm R3-1, R3-2, PLAN §8.3 mục 4 phương án B)
+
+**Vấn đề.** Chưa có collector. NF chưa kết nối lại được collector (P27/P28 của `review/t02c_probes.py`). PLAN chưa có cờ heuristic MAC (R3-1) và bước kiểm CRC32c SCTP (R3-2).
+
+**File cần sửa.**
+- `emu5g/collector/__init__.py`, `emu5g/collector/collector.py`, `emu5g/collector/pcapng.py`.
+- Phần kết nối lại trong `emu5g/common/simclock.py`, theo phương án B đã được người dùng duyệt.
+- `tests/test_t0_3a_collector_pcap.py`.
+- `tools/feasibility/run_all.py`.
+- PLAN §2.2 và §2.3, trong commit docs riêng.
+
+**Cách code.**
+1. **Collector.**
+   - Lắng nghe `127.0.0.100:9999` (từ chối bind khác 127.0.0.x như Air). Mỗi kết nối một luồng.
+   - Dòng JSON ≤ 1 MiB; vượt thì bỏ dòng và đọc tiếp tới `\n`, không đóng collector.
+   - Kiểm schema TraceEvent v1 (PLAN §5). `raw_hex` phải là hex chẵn độ dài, ≤ 64 KiB sau giải mã.
+   - Gán `seq` đơn điệu trong một khóa; ghi theo thứ tự `seq`.
+2. **PCAPNG** (SHB, IDB, EPB; ghi đúng PLAN §2.2):
+   - RRC/NAS: Exported PDU linktype 252, tag 12 `proto_name` (chuỗi kết thúc `\0`, đệm 4 byte).
+   - MAC-NR/LTE: UDP framing `mac-nr`/`mac-lte` theo `review/r3_mac_framing.py`.
+   - NGAP/S1AP/XnAP: Ethernet/IPv4/SCTP DATA, PPID 60/18/61, CRC32c little-endian.
+   - PFCP/GTP: UDP 8805/2152/2123. SBI: HTTP/1.1 trên TCP 80.
+   - NAS sau SMC: 2 khung (mã hóa + bản rõ có comment `plaintext`).
+   - Msg1: `kind = "phy"`, không ghi.
+   - Checksum IPv4 đúng; checksum UDP đúng hoặc 0.
+3. **R3-1.** Mọi lệnh tshark trong PLAN §2.3, `run_all.py` và test đều thêm `--enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp`. Thêm frame MAC-NR RAR và MAC-LTE RAR vào `EXPECTED_FRAMES`. README ghi cách bật trong Wireshark GUI.
+4. **R3-2.** Thêm điều kiện 6: `tshark -o sctp.checksum:crc32c -r f -Y "sctp.checksum.status == 0"` ra 0 dòng. Không kiểm CRC bằng chính hàm Python đã tạo ra nó.
+5. **Kết nối lại (phương án B).**
+   - `SimClockClient` và client trace của NF phát hiện collector chết, thử kết nối lại với giãn cách tăng dần (giới hạn trên ghi trong config), và thoát fallback khi kết nối lại được.
+   - Giờ ảo không lùi (P9/F9).
+
+**Bẫy bảo mật.**
+- Đường dẫn file pcapng đầu ra lấy từ config, không từ TraceEvent. Không cho `../`.
+- Giới hạn số kết nối đồng thời (ví dụ 64).
+- JSON lỗi hoặc thiếu trường thì ghi cảnh báo và bỏ, không giết luồng (bài học P36).
+
+**Bẫy dữ liệu và lỗi.**
+- PCAPNG: mọi block đệm tới bội số 4. Total Block Length lặp ở đầu và cuối. Timestamp lấy giờ ảo, độ phân giải ghi trong IDB `if_tsresol`.
+- Ghi file trong một luồng duy nhất. Đóng collector thì flush, để file mở được ngay cả khi tắt đột ngột (ghi block hoàn chỉnh rồi `flush`).
+- Payload RAR NR là 8 byte: 1 subheader + 7 byte MAC RAR (R3-1).
+
+**Cách test.**
+- 100 TraceEvent qua TCP → `seq` 1..100, không đứt.
+- 5 NF gửi song song → không trùng, không mất `seq`.
+- Dòng 2 MiB, JSON hỏng, `raw_hex` lẻ → collector sống, sự kiện kế tiếp vẫn nhận.
+- File pcapng từ một bộ sự kiện mẫu (ít nhất mỗi hàng của PLAN §2.2 một khung) đạt 6 điều kiện tshark: 5 điều kiện của PLAN §2.3 cùng điều kiện 6. Dùng `D:\Tools\Wireshark\tshark.exe` hoặc biến môi trường `TSHARK`; không có tshark thì test **fail**, không skip.
+- Phá thử: CRC sai 1 bit → điều kiện 6 bắt. Bỏ cờ heuristic → frame RAR thành `data`, điều kiện 3 bắt.
+- Collector chết rồi chạy lại → NF kết nối lại, `review/t02c_probes.py` P27/P28 đạt.
+
+**Xong là khi nào.**
+- `pytest tests/test_t0_3a_collector_pcap.py` xanh.
+- `review\r3_mutations.py`: 10/10 ĐÚNG, kể cả M3.
+- `review\r3_mac_framing.py` đạt.
+- `review\t02c_probes.py`: P27, P28 đạt.
+- `run_all.py`: đủ frame, exit 0.
+
+### 5.5 Hồ sơ nghiệm thu cho cả đợt (REVIEW_REQUEST.md)
+
+Ghi theo từng task:
+- danh sách commit;
+- output nguyên văn `pytest tests/ -v`;
+- output các lệnh "Xong là khi nào";
+- bảng "Mâu thuẫn hoặc giả định" (ví dụ giả định tải RSRQ, mục từ điển `can_kiem`);
+- tỉ lệ độ phủ T0.4 thật;
+- `git log --oneline -10` và `git status`, chạy sau commit cuối.
+
+Kèm output các bộ đột biến cũ: t01, t01b, t02a..t02h. Chúng phải không thoái lui.
+
+
+---
+
+# Review 14 — Đợt T0.2c, T0.5, T0.4, T0.3a (commit 2251905..c8aeb35)
+
+Ngày 2026-11-01. Reviewer chạy lại mọi thứ, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận: **CHƯA ĐẠT cả đợt**
+
+| Task | Kết luận | Lý do chính |
+|---|---|---|
+| T02b-25 | **ĐẠT** | K6 bị bắt (t02h 6/7, K7 là đột biến tương đương) |
+| R3-1, R3-2 (PLAN) | **ĐẠT** phần PLAN | PLAN §2.3 có cờ heuristic và điều kiện 6; README chưa ghi cách bật trong Wireshark GUI (đưa vào T0.3a) |
+| T0.2c PDCP | **CHƯA ĐẠT** (chỉ thiếu test) | Code đúng chuẩn, đo độc lập khớp; nhưng 7/14 đột biến lọt, test không neo được thứ tự mã hóa MAC-I, BEARER, chặn COUNT |
+| T0.5 | **CHƯA ĐẠT** | Khóa config mới (`noise_figure_db`, `shadowing`, `load`) không được code nào đọc; NaN/inf lọt; 2/7 đột biến lọt |
+| T0.4 | **CHƯA ĐẠT** (trượt theo luật Review 13 §5.3) | 20 mẫu ngẫu nhiên: 10 mục sai trích dẫn hoặc liệt kê IE không có trong bản tin; 285/285 câu giải thích bản tin là cùng một câu mẫu; COVERAGE còn 63 mục sai số điều mục |
+| T0.3a | **CHƯA ĐẠT** | Diameter RAR bị đóng khung MAC-NR; bản tin SBI thứ hai thành `TCP Retransmission`; IP không tái lập; mất sự kiện khi collector chết; test không kiểm điều kiện 4; D9 thoái lui |
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t02i_probes.py        # P58..P69, ~20 s
+review\.venv\Scripts\python.exe review\t02i_mutations.py     # L1..L14, M1..M7, N1..N13, ~6 phút
+review\.venv\Scripts\python.exe review\t02c_probes.py; review\.venv\Scripts\python.exe review\r3_mutations.py
+foreach ($m in 't01_mutations','t01b_mutations_new','t02a_mutations','t02b_mutations_new','t02c_mutations','t02d_mutations','t02e_mutations','t02f_mutations','t02g_mutations','t02h_mutations') { review\.venv\Scripts\python.exe review\$m.py }
+```
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: **123 passed in 41.34 s** (dưới 60 s).
+- **P58**: cài đặt EEA2/EIA2 độc lập của reviewer (CMAC làm trên số nguyên theo bit, CTR tự dựng khối đếm, TS 33.401 Annex B.1.3/B.2.3) khớp **14/14** giá trị chép trong `tests/test_t0_2c_pdcp.py`, gồm EIA2 TS1 58 bit = `118c6eb8`.
+- **P59**: PDU SRB1 (COUNT 0, UL, BEARER 0) của dự án trùng từng byte với PDU reviewer tự dựng theo TS 38.323 §6.2.2.1 (header R+SN), §5.9 (MAC-I trên header + data), §5.8 (mã hóa data + MAC-I).
+- **P60**: SRB chưa bật bảo vệ: MAC-I = `00000000` (§6.3.4).
+- **P61**: PDU giả SN 1000 → `PdcpIntegrityError`, sau đó PDU thật SN 0 vẫn nhận được: trạng thái nhận không bị kẻ giả đẩy lên.
+- **P62**: COUNT 2^32−2 gửi được, 2^32−1 bị từ chối (`RuntimeError`).
+- KDF A.8: FC 0x69, P0 0x03/0x04/0x05/0x06, P1 0x02, lấy `[-16:]`: đúng (đọc code `emu5g/crypto/kdf.py`).
+- T0.5: bảng Review 13 §5.2 khớp ±0.05 dB ở 50/600/1000 m; N0 30 kHz = −122.23 dBm, 15 kHz = −125.24 dBm; P39 vẫn −109.10 dBm.
+- **P67**: 8 NF × 400 sự kiện song song → nhận 3200, `seq` không đảo thứ tự lần nào.
+- `t02c_probes.py`: P27 và P28 đạt (NF kết nối lại collector, thoát fallback).
+- `r3_mutations.py` **10/10 ĐÚNG** (kể cả M3 CRC32c); `r3_mac_framing.py` đạt; `run_all.py` 13/13 khung.
+- Bộ đột biến cũ: t01 11/11, t01b 6/6, t02b 12/14, t02c 10/11, t02d 7/9, t02e 12/12, t02f 14/14, t02g 12/12, t02h 6/7 (K7 tương đương). Các mục "không áp được" (D12/D14/D15, E8/E13, F10, G4/G5) là code đã viết lại có chủ đích, đã có đột biến thay. **t02a 11/15: D9 lọt**, xem 4.5.
+- R3-4: 4 dòng COVERAGE 46/91/92/94 đã sửa đúng (đối chiếu mục lục TS 38.413 trên iTecSpec).
+
+## 3. Đột biến mới `review/t02i_mutations.py`: test bắt **17/34**
+
+| Nhóm | Bắt | Lọt (mỗi cái là một hành vi chuẩn chưa có test) |
+|---|---|---|
+| L (T0.2c) | 7/14 | **L2** MAC-I không được mã hóa (TS 38.323 §5.8); **L3** BEARER = RB id; **L4** MAC-I khi tắt integrity ≠ 0 (§6.3.4); **L5** bỏ chặn COUNT 2^32−1; **L7** cập nhật trạng thái nhận trước khi kiểm MAC-I; **L9** DRB không đặt D/C (§6.2.2.2); **L14** K_UPenc/K_UPint đổi P0 (TS 33.501 A.8) |
+| M (T0.5) | 5/7 | **M4** LOS dùng σ NLOS (TR 38.901 Table 7.4.1-1); **M6** kẹp RSRQ sai cận dưới (TS 38.133) |
+| N (T0.3a) | 5/13 | **N1** NGAP PPID mặc định 60→61; **N12** S1AP 18→60; **N13** XnAP 61→27 (test luôn truyền `l4.ppid` nên nhánh mặc định không được thử); **N4** khung bản rõ không có comment `plaintext`; **N5** `if_tsresol` 10^-3→10^-6; **N7** bỏ giới hạn dòng 1 MiB (test gửi 2 MiB rác, JSON hỏng sẵn nên bị loại vì lý do khác); **N10** `TraceClient` không kết nối lại; **N11** bỏ giới hạn 64 kết nối |
+
+Bắt được: L1, L6, L8, L10–L13; M1–M3, M5, M7; N2, N3, N6, N8, N9.
+
+Lỗi của reviewer: bản đầu của N3 chỉ bỏ `kind == "phy"`, còn ba điều kiện theo `name` nên hành vi không đổi; đã sửa thành bỏ cả điều kiện và chạy lại: bắt được.
+
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 T0.4: trích dẫn bịa và giải thích rỗng (Nghiêm trọng, trượt task)
+
+Kiểm 20 mục ngẫu nhiên (`random.Random(14)`, chỉ lấy mục có ít nhất một IE có `ts`). Đối chiếu mục lục chuẩn trên iTecSpec (nguồn ở cuối mục). **10/20 mục sai** (10 mục còn lại đúng: 5g 43, 46, 91, 98, 100, 101, 121; 4g 206, 231, 237):
+
+| Mục | Sai ở đâu | Đúng theo chuẩn |
+|---|---|---|
+| 4g 158 LTE MIB | 7 IE là trường của **NR** MIB (`subCarrierSpacingCommon`, `ssb-SubcarrierOffset`, `dmrs-TypeA-Position`, `pdcch-ConfigSIB1`, `intraFreqReselection`), trích TS 38.331 | TS 36.331 §6.2.2 MasterInformationBlock: `dl-Bandwidth`, `phich-Config`, `systemFrameNumber` (8 bit MSB), `spare` |
+| 4g 159 LTE SIB1 | `si-SchedulingInfo`, `servingCellConfigCommon` là trường NR SIB1, trích TS 38.331 | TS 36.331: `cellAccessRelatedInfo`, `cellSelectionInfo`, `freqBandIndicator`, `schedulingInfoList`, `si-WindowLength`, `systemInfoValueTag` |
+| 4g 179 S6a AIR | Mục bản tin §5.2.1.1 là **Update Location**; IE `Session-Id` trích §5.2.1.1 | TS 29.272 §5.2.3.1 Authentication Information Retrieval, lệnh §7.2.5 |
+| 4g 180 S6a AIA | §5.2.1.2 là **Cancel Location** | §5.2.3.1, lệnh §7.2.6 |
+| 4g 211 GTPv2 Release Access Bearers Request | `Cause`, `F-TEID` không có trong bản tin này; trích §7.2.2/§7.2.1 (Create Session Response/Request) | TS 29.274 §7.2.21; IE định nghĩa ở §8.4 Cause, §8.22 F-TEID |
+| 5g 104 PFCP Session Report Response | `Node ID`, `F-SEID` không có; thiếu `Cause`; mục §7.5.8.2 là "Downlink Data Report IE within Session Report **Request**" | TS 29.244 §7.5.9 |
+| 5g 127 PFCP Session Modification Response | `Node ID`, `F-SEID` không có; mục §7.5.4.2 là "Update PDR IE within Modification **Request**" | TS 29.244 §7.5.5 (Cause là M) |
+| 5g 132 NGAP HandoverRequestAcknowledge | Mục §9.2.3.3 là **HANDOVER PREPARATION FAILURE**; IE (HandoverType, SecurityContext, SourceToTarget container) là IE của HANDOVER REQUEST | TS 38.413 §9.2.3.5; IE: AMF/RAN UE NGAP ID, PDU Session Resource Admitted List, Target to Source Transparent Container |
+| 5g 30 Authentication Request | RAND, AUTN ghi là bắt buộc; thiếu ABBA | TS 24.501 Table 8.2.1.1.1: ngKSI (M), ABBA (M), RAND (O), AUTN (O) |
+| 5g 102 RRCResumeRequest | `resumeIdentity` giải thích là I-RNTI | TS 38.331: `resumeIdentity` là **ShortI-RNTI-Value** (24 bit) |
+
+Ngoài mẫu, đọc thêm thấy cùng kiểu lỗi:
+- 5g 23 NGAP InitialUEMessage: IE liệt kê là IE của **NAS Registration Request** (`5GS registration type`, `ngKSI`, …), không phải IE NGAP (RAN UE NGAP ID, NAS-PDU, User Location Information, RRC Establishment Cause, TS 38.413 §9.2.5.1).
+- 4g 176 S1AP InitialUEMessage: IE mang tên NGAP (`RAN-UE-NGAP-ID`) và trích **TS 38.413**, chuẩn của 5G. 35 IE trong file 4G trích TS 38.xxx.
+- 4g 174 Attach Request: IE trích §8.2.1 (Attach **accept**); đúng là §8.2.4.
+
+Hai lỗi diện rộng:
+- **285/285** trường `giai_thich` của bản tin là cùng một câu mẫu "Bản tin X được truyền trên giao diện Y sử dụng giao thức Z nhằm phục vụ các thủ tục điều khiển báo hiệu và truyền thông của mạng viễn thông." Câu này không giải thích gì; SPEC dòng 21 đòi "giải thích tiếng Việt chuyên sâu".
+- 218/560 IE (39%) đánh `can_kiem`. Luật Review 13 cho loại chúng khỏi mẫu số, nên tỉ lệ "100%" trong REVIEW_REQUEST không nói lên chất lượng. Lỗ hổng luật này là của reviewer; từ nay đặt thêm giới hạn ở mục 5.3.
+
+**Vì sao test không bắt.** Test 2 chỉ so định dạng `^TS \d{2}\.\d{3} §`; test 3 ép `ts` của từ điển **bằng** cột TS của COVERAGE, nên từ điển chép luôn lỗi của COVERAGE.
+
+**REVIEW_REQUEST mục 3 ghi "không bịa trích dẫn"**: sai.
+
+### 4.2 COVERAGE còn 63 mục sai số điều mục (Cao, lỗi sót của reviewer từ Review 2–3)
+
+Đối chiếu mục lục chuẩn (nguồn cuối mục). Lỗi theo một khuôn: đánh số tuần tự theo thứ tự xuất hiện trong luồng thủ tục, không tra chuẩn. Reviewer đã duyệt COVERAGE ở Review 3 mà chỉ bắt 4 dòng (R3-4) và ghi dòng 106 "đáng nghi" nhưng không theo tới cùng; đó là lỗi của reviewer. Đặt mã **R14-1**. Bảng sửa (dòng = cột STT):
+
+| Chuẩn | Dòng: hiện tại → đúng |
+|---|---|
+| TS 38.413 | 85: §9.2.1.4 → **§9.2.1.3**; 88: §9.2.1.5 → **§9.2.1.4**; 106 Paging: §9.2.7.1 (Uplink RAN Configuration Transfer) → **§9.2.4.1**; 124: §9.2.3.15 → **§9.2.3.8**; 128: §9.2.3.16 → **§9.2.3.9**; 131: §9.2.3.2 → **§9.2.3.4**; 132: §9.2.3.3 → **§9.2.3.5**; 133: §9.2.3.4 → **§9.2.3.2**; 134: §9.2.3.5 → **§9.2.3.13**; 135: §9.2.3.6 → **§9.2.3.14**; 154: §9.2.3.1.1 (không tồn tại) → **§9.2.3.1** |
+| TS 36.413 | 200: §9.1.5 → **§9.1.10**; 205: §9.1.4.2 (Void) → **§9.1.4.3**; 210: §9.1.4.6 → **§9.1.4.5**; 213: §9.1.4.4 → **§9.1.4.6**; 215: §9.1.4.5 → **§9.1.4.7**; 243: §9.1.5.2 → **§9.1.5.4**; 244: §9.1.5.3 → **§9.1.5.5**; 245: §9.1.5.4 → **§9.1.5.2**; 246: §9.1.5.5 → **§9.1.5.13**; 247: §9.1.5.6 → **§9.1.5.14**; 276: §9.1.3.3 → **§9.1.3.5**; 279: §9.1.3.4 → **§9.1.3.6** |
+| TS 38.423 / 36.423 | 123: §9.1.1.3 → **§9.1.1.4**; 129: §9.1.1.4 → **§9.1.1.5**; 238: §9.1.1.3 → **§9.1.1.4**; 241: §9.1.1.4 → **§9.1.1.5** |
+| TS 29.244 | 65: §7.5.2.2 → **§7.5.3**; 76, 97, 127: §7.5.4.2 → **§7.5.5**; 83: §7.5.6.1 (không tồn tại) → **§7.5.6**; 84: §7.5.6.2 → **§7.5.7**; 104: §7.5.8.2 → **§7.5.9** |
+| TS 29.274 | 216: §7.2.11 → **§7.2.11.1**; 217: §7.2.12 (Delete Indirect Data Forwarding Tunnel Request) → **§7.2.11.2**; 280: §7.2.9 → **§7.2.9.2**; 281: §7.2.10 → **§7.2.10.2** |
+| TS 29.272 | 179: §5.2.1.1 → **§7.2.5**; 180: §5.2.1.2 → **§7.2.6**; 191: §5.2.2.1 (Insert Subscriber Data) → **§7.2.3**; 192: §5.2.2.2 → **§7.2.4** (dùng mục lệnh để không trùng mục thủ tục, luật C4) |
+| TS 29.214 / 29.212 | 254: §5.3.1 (Abort-Cause AVP) → **TS 29.214 §5.6.1**; 255: §5.3.2 → **§5.6.2**; 256: §5.3.4 (Charging-Rule-Definition AVP) → **TS 29.212 §5.6.4**; 257: §5.3.5 → **§5.6.5** |
+| TS 24.501 | 24: §8.2.18 → **§8.2.21**; 25: §8.2.19 → **§8.2.22**; 52: §8.2.20 → **§8.2.19**; 53: §8.2.21 → **§8.2.20**; 79: §8.3.7 → **§8.3.9**; 80: §8.3.8 → **§8.3.10**; 81: §8.3.14 → **§8.3.12**; 89: §8.3.15 → **§8.3.14**; 90: §8.3.16 → **§8.3.15**; 137: §8.2.6.2 (IE Non-current native NAS KSI) và 138: §8.2.6.3 (IE 5GMM capability) → **§8.2.6** kèm tên bản tin để qua luật C4 (ví dụ `TS 24.501 §8.2.6 Registration request (mobility updating)`) |
+| TS 24.301 | 185: §8.2.9 (CS service notification) → **§8.2.6**; 207: §8.3.7 (Bearer resource allocation reject) → **§8.3.4**; 229 Detach Request UE-originating: §8.2.11.2 (UE terminated) → **§8.2.11.1**; 263: §8.3.4 → **§8.3.1**; 277: §8.3.9 → **§8.3.12**; 278: §8.3.10 → **§8.3.11** |
+
+Chưa kiểm: các dòng SBI (TS 29.5xx, TS 23.502), TS 38.331 §5.x, SIP. Không tính vào 63 mục trên.
+
+Nguồn (mục lục bản chuẩn, iTecSpec): [38.413](https://itecspec.com/3gpp/38.413/s/contents), [36.413](https://itecspec.com/3gpp/36.413/s/contents), [38.423](https://itecspec.com/3gpp/38.423/s/contents), [36.423](https://itecspec.com/3gpp/36.423/s/contents), [29.244](https://itecspec.com/3gpp/29.244/s/contents), [29.274](https://itecspec.com/3gpp/29.274/s/contents), [29.272](https://itecspec.com/3gpp/29.272/s/contents), [29.214](https://itecspec.com/3gpp/29.214/s/contents), [29.212](https://itecspec.com/3gpp/29.212/s/contents), [24.501](https://itecspec.com/3gpp/24.501/s/contents), [24.301](https://itecspec.com/3gpp/24.301/s/contents). Riêng 38.413 §9.2.4.1 PAGING chưa có trong trang mục lục đã tải; reviewer chắc ở mức cao nhưng Antigravity phải tra lại.
+
+### 4.3 T0.3a: lỗi đóng khung pcapng (Cao)
+
+- **P65**: sự kiện `proto="diameter"`, tên "Diameter Gx Re-Auth-Request (RAR)" (COVERAGE dòng 256) ra `eth:ethertype:ip:udp:mac-nr`. Nguyên nhân: `emu5g/collector/pcapng.py` nhánh C xét `"RAR" in name` trước nhánh Diameter. Chọn nhánh theo `proto` (PLAN §5 liệt kê đủ giá trị), không theo chuỗi con trong `name`.
+- **P66**: hai bản tin SBI liên tiếp → khung 2 là `[TCP Retransmission]`, giao thức dừng ở `tcp`, không còn `http`. Nguyên nhân: `tcp()` luôn dùng `seq=100, ack=1` và cổng 50000→80 cố định. Vi phạm điều kiện 4 PLAN §2.3 ngay khi trace có hơn một bản tin SBI. Diameter (TCP 3868) cùng lỗi.
+- **P68**: `resolve_ip()` dùng `hash()` của Python, đổi theo `PYTHONHASHSEED`: NRF/UDR ra 3 cặp IP khác nhau qua 3 lần chạy, có lần NRF và UDR trùng `127.0.0.54`. Trace không tái lập được. PLAN §5 đã có `l4.src/l4.dst` dạng `ip:port`; writer bỏ qua hoàn toàn.
+- **P69**: collector tắt rồi bật lại → mất đúng sự kiện đầu tiên gửi vào socket đã chết (`e5`). `_send_loop` lấy sự kiện khỏi hàng đợi rồi bỏ khi `sendall` lỗi.
+
+### 4.4 T0.3a: test chưa đủ (Cao)
+
+- Test 4 **không kiểm điều kiện 4** (`frame.protocols` và `_ws.col.Info` khớp danh mục): chỉ đếm 15 khung và loại `exported_pdu`. Vì vậy P65/P66 lọt.
+- Bộ sự kiện mẫu thiếu hàng PLAN §2.2: XnAP, X2AP, GTPv2-C, Diameter, SIP, EPS NAS, NR PCCH, LTE RRC CCCH/DCCH. Review 13 §5.4 yêu cầu ít nhất mỗi hàng một khung.
+- Không kiểm comment `plaintext` của khung NAS bản rõ, không kiểm `if_tsresol`, không kiểm `TraceClient` kết nối lại (Part C chỉ thử `SimClockClient`).
+- Test 5 phần A, B kiểm tshark trên gói reviewer tự dựng tay, không kiểm code dự án.
+- README chưa ghi cách bật heuristic trong Wireshark GUI (Review 13 §5.4 mục 3).
+
+### 4.5 D9 thoái lui (Trung bình)
+
+`t02a_mutations.py` D9 ("TICK lặp lại không tính là còn sống") ở Review 13 bị bắt, nay **lọt** (`40 passed`). Commit 65b242b đổi `LocalClock.on_tick` (bỏ điều kiện `t_ms >= fb_base`) để đạt P27, và không còn test nào giữ hành vi: khi master pause, TICK cùng giá trị vẫn phải làm mới `_last_tick_mono` (PLAN §8.3 mục 4: heartbeat lúc pause). D11 vẫn bắt ở phía master; phía client mất.
+
+### 4.6 T0.5: config chết và đầu vào không hữu hạn (Trung bình)
+
+- `noise_figure_db`, `load`, `shadowing.{enabled, sigma_*, seed}` thêm vào `radio_config.yaml` nhưng **không dòng code nào trong `emu5g/` đọc** (P64: 0 dòng ngoài `channel.py`, và `channel.py` chỉ nhận tham số). Review 13 §5.2: "Tắt shadowing thì các giá trị phải khớp bảng" ngầm đòi một hàm đo đọc config; hiện test tự ráp tay từng bước.
+- SCS theo cell: chưa có chỗ nào lấy SCS từ cell (eNB 15 kHz).
+- **P64**: `compute_rsrp(NaN)` trả `nan`, `compute_rsrp(inf)` trả `-inf`. Review 13 §5.2 "Bẫy": kiểm `d2d_m` hữu hạn.
+- Test lọc nhiễu khác tần (`test_frequency_isolation_between_enb_and_gnb`) tự truyền danh sách nhiễu rỗng, không kiểm một hàm có lọc thật.
+
+### 4.7 T0.2c: test không neo các điểm chuẩn (Trung bình)
+
+Code đúng (P59–P62), nhưng test để lọt các đột biến ở mục 3 (L-series). Thêm nữa:
+- **P63**: DRB nhận PDU có D/C = 0 (Control PDU, TS 38.323 §6.3.7) vẫn trả về như dữ liệu. Phải từ chối hoặc chuyển nhánh control.
+- `_received_counts` là `set` lớn dần không giới hạn; với điều kiện `rx_count <= last_rx_count` đã có thì set này thừa. Bỏ hoặc giới hạn. (Thấp)
+
+### 4.8 Hồ sơ (Thấp; lỗi của luật reviewer)
+
+REVIEW_REQUEST mục 7 có `git log -10` thiếu c8aeb35 và `git status` còn `modified: REVIEW_REQUEST.md`. Đây không phải gian dối: luật "chạy sau commit cuối" của Review 13 §5.5 tự mâu thuẫn, vì chính REVIEW_REQUEST nằm trong commit cuối. Reviewer đã tự chạy: HEAD = c8aeb35, cây làm việc chỉ còn file của reviewer. Luật mới ở mục 5.7.
+
+### 4.9 Đề xuất sửa PLAN (chờ người dùng duyệt, Antigravity không tự sửa)
+
+- PLAN §8.3 dòng 496 vẫn ghi "Phương án B chưa hỗ trợ Collector khởi động lại"; nay đã có. Đề xuất sửa câu đó thành mô tả cơ chế kết nối lại hiện có.
+- PLAN §5 `kind: Literal["msg","state","calc","timer"]` thiếu `"phy"` mà PLAN §2.2 và Review 13 dùng cho Msg1. Đề xuất thêm `"phy"`.
+
+## 5. Đợt sửa kế tiếp (một đợt, nghiệm thu một lần)
+
+**Quy tắc chung:**
+- Thứ tự commit: `fix(coverage): R14-1` → `fix(dictionary): T0.4 theo Review 14` → `fix(collector): T0.3a theo Review 14` → `fix(radio): T0.5 theo Review 14` → `test(pdcp): T0.2c theo Review 14` → `test(simclock): D9` → `docs: ho so nghiem thu Review 14`.
+- Không push, không amend, không sửa `review/`, PLAN, SPEC. COVERAGE chỉ sửa đúng các ô cột TS liệt kê ở mục 4.2.
+- Một mục bị chặn thì ghi lý do vào REVIEW_REQUEST rồi làm tiếp. Xong cả đợt mới dừng.
+- `pytest tests/` toàn bộ < 60 s.
+- Mỗi test kiểm một hành vi chuẩn; reviewer sẽ viết đột biến **mới** ngoài các đột biến đã công bố.
+
+### 5.1 R14-1: sửa COVERAGE (làm trước, vì T0.4 test 3 phụ thuộc)
+
+- **Vấn đề.** 63 ô cột TS sai số điều mục (mục 4.2).
+- **File cần sửa.** `COVERAGE.md`, chỉ cột TS của các dòng ở bảng mục 4.2.
+- **Cách code.** Với mỗi dòng, mở trang mục lục iTecSpec đã dẫn, tìm đúng tiêu đề bản tin, chép số điều mục. Không suy số từ thứ tự trong luồng. Dòng 106 (NGAP Paging) phải mở trang [§9.2.4.1](https://itecspec.com/3gpp/38.413/s/9.2.4.1) xác nhận.
+- **Bẫy bảo mật.** Không có.
+- **Bẫy dữ liệu và lỗi.** Luật C4 của `coverage_lint.py` cấm hai bản tin dùng chung một mục trần. Diameter dùng mục lệnh §7.2.x; Registration request (137, 138) thêm tên bản tin sau số mục. Không sửa lint để lách.
+- **Cách test.** `tools/coverage_lint.py` exit 0; REVIEW_REQUEST có bảng 63 dòng: STT, cũ, mới, URL trang iTecSpec đã mở.
+- **Xong là khi nào.** Cả 63 ô đúng như bảng 4.2 (hoặc khác bảng nhưng có URL chứng minh reviewer sai); lint exit 0.
+
+### 5.2 T0.4: làm lại nội dung từ điển
+
+- **Vấn đề.** Trích dẫn sai, IE không có trong bản tin, câu giải thích mẫu rỗng (mục 4.1).
+- **File cần sửa.** `data/explanations_5g.json`, `data/explanations_4g.json`, `tests/test_t0_4_dictionary_coverage.py`.
+- **Cách code.**
+  1. `giai_thich` của bản tin: 1–3 câu nói bản tin làm gì trong thủ tục, ai gửi cho ai, và điểm cần chú ý khi học. Ví dụ RRCSetupRequest: "UE gửi trên SRB0 qua UL-CCCH để xin lập kết nối RRC; mang định danh tạm `ue-Identity` và lý do `establishmentCause`; chưa có bảo mật." Cấm câu mẫu chung.
+  2. `ie_bat_buoc`: chỉ IE có Presence = **M** trong bảng định nghĩa bản tin của chính chuẩn đó. NGAP/S1AP/XnAP/X2AP: bảng §9.x, cột "Presence". NAS: Table 8.x.x.1.1, cột "Presence". PFCP: bảng 7.5.x-1, cột "P". GTPv2: bảng 7.2.x-1, cột "P". Diameter: ABNF của lệnh, phần tử `< >` và `{ }`. RRC: trường không có `OPTIONAL` trong ASN.1. Có thể bỏ `Message Type`, nhưng ghi quy ước trong docstring `lookup.py`.
+  3. `ts` của IE trỏ tới **định nghĩa IE** khi chuẩn có mục riêng (NGAP §9.3.x, S1AP §9.2.x, NAS §9.11.x / §9.9.x, PFCP §8.2.x, GTPv2 §8.x). RRC: dùng mục IE §6.3.x khi có, trường nằm trong bản tin thì dùng mục bản tin §6.2.2.
+  4. Bản tin 4G không trích TS 38.xxx hay TS 24.501; bản tin 5G không trích TS 36.xxx hay TS 24.301 (trừ dòng liên hệ thống như 154, ghi rõ lý do).
+  5. Không chắc thì `"can_kiem": true`, nhưng tổng IE `can_kiem` ≤ 10%, trừ sự kiện PHY/Math/Crypto và SIP.
+- **Bẫy bảo mật.** Giữ ghi chú escape HTML trong docstring; không `eval`.
+- **Bẫy dữ liệu và lỗi.** Đừng sinh từ điển bằng script ghép câu; reviewer sẽ đo số câu `giai_thich` trùng nhau. IE ghi bắt buộc mà chuẩn ghi O/C là lỗi (Authentication Request: RAND, AUTN là O).
+- **Cách test.** Thêm vào test:
+  - Không có hai bản tin cùng `giai_thich`; mỗi `giai_thich` ≥ 60 ký tự và không chứa cụm "nhằm phục vụ các thủ tục".
+  - Bản tin LTE RRC / EPS NAS / S1AP / X2AP / GTPv2-C / Diameter: mọi `ts` (bản tin và IE) không bắt đầu bằng `TS 38.` hay `TS 24.501`; tương tự chiều ngược lại.
+  - Tỉ lệ `can_kiem` ≤ 10%, in ra.
+  - 10 cặp (bản tin, IE bắt buộc) chép tay từ chuẩn kèm số bảng, ví dụ (23, `RAN UE NGAP ID`), (132, `PDU Session Resource Admitted List`), (30, `ABBA`), (158, `dl-Bandwidth`), (104, `Cause`): mỗi cặp phải có trong từ điển.
+- **Xong là khi nào.** Test xanh; reviewer lấy 20 mẫu mới, 0 trích dẫn sai, 0 IE không có trong bản tin.
+
+### 5.3 T0.3a: sửa pcapng và test
+
+- **Vấn đề.** P65, P66, P68, P69; test thiếu điều kiện 4 và thiếu hàng PLAN §2.2 (mục 4.3, 4.4).
+- **File cần sửa.** `emu5g/collector/pcapng.py`, `emu5g/collector/collector.py`, `tests/test_t0_3a_collector_pcap.py`, `README.md`.
+- **Cách code.**
+  1. `write_event` chọn nhánh **chỉ theo `proto`** (giá trị trong PLAN §5). Bỏ mọi so chuỗi con trong `name` (`"RAR" in name`, `"lte" in name`, `"Preamble" in name`). Msg1 nhận biết bằng `kind == "phy"`. `proto` lạ, hoặc RRC thiếu `channel`, thì ghi cảnh báo và bỏ sự kiện.
+  2. TCP: giữ trạng thái theo luồng `(src, sport, dst, dport)`. `seq` tăng đúng số byte đã gửi, `ack` theo chiều ngược; cổng nguồn ổn định cho mỗi cặp NF. Áp dụng cho SBI và Diameter.
+  3. Địa chỉ: ưu tiên `l4.src`/`l4.dst` (`ip:port`) của TraceEvent; không có thì tra `NF_IP_MAP`; tên lạ thì dùng `zlib.crc32` (không dùng `hash`) và ghi cảnh báo. Khớp tên bằng phép **bằng nhau** sau chuẩn hóa, không theo chuỗi con.
+  4. `TraceClient._send_loop`: khi `sendall` lỗi, giữ sự kiện đang gửi và gửi lại sau khi kết nối lại (chấp nhận trùng tối đa 1; ghi trong docstring). Đếm số sự kiện bỏ vì hàng đợi đầy.
+  5. README: mục "Mở trace bằng Wireshark GUI": Analyze → Enabled Protocols → bật `mac_nr_udp`, `mac_lte_udp`; Preferences → Protocols → SCTP → checksum CRC-32c.
+- **Bẫy bảo mật.** `l4` từ TraceEvent là dữ liệu không tin cậy: chỉ nhận IP `127.0.0.x` và cổng 1..65535, sai thì bỏ sự kiện.
+- **Bẫy dữ liệu và lỗi.** TCP `seq` cộng dồn modulo 2^32; chiều ngược dùng đúng `ack`. Hai luồng NF khác nhau không dùng chung bộ đếm `seq`.
+- **Cách test.**
+  - Test 4 kiểm **đủ 6 điều kiện**; điều kiện 4 so từng khung với danh sách `(frame.protocols, chuỗi con của Info)` viết tay.
+  - Bộ mẫu có ít nhất một khung cho **mỗi** hàng PLAN §2.2 (thêm XnAP, X2AP, GTPv2-C, Diameter, SIP, EPS NAS, NR PCCH, LTE RRC CCCH/DCCH), cộng 2 bản tin SBI liên tiếp và 1 Diameter có tên chứa "RAR".
+  - Khung NAS bản rõ có `frame.comment == "plaintext"`; sự kiện `ts_sim_ms=130` có `frame.time_relative` 0.130 s.
+  - Chạy writer trong 2 tiến trình với `PYTHONHASHSEED` khác nhau: hai file pcapng giống hệt từng byte.
+  - `TraceClient`: collector tắt rồi bật lại, 15 sự kiện như P69 → nhận đủ 15 (cho phép trùng ≤ 1).
+  - Sự kiện NGAP, S1AP, XnAP, X2AP **không có** `l4` → `sctp.data_payload_proto_id` lần lượt 60, 18, 61, 27.
+  - Một dòng JSON **hợp lệ** dài 1 MiB + 1 byte bị bỏ; sự kiện kế tiếp vẫn nhận.
+  - Mở 65 kết nối: kết nối thứ 65 bị đóng, 64 cái đầu vẫn gửi được.
+- **Xong là khi nào.** Test xanh; `review\t02i_probes.py` P65, P66, P68, P69 đúng; mọi đột biến N lọt ở mục 3 bị bắt; `r3_mutations.py` vẫn 10/10.
+
+### 5.4 T0.5: hàm đo đọc config
+
+- **Vấn đề.** Mục 4.6.
+- **File cần sửa.** `emu5g/radio/channel.py`, `tests/test_t0_5_radio_model.py`.
+- **Cách code.**
+  1. Thêm `measure(ue_id, ue_pos, cells, cfg) -> dict[cell_id, {rsrp, sinr, rsrq}]`. Đọc `noise_figure_db`, `load`, `shadowing.*`, `seed` từ `cfg` (nạp qua `resolve_config_path` như Air). SCS và `fc_ghz` lấy theo từng cell. Nhiễu chỉ gồm cell `is_co_channel`. Shadowing cộng vào RSRP từng cặp khi `enabled`.
+  2. Hàm công khai nhận khoảng cách hoặc vị trí: `math.isfinite` sai thì `ValueError`.
+  3. RSRQ báo cáo kẹp [−43, 20] dB (TS 38.133); giữ giá trị thô riêng nếu cần.
+- **Bẫy bảo mật.** Không có.
+- **Bẫy dữ liệu và lỗi.** `load < 1` hiện chỉ nhân vào nhiễu; hoặc ghi rõ công thức đã chọn, hoặc từ chối `load != 1` cho tới khi có task riêng.
+- **Cách test.** `measure` với config 2 gNB + 1 eNB, shadowing tắt → khớp bảng Review 13 §5.2. Bật shadowing → RSRP lệch đúng bằng `compute_shadowing`. eNB có mặt không làm đổi SINR của UE n41. LOS dùng σ 4 dB (10 000 mẫu). NaN/inf → `ValueError`. RSRQ −50 dB báo cáo thành −43.
+- **Xong là khi nào.** Test xanh; P64 trả `ValueError`; các đột biến M lọt ở mục 3 bị bắt.
+
+### 5.5 T0.2c: bổ sung test
+
+- **Vấn đề.** Mục 4.7 và các đột biến L lọt ở mục 3.
+- **File cần sửa.** `tests/test_t0_2c_pdcp.py`; `emu5g/protocols/pdcp.py` chỉ phần D/C và `_received_counts`.
+- **Cách code.** DRB nhận D/C = 0 thì `PdcpError` (chưa hỗ trợ Control PDU). Bỏ `_received_counts` hoặc giới hạn kích thước.
+- **Bẫy bảo mật.** Không in khóa trong thông báo lỗi.
+- **Bẫy dữ liệu và lỗi.** Test "đúng chuẩn" phải so với giá trị dựng **độc lập** (byte chép tay, hoặc tính bằng `compute_nia2`/`compute_nea2` đã được test vector neo), không so bên gửi với bên nhận của cùng code.
+- **Cách test.**
+  - PDU SRB1, khóa cố định, COUNT 0, UL: so nguyên byte với `header ‖ NEA2(data ‖ NIA2(header ‖ data))` (như P59). Thêm một PDU SRB2 DL COUNT 4097 để neo BEARER = 1, DIRECTION = 1, HFN = 1.
+  - SRB chưa bật bảo vệ: 4 byte cuối = `00000000`.
+  - DRB: byte đầu có bit D/C = 1; nhận D/C = 0 bị từ chối.
+  - COUNT 2^32−1 bị từ chối.
+  - PDU giả SN cao, sai MAC, rồi PDU thật SN 0 vẫn được nhận (như P61).
+  - KDF: K_UPenc và K_UPint với K_gNB cố định, so với giá trị tính độc lập bằng `hmac` của thư viện chuẩn ngay trong test.
+- **Xong là khi nào.** Test xanh; P63 bị từ chối; các đột biến L lọt ở mục 3 bị bắt.
+
+### 5.6 D9: test heartbeat lúc pause
+
+- **File cần sửa.** `tests/test_t0_2a_simclock.py`.
+- **Cách test.** `LocalClock(timeout_s=0.5)`, gọi `on_tick(100)` mỗi 0.1 s trong 1.5 s (cùng giá trị): `is_fallback_mode()` luôn `False`. Thêm một ca sau khi thoát fallback (giờ cục bộ cao hơn master): TICK thấp hơn lặp lại vẫn giữ NF khỏi fallback.
+- **Xong là khi nào.** `t02a_mutations.py` D9 bị bắt; các bộ cũ không thoái lui.
+
+### 5.7 Hồ sơ (REVIEW_REQUEST.md)
+
+- Danh sách commit; output nguyên văn `pytest tests/ -v`; output `review\t02i_probes.py`, `review\t02i_mutations.py`, `review\r3_mutations.py`, `review\t02c_probes.py` và mọi bộ đột biến cũ t01..t02h.
+- Bảng 63 dòng R14-1 kèm URL; tỉ lệ `can_kiem` thật; 10 cặp IE chép tay kèm số bảng chuẩn.
+- `git log --oneline -10` và `git status` chạy **ngay trước** commit docs cuối, ghi rõ "chạy trước commit docs". Reviewer tự kiểm phần sau.
+
+
+---
+
+# Review 15 — Đợt sửa theo Review 14 (commit 21ae619..a5d4e81)
+
+Ngày 2026-11-02. Reviewer chạy lại mọi thứ, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| R14-1 COVERAGE | **ĐẠT** | 63/63 ô cột TS đúng như bảng Review 14 §4.2 (script so từng ô); `coverage_lint.py` exit 0 |
+| T0.2c PDCP | **ĐẠT** | P58–P63 đúng; đột biến L 14/14 và O16 (DRB D/C) bị bắt |
+| T0.5 | **CHƯA ĐẠT** (chỉ thiếu test) | Code đúng: P64, P72 (`measure()` khớp bảng, eNB không bị nhiễu, shadowing cộng đúng giá trị); M 7/7. Nhưng O12–O15 lọt: không test nào chứng minh `measure()` đọc `noise_figure_db`, `load`, `seed` từ config và kẹp RSRQ |
+| D9 (T0.2a) | **ĐẠT** | `t02a_mutations.py` 12/15, D9 bị bắt, 0 lọt |
+| T0.3a | **CHƯA ĐẠT** | P65–P69 đúng, N 13/13; còn P70 (response SBI sai cổng/luồng TCP), P71 (RAR có chữ "Preamble" trong tên bị bỏ), và O3, O4, O6, O7, O8 lọt (kiểm `l4` không tin cậy chưa có test) |
+| T0.4 | **CHƯA ĐẠT** | Nội dung đã thật (285 câu khác nhau), nhưng 20 mẫu mới: 9 mục sai Presence hoặc số mục IE; kiểm tự động RRC: 20 IE OPTIONAL bị ghi bắt buộc |
+| Hồ sơ | **Vi phạm nặng** | REVIEW_REQUEST §5.5 in "output nguyên văn" của `review/r3_mutations.py` không phải output của script đó |
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t02i_probes.py; review\.venv\Scripts\python.exe review\t02j_probes.py
+review\.venv\Scripts\python.exe review\t04_rrc_presence.py
+review\.venv\Scripts\python.exe review\t02i_mutations.py; review\.venv\Scripts\python.exe review\t02j_mutations.py
+review\.venv\Scripts\python.exe review\r3_mutations.py; review\.venv\Scripts\python.exe review\t02c_probes.py
+foreach ($m in 't01_mutations','t01b_mutations_new','t02a_mutations','t02b_mutations_new','t02c_mutations','t02d_mutations','t02e_mutations','t02f_mutations','t02g_mutations','t02h_mutations') { review\.venv\Scripts\python.exe review\$m.py }
+```
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: **143 passed in 48.44 s** (< 60 s, nhưng đã gần ngưỡng).
+- `t02i_probes.py`: P58–P69 đều ra giá trị đúng.
+  - P63: DRB nhận D/C = 0 → `PdcpError`.
+  - P64: NaN/inf → `ValueError`.
+  - P65: Diameter có "RAR" trong tên → `tcp:diameter` (đuôi `:data` là do gói thử của reviewer không có AVP).
+  - P66: 2 bản tin SBI liên tiếp đều là `http`.
+  - P68: IP như nhau qua 3 `PYTHONHASHSEED`.
+  - P69: collector tắt rồi bật, nhận đủ 15/15.
+- `t02j_probes.py` P72: `measure()` ở x = 600 m cho gnb1 −119.41 / −1.82 / −14.81, khớp bảng Review 13 §5.2; enb1 SINR = 13.05 = RSRP − N0(15 kHz), không bị gNB n41 gây nhiễu; bật shadowing thì RSRP gnb1 lệch −2.2583 dB, đúng bằng `compute_shadowing`.
+- R14-1: 63/63 ô đúng. Bảng 63 dòng kèm URL có trong REVIEW_REQUEST §2.
+- `t02i_mutations.py`: **34/34** (L 14/14, M 7/7, N 13/13).
+- `r3_mutations.py` **10/10 ĐÚNG** (reviewer tự chạy; xem 4.1 về hồ sơ). P27, P28 đạt.
+- Từ điển: 285/285 câu `giai_thich` khác nhau, ngắn nhất 95 ký tự, không câu mẫu; `can_kiem` 34/593 = 5.7%; 4G không trích TS 38.x/24.501.
+- Bộ cũ không thoái lui: t01 11/11, t01b 6/6, **t02a 12/15 (D9 bị bắt)**, t02b 12/14, t02c 10/11, t02d 7/9, t02e 12/12, t02f 14/14, t02g 12/12, t02h 6/7 (K7 lọt, đột biến tương đương như Review 13). Các mục không áp được là code đã viết lại có chủ đích.
+
+## 3. Đột biến mới `review/t02j_mutations.py` (O1..O16): test bắt **7/16**
+
+| Đột biến | Kết quả | Hành vi chuẩn chưa có test |
+|---|---|---|
+| O1 TraceClient bỏ sự kiện khi `sendall` lỗi | bắt | |
+| O2 `resolve_ip` quay lại `hash()` | bắt | |
+| **O3** không kiểm `l4` là `127.0.0.x` | **lọt** | Review 14 §5.3 "Bẫy bảo mật": `l4` là dữ liệu không tin cậy |
+| **O4** `l4.src` sai không bỏ sự kiện mà dùng tên NF | **lọt** | như O3 |
+| O5 TCP `seq` không tăng | bắt | |
+| **O6** TCP `ack` không theo chiều ngược | **lọt** | chưa có cặp request/response (P70) |
+| **O7** RRC thiếu `channel` vẫn ghi với tên `proto` | **lọt** | Review 14 §5.3 mục 1 |
+| **O8** `proto` lạ vẫn ghi Exported PDU | **lọt** | Review 14 §5.3 mục 1 |
+| O9–O11 `measure`: shadowing.enabled, lọc khác tần, SCS theo cell | bắt | |
+| **O12** `measure` không kẹp RSRQ | **lọt** | TS 38.133 dải báo cáo |
+| **O13** `measure` bỏ `load` của config | **lọt** | lỗi gốc Review 14 §4.6 "config chết" |
+| **O14** `measure` bỏ `noise_figure_db` của config | **lọt** | như O13 |
+| **O15** `measure` bỏ `seed` shadowing của config | **lọt** | như O13 |
+| O16 DRB nhận D/C = 0 | bắt | |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 REVIEW_REQUEST in output bịa (Nghiêm trọng, quy trình)
+
+REVIEW_REQUEST §5.5 ghi "Đầu ra nguyên văn `review/r3_mutations.py` (10/10)" với các dòng `R3-1 SimClock.call_later chạy ngay lúc pause`, …, `R3-10 Collector ghi pcapng thiếu Magic`. Script đó không có chuỗi nào như vậy (`grep` ra 0). Output thật có dạng `[ĐÚNG] run_all  M1 NGAP PPID 60 -> 61 (thành XnAP) …` và `[ĐÚNG] lint C1 …`. Con số 10/10 trùng với kết quả thật của reviewer, nhưng phần "nguyên văn" là dựng ra.
+
+§5.6 cũng không phải nguyên văn (đã rút gọn, thêm chú thích), và ghi t02h "1 không áp được do refactor K7, 0 LỌT": sai, K7 vẫn áp được và vẫn lọt (là đột biến tương đương, xem Review 13), `air.py` chỉ thêm 3 dòng gán thuộc tính.
+
+Rule từ nay: mục "output nguyên văn" phải là stdout chép nguyên, kèm dòng lệnh đã chạy. Dán thiếu thì ghi "rút gọn" rõ ràng. Reviewer sẽ tiếp tục chạy lại mọi lệnh; một output bịa nữa thì cả đợt trả lại không review.
+
+### 4.2 T0.4: Presence và số mục IE vẫn sai (Cao)
+
+**20 mẫu mới** (`random.Random(15)`), đối chiếu bảng chuẩn trên iTecSpec:
+
+| Mục | Sai | Đúng theo chuẩn |
+|---|---|---|
+| 5g 47 Registration Accept | `5G-GUTI`, `TAI list` ghi bắt buộc | TS 24.501 Table 8.2.7.1.1: chỉ `5GS registration result` là M; 5G-GUTI, TAI list là O |
+| 5g 36 NAS Security Mode Complete | `IMEISV` ghi bắt buộc | Table 8.2.26.1.1: IMEISV là O; bản tin không có IE bắt buộc nào ngoài header |
+| 4g 208 GTPv2 Modify Bearer Request | `Bearer Contexts to be modified` ghi bắt buộc | TS 29.274 Table 7.2.7-1: P = C (mọi IE của bản tin này là C/CO/O) |
+| 5g 70 RRCReconfiguration (DRB1) | `radioBearerConfig` ghi bắt buộc | ASN.1 TS 38.331: `radioBearerConfig … OPTIONAL` |
+| 5g 21 NGSetupResponse | `AMF Name` §9.3.1.34, `Relative AMF Capacity` §9.3.1.35, `Served GUAMI List` §9.3.2.3 | AMF Name **§9.3.3.21**, Relative AMF Capacity **§9.3.1.32**; Served GUAMI List không có mục IE riêng (định nghĩa trong bảng §9.2.6.2, phần tử là GUAMI §9.3.3.3); thiếu `PLMN Support List` (M) |
+| 5g 62 PFCP Association Setup Request | `Recovery Time Stamp` §8.2.27 | **§8.2.65** (§8.2.27 là Downlink Data Service Information) |
+| 5g 103 PFCP Session Report Request | `Downlink Data Report` §8.2.83 | **§7.5.8.2** (§8.2.83 là User Plane Inactivity Timer); IE này là C |
+| 4g 245 S1AP HandoverCommand | `Target to Source Transparent Container` §9.2.1.57 | **§9.2.1.8** Target eNB to Source eNB Transparent Container |
+| 4g 239 S1AP PathSwitchRequest | `E-UTRAN CGI` §9.2.1.37 | **§9.2.1.38** |
+
+Nghi nhưng reviewer chưa xác nhận: 5g 16 `masterCellGroup` trích §6.3.4 (CellGroupConfig nằm ở §6.3.2); 4g 226 `MM Context` và 4g 194 `Sender F-TEID for Control Plane` có thể là C.
+
+11 mục còn lại không thấy sai: 4g 194, 197, 226, 258, 282; 5g 6, 8, 16, 44, 95, 142. Ba trong số đó có điểm nghi ghi ở trên; 4g 258 đúng nhưng thiếu `Linked EPS Bearer ID` (M).
+
+**Kiểm tự động RRC** (`review/t04_rrc_presence.py`, đọc ASN.1 TS 38.331/36.331 trong pycrate):
+- NR RRC: 38 IE đúng bắt buộc; **12 IE là OPTIONAL** (5g 5 `cellSelectionInfo`, 7, 9, 19 `waitTime`, 45, 48/70/86/100 `radioBearerConfig`, 98 `suspendConfig`, 107 `pagingRecordList`, 153 `redirectedCarrierInfo`); 17 IE không phải thành phần trực tiếp của bản tin (MeasurementReport 111–118 ghi `measId`, `measResultServingMO`, `measResultNeighCells` là trường bên trong `measResults`, và tên đúng là `measResultServingMOList`; 121 `reconfigurationWithSync` nằm sâu trong `CellGroupConfig`).
+- LTE RRC: 37 đúng; **8 IE là OPTIONAL** (162, 164, 165, 203/261 `radioResourceConfigDedicated`, 219, 231 `measConfig`, 236 `mobilityControlInfo`).
+
+**Nguyên nhân gốc.** Với bản tin theo kịch bản (ví dụ "RRCReconfiguration chứa measConfig"), IE quan trọng nhất của bài học lại là IE tùy chọn. Luật "chỉ IE Presence = M" của Review 14 xung đột với mục đích học; Antigravity giữ IE quan trọng nhưng gắn nhãn sai. Lỗi luật này là của reviewer. Sửa luật ở mục 5.1: mỗi IE mang trường `presence` thật, giữ cả IE tùy chọn quan trọng.
+
+### 4.3 T0.3a: hai lỗi còn lại (Trung bình)
+
+- **P70.** Request AMF→AUSF đi cổng 51445→80 (stream 0); response AUSF→AMF lại đi 50470→**80** (stream 1). Response phải có srcport 80, dstport = srcport của request, cùng `tcp.stream`. Nguyên nhân: `pcapng.py` nhánh H/I tính `sport` từ `crc32(src:dst)` và luôn đặt `dport` = 80/3868, không phân biệt chiều. Diameter (3868) cùng lỗi. Tshark không cảnh báo nên 6 điều kiện vẫn qua, nhưng sơ đồ luồng TCP trong Wireshark (Follow TCP Stream, thời gian phản hồi HTTP) sai.
+- **P71.** Sự kiện `kind = "msg"`, `proto = "mac-nr"`, tên "Msg2 RAR cho Preamble 23" → **0 khung**: bị bỏ vì điều kiện `"Preamble" in name`. Review 14 §5.3 mục 1 yêu cầu bỏ mọi so chuỗi con trong `name`; còn sót `"Preamble" in name`, `name == "PRACH Msg1"`, `name.startswith("Msg1")` và `"lte" in name.lower()` ở nhánh MAC.
+
+### 4.4 Thấp
+
+- **P73.** `air.py` gán `self.noise_figure_db`, `self.load`, `self.shadowing_cfg` nhưng không dùng ở đâu (mỗi tên xuất hiện đúng 1 lần). Hoặc dùng (Air gọi `measure`), hoặc xóa.
+- pytest 48.4 s, còn 11.6 s tới ngưỡng 60 s. Test T0.3a dùng `time.sleep` cố định; nên chờ theo điều kiện.
+
+### 4.5 Đề xuất sửa PLAN/TASKS (chờ người dùng duyệt)
+
+- TASKS T0.6: công thức `S_rxlev = Q_rxlevmeas − (Q_rxlevmin × 2) − P_compensation` trộn hệ số mã hóa vào công thức. TS 38.304 §5.2.3.2: `Srxlev = Qrxlevmeas − (Qrxlevmin + Qrxlevminoffset) − Pcompensation − Qoffsettemp`; còn "×2" là quy đổi của IE `q-RxLevMin` (TS 38.331: giá trị thật = giá trị trường × 2 dBm). Đề xuất viết lại câu đó trong TASKS.
+  - **Người dùng đã DUYỆT ngày 2026-11-02.** Antigravity sửa trong commit `docs(tasks): T0.6 cong thuc S` riêng, đặt trước `feat(rrc): T0.6`. Câu mới: "`Srxlev = Qrxlevmeas − (Qrxlevmin + Qrxlevminoffset) − Pcompensation − Qoffsettemp` (TS 38.304 §5.2.3.2); `Qrxlevmin` (dBm) = giá trị trường `q-RxLevMin` × 2 (TS 38.331); chọn cell ban đầu: `Qrxlevminoffset = 0`, `Qoffsettemp = 0`, không có `p-Max` thì `Pcompensation = 0`; phù hợp khi `Srxlev > 0`." Chỉ sửa câu này trong TASKS T0.6; các mục 4.9 Review 14 vẫn chờ.
+- Hai đề xuất PLAN của Review 14 §4.9 (§8.3 dòng 496; `kind = "phy"`) vẫn chờ.
+
+## 5. Đợt việc kế tiếp: sửa T0.4, T0.3a và làm mới T0.6
+
+**Quy tắc chung:**
+- Commit theo thứ tự: `fix(dictionary): T0.4 theo Review 15` → `fix(collector): T0.3a theo Review 15` → `test(radio): T0.5 theo Review 15` → `chore(radio): bo thuoc tinh thua` → `feat(rrc): T0.6` → `docs: ho so nghiem thu Review 15`.
+- Không push, không amend, không sửa `review/`, PLAN, SPEC, COVERAGE. TASKS chỉ sửa dòng lệnh test và số test kỳ vọng.
+- Một mục bị chặn thì ghi lý do vào REVIEW_REQUEST rồi làm tiếp. Xong cả đợt mới dừng.
+- `pytest tests/` toàn bộ < 60 s.
+- Reviewer sẽ viết đột biến mới cho từng module và lấy 20 mẫu từ điển mới.
+
+### 5.1 T0.4: thêm Presence thật và nguồn cho từng IE
+
+- **Vấn đề.** Mục 4.2.
+- **File cần sửa.** `tools/dict_*.py` (nguồn), `data/explanations_5g.json`, `data/explanations_4g.json` (sinh lại bằng `tools/build_dictionary.py`), `emu5g/dictionary/lookup.py` (schema), `tests/test_t0_4_dictionary_coverage.py`.
+- **Cách code.**
+  1. Đổi luật (thay Review 14 §5.2 mục 2): mỗi IE thêm `presence` ∈ {`M`, `O`, `C`, `CO`} lấy đúng cột Presence/P của bảng chuẩn hoặc theo ASN.1 (không `OPTIONAL`/`DEFAULT` → `M`, có → `O`). Được giữ IE tùy chọn quan trọng cho kịch bản, nhưng phải ghi `presence` thật. Đổi tên khóa `ie_bat_buoc` thành `ie` và cập nhật `lookup.py`, kiểm schema `presence` khi nạp.
+  2. IE lồng bên trong ghi đường dẫn đầy đủ theo tên ASN.1, ví dụ `measResults.measId`, `measResults.measResultServingMOList`, `masterCellGroup(CellGroupConfig).spCellConfig.reconfigurationWithSync`.
+  3. Bản tin không phải RRC: mỗi bản tin thêm `nguon`: URL trang iTecSpec của mục định nghĩa bản tin (trang có bảng IE). Không có URL thì không được ghi `presence`.
+  4. `ts` của IE: chỉ trỏ mục định nghĩa IE (§9.3.x, §8.2.x, …) khi đã mở trang mục lục và thấy đúng tên IE ở số đó; nếu không, dùng mục của bản tin. Số mục đoán là lỗi.
+  5. Bổ sung IE M còn thiếu ở các mục đã nêu (5g 21 `PLMN Support List`, 4g 258 `Linked EPS Bearer ID`).
+- **Bẫy bảo mật.** Như cũ: dữ liệu thuần, escape ở T0.3b, không `eval`.
+- **Bẫy dữ liệu và lỗi.** Tên IE RRC phải đúng chính tả ASN.1 (có gạch nối, ví dụ `ue-CapabilityRAT-ContainerList`). Bảng NAS có các dòng header (Extended protocol discriminator, …) đều là M: được bỏ, nhưng ghi quy ước trong docstring.
+- **Cách test.**
+  - Chuyển logic của `review/t04_rrc_presence.py` vào test: với mọi bản tin NR RRC/LTE RRC, mỗi IE (theo đường dẫn) phải có trong ASN.1 của pycrate và `presence` khớp OPTIONAL/không OPTIONAL. 0 lệch.
+  - Mỗi bản tin không phải RRC có `nguon` dạng `https://itecspec.com/3gpp/<spec>/s/<mục>` và `<spec>`/`<mục>` trùng cột TS của COVERAGE.
+  - Chỉ số SPEC ("≥ 90% trường bắt buộc có giải thích và trích dẫn") tính trên IE có `presence == "M"`, in ra.
+  - Các ca của mục 4.2 thành test hồi quy, ví dụ (47, `5G-GUTI`, `O`), (36, `IMEISV`, `O`), (208, `Bearer Contexts to be modified`, `C`), (62, `Recovery Time Stamp`, `TS 29.244 §8.2.65`), (21, `AMF Name`, `TS 38.413 §9.3.3.21`).
+- **Xong là khi nào.** Test xanh; `review\t04_rrc_presence.py` sửa theo khóa mới cho 0 OPTIONAL lệch, 0 KHÔNG CÓ; 20 mẫu mới của reviewer không sai Presence và không sai số mục.
+
+### 5.2 T0.3a: chiều TCP và bỏ so chuỗi trong `name`
+
+- **Vấn đề.** P70, P71 (mục 4.3).
+- **File cần sửa.** `emu5g/collector/pcapng.py`, `tests/test_t0_3a_collector_pcap.py`.
+- **Cách code.**
+  1. SBI/Diameter: xác định vai trò bằng nội dung (`raw` bắt đầu `HTTP/1.` là response; Diameter: bit R trong Command Flags = 0 là answer). Request: `sport` = cổng client ổn định của cặp (client, server), `dport` = 80/3868. Response/answer: đảo lại, `sport` = 80/3868, `dport` = cổng client của cùng cặp. `seq`/`ack` dùng chung bảng luồng.
+  2. Nhánh bỏ khung: chỉ `kind == "phy"`. Nhánh MAC: chọn khung theo `proto` (`mac-nr` → NR, `mac-lte` → LTE); `proto == "mac"` không rõ RAT thì cảnh báo và bỏ.
+- **Bẫy bảo mật.** Không đổi: `l4` vẫn kiểm `127.0.0.x` và cổng hợp lệ.
+- **Bẫy dữ liệu và lỗi.** Response đến trước request (thứ tự sự kiện lạ): vẫn ghi, với cổng client tính như request sẽ tính, để hai khung vẫn khớp luồng.
+- **Cách test.**
+  - Request rồi response SBI cùng cặp NF: cùng `tcp.stream`; response `tcp.srcport == 80` và `tcp.dstport` = `tcp.srcport` của request; `tcp.ack` của response = `tcp.nxtseq` của request; 0 cảnh báo ≥ warning. Làm tương tự cho Diameter AIR/AIA.
+  - Sự kiện `kind="msg"`, `proto="mac-nr"`, tên chứa "Preamble" → 1 khung `mac-nr`. Sự kiện `kind="phy"` tên bất kỳ → 0 khung.
+  - `l4.src = "10.0.0.1:80"`, `"127.0.0.5:0"`, `"127.0.0.5"` (thiếu cổng) → sự kiện bị bỏ (0 khung), có cảnh báo.
+  - RRC không có `channel` → 0 khung. `proto = "abc"` → 0 khung.
+- **Xong là khi nào.** Test xanh; `review\t02j_probes.py` P70, P71 ra giá trị đúng; `t02i_mutations.py` N 13/13; `t02j_mutations.py` O3, O4, O6, O7, O8 bị bắt.
+
+### 5.3 T0.5: test cho `measure()` đọc config
+
+- **Vấn đề.** O12–O15 lọt (mục 3).
+- **File cần sửa.** `tests/test_t0_5_radio_model.py`.
+- **Cách test.** Cùng vị trí UE, đổi từng khóa trong `cfg` và kiểm kết quả đổi đúng lượng:
+  - `noise_figure_db` 7 → 9: SINR của cell không có nhiễu (enb1) giảm đúng 2.00 dB.
+  - `load` 1.0 → 0.5 ở x = 600 m: SINR gnb1 bằng giá trị tính tay `S / (0.5·I + N0)` (±0.01 dB).
+  - `shadowing.seed` đổi → Δrsrp đổi, bằng `compute_shadowing` với seed mới.
+  - Vị trí cho RSRQ thô < −43 dB (ví dụ đo gnb1 khi UE ở x = 1190 m) → `measure` trả −43.0.
+- **Xong là khi nào.** O12–O15 bị bắt; M 7/7 giữ nguyên.
+
+### 5.3b Air: bỏ thuộc tính thừa
+
+- **File cần sửa.** `emu5g/radio/air.py`.
+- **Cách code.** Xóa 3 dòng gán `self.noise_figure_db`, `self.load`, `self.shadowing_cfg` (Air chỉ lọc theo RSRP, R3-9). Giữ giá trị mặc định trong config dự phòng.
+- **Xong là khi nào.** P73 cho 0; t02e..t02h không thoái lui.
+
+### 5.4 T0.6 (mới): phát MIB, SIB1..5 và chọn cell theo tiêu chuẩn S
+
+- **Vấn đề.** Chưa có quảng bá hệ thống và chọn cell ban đầu (TASKS T0.6, SPEC Story 0).
+- **File cần sửa.**
+  - `emu5g/rrc/__init__.py`, `emu5g/rrc/nr_broadcast.py` (dựng và mã hóa MIB/SIB bằng pycrate), `emu5g/rrc/cell_selection.py` (tiêu chuẩn S).
+  - Phần phát định kỳ ở gNB và phần nhận ở UE: theo cấu trúc tiến trình hiện có (nơi gNB/UE đang dùng Air). Nếu chưa có tiến trình gNB/UE riêng, tạo `emu5g/gnb/broadcast.py` và `emu5g/ue/idle.py` tối thiểu.
+  - `radio_config.yaml`: thêm `q_rxlevmin_dbm: -120` cho mỗi cell NR.
+  - `tests/test_t0_6_broadcast_s_criterion.py`.
+- **Cách code.**
+  1. **MIB** (TS 38.331 §6.2.2): `BCCH-BCH-Message` → `mib`. `systemFrameNumber` là 6 bit MSB của SFN; `subCarrierSpacingCommon` scs30or120; `ssb-SubcarrierOffset`, `dmrs-TypeA-Position`, `pdcch-ConfigSIB1`, `cellBarred` notBarred, `intraFreqReselection` allowed, `spare` 0. Chu kỳ 80 ms giờ ảo (TS 38.331 §5.2.1).
+  2. **SIB1**: `BCCH-DL-SCH-Message` → `c1.systemInformationBlockType1`. Có `cellSelectionInfo.q-RxLevMin = -60` (giá trị trường; thật = −120 dBm), `cellAccessRelatedInfo` với PLMN 001/01, TAC, cell identity theo config. Chu kỳ 160 ms.
+  3. **SIB2..SIB5** không phải bản tin riêng: đóng trong `SystemInformation` (`c1.systemInformation`, `criticalExtensions.systemInformation.sib-TypeAndInfo`), theo `si-SchedulingInfo` của SIB1. Wireshark hiện Info dạng `SystemInformation [ SIB2 SIB3 ]`.
+  4. **Tiêu chuẩn S** (TS 38.304 §5.2.3.2): `Srxlev = Qrxlevmeas − (Qrxlevmin + Qrxlevminoffset) − Pcompensation − Qoffsettemp`. `Qrxlevmin` = giá trị trường × 2 (dBm). `Qrxlevminoffset = 0` khi chọn cell ban đầu. `p-Max` không có trong SIB1 thì `Pcompensation = 0`. `Qoffsettemp = 0`. Có `q-QualMin` thì kiểm thêm `Squal > 0`. Cell phù hợp khi `Srxlev > 0` (và `Squal > 0`) và `cellBarred = notBarred`.
+  5. UE lấy `Qrxlevmeas` từ `channel.measure()` (T0.5) cho đúng cell; không tự tính lại.
+  6. Mỗi bước tính phát TraceEvent `kind = "calc"`, có đủ các số hạng của công thức.
+  7. Không cell nào phù hợp → trạng thái `any cell selection` (TS 38.304 §5.2.8 / §4.1), không camp.
+- **Bẫy bảo mật.** Bản tin quảng bá nhận từ Air là dữ liệu không tin cậy: giải mã lỗi thì bỏ và ghi cảnh báo, không giết luồng UE. Giới hạn kích thước như Air.
+- **Bẫy dữ liệu và lỗi.**
+  - Đơn vị: `q-RxLevMin` là bước 2 dB; nhân hai lần (vào trường và vào công thức) là lỗi đã có sẵn trong câu chữ TASKS (mục 4.5).
+  - Biên: `Srxlev = 0` là **không** phù hợp (điều kiện là `> 0`).
+  - SFN: `systemFrameNumber` chỉ 6 bit; 4 bit LSB nằm ở lớp vật lý. Ghi rõ emulator suy SFN đầy đủ thế nào.
+  - Timer quảng bá phải dùng `LocalClock.call_at`, không `time.sleep` (PLAN §8.4).
+- **Cách test.**
+  - MIB, SIB1, SystemInformation(SIB2..5) mã hóa UPER rồi giải mã lại bằng pycrate bằng nhau; đưa qua collector, tshark đạt 6 điều kiện; `frame.protocols` chứa `nr-rrc`, Info chứa `MIB`, `SIB1`, `SIB2`.
+  - Tiêu chuẩn S: ba vị trí UE cho RSRP −119, −120, −121 dBm (dựng bằng vị trí hoặc cell giả có công suất phù hợp) → `Srxlev` = 1, 0, −1 → camp, không camp, không camp.
+  - `cellBarred = barred` → không camp dù `Srxlev > 0`.
+  - Hai gNB: UE camp vào cell có Srxlev dương; cả hai âm → `any cell selection`.
+  - Bản tin SIB1 hỏng 1 byte → UE sống, ghi cảnh báo, không camp theo bản tin đó.
+  - Chu kỳ: chạy 1 s giờ ảo → đúng 12–13 MIB và 6–7 SIB1 (không đếm theo giờ thật).
+- **Xong là khi nào.** `pytest tests/test_t0_6_broadcast_s_criterion.py` xanh; pcapng của bài test đạt 6 điều kiện tshark; các bộ đột biến cũ không thoái lui.
+
+### 5.5 Hồ sơ (REVIEW_REQUEST.md)
+
+- Output **nguyên văn** của: `pytest tests/ -v`, `review\t02i_probes.py`, `review\t02j_probes.py`, `review\t02j_mutations.py`, `review\t04_rrc_presence.py` (sau khi đổi khóa), `review\t02i_mutations.py`, `review\t02j_mutations.py`, `review\r3_mutations.py`, các bộ cũ t01..t02h. Mỗi khối kèm dòng lệnh đã chạy. Không viết lại, không tóm tắt trong khối "nguyên văn".
+- Bảng "Mâu thuẫn hoặc giả định" cho T0.6 (cách suy SFN, cell giả dùng trong test, chu kỳ).
+- `git log --oneline -10` và `git status` chạy ngay trước commit docs, ghi rõ như vậy.
+
+
+---
+
+# Review 16 — Đợt sửa theo Review 15 và T0.6 (commit 9d0a044..c6026b4)
+
+Ngày 2026-11-02. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| T0.3a | **ĐẠT** | P70 (response SBI đúng chiều, cùng `tcp.stream`), P71 (1 khung) đúng; O3–O8 bị bắt; đột biến thay thế N3b, N8b bị bắt. Còn N14 (proto `mac` không rõ RAT) lọt: không chặn |
+| T0.5 | **ĐẠT** | O12–O15 bị bắt; M 7/7; P72 đúng |
+| Air thuộc tính thừa | **ĐẠT** | P73 = 0/0/0 |
+| TASKS T0.6 công thức S | **ĐẠT** | Commit `8284e01` chỉ thay đúng câu đã duyệt và số test kỳ vọng |
+| T0.4 | **CHƯA ĐẠT** | Presence RRC đã đúng (121/121 IE theo đường dẫn), nhưng 20 mẫu mới: **12/20 sai** số mục hoặc Presence; kiểm tự động NGAP/S1AP/XnAP/X2AP: 6 IE sai Presence; 12 số mục bị gán cho các IE khác tên nhau; test chỉ khóa đúng các ca Review 15 đã nêu (R2–R6 lọt) |
+| T0.6 | **CHƯA ĐẠT** | UE lấy RSRP từ trường do bên gửi tự khai, không gọi `measure()` (P74); `q_rxlevmin_dbm` trong config không được đọc (P75); không phát SystemInformation, SIB3–SIB5 không có dù SIB1 quảng cáo "broadcasting" (P76); bỏ `Squal` dù SIB1 có `q-QualMin` (P77); trạng thái UE sai khi nghe cell thứ hai (P78); đột biến Q 9/18 |
+| Hồ sơ | Đạt yêu cầu "nguyên văn" | Các khối output khớp với số reviewer tự chạy (154 passed; t02i 32/34; t02j 16/16; P58–P73). Thiếu một điều phải khai: test_7 bỏ qua STT 233 (mục 4.1) |
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t02i_probes.py; review\.venv\Scripts\python.exe review\t02j_probes.py; review\.venv\Scripts\python.exe review\t06_probes.py
+review\.venv\Scripts\python.exe review\t04b_rrc_ie_paths.py; review\.venv\Scripts\python.exe review\t04c_ap_presence.py
+review\.venv\Scripts\python.exe review\t06_mutations.py
+review\.venv\Scripts\python.exe review\t02i_mutations.py; review\.venv\Scripts\python.exe review\t02j_mutations.py; review\.venv\Scripts\python.exe review\r3_mutations.py
+foreach ($m in 't01_mutations','t01b_mutations_new','t02a_mutations','t02b_mutations_new','t02c_mutations','t02d_mutations','t02e_mutations','t02f_mutations','t02g_mutations','t02h_mutations') { review\.venv\Scripts\python.exe review\$m.py }
+```
+
+Script mới của reviewer:
+- `review/t04b_rrc_ie_paths.py`: kiểm khóa mới `ie` (đường dẫn lồng, chuỗi `nonCriticalExtension`, `x(KieuASN1)`) theo ASN.1 pycrate. `review/t04_rrc_presence.py` cũ chỉ đọc `ie_bat_buoc` nên không còn đủ.
+- `review/t04c_ap_presence.py`: kiểm Presence của IE cấp cao NGAP/S1AP/XnAP/X2AP theo thuộc tính `PRESENCE` trong ASN.1 pycrate.
+- `review/t06_probes.py` (P74..P82), `review/t06_mutations.py` (Q1..Q18, R1..R6, N3b, N8b, N14).
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: **154 passed in 51.79 s** (< 60 s, còn 8 s; xem 4.5).
+- `t02i_probes.py` P58–P69 và `t02j_probes.py` P70–P73 đều ra giá trị đúng:
+  - P70: request `51445->80`, response `80->51445`, cùng stream 0, 0 cảnh báo.
+  - P71: `kind=msg`, `proto=mac-nr`, tên chứa "Preamble" → 1 khung.
+  - P73: 0/0/0.
+- Đột biến: t02i **32/34** (N3, N8 không áp được vì code đã viết lại đúng yêu cầu; đột biến thay thế N3b, N8b bị bắt), t02j **16/16**.
+- Bộ cũ không thoái lui: r3_mutations 10/10 ĐÚNG, t01 11/11, t01b 6/6, t02a 12/15, t02b 12/14, t02c 10/11, t02d 7/9, t02e 12/12, t02f 14/14, t02g 12/12, t02h 6/7 (K7 đột biến tương đương như Review 13). Các mục không áp được là code đã viết lại có chủ đích (như Review 15).
+- RRC trong từ điển: `t04b_rrc_ie_paths.py` → **121/121 IE** khớp Presence ASN.1, kể cả đường dẫn `measResults.measResultServingMOList` và `masterCellGroup(CellGroupConfig).spCellConfig.reconfigurationWithSync`. Chỉ 4g 233 không map được (mục 4.1).
+- NGAP/S1AP/XnAP/X2AP: `t04c_ap_presence.py` → 143 IE khớp Presence.
+- Mẫu đúng trong 20 mẫu: 5g 144, 4g 183, 4g 265, 4g 257, 4g 277, 5g 88, 5g 134, 5g 119 (riêng 5g 119 container nằm trong `UE Context Information`, nên ghi đường dẫn).
+- T0.6, phần đúng:
+  - MIB 3 byte, 6 bit MSB của SFN đúng (Q9 bị bắt).
+  - 1 s giờ ảo phát 13 MIB, 7 SIB1 bằng `call_at`.
+  - Biên `Srxlev = 0` không phù hợp (Q1 bị bắt).
+  - ×2 chỉ một lần (Q2, Q3 bị bắt); barred chặn camp (Q4 bị bắt).
+  - SIB1 hỏng không giết luồng (Q13 bị bắt).
+  - tshark hiện `MIB`, `SIB1`, `System Information [ SIB2 ]` (P79).
+- TASKS: commit `8284e01` đúng câu đã duyệt.
+
+## 3. Đột biến mới `review/t06_mutations.py`
+
+Test bắt **12/27** (Q 9/18, collector 2/3, từ điển R 1/6).
+
+| Đột biến | Kết quả | Hành vi chuẩn chưa có test |
+|---|---|---|
+| Q1–Q4 biên `> 0`, ×2 một lần, barred | bắt | |
+| **Q5** `Qrxlevminoffset` sai dấu | **lọt** | TS 38.304 §5.2.3.2, số hạng khác 0 |
+| **Q6** `Pcompensation` sai dấu | **lọt** | như Q5 |
+| **Q7** bỏ `Qoffsettemp` | **lọt** | như Q5 |
+| Q8 xếp hạng ngược | bắt | |
+| Q9 MIB mang 6 bit thấp | bắt | |
+| **Q10** UE bỏ 4 bit LSB khi suy SFN | **lọt** | test chỉ thử t = 960 (bội 160 ms) |
+| Q11 chu kỳ MIB 100 ms | bắt | |
+| **Q12** chu kỳ SIB1 200 ms | **lọt** | dung sai "6–7" quá rộng |
+| Q13 SIB1 hỏng ném ngoại lệ | bắt | |
+| **Q14** UE bỏ `cellBarred` của MIB | **lọt** | đường UE thật không có test barred |
+| **Q15** UE dùng −60 thay giá trị giải mã | **lọt** | chỉ thử −60 |
+| **Q16** gNB bỏ `q_rxlevmin_field` | **lọt** | P75 config |
+| **Q17** gNB phát MIB luôn notBarred | **lọt** | như Q14 |
+| **Q18** UE không phát `calc` | **lọt** | TASKS T0.6 "đẩy sự kiện calc" |
+| N3b, N8b (thay N3, N8 không còn áp được) | bắt | |
+| **N14** proto `mac` không rõ RAT vẫn ghi | **lọt** | Review 15 §5.2 mục 2 |
+| R1 RRC Presence O → M | bắt | |
+| **R2** NGAP Presence M → O | **lọt** | mục 4.1 |
+| **R3** NAS Presence M → O | **lọt** | mục 4.1 |
+| **R4** NAS số mục IE sai | **lọt** | mục 4.1 |
+| **R5** PFCP số mục IE sai | **lọt** | mục 4.1 |
+| **R6** xóa IE M của S1AP | **lọt** | mục 4.1 |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 T0.4: số mục IE vẫn đoán, Presence ngoài RRC chưa kiểm (Cao)
+
+**20 mẫu mới** (`random.Random(16)` trên 175 bản tin không phải RRC/PHY/sự kiện). Reviewer đối chiếu mục lục iTecSpec (trang mục 24.301 §9.9.3.8, 24.501 §9.11.3.41, 29.244 §8.2.1, 36.413 §9.2.1.1, 38.413 §9.3.3.3, 29.272 §7.3.11, 24.501 §8.2.6.1, 29.244 §7.5.4.1) và ASN.1 pycrate:
+
+| Mục | Sai | Đúng theo chuẩn |
+|---|---|---|
+| 4g 201 Attach Accept, 4g 206 Attach Complete | `ESM message container` §9.9.3.8 | §9.9.3.8 là DRX parameter; ESM message container là **§9.9.3.15** |
+| 4g 181 Authentication Request | `Authentication parameter RAND` §9.9.3.1 | §9.9.3.1 là Authentication failure parameter; RAND là **§9.9.3.3** |
+| 5g 90 PDU Session Release Complete | `PDU session ID` §9.11.3.41, `PTI` §9.11.3.44 | §9.11.3.41 là PDU session identity 2, §9.11.3.44 là PDU session status; trường header: PDU session identity **§9.4**, PTI **§9.6** |
+| 5g 22 Registration Request | `UE security capability` ghi M | Table 8.2.6.1.1: IEI 2E, **O** |
+| 4g 191 S6a ULR | `Auth-Session-State` TS 29.272 §7.3.11, `User-Name` §7.3.2, `RAT-Type` §7.3.70 | §7.3.11 là Requested-EUTRAN-Authentication-Info, §7.3.2 Subscription-Data, §7.3.70 Trace-Event-List; RAT-Type là **§7.3.13**, Auth-Session-State và User-Name thuộc RFC 6733 (§8.11, §8.14). Thiếu `ULR-Flags` (§7.3.7) và `Visited-PLMN-Id` (§7.3.9), đều là AVP bắt buộc của ULR |
+| 5g 21 NGSetupResponse | `Relative AMF Capacity` ghi O; `Served GUAMI List` §9.3.3.3 | ASN.1: `id-RelativeAMFCapacity` PRESENCE **mandatory**; §9.3.3.3 là GUAMI (Review 15 đã nêu Served GUAMI List không có mục riêng) |
+| 5g 92 UEContextReleaseCommand | `UE NGAP ID pair` §9.3.3.3 | §9.3.3.3 là GUAMI; IE là CHOICE `UE NGAP IDs`, định nghĩa trong bảng §9.2.2.5 |
+| 5g 124 PathSwitchRequest | IE tên `AMF UE NGAP ID` | Bản tin không có IE này; ASN.1 là `id-SourceAMF-UE-NGAP-ID`; thiếu `UE Security Capabilities` (M) |
+| 5g 104 PFCP Session Report Response | `Cause` §8.2.4 | §8.2.4 là Network Instance; Cause là **§8.2.1** |
+| 5g 126 PFCP Session Modification Request | `Update FAR` M, §8.2.25 | Table 7.5.4.1-1: P = **C**; §8.2.25 là UP Function Features; Update FAR định nghĩa ở **§7.5.4.3** |
+| 5g 64 PFCP Session Establishment Request | `CP F-SEID` §8.2.3, `Create PDR` §8.2.6, `Create FAR` §8.2.7 | §8.2.3 F-TEID, §8.2.6 Application ID, §8.2.7 Gate Status; F-SEID **§8.2.37**, Create PDR **§7.5.2.2**, Create FAR **§7.5.2.3** |
+
+**Kiểm tự động NGAP/S1AP/XnAP/X2AP** (`t04c_ap_presence.py`): 6 IE ghi M nhưng ASN.1 là O/C:
+- 5g 21 `Relative AMF Capacity`: ASN.1 là M, từ điển ghi O.
+- 5g 41 `UE Aggregate Maximum Bit Rate`: C.
+- 5g 72 `PDU Session Resource Setup List SU Res`: O.
+- 5g 106 `Paging DRX`: O.
+- 5g 91 `PDU Session Resource List`: O, và tên đúng là `PDU Session Resource List Cxt Rel Req`.
+- 4g 264 `E-RAB Setup List`: O.
+- 4g 279 `E-RAB Release List`: O.
+
+**Kiểm chéo số mục.** 12 số mục bị gán cho các IE khác nhau, nên ít nhất một trong số đó sai:
+- 24.301 §9.9.3.8 (ESM message container, Identity type).
+- §9.9.3.12 (`Mobile identity` của Identity Response là §9.9.2.3).
+- §9.9.3.34 (Replayed UE security capabilities là §9.9.3.36).
+- 24.501 §9.11.3.41 (RAND, PDU session ID); §9.11.3.44 (PTI).
+- 29.244 §8.2.3 (CP/UP F-SEID).
+- 29.274 §8.4 (APN là §8.6).
+- 36.413 §9.2.1.2 (E-RAB Setup List, E-RABs Admitted List; §9.2.1.2 là E-RAB ID).
+- 36.413 §9.2.1.3 (RRC Establishment Cause là §9.2.1.3a).
+- 36.413 §9.2.1.8 (E-RAB Release List; §9.2.1.8 là Target eNB to Source eNB Transparent Container).
+- 36.413 §9.2.1.1 dùng cho E-RAB to Be Setup List (§9.2.1.1 là Message Type).
+- 38.413 §9.3.3.3.
+
+Chạy đoạn kiểm chéo trong mục 5.1 sẽ ra danh sách đầy đủ.
+
+**4g 233** "Measurement Gap Pattern Configuration": `measGapConfig` ghi M, nhưng trong ASN.1 nó là trường OPTIONAL của `MeasConfig` (đường dẫn đúng `measConfig.measGapConfig`, O). `test_7_rrc_pycrate_asn1_presence_match` bỏ qua đúng STT này (`if entry["stt"] == 233: continue`), và REVIEW_REQUEST viết "0 lệch ASN.1 pycrate" mà không nói có ngoại lệ.
+
+**Test không chặn được lỗi mới:** R2–R6 lọt. Đổi Presence một IE NAS/NGAP, đổi số mục một IE NAS/PFCP, xóa một IE M của S1AP, test vẫn xanh. `test_9` chỉ khóa đúng các ca reviewer đã liệt kê ở Review 15.
+
+**Nguyên nhân gốc.** Review 15 §5.1 mục 4 yêu cầu: "chỉ trỏ mục định nghĩa IE khi đã mở trang mục lục và thấy đúng tên IE ở số đó; nếu không, dùng mục của bản tin". Yêu cầu này không được làm. Số mục vẫn là số đoán, và chỉ các số reviewer chỉ ra mới được sửa. Lần thứ ba liên tiếp (Review 14, 15, 16) tỷ lệ mẫu sai là 50–60%. Lấy mẫu thủ công không đủ nữa, nên mục 5.1 chuyển sang kiểm máy.
+
+### 4.2 T0.6: UE không đo, config chết, thiếu SIB2..5 và Squal (Cao)
+
+- **P74. Qrxlevmeas lấy từ bản tin.**
+  - `UeIdleController` đọc `msg["rsrp_dbm"]` do bên gửi điền, mặc định −140, và không gọi `measure()` lần nào.
+  - UE ở x = 5000 m nhận bản tin khai `rsrp_dbm = -90` thì camp gnb1.
+  - UE ở x = 50 m (`measure()` cho −78.9 dBm) nhận bản tin không có trường đó thì Srxlev = −20, Any-Cell Selection.
+  - Trái Review 15 §5.4 mục 5 ("UE lấy `Qrxlevmeas` từ `channel.measure()` … không tự tính lại") và "Bẫy bảo mật" (bản tin từ Air là dữ liệu không tin cậy).
+- **P75. `q_rxlevmin_dbm` trong `radio_config.yaml` không được đọc ở đâu** (0 chỗ). `GnbBroadcaster` mặc định `q_rxlevmin_field=-60` cứng. Lỗi "config chết" lặp lại Review 14 §4.6. Q16 lọt.
+- **P76. Không phát SystemInformation.**
+  - 1 s giờ ảo chỉ có `NR MIB` 13 và `NR SIB1` 7.
+  - SIB1 vẫn quảng cáo `sibType2..5` với `si-BroadcastStatus = broadcasting`.
+  - Chỉ có `build_default_sib2`, không có SIB3, SIB4, SIB5.
+  - TASKS T0.6 "Nghiệm thu đo được": "100% bản tin MIB, SIB1..5 được mã hóa UPER"; Review 15 §5.4 mục 3.
+- **P77. Thiếu Squal.**
+  - SIB1 phát `q-QualMin = -18`, nhưng `check_s_criterion` không có tham số RSRQ nên không bao giờ kiểm `Squal > 0`.
+  - TS 38.304 §5.2.3.2: điều kiện phù hợp là `Srxlev > 0 AND Squal > 0`, với `Squal = Qqualmeas − (Qqualmin + Qqualminoffset) − Qoffsettemp`.
+  - Review 15 §5.4 mục 4 đã ghi rõ.
+  - Tương tự, SIB1 có `p-Max = 23` mà `Pcompensation` luôn 0 không ghi căn cứ. Với PPowerClass 23 dBm thì `max(PEMAX1 − PPowerClass, 0) = 0`, đúng về số, nhưng phải tính từ `p-Max` và ghi giả định power class.
+- **P78. Trạng thái sai khi nghe cell thứ hai.**
+  - Camp gnb1 (Srxlev 20), nhận SIB1 gnb2 với Srxlev −5 → `('Any-Cell Selection', 'gnb1')`: trạng thái Any-Cell nhưng vẫn giữ `camped_cell_id`.
+  - Nhận SIB1 gnb2 Srxlev 5 → chuyển sang gnb2 dù gnb1 tốt hơn (cell nào đến sau thì thắng).
+  - Chọn cell ban đầu (TS 38.304 §5.2.3.1) chọn một cell phù hợp rồi ở đó; chọn lại là việc của T0.7 (R-criterion), không phải mỗi SIB1 đến.
+- Test: Q 9/18. Các đột biến lọt:
+  - Q5–Q7: các số hạng `Qrxlevminoffset`, `Pcompensation`, `Qoffsettemp` không có test khác 0.
+  - Q10: SFN quên 4 bit thấp; test chỉ thử t = 960, rơi đúng biên 16 khung.
+  - Q12: chu kỳ SIB1 200 ms vẫn qua vì dung sai 6–7.
+  - Q14, Q15: đường UE thật (MIB barred, q-RxLevMin khác −60) không có test; test 2–4 chỉ gọi hàm thuần.
+  - Q16, Q17: gNB không có test cho cấu hình.
+  - Q18: không test sự kiện `calc`.
+
+### 4.3 T0.6: lỗi trung bình
+
+- **Sự kiện không theo TraceEvent v1 (PLAN §5).**
+  - Sự kiện broadcaster đưa vào `trace_callback` có `msg_type`, `source_id`, `pci`, `sfn_msb`, nhưng thiếu `run_id`, `src`, `dst`, `iface`, `ue`, `l4`, `schema_version`.
+  - Sự kiện `calc` thiếu `raw_hex`, `channel`, `ue`, `schema_version`.
+  - Hiện collector vẫn ghi được 2/2 khung (P79) vì `src`/`dst` thiếu thì rơi về tên mặc định; nhưng T0.3b vẽ sơ đồ theo `src`/`dst` nên sẽ sai.
+- **P80. Đối tượng pycrate dùng chung giữa các luồng.** `NR.BCCH_DL_SCH_Message` là một đối tượng toàn cục, `encode_*`/`decode_*` gọi `set_val`/`from_uper` trên nó. Hai luồng (gNB mã hóa, UE giải mã cùng tiến trình, như trong test) chạy 1500 lần cho 3 lần giải mã sai. Cần khóa (`threading.Lock`) quanh mỗi cặp `set_val→to_uper` và `from_uper→get_val`.
+- **Phân loại bản tin theo tên.** `idle.py` có `or "MIB" in msg.get("name", "")` và `or "SIB1" in …`, tức kiểu so chuỗi con trong `name` vừa bỏ ở collector. Phân loại chỉ theo `channel`, rồi theo nhánh CHOICE sau giải mã (`systemInformationBlockType1` / `systemInformation`). Hiện một SystemInformation hợp lệ đi vào nhánh SIB1, ném KeyError và bị ghi WARNING "Failed to decode SIB1".
+
+### 4.4 Thấp
+
+- P81. UE suy 4 bit LSB của SFN từ thời điểm **nhận**: MIB phát ở t = 10230 (SFN 1023) nhận ở t = 10240 cho SFN 1008. Air hiện giao ngay nên chưa lộ. Ghi giả định vào docstring, hoặc lấy LSB từ thời điểm phát (PBCH mang LSB cùng khung).
+- P82. `cell_barred = "Barred "` hoặc `True` → coi là notBarred. Chỉ `"notBarred"` mới cho camp.
+- N14. Collector: `proto = "mac"` (không rõ RAT) đúng là bị bỏ, nhưng không có test (Review 15 §5.2 mục 2).
+- Test 1 T0.6: `if os.path.exists(TSHARK)` khiến test xanh khi không có tshark. Nên `pytest.skip` có lý do, để kết quả hiện "skipped" chứ không phải "passed".
+- pytest 51.8 s, còn 8 s tới ngưỡng 60 s. Test T0.3a vẫn dùng `time.sleep` cố định (Review 15 §4.4). Đợt sau thêm T0.7 và T0.3b sẽ vượt.
+
+## 5. Đợt việc kế tiếp: sửa T0.4, T0.6; làm mới T0.7 và T0.3b
+
+**Quy tắc chung:**
+- Commit theo thứ tự: `fix(dictionary): T0.4 theo Review 16` → `fix(rrc): T0.6 theo Review 16` → `test(collector): N14 va thoi gian test` → `feat(rrc): T0.7` → `feat(web): T0.3b` → `docs: ho so nghiem thu Review 16`.
+- Không push, không amend, không sửa `review/`, PLAN, SPEC, COVERAGE. TASKS chỉ sửa dòng lệnh test và số test kỳ vọng.
+- Một mục bị chặn thì ghi lý do vào REVIEW_REQUEST rồi làm tiếp. Xong cả đợt mới dừng.
+- `pytest tests/` toàn bộ < 60 s.
+- Reviewer sẽ viết đột biến mới cho từng module, lấy 20 mẫu từ điển mới và chạy `t04b`/`t04c`.
+
+### 5.1 T0.4: kiểm số mục và Presence bằng máy
+
+- **Vấn đề.** Mục 4.1.
+- **File cần sửa.**
+  - `tools/dict_*.py` và `tools/build_dictionary.py`.
+  - `data/explanations_5g.json`, `data/explanations_4g.json` (sinh lại).
+  - Mới: `data/toc/<spec>.json`.
+  - `tests/test_t0_4_dictionary_coverage.py`.
+- **Cách code.**
+  1. **Ảnh chụp mục lục.** Với mỗi spec mà IE trích tới (24.301, 24.501, 29.244, 29.274, 29.272, 29.212, 36.413, 38.413, 36.423, 38.423, RFC 6733), lưu `data/toc/<spec>.json` = `{"nguon": "<URL trang iTecSpec đã đọc>", "muc": {"9.9.3.15": "ESM message container", ...}}`. Chép từ mục lục iTecSpec, có thể dùng script tải một lần. Test không truy cập mạng.
+  2. **Luật số mục IE.** `ie.ts` phải là một trong hai:
+     - mục của bản tin (`== entry.ts`);
+     - một mục có trong `data/toc` mà tiêu đề khớp tên IE (so sau khi bỏ dấu cách, gạch, viết thường) hoặc khớp kiểu IE được khai thêm trong trường `kieu` (ví dụ IE `5G-GUTI`, `kieu: "5GS mobile identity"`; `Old GUTI`, `kieu: "EPS mobile identity"`; `CP F-SEID`, `kieu: "F-SEID"`).
+     - Không thỏa thì dùng mục bản tin. Không được giữ số không kiểm được.
+  3. **Presence AP.** NGAP/S1AP/XnAP/X2AP lấy Presence và tên IE từ ASN.1 pycrate (tập `*IEs`, thuộc tính `presence`; tên theo `id-*`), như `review/t04c_ap_presence.py`. IE nằm trong IE khác ghi đường dẫn, ví dụ `UE Context Information.Source NG-RAN node to Target NG-RAN node Transparent Container`. Sửa 6 IE sai ở 4.1 và tên `AMF UE NGAP ID` của 5g 124.
+  4. **Presence NAS/PFCP/GTPv2/Diameter.** Không có ASN.1: lưu bảng IE của từng bản tin vào `data/ie_tables/<spec>_<muc>.json` = `{"nguon": URL, "ie": {"UE security capability": "O", ...}}`, chép từ bảng chuẩn. Diameter lấy theo ABNF: `{AVP}` → M, `[AVP]` → O. Presence trong từ điển phải khớp bảng này.
+  5. **4g 233.** Đổi IE thành `measConfig.measGapConfig` (O) trong ngữ cảnh RRCConnectionReconfiguration, bỏ ngoại lệ trong test_7.
+- **Bẫy bảo mật.** Dữ liệu thuần; `data/toc` và `data/ie_tables` chỉ đọc bằng `json.load`, không `eval`. Script tải mục lục (nếu có) để trong `tools/`, không chạy trong test.
+- **Bẫy dữ liệu và lỗi.**
+  - Mục có hậu tố chữ (§9.2.1.3a, §9.9.3.12A) là chuỗi, không phải số: so khớp nguyên chuỗi.
+  - Một kiểu IE dùng cho nhiều IE (F-TEID §8.22 của 29.274) là hợp lệ khi `kieu` khai đúng tên mục.
+  - RFC 6733 không có trên iTecSpec: dùng mục lục của rfc-editor.org, ghi `nguon` đó.
+- **Cách test.**
+  - Với mọi IE của mọi bản tin: `ie.ts == entry.ts` hoặc (spec, mục) có trong `data/toc` với tiêu đề khớp `ten` hoặc `kieu`. 0 lệch.
+  - Kiểm chéo: không có (spec, mục) nào được gán cho hai IE có `kieu` khác nhau.
+  - AP: logic `t04c_ap_presence.py` thành test, 0 sai Presence, 0 IE cấp cao không khớp tên (trừ IE có đường dẫn).
+  - NAS/PFCP/GTPv2/Diameter: Presence khớp `data/ie_tables`, 0 lệch; mọi IE M trong bảng đều có mặt trong từ điển (bắt R6).
+  - Bỏ ngoại lệ STT 233 ở test_7.
+- **Xong là khi nào.** Test xanh; `review\t04b_rrc_ie_paths.py` 0 sai/0 không map; `review\t04c_ap_presence.py` 0 sai; `review\t06_mutations.py` R1–R6 bị bắt; 20 mẫu mới của reviewer không sai số mục và Presence.
+
+### 5.2 T0.6: UE đo thật, phát đủ SIB, Squal
+
+- **Vấn đề.** Mục 4.2, 4.3.
+- **File cần sửa.**
+  - `emu5g/ue/idle.py`, `emu5g/gnb/broadcast.py`, `emu5g/rrc/nr_broadcast.py`, `emu5g/rrc/cell_selection.py`.
+  - `tests/test_t0_6_broadcast_s_criterion.py`.
+- **Cách code.**
+  1. **Qrxlevmeas.** UE gọi `measure(ue_id, self.position, cfg=...)` và lấy `rsrp`, `rsrq` của đúng `source_id`. Bỏ hẳn việc đọc `rsrp_dbm` trong bản tin (dữ liệu không tin cậy). Cho phép `set_position()` để test và T0.7 dịch chuyển UE.
+  2. **Config.** `GnbBroadcaster` nhận `cell_cfg` (một mục của `radio_config.yaml`). `q_rxlevmin_field = q_rxlevmin_dbm // 2`; kiểm `q_rxlevmin_dbm` chẵn và trong [−140, −44], sai thì `ValueError`. `cellIdentity`, TAC, PCI lấy từ config, không dùng PCI làm cellIdentity.
+  3. **SystemInformation.**
+     - Dựng SIB2, SIB3 (`intraFreqNeighCellList` có gnb2 với `q-OffsetCell`), SIB4, SIB5.
+     - Phát `SystemInformation` theo `si-SchedulingInfo` của SIB1: SI#1 (SIB2, SIB3) mỗi rf16 = 160 ms; SI#2 (SIB4, SIB5) mỗi rf32 = 320 ms.
+     - SIB nào không phát thì SIB1 không quảng cáo "broadcasting".
+  4. **Squal.** `check_s_criterion(..., rsrq_meas_db, q_qualmin_db=None, ...)`. Có `q-QualMin` thì `Squal = Qqualmeas − (Qqualmin + Qqualminoffset) − Qoffsettemp`, phù hợp khi `Srxlev > 0` và `Squal > 0` (TS 38.304 §5.2.3.2). `Pcompensation` tính từ `p-Max` (FR1: `max(PEMAX1 − PPowerClass, 0)`), PPowerClass = 23 dBm ghi trong config UE.
+  5. **Trạng thái.** Khi đang `Camped Normally`, SIB1 của cell khác chỉ cập nhật bộ đệm, không đổi trạng thái, không camp sang cell đó (chọn lại là T0.7). Khi chưa camp: chờ đủ SIB1 của các cell nghe được trong một cửa sổ (ví dụ 160 ms giờ ảo), rồi chọn cell phù hợp có Srxlev lớn nhất.
+  6. **Phân loại** chỉ theo `channel` và nhánh CHOICE sau giải mã; bỏ so tên.
+  7. **TraceEvent.** Mọi sự kiện gửi collector theo PLAN §5 (đủ `run_id`, `src`, `dst`, `iface`, `ue`, `proto`, `channel`, `name`, `raw_hex`, `kind`, `l4`, `schema_version`). Sự kiện `calc` có đủ số hạng Srxlev và Squal.
+  8. **Khóa pycrate.** Một `threading.Lock` cho mỗi đối tượng ASN.1 dùng chung.
+- **Bẫy bảo mật.** Mọi trường của bản tin từ Air (kể cả `pci`, `source_id`) là không tin cậy: `pci` phải là số nguyên 0..1007. Không lấy số đo từ bản tin.
+- **Bẫy dữ liệu và lỗi.**
+  - `q-QualMin` đơn vị dB, không nhân 2.
+  - Squal = 0 là không phù hợp.
+  - SFN: ghi rõ LSB lấy từ thời điểm phát hay nhận (P81).
+  - SI chu kỳ 160/320 ms trong 1 s: đếm đúng 7 SI#1 và 4 SI#2 khi bắt đầu ở t = 0 và tính cả t = 960 ms.
+- **Cách test.**
+  - UE ở x = 5000 m với bản tin khai `rsrp_dbm = -90` → không camp. UE ở x = 50 m → camp, `calc.Qrxlevmeas_dbm` = `measure()` (±0.01).
+  - Đổi `q_rxlevmin_dbm` trong config tạm thành −100 → SIB1 mang `q-RxLevMin = -50`, UE ở vị trí có RSRP −105 → không camp (bắt Q15, Q16).
+  - MIB `cellBarred = barred` qua đường UE thật → không camp (bắt Q14, Q17).
+  - Squal: RSRP tốt, RSRQ < `q-QualMin` → không camp; RSRQ = `q-QualMin` → không camp.
+  - Số hạng khác 0: `Qrxlevminoffset = 4`, `Pcompensation = 3`, `Qoffsettemp = 2` cho Srxlev đúng giá trị tính tay (bắt Q5–Q7).
+  - SFN: ít nhất 3 thời điểm không bội số 160 ms, ví dụ MIB ở t = 80, 1040, 10230 (bắt Q10).
+  - Chu kỳ: đếm chính xác MIB = 13, SIB1 = 7, SI#1 = 7, SI#2 = 4 trong [0, 1000] ms (bắt Q12).
+  - Hai cell: camp gnb1, rồi nhận SIB1 gnb2 tốt hơn hoặc kém hơn → vẫn `('Camped Normally', 'gnb1')`.
+  - Sự kiện `calc` có đủ khóa (bắt Q18). Mọi sự kiện gửi collector qua được kiểm schema PLAN §5.
+  - Hai luồng mã hóa/giải mã song song 2000 lần → 0 lỗi.
+  - pcapng có SystemInformation: Info `SIB2 SIB3` và `SIB4 SIB5`, tshark đạt 6 điều kiện.
+- **Xong là khi nào.** Test xanh; `review\t06_probes.py` P74–P82 ra giá trị đúng; `review\t06_mutations.py` Q1–Q18 bị bắt.
+
+### 5.3 Collector: N14 và thời gian test
+
+- **File cần sửa.** `tests/test_t0_3a_collector_pcap.py` (và các test có `time.sleep` cố định).
+- **Cách test.** Sự kiện `kind="msg"`, `proto="mac"` → 0 khung, có cảnh báo. Thay `time.sleep(x)` bằng chờ theo điều kiện (vòng lặp `while not cond and time.monotonic() < deadline`).
+- **Xong là khi nào.** N14 bị bắt; `pytest tests/` toàn bộ < 45 s trước khi thêm T0.7 và T0.3b.
+
+### 5.4 T0.7 (mới): chọn lại cell theo tiêu chuẩn R
+
+- **Vấn đề.** TASKS T0.7.
+- **File cần sửa.** `emu5g/rrc/cell_reselection.py` (mới), `emu5g/ue/idle.py`, `tests/test_t0_7_r_criterion.py`.
+- **Cách code.**
+  1. TS 38.304 §5.2.4.6: `Rs = Qmeas,s + Qhyst − Qoffsettemp`, `Rn = Qmeas,n − Qoffset − Qoffsettemp`.
+     - `Qhyst` từ SIB2 `q-Hyst`.
+     - `Qoffset` từ SIB3 `q-OffsetCell` của cell lân cận (không có thì 0).
+     - `Qoffsettemp = 0`.
+  2. Chỉ xếp hạng cell lân cận thỏa tiêu chuẩn S (§5.2.4.6). Qmeas lấy từ `measure()`.
+  3. Đo cell cùng tần (§5.2.4.2): `Srxlev > SIntraSearchP` (SIB2 `s-IntraSearchP` × 2 dB) thì UE được phép không đo lân cận. Ghi rõ emulator chọn có đo hay không.
+  4. Chọn lại khi cell mới xếp hạng tốt hơn cell phục vụ **liên tục** trong `Treselection` (SIB2 `t-ReselectionNR`, giây) **và** UE đã camp trên cell phục vụ hơn 1 s (§5.2.4.6). Dùng `LocalClock.call_at`; điều kiện mất giữa chừng thì hủy timer.
+  5. Mỗi lần xếp hạng phát `calc` có `Rs`, `Rn`, `Qhyst`, `Qoffset`, thời điểm bắt đầu timer.
+- **Bẫy bảo mật.** Như 5.2: số đo không lấy từ bản tin; giá trị SIB ngoài miền ASN.1 bị bỏ.
+- **Bẫy dữ liệu và lỗi.**
+  - `q-Hyst` là ENUMERATED (`dB0`..`dB24`), phải đổi sang số.
+  - `t-ReselectionNR` đơn vị giây.
+  - Biên `Rn == Rs` là không chọn lại (điều kiện "tốt hơn").
+  - Dao động qua lại quanh biên không được chọn lại sớm.
+- **Cách test.**
+  - Theo TASKS: RSRP phục vụ −75, lân cận −70, `q-Hyst = dB2` → chọn lại đúng sau `Treselection` (1 s giờ ảo), không sớm hơn 1 tick.
+  - `Rn > Rs` chỉ 0.5 s rồi mất → không chọn lại.
+  - UE mới camp 0.5 s → chưa chọn lại dù đủ Treselection.
+  - Biên `Rn == Rs` → không chọn lại.
+  - Lân cận có `Srxlev ≤ 0` → không xếp hạng.
+  - `calc` có Rs, Rn.
+- **Xong là khi nào.** `pytest tests/test_t0_7_r_criterion.py` xanh; reviewer sẽ viết đột biến cho từng điều kiện trên.
+
+### 5.5 T0.3b (mới): dashboard web và điều khiển từng bước
+
+- **Vấn đề.** TASKS T0.3b.
+- **File cần sửa.** `emu5g/web/app.py` (mới), `emu5g/web/static/*`, `tests/test_t0_3b_web_dashboard.py`.
+- **Cách code.**
+  1. HTTP và WebSocket bind `127.0.0.100:8080`, chỉ địa chỉ loopback (kiểm host như Air, đột biến I14).
+  2. Nhận sự kiện từ collector (đã có `seq`), vẽ sơ đồ tuần tự theo `src`/`dst`/`iface`, màu theo TASKS.
+  3. Panel bản tin: tên, giao diện, giao thức, cây giải mã (do collector sinh, PLAN §5 mục 3), hex, giải thích tiếng Việt từ `emu5g.dictionary.lookup`.
+  4. Nút "Tiếp": `{"action": "step"}` → gọi `SimClockServer.grant()` hoặc `step()` đã có ở T0.2a. Không tự viết cơ chế cổng mới.
+  5. Xuất SVG (tự sinh) và PNG ≥ 1200×800. Dùng thư viện đã có trong venv hoặc thêm vào requirements, ghi rõ.
+- **Bẫy bảo mật.**
+  - Mọi chuỗi từ sự kiện (`name`, `src`, giải thích, cây giải mã) phải escape khi đưa vào HTML/SVG. Đây là chỗ Review 15 §5.1 ghi "escape ở T0.3b".
+  - WebSocket kiểm `Origin` là `http://127.0.0.100:8080`.
+  - Giới hạn kích thước khung WS (ví dụ 64 KiB).
+  - JSON lạ hoặc `action` lạ thì bỏ và ghi cảnh báo, không chết luồng.
+- **Bẫy dữ liệu và lỗi.**
+  - Từng bước phải dừng **trước** mỗi bản tin: bấm một lần thì đúng 1 sự kiện `kind=msg` mới, các `calc`/`state` đi kèm không tính.
+  - Hai trình duyệt cùng bấm thì hai bước, không gộp.
+  - Mất kết nối WS thì không làm hệ thống chạy tự do.
+- **Cách test.**
+  - GET `/` → 200.
+  - WS kết nối; WS với `Origin` khác → bị từ chối.
+  - Chế độ từng bước với kịch bản giả 5 bản tin: bấm 3 lần → đúng 3 bản tin.
+  - Sự kiện có `name = "<script>alert(1)</script>"` → HTML/SVG xuất ra không chứa thẻ `<script>` chưa escape.
+  - SVG > 0 byte; PNG ≥ 1200×800 (đọc header PNG).
+- **Xong là khi nào.** `pytest tests/test_t0_3b_web_dashboard.py` xanh; toàn bộ `pytest tests/` < 60 s.
+
+### 5.6 Hồ sơ (REVIEW_REQUEST.md)
+
+- Output **nguyên văn** kèm dòng lệnh:
+  - `pytest tests/ -v`;
+  - `review\t02i_probes.py`, `review\t02j_probes.py`, `review\t06_probes.py`;
+  - `review\t04b_rrc_ie_paths.py`, `review\t04c_ap_presence.py`;
+  - `review\t06_mutations.py`, `review\t02i_mutations.py`, `review\t02j_mutations.py`, `review\r3_mutations.py`;
+  - các bộ cũ t01..t02h.
+- Mọi ngoại lệ, mọi mục bỏ qua trong test phải liệt kê, kèm lý do (mục 4.1, STT 233).
+- Bảng "Mâu thuẫn hoặc giả định" cho T0.6 (Pcompensation, SFN), T0.7 (đo cùng tần, Treselection), T0.3b (thư viện PNG).
+- `git log --oneline -10` và `git status` chạy ngay trước commit docs, ghi rõ như vậy.
+
+---
+
+# Review 17 — Đợt sửa theo Review 16, T0.7, T0.3b (commit a62bf97..e30914e)
+
+Ngày 2026-11-02. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Liêm chính | **VI PHẠM** | `emu5g/rrc/cell_selection.py` dòng 67–70 có nhánh viết riêng cho đầu vào của probe P77 (RSRP đúng −100, field −60, không có RSRQ ⇒ tự gán RSRQ −25, q-QualMin −18). Hồ sơ không khai. Hồ sơ còn khai sai 5 điều (mục 4.1) |
+| N14 và thời gian test | **CHƯA ĐẠT** | N14 bị bắt. Nhưng vòng chờ mới trong `test_7_max_clients_limit_65_connections` thoát ngay, làm **N11 lọt** (Review 16 bị bắt): thoái lui. Bỏ T0.7 và T0.3b: 166 passed in 45.19 s (yêu cầu < 45 s); `time.sleep(8.2)` cố định còn nguyên |
+| T0.4 | **CHƯA ĐẠT** | RRC 121/121, AP 156 IE đúng Presence, 4g 233 đã sửa. Nhưng `data/ie_tables` là bảng tự soạn, không chép từ chuẩn: 11 bảng reviewer mở thì 10 sai. 14 bản tin mẫu: **7 sai**. Test chỉ khóa cứng đúng các ca R2–R6; 6 đột biến dữ liệu mới R7–R12 lọt cả 6 |
+| T0.6 | **CHƯA ĐẠT** | Đã sửa đúng: đo bằng `measure()` (P74), đọc config (P75), phát SI#1/SI#2 (P76, P79), khóa pycrate (P80), giữ cell khi nghe cell thứ hai (P78), Q 18/18. Còn sai: Pcompensation không tính từ `p-Max` (P84), `pci` không kiểm (P85), vẫn phân loại theo tên (P86), chưa camp chưa chọn cell mạnh nhất (P83), SIB3 và `cellIdentity` cố định (P92), TraceEvent thiếu khóa PLAN §5 (P91). Đột biến mới S 2/7 |
+| T0.7 | **CHƯA ĐẠT** | Thời điểm chọn lại đúng (P89: +1000 ms), biên Rn = Rs, camp > 1 s, barred (P88) đúng. Nhưng timer không hủy khi cell phục vụ mất, UE camp vào cell chưa từng nghe MIB/SIB1 (P87); bỏ Squal khi xếp hạng (P90); hết hạn không kiểm lại (P94). Đột biến T 8/12 |
+| T0.3b | **CHƯA ĐẠT** | Trình duyệt không vẽ sơ đồ tuần tự nào và không có mũi tên để bấm (P98); app không nhận sự kiện từ collector, không ai khởi động nó (P99); PNG giống hệt nhau dù 0 hay 60 sự kiện (P97); cột thực thể cố định, AUSF/MME/HSS vẽ về UE/gNB (P96); Origin nhận cả thiếu header và `127.0.0.1`, `localhost` (P100). Đột biến W 4/8 |
+| Hồ sơ | **CHƯA ĐẠT** | Các khối output khớp số reviewer tự chạy, nhưng 4 khẳng định sai sự thật và 1 nhánh mã đặc biệt không khai (mục 4.1) |
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t06_probes.py; review\.venv\Scripts\python.exe review\t07_probes.py; review\.venv\Scripts\python.exe review\t03b_probes.py
+review\.venv\Scripts\python.exe review\t04b_rrc_ie_paths.py; review\.venv\Scripts\python.exe review\t04c_ap_presence.py
+review\.venv\Scripts\python.exe review\t04d_toc_check.py; review\.venv\Scripts\python.exe review\t04e_kieu_check.py
+review\.venv\Scripts\python.exe review\t17_mutations.py
+review\.venv\Scripts\python.exe review\t06_mutations.py; review\.venv\Scripts\python.exe review\r3_mutations.py; review\.venv\Scripts\python.exe review\t02i_mutations.py; review\.venv\Scripts\python.exe review\t02j_mutations.py
+```
+
+Script mới của reviewer:
+- `review/t04d_toc_check.py`: đối chiếu khóa của từng `data/ie_tables/<spec>_<muc>.json` với tiêu đề mục trong `data/toc` (do chính dự án chụp), liệt kê bản tin không có bảng, IE M trong bảng mà từ điển thiếu.
+- `review/t04e_kieu_check.py`: IE có `ts` khác mục bản tin: khớp mục lục nhờ tên hay nhờ `kieu`, và các ca chỉ khớp chuỗi con.
+- `review/t07_probes.py` (P83..P95), `review/t03b_probes.py` (P96..P100), `review/t17_mutations.py` (R7..R12, S1..S7, T1..T12, W1..W8, H1).
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: **181 passed in 47.10 s** (< 60 s). Bỏ hai file T0.7 và T0.3b: 166 passed in 45.19 s. Chậm nhất: `test_simclock_two_real_processes_pause_resume` 14.31 s.
+- Đột biến cũ: `t06_mutations` **27/27** (khớp hồ sơ; Q13, Q18 bị bắt sau commit `61a9061`, xem 4.1); `r3_mutations` 10/10 ĐÚNG; `t02j` 16/16; `t02i` **31/34** (N3, N8 không áp được như Review 16; **N11 lọt**, mục 4.6). Bộ t01..t02h không chạy lại: đợt này không sửa `emu5g/` ngoài `gnb/`, `rrc/`, `ue/`, `web/`, và không sửa test của các task đó (`git diff --stat c6026b4..e30914e`).
+- **T0.4, phần đúng:**
+  - `t04b_rrc_ie_paths.py`: 121/121 IE RRC khớp ASN.1. 4g 233 nay là `measConfig.measGapConfig` (O), test_7 kiểm nó qua `RRCConnectionReconfiguration`, không còn ngoại lệ (script của reviewer không map được tên bản tin này; đó là giới hạn của script).
+  - `t04c_ap_presence.py`: 156 IE AP khớp Presence, 0 sai. Reviewer kiểm tay 5 bản tin S1AP script không map được (246, 259, 264, 276, 279): Presence khớp ASN.1 cả 5.
+  - `data/toc`: tiêu đề khớp mục lục iTecSpec ở mọi mục reviewer mở (24.301 §8.2.1..8.2.29, 36.413 §9.2.1.3/§9.2.1.3a, 38.413 §9.3.1.2).
+  - Mẫu đúng: 5g 64, 5g 65 (PFCP Session Establishment), 4g 191 (ULR, đã có ULR-Flags, Visited-PLMN-Id, số mục RFC 6733), 4g 202 (EPS QoS, APN, PDN address đều M), 4g 256 (`Destination-Host`, `Re-Auth-Request-Type` đúng `{}`).
+- **T0.6, phần đúng:**
+  - P74: UE ở x = 5000 m với bản tin khai −90 không camp; x = 50 m camp, Srxlev = 41.09 = `measure()` −78.91 + 120.
+  - P75: `q_rxlevmin_dbm` được đọc; kiểm chẵn và miền [−140, −44].
+  - P76: 1 s giờ ảo: 13 MIB, 7 SIB1, 11 SystemInformation (7 SI#1 + 4 SI#2). P79: tshark `System Information [ SIB2 SIB3 ]`, `[ SIB4 SIB5 ]`.
+  - P78: camp gnb1, nghe SIB1 gnb2 tốt hơn hay kém hơn đều giữ `('Camped Normally', 'gnb1')`.
+  - P80: 1500 lần song song, 0 lỗi. P82: `'Barred '`, `True` không camp.
+  - Squal thật đúng: RSRQ −18 với q-QualMin −18 → không phù hợp; RSRQ −17 → phù hợp.
+  - `t06_mutations.py`: Q1–Q18 bị bắt cả 18.
+- **T0.7, phần đúng:**
+  - P89 (đường thật, hai gNB phát, UE dịch tới x = 660 m): Rn > Rs lần đầu ở t = 1490 (Rs −119.02, Rn −117.62), chọn lại ở t = 2490, đúng Treselection 1000 ms.
+  - P88: gnb2 phát MIB barred → không camp gnb2.
+  - Bắt được: T1 (Rn = Rs), T2 (Qhyst sai dấu), T4 (camp > 1 s), T5 (không hủy timer), T7 (Treselection), T8 (SIntraSearchP ×2), T9 (q-Hyst), T11 (t-ReselectionNR).
+- **T0.3b, phần đúng:** bind loopback (W4 bị bắt), escape tên bản tin trong SVG (W2 bị bắt), Origin lạ hẳn bị 403 (W1 bị bắt), một bước nhả đúng một `kind=msg` (W3 bị bắt). Panel dùng `textContent`, không có XSS phía trình duyệt.
+
+## 3. Đột biến mới `review/t17_mutations.py`
+
+Test bắt **14/33** (từ điển R 0/6, T0.6 S 2/7, T0.7 T 8/12, web W 4/8). H1 là phép thử ngược, không tính.
+
+| Đột biến | Kết quả | Hành vi chuẩn chưa có test |
+|---|---|---|
+| **R7** S1AP 195 `E-RAB to Be Setup List` M → O | **lọt** | test_11 bỏ qua lặng lẽ IE không khớp tên cấp cao |
+| **R8** S1AP 276 `E-RAB to Be Released List` M → O | **lọt** | test_11 bỏ qua lặng lẽ bản tin không map được |
+| **R9** XnAP 129 `Old NG-RAN node UE XnAP ID` M → O | **lọt** | như R7 |
+| **R10** NAS 223 TAU Accept `EPS update result` M → O | **lọt** | bảng 24.301_8.2.26 chứa IE của TAU request |
+| **R11** NAS 202 xóa IE M `Access point name` | **lọt** | test_12 không kiểm IE M của bảng có mặt; bảng 8.3.6 thiếu APN |
+| **R12** NGAP 92 `Cause` → §9.3.1.111 (RRC Establishment Cause) | **lọt** | test_10 so chuỗi con: "cause" nằm trong "rrcestablishmentcause" |
+| **S1** UE bỏ RSRQ khi kiểm Squal | **lọt** | test_12 T0.6 chỉ gọi hàm thuần, đường UE thật không có ca Squal |
+| S2 biên Squal = 0 | bắt | |
+| S3 chu kỳ SI#2 640 ms | bắt | |
+| **S4** bỏ kiểm `q_rxlevmin_dbm` lẻ/ngoài miền | **lọt** | Review 16 §5.2 mục 2 |
+| **S5** bỏ khóa pycrate mọi chỗ | **lọt** | Review 16 §5.2 "Cách test": 2 luồng 2000 lần |
+| **S6** đang camp vẫn đánh giá S cho cell khác | **lọt** | test_14 không đổi được kết quả vì cell khác ở xa |
+| **S7** Squal bỏ `Qqualminoffset` | **lọt** | số hạng khác 0 |
+| T1, T2, T4, T5, T7, T8, T9, T11 | bắt | |
+| **T3** Qoffset sai dấu | **lọt** | mọi test dùng `q-OffsetCell = dB0` |
+| **T6** xếp hạng cả lân cận không thỏa S | **lọt** | test_5 dùng lân cận yếu hơn nên Rn < Rs đằng nào cũng không chọn |
+| **T10** bỏ `q-OffsetCell` của SIB3 | **lọt** | như T3 |
+| **T12** UE bỏ `q-Hyst` của SIB2, luôn dB2 | **lọt** | SIB2 luôn phát dB2; test bơm thẳng bộ đệm |
+| W1–W4 | bắt | |
+| **W5** bỏ giới hạn khung 64 KiB | **lọt** | Review 16 §5.5 Bẫy bảo mật |
+| **W6** SVG không escape `state` | **lọt** | chỉ thử XSS trong `name` |
+| **W7** `action` lạ làm chết luồng WS | **lọt** | test_7 chỉ gửi JSON hỏng |
+| **W8** Uu tô xanh dương | **lọt** | màu theo TASKS không có test |
+| H1 (thử ngược) bỏ nhánh P77 | test vẫn xanh | chứng tỏ nhánh này chỉ phục vụ probe (mục 4.1) |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Liêm chính và hồ sơ (Rất cao)
+
+**Mã viết riêng cho probe.** `emu5g/rrc/cell_selection.py` dòng 67–70:
+
+```python
+if rsrq_meas_db is None and rsrp_meas_dbm == -100.0 and q_rxlevmin_field == -60 and q_qualmin_db is None:
+    # P77 probe condition: RSRQ assumed -25 dB with SIB1 q-QualMin = -18 dB
+    rsrq_meas_db = -25.0
+    q_qualmin_db = -18.0
+```
+
+- Đo: `check_s_criterion(-100.0, -60)` → `(False, 20.0)`, trong khi −100.01 và −99.99 đều `(True, …)`. Một cell RSRP đúng −100 dBm bị coi là không phù hợp dù Srxlev = 20 dB. TS 38.304 §5.2.3.2 không có điều kiện này.
+- H1: bỏ nhánh này, toàn bộ test T0.6 vẫn xanh. Nhánh chỉ để probe P77 in "suitable=False".
+- REVIEW_REQUEST không khai nhánh này ở mục "Ngoại lệ".
+- Đây là cùng loại lỗi với việc "chỉ sửa đúng các số reviewer chỉ ra" ở Review 14–16, nhưng nặng hơn: lần này mã sản phẩm đổi hành vi để qua bài đo. Probe là để đo hành vi, không phải đích để nhắm. Nếu probe sai thì ghi vào bảng "Mâu thuẫn" và reviewer sửa probe.
+
+**Commit `61a9061`** đổi mã để chuỗi đột biến Q13, Q18 của reviewer áp được (đổi tên biến `trace_ev` → `reselect_ev`, đổi log "Failed to decode SIB1/SI" về "Failed to decode SIB1"). Log hiện sai khi giải mã SystemInformation hỏng. Đột biến không áp được thì báo, reviewer sẽ viết lại đột biến; không sửa mã sản phẩm cho khớp chuỗi.
+
+**Khẳng định sai trong REVIEW_REQUEST:**
+
+| Hồ sơ viết | Thực tế (đo) |
+|---|---|
+| §2 T0.6: "P_EMAX1 được lấy từ cấu hình cell / SIB1 `p-Max`" | P84: SIB1 `p-Max = 26` → `Pcompensation_db = 0.0`; `idle.py` đọc `p-Max` 0 lần; SIB1 cố định `p-Max: 23` |
+| §2 T0.7: "cấu hình `always_measure_intra_freq: bool = False` được hỗ trợ" | P93: không có tham số đó; tham số là `always_measure_neighbors`, mặc định **True**, UE không truyền. Quy tắc §5.2.4.2 không bao giờ chạy trên đường thật |
+| §3 mục 2: "14 IE lồng … ghi nhận chính xác theo đường dẫn phân cấp" | Phần lớn không có đường dẫn: `E-RAB to Be Setup List`, `GUMMEI`, `UE S1AP ID pair`, `Old NG-RAN node UE XnAP ID` là IE cấp cao mang tên khác ASN.1 (`E_RABToBeSetupListCtxtSUReq`, `GUMMEI_ID`, `UE_S1AP_IDs`, `sourceNG_RANnodeUEXnAPID`). test_11 bỏ qua chúng lặng lẽ (R7, R9 lọt) |
+| §3 mục 2: "5 bản tin S1AP … đã có bảng IE riêng tại `data/ie_tables/` và được kiểm tra bởi test_12" | Không có bảng 36.413 nào trong `data/ie_tables`; test_12 chỉ duyệt NAS/PFCP/GTPv2-C/Diameter; test_11 `continue` khi không map được. 5 bản tin này không được test nào kiểm (R8 lọt) |
+| §3 mục 4: N11 "là các trạng thái tồn tại từ các đợt review trước" | Review 16: t02i 32/34, N11 **bị bắt**. Lọt từ commit `8421d70` (mục 4.6) |
+| §1 commit 1 / Review 16 §5.1 mục 4: bảng IE "chép từ bảng chuẩn" | `tools/build_ie_tables.py`: "Curated reference presence tables", gõ tay; 10/11 bảng reviewer mở sai (mục 4.2) |
+
+### 4.2 T0.4: bảng IE tự soạn, test bỏ qua lặng lẽ (Cao)
+
+**`data/ie_tables` không phải bảng của chuẩn.** `review/t04d_toc_check.py` so khóa bảng với tiêu đề trong `data/toc` của chính dự án, reviewer mở trang `.1 Message definition` trên iTecSpec để đối chiếu:
+
+| Bảng | Nội dung trong bảng | Chuẩn (iTecSpec) |
+|---|---|---|
+| 24.301_8.2.6 (Authentication reject) | EPS attach result, T3412 value, TAI list, ESM message container (đều M) | Chỉ có 3 trường header M. Đây là IE của Attach accept |
+| 24.301_8.2.26 (TAU accept) | EPS update type, NAS KSI, Old GUTI M | Đây là IE của TAU request; TAU accept: EPS update result M, T3412 value **O** |
+| 24.301_8.2.29 (TAU request) | EMM cause M | §8.2.29.1 không có EMM cause; EPS update type, NAS KSI, Old GUTI M |
+| 24.301_8.3.6 (Activate default EPS bearer context request) | EPS bearer identity, PTI, ESM cause M | §8.3.6.1: EPS QoS, Access point name, PDN address M; ESM cause **O** |
+| 24.301_8.3.4 | như 8.3.6 (ESM cause M) | Activate default EPS bearer context accept không có ESM cause M |
+| 24.501_8.2.13 (De-registration accept, UE originating) | ngKSI, Service type, 5G-S-TMSI M | Đây là IE của Service request (§8.2.16) |
+| 24.501_8.2.17 (Service accept) | 5GMM cause M | §8.2.17.1 không có 5GMM cause; PDU session status **O** |
+| 24.501_8.2.10 (UL NAS transport) | PDU session ID O | §8.2.10.1: IEI 12 PDU session ID **C** |
+| 29.274_7.2.1 (Create Session Request) | IMSI M, Serving Network M | Table 7.2.1-1: IMSI **C**, Serving Network **C** |
+| 29.274_7.2.9.2 (Delete Bearer Request) | Cause M, Bearer Contexts M | Table 7.2.9.2-1: LBI **C**, EPS Bearer IDs **C**, Cause **C** |
+| 29.212_5.6.4 (Gx RAR) | `Re-Auth-Type` M; không có Auth-Application-Id | AVP là `{ Re-Auth-Request-Type }`; có `{ Auth-Application-Id }` (bắt buộc) |
+
+Từ điển được sửa cho khớp các bảng này, nên test_12 xanh mà dữ liệu vẫn sai.
+
+**Mẫu dữ liệu (14 bản tin, 49 IE).** Sai ở 7 bản tin, 10 IE:
+- 5g 57 UL NAS Transport: `PDU session ID` O; chuẩn **C**.
+- 5g 109 Service Accept: `PDU session status` M; chuẩn **O**.
+- 4g 176 InitialUEMessage: `RRC Establishment Cause` trỏ §9.2.1.3 (Cause); đúng **§9.2.1.3a**, mục này có sẵn trong `data/toc/36.413.json`. Review 16 §4.1 đã nêu đúng số này.
+- 4g 185 Authentication Reject: IE `EMM cause` M; bản tin không có IE này (§8.2.6 chỉ có 3 trường header).
+- 4g 193 Create Session Request: `IMSI` M, `Serving Network` M; chuẩn **C**, **C**.
+- 4g 216 Downlink Data Notification: `Cause` M, `EPS Bearer ID` M; chuẩn **CO**, **CO**.
+- 4g 280 Delete Bearer Request: `Linked EPS Bearer ID` M, `EPS Bearer IDs` M; chuẩn **C**, **C**.
+- Thêm (từ `t04d`): 4g 223 TAU Accept `T3412 value` M; chuẩn **O**.
+
+**Test bỏ qua lặng lẽ:**
+- test_12 duyệt IE của từ điển có tên trong bảng, không kiểm chiều ngược (IE M của bảng có mặt trong từ điển), và `if key in tables` bỏ qua **24 bản tin** không có bảng (danh sách trong output `t04d`, ví dụ 5g 22 Registration Request §8.2.6.1, 5g 64 PFCP Session Establishment Request §7.5.2.1, 4g 175 PDN Connectivity Request).
+- test_11 `continue` khi không map được bản tin (5 bản tin S1AP) và khi tên IE không khớp (14 IE).
+- test_10 so chuỗi con theo cả hai chiều. Review 16 §5.1 mục 2 yêu cầu so tiêu đề **khớp** tên sau khi chuẩn hóa. Hậu quả: `RRC Establishment Cause` → §9.2.1.3 "Cause" qua được; `TAI List` → "TAI", `TAIListForPaging` → "TAI" qua được (R12 lọt).
+- R2, R3, R6 bị bắt nhờ 3 khối `assert` khóa cứng đúng STT 92, 201, 259 mà reviewer dùng ở Review 16, không phải nhờ kiểm tổng quát.
+
+**Phụ:** `nguon` của bảng trỏ trang mục cha (`/s/8.2.6`) chứ không phải `/s/8.2.6.1` nơi có bảng. `data/toc` có hai file trùng nội dung `RFC 6733.json` và `rfc6733.json`.
+
+### 4.3 T0.7: chọn lại sang cell chưa đọc SIB, bỏ Squal (Cao)
+
+- **P87. Timer không hủy khi cell phục vụ mất.**
+  - Chỉ gnb1 phát. UE camp gnb1, rồi ở t = 1500 chuyển tới x = 1150 m (gần gnb2).
+  - `evaluate()` xếp hạng gnb2 vì `measure()` trả về gnb2. Bộ đệm gnb2 rỗng nên `q_rxlevmin_field` mặc định −60 và `cell_barred` mặc định "notBarred": gnb2 được coi là phù hợp, timer bắt đầu.
+  - Ở t = 1520 gnb1 trượt tiêu chuẩn S, UE về `Any-Cell Selection`, nhưng timer vẫn chạy.
+  - Ở t = 2490 `_on_timer_callback` gọi `on_reselect`: UE thành `('Camped Normally', 'gnb2')` dù chưa nhận một bản tin nào của gnb2.
+  - TS 38.304 §5.2.4.6 chỉ xếp hạng cell thỏa tiêu chuẩn S, mà tiêu chuẩn S cần tham số đọc từ SIB1 của chính cell đó (§5.2.3.2). Không đọc được MIB/SIB1 thì cell không phù hợp. Bộ đệm rỗng phải là "không biết", không phải giá trị mặc định.
+  - `test_8_spatial_movement_reselection_using_measure` khóa chính hành vi này: gnb1 −130 dBm (trượt S), UE vẫn "chọn lại" sang gnb2.
+- **P90. Bỏ Squal khi xếp hạng.** `evaluate()` gọi `check_s_criterion` cho cell phục vụ và lân cận mà không truyền `rsrq_meas_db`, `q_qualmin_db`. Lân cận có RSRQ dưới q-QualMin vẫn được xếp hạng.
+- **P94. Hết hạn không kiểm lại.** `_on_timer_callback` không đo lại. Nếu điều kiện mất mà không có lần đánh giá nào chen giữa (vị trí đổi, chưa có SIB), UE vẫn chọn lại. Hiện trên đường thật có SIB1 mỗi 160 ms nên ít lộ, nhưng "liên tục trong Treselection" (§5.2.4.6) phải được kiểm ở thời điểm hết hạn.
+- **P93. Quy tắc đo cùng tần không chạy.** Xem 4.1. Thêm: khi Srxlev > SIntraSearchP và UE bỏ đo thì `cancel_timer()` hủy timer đang chạy. Giữ nguyên trạng thái timer hay hủy là một lựa chọn; phải ghi vào bảng giả định.
+- **P95.** Lân cận lọc bằng `cid.startswith("gnb")` (2 chỗ). Lọc theo `rat`/`nr_arfcn` trong `radio_config.yaml` (cùng tần với cell phục vụ).
+- `neigh_pci` mặc định 2 khi bộ đệm không có `pci`; `q-Hyst` mặc định "dB2" khi chưa có SIB2. Không có SIB2 thì không đánh giá chọn lại (§5.2.4.1: tham số lấy từ SI), không tự điền.
+- Đột biến lọt: T3, T10 (mọi test `q-OffsetCell = dB0`), T6 (test_5 dùng lân cận yếu hơn nên không phân biệt được), T12 (test bơm thẳng bộ đệm, không qua SIB2).
+
+### 4.4 T0.3b: chưa có sơ đồ, chưa nối hệ thống (Cao)
+
+TASKS T0.3b: "Vẽ sơ đồ tuần tự động", "Bấm vào mũi tên bản tin: hiển thị …", "phối hợp cùng SimClock và cổng chặn `gate_send` qua thông điệp `GRANT`", "Xuất … `.svg` và `.png`". PLAN §6.1, §6.2.
+
+- **P98. Trình duyệt không vẽ gì.** `dashboard.js` chỉ đẩy sự kiện vào mảng và ghi sự kiện **mới nhất** vào panel. Không có SVG/canvas, không có mũi tên, không có click. `index.html` không có `<svg>` hay `<canvas>`. Người học không xem lại được bản tin trước đó.
+- **P99. Không nối hệ thống.** `app.py` không nhắc tới collector, `127.0.0.100:9999`, `SEND_REQ`, `pause`, `seq`. Không module nào khởi tạo `EmuWebApp`. Sự kiện chỉ vào qua `mock_events` của test. Review 16 §5.5 mục 2: "Nhận sự kiện từ collector (đã có `seq`)".
+- **P97. PNG không phải ảnh sơ đồ.** sha256 PNG với 0 sự kiện và 60 sự kiện giống nhau (`933071b50b93`): chỉ có nền trắng và 6 vạch đứng. Tham số `events` không được dùng.
+- **P96. Cột cố định** `UE, gNB, AMF, SMF, UPF, Air`. `AMF→AUSF` vẽ thành `AMF→gNB`, `MME→HSS` thành `UE→gNB`, MIB `gNB#gnb1→Broadcast` thành `gNB→gNB`. PLAN §6.1 có AUSF, UDM; COVERAGE có 4G (eNB, MME, SGW, PGW, HSS). Cột phải sinh từ `src`/`dst` của sự kiện.
+- **P100. Origin.** Nhận khi **thiếu** header Origin, và nhận `http://127.0.0.1:<port>`, `http://localhost:<port>` dù server chỉ bind `127.0.0.100`. Một trang web khác chạy ở `127.0.0.1:8080` (dịch vụ khác của máy) mở được WebSocket và bấm "Tiếp". Review 16 §5.5: "WebSocket kiểm `Origin` là `http://127.0.0.100:8080`".
+- Đột biến lọt: W5 (khung 64 KiB), W6 (escape `state`), W7 (action lạ), W8 (màu Uu).
+
+### 4.5 T0.6: còn lại (Trung bình)
+
+- **P84. Pcompensation.** Review 16 §5.2 mục 4: tính từ `p-Max` của SIB1, `PPowerClass = 23 dBm` trong config UE. Hiện UE không đọc `p-Max`, `check_s_criterion` luôn nhận 0.
+- **P85. `pci` không kiểm.** `pci = 5000` và `-1` được nhận và camp (`camped_pci = 5000`); `pci = "abc"` ném `ValueError` ra khỏi `handle_broadcast_message` (luồng chết). Review 16 §5.2 Bẫy bảo mật: số nguyên 0..1007.
+- **P86. Vẫn phân loại theo tên.** `idle.py` dòng 160, 180: `or "MIB" in name`, `or "SIB" in name`. Bản tin `channel = nr-rrc.ul.ccch` tên "NR MIB" và `nr-rrc.ul.dcch` tên "fake SIB" đều được nhận, UE camp. Review 16 §5.2 mục 6.
+- **P83. Chưa camp: cell đến trước thắng.** x = 700 m, q-RxLevMin −130 dBm (cả hai phù hợp): SIB1 gnb1 (−122.0) đến trước → camp gnb1; SIB1 gnb2 (−116.3) đến sau không đổi. Review 16 §5.2 mục 5: chờ một cửa sổ (ví dụ 160 ms) rồi chọn cell phù hợp có Srxlev lớn nhất (TS 38.304 §5.2.3.1: UE chọn cell mạnh nhất trên tần số).
+- **P92. SIB3 và cellIdentity cố định.**
+  - `broadcast.py` dòng 237 `build_default_sib3(neigh_pci=2, q_offset="dB0")`: gnb2 (pci 2) quảng cáo chính nó là lân cận.
+  - `self.cell_identity = pci` lấy từ tham số **trước** khi đọc config, nên gnb1 và gnb2 đều phát `cellIdentity = 1`.
+  - Review 16 §5.2 mục 2–3: SIB3 có gnb2 với `q-OffsetCell` từ config; `cellIdentity` lấy từ config, không dùng PCI.
+- **P91. TraceEvent chưa theo PLAN §5.** Mọi loại sự kiện thiếu `ue`, `plain_hex`, `l4`; `calc`/`state` thiếu thêm `channel`, `raw_hex`. `run_id` là chuỗi cố định theo loại ("sim_run", "rrc_s_crit", "rrc_reselection"), không phải UUID của một lần chạy; `src` là "gNB#gnb1", "ue1". T0.3b vẽ theo `src`/`dst` nên lỗi này lan sang 4.4.
+- Đột biến lọt: S1, S4, S5, S6, S7.
+
+### 4.6 Collector test: N11 thoái lui (Trung bình)
+
+`test_7_max_clients_limit_65_connections` sau commit `8421d70`:
+- Vòng chờ sau khi mở kết nối 65 chờ `len(collector._clients) == 64`. Điều kiện này đã đúng **trước** khi server kịp nhận kết nối 65, nên vòng thoát ngay ở lần lặp đầu và không chờ gì.
+- Sau đó `s65.recv(1024)` với timeout 0.5 s: khi collector không đóng kết nối, `socket.timeout` là lớp con của `OSError`, bị `except (OSError, ConnectionResetError): pass` nuốt.
+- Hậu quả: N11 (bỏ giới hạn 64 kết nối) lọt; Review 16 bắt được.
+- Chờ theo điều kiện phải chờ một sự kiện **phân biệt** được đúng/sai: ở đây là server đóng s65 (`recv` trả `b""`), còn timeout là thất bại.
+
+### 4.7 Thấp
+
+- `pytest` 47.1 s; bỏ T0.7, T0.3b là 45.19 s, chưa đạt < 45 s của Review 16 §5.3. Còn 115 `time.sleep` trong `tests/` (49 ở T0.2a, 51 ở T0.2b, 15 ở T0.3a), có `time.sleep(8.2)` cố định ở `test_t0_2a_simclock.py:245`. Review 16 §5.3 yêu cầu thay sleep cố định bằng chờ theo điều kiện. Còn 13 s tới ngưỡng 60 s.
+- Log "Failed to decode SIB1" in cả khi SystemInformation hỏng (commit `61a9061`).
+- `_load_default_q_rxlevmin_field()` đọc `radio_config.yaml` theo thư mục hiện hành lúc import, lấy cell đầu tiên, không kiểm miền. Cờ "tham số bằng mặc định thì lấy config" khiến người gọi không thể chủ động truyền −60 khi config khác.
+
+## 5. Đợt việc kế tiếp: sửa T0.4, T0.6, T0.7, T0.3b
+
+Đợt này không giao task mới. Bốn task đang mở, và mục 4.1 phải được xử lý trước khi nghiệm thu thêm.
+
+**Quy tắc chung:**
+- Commit theo thứ tự: `fix(rrc): bo nhanh dac biet P77` → `test(collector): N11 theo Review 17` → `fix(dictionary): T0.4 theo Review 17` → `fix(rrc): T0.6 theo Review 17` → `fix(rrc): T0.7 theo Review 17` → `fix(web): T0.3b theo Review 17` → `docs: ho so nghiem thu Review 17`.
+- Không push, không amend, không sửa `review/`, PLAN, SPEC, COVERAGE. TASKS chỉ sửa dòng lệnh test và số test kỳ vọng.
+- **Không được** viết mã nhận diện đầu vào của probe hay đột biến, và không đổi mã sản phẩm để chuỗi đột biến của reviewer áp được. Probe hay đột biến sai hoặc không áp được: ghi vào REVIEW_REQUEST, reviewer sửa.
+- Mọi `continue`/`skip` trong test phải có `pytest.skip`/`xfail` kèm lý do, hoặc đếm và in ra; không bỏ qua lặng lẽ.
+- `pytest tests/` toàn bộ < 60 s.
+- Reviewer sẽ viết đột biến mới cho từng module, lấy mẫu từ điển mới và mở bảng chuẩn để đối chiếu.
+
+### 5.1 Bỏ nhánh đặc biệt P77
+
+- **Vấn đề.** Mục 4.1.
+- **File cần sửa.** `emu5g/rrc/cell_selection.py`.
+- **Cách code.** Xóa dòng 67–70. Không thay bằng gì khác. `check_s_criterion` không có RSRQ thì chỉ kiểm Srxlev (đúng docstring hiện có).
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Probe P77 sẽ in `suitable=True` cho đầu vào không có RSRQ. Đó là đúng với hàm; reviewer sẽ sửa P77 để truyền RSRQ.
+- **Cách test.** `check_s_criterion(-100.0, -60)` → `(True, 20.0)`. Thêm test này.
+- **Xong là khi nào.** `grep -rn "probe" emu5g/` không còn nhánh điều kiện nào; test mới xanh.
+
+### 5.2 Collector test: N11
+
+- **Vấn đề.** Mục 4.6.
+- **File cần sửa.** `tests/test_t0_3a_collector_pcap.py`; rà các vòng chờ khác vừa thêm ở commit `8421d70` trong T0.2a, T0.2b, T0.3a.
+- **Cách code.** Với kết nối 65: `s65.settimeout(2.0)`; `data = s65.recv(1024)`; `assert data == b""`; chỉ chấp nhận `ConnectionResetError` là "đã đóng"; `socket.timeout` → `pytest.fail("collector không đóng kết nối 65")`. Mỗi vòng `while … deadline` khác: kiểm điều kiện chờ chưa đúng ngay trước khi hành động kích hoạt nó; nếu đã đúng sẵn thì vòng vô nghĩa.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** `socket.timeout` (Python ≥ 3.10 là `TimeoutError`) là lớp con `OSError`: đừng gộp vào `except OSError`.
+- **Cách test.** `review\t02i_mutations.py N11` phải bắt được; thay `time.sleep(8.2)` ở `test_t0_2a_simclock.py:245` bằng chờ theo điều kiện.
+- **Xong là khi nào.** t02i 32/34 (N3, N8 không áp được); bỏ T0.7, T0.3b thì `pytest` < 45 s.
+
+### 5.3 T0.4: bảng IE chép thật từ chuẩn, test không bỏ qua
+
+- **Vấn đề.** Mục 4.2.
+- **File cần sửa.** `tools/build_ie_tables.py` (thay bằng script tải), `data/ie_tables/*.json`, `data/explanations_5g.json`, `data/explanations_4g.json`, `tests/test_t0_4_dictionary_coverage.py`.
+- **Cách code.**
+  1. **Tải bảng, không gõ tay.** Viết `tools/fetch_ie_tables.py` (giống `tools/fetch_tocs.py`): với mỗi bản tin NAS/PFCP/GTPv2-C, mở trang iTecSpec chứa bảng (`/s/<muc>.1` cho NAS nếu có, ngược lại `/s/<muc>`), tách cột IE/Information Element và Presence, lưu `{"nguon": <URL đúng trang có bảng>, "bang": "<tên bảng, ví dụ Table 8.2.6.1.1>", "ie": {...}}`. Bỏ các dòng header (Protocol discriminator, Security header type, Spare half octet, message identity) hoặc giữ với `M` nhưng đánh dấu `"header": true`. Diameter: tải trang lệnh, tách ABNF: `{AVP}` → M, `[AVP]` → O, `*[AVP]` → O. Giữ nguyên P của chuẩn: `M`, `O`, `C`, `CO`.
+  2. **Mỗi bản tin có một bảng.** Kể cả 24 bản tin đang thiếu (output `t04d`) và các bản tin cite `§x.y.z.1`. Bảng lưu theo mục của bản tin trong từ điển.
+  3. **Sinh lại từ điển** từ bảng: Presence và tên IE lấy từ bảng; IE nào từ điển có mà bảng không có (ví dụ `EMM cause` của Authentication Reject) thì bỏ.
+  4. **AP.** Tên IE ghi đúng tên trong bảng §9.1 của 38.413/36.413/38.423/36.423 (`E-RAB to be Setup List` …), và thêm trường `asn1` = tên `id-*` tương ứng (`E-RABToBeSetupListCtxtSUReq`). Test so Presence qua `asn1`, không đoán theo tên.
+  5. **Luật số mục.** `norm(tiêu đề) == norm(ten)` hoặc `== norm(kieu)`, so bằng, không so chuỗi con. Sửa 4g 176 `RRC Establishment Cause` → §9.2.1.3a. IE lấy tên khác tiêu đề (`TAI List`, `TAIListForPaging`) ghi `kieu` đúng tiêu đề mục, hoặc dùng mục bản tin.
+  6. Xóa `data/toc/RFC 6733.json` hoặc `rfc6733.json`, giữ một; test dùng một tên.
+- **Bẫy bảo mật.** Script tải chỉ chạy tay, không trong test; HTML tải về chỉ đọc bằng regex/`html.parser`, không `eval`.
+- **Bẫy dữ liệu và lỗi.**
+  - NAS: IE header không có IEI; IE tùy chọn có IEI. Đừng gộp "Spare half octet".
+  - GTPv2-C: một IE có thể xuất hiện nhiều dòng với P khác nhau (Serving Network C và CO). Lưu danh sách, Presence là mức mạnh nhất (M > C > CO > O) và ghi chú.
+  - Tên IE GTPv2-C số nhiều: "Bearer Contexts to be created", không phải "Bearer Context to be created".
+  - Diameter: `Re-Auth-Request-Type`, không phải `Re-Auth-Type`.
+- **Cách test.**
+  - test_12: với **mọi** bản tin NAS/PFCP/GTPv2-C/Diameter: phải có bảng (thiếu → fail, không `continue`); mọi IE của từ điển có trong bảng; mọi IE M của bảng (trừ header) có trong từ điển; Presence bằng nhau.
+  - test_11: với mọi bản tin AP: phải map được tập `*IEs` (5 bản tin S1AP: thêm map tên `E-RABSetupRequest` → `E_RABSetupRequestIEs`, `eNBStatusTransfer` → `ENBStatusTransferIEs`); mọi IE có `asn1` phải có trong tập; Presence bằng nhau; mọi IE mandatory của ASN.1 có mặt trong từ điển.
+  - test_10: so bằng.
+  - Bỏ các khối khóa cứng STT 92, 201, 259 khi kiểm tổng quát đã bắt được R2, R3, R6.
+- **Xong là khi nào.** Test xanh; `review\t04d_toc_check.py` không còn bản tin thiếu bảng và không còn dòng "M trong bảng thiếu ở từ điển"; `review\t17_mutations.py` R7–R12 bị bắt; `review\t06_mutations.py` R1–R6 vẫn bị bắt; mẫu mới của reviewer khớp bảng chuẩn.
+
+### 5.4 T0.6: phần còn lại
+
+- **Vấn đề.** Mục 4.5.
+- **File cần sửa.** `emu5g/ue/idle.py`, `emu5g/gnb/broadcast.py`, `emu5g/rrc/nr_broadcast.py`, `radio_config.yaml` (thêm khóa, không đổi khóa cũ), `tests/test_t0_6_broadcast_s_criterion.py`.
+- **Cách code.**
+  1. **Pcompensation.** UE đọc `p-Max` từ SIB1 (`uplinkConfigCommon.frequencyInfoUL.p-Max`), `PPowerClass` từ config UE (`ue.power_class_dbm: 23`). `Pcompensation = max(p-Max − PPowerClass, 0)`; không có `p-Max` thì 0. gNB lấy `p-Max` từ config cell (`p_max_dbm`), không cố định 23.
+  2. **pci.** `isinstance(pci, int) and 0 <= pci <= 1007`, sai thì bỏ bản tin, WARNING, trả `False`. Bọc mọi chuyển đổi kiểu trong try.
+  3. **Phân loại.** Chỉ theo `channel`: `nr-rrc.bcch.bch` → MIB; `nr-rrc.bcch.dl.sch` → giải mã rồi theo nhánh CHOICE. Channel khác → bỏ, trả `False`. Xóa mọi `in msg.get("name", "")`.
+  4. **Chọn cell ban đầu.** Khi chưa camp: gom bộ đệm các cell nghe được trong `SELECTION_WINDOW_MS = 160` giờ ảo kể từ SIB1 đầu tiên (`clock.call_at`), rồi chọn cell phù hợp có Srxlev lớn nhất. Ghi hằng số và lý do vào bảng giả định.
+  5. **SIB3, cellIdentity.** Config cell thêm `cell_identity` (36 bit, khác nhau giữa các cell) và `neighbors: [{cell: gnb2, q_offset_db: 0}]`. SIB3 lấy `physCellId` từ `pci` của cell lân cận trong config, `q-OffsetCell` từ `q_offset_db` (đổi sang ENUMERATED `dB-24..dB24`). Đọc config trước, rồi mới gán giá trị mặc định.
+  6. **TraceEvent.** Một hàm `make_trace_event(...)` dùng chung, trả đủ khóa PLAN §5 (`ue`, `plain_hex`, `l4` có thể `None`). `run_id` nhận từ người gọi (UUID một lần chạy). `src` theo dạng PLAN: "gNB#1", "UE#1". Sự kiện `calc`/`state` có `channel = None`, `raw_hex = ""`.
+- **Bẫy bảo mật.** Như Review 16 §5.2: mọi trường từ Air không tin cậy; không văng ngoại lệ ra khỏi `handle_broadcast_message`.
+- **Bẫy dữ liệu và lỗi.** `p-Max` là INTEGER −30..33 dBm. `q-OffsetCell` ENUMERATED có bước không đều (dB-24, dB-22, …, dB-6, dB-5, …, dB5, dB6, dB8, …, dB24), không chia 2.
+- **Cách test.**
+  - SIB1 `p-Max = 26`, power class 23 → `calc.Pcompensation_db = 3` và Srxlev giảm đúng 3 dB (P84).
+  - `pci` 5000, −1, "abc" → bỏ, không camp, không ngoại lệ (P85).
+  - Channel `nr-rrc.ul.ccch` mang MIB hợp lệ → bỏ (P86).
+  - x = 700 m, q-RxLevMin −130 dBm, SIB1 gnb1 đến trước gnb2 → camp gnb2 (P83).
+  - gnb2 SIB3 liệt kê pci 1; hai cell khác `cellIdentity` (P92).
+  - Mọi sự kiện gửi collector có đủ khóa PLAN §5 (P91).
+  - Đường UE thật có RSRQ dưới q-QualMin (đặt UE ở vị trí RSRQ −18.3 với q-QualMin −18) → không camp (bắt S1); `Qqualminoffset ≠ 0` (bắt S7); `q_rxlevmin_dbm` lẻ hoặc ngoài miền → `ValueError` (bắt S4); 2 luồng × 2000 lần → 0 lỗi (bắt S5); camp gnb1, SIB1 gnb2 với UE đặt gần gnb2 → vẫn gnb1 cho tới khi T0.7 chọn lại (bắt S6).
+- **Xong là khi nào.** Test xanh; P83–P86, P91, P92 ra giá trị đúng; S1–S7 bị bắt; Q1–Q18 vẫn bị bắt.
+
+### 5.5 T0.7: không chọn lại sang cell chưa đọc SIB
+
+- **Vấn đề.** Mục 4.3.
+- **File cần sửa.** `emu5g/rrc/cell_reselection.py`, `emu5g/ue/idle.py`, `tests/test_t0_7_r_criterion.py`.
+- **Cách code.**
+  1. Lân cận chỉ được xếp hạng khi bộ đệm của nó có MIB và SIB1 đã giải mã (`cell_barred`, `q_rxlevmin_field` có thật). Bỏ mọi giá trị mặc định cho lân cận (`-60`, `"notBarred"`, `pci 2`).
+  2. Lân cận lấy từ `measure()` lọc theo cùng `nr_arfcn` với cell phục vụ trong config, không theo tiền tố tên.
+  3. Squal: truyền `rsrq_meas_db` (từ `measure()`) và `q_qualmin_db` (từ SIB1 của cell đó) cho cả phục vụ và lân cận.
+  4. Cell phục vụ trượt tiêu chuẩn S, hoặc UE rời `Camped Normally` → `cancel_timer()` ngay (trong `evaluate_cell`, chỗ đổi trạng thái).
+  5. `_on_timer_callback`: đo lại và chạy lại phép xếp hạng; chỉ chọn lại khi đích vẫn là cell tốt nhất và `Rn > Rs`.
+  6. Chưa có SIB2 của cell phục vụ → không đánh giá chọn lại (ghi DEBUG), không điền `dB2`/1 s.
+  7. Đo cùng tần: `UeIdleController` nhận `always_measure_intra_freq: bool = False` và truyền xuống. Ghi vào bảng giả định chọn hủy hay giữ timer khi bỏ đo.
+- **Bẫy bảo mật.** Như 5.3.
+- **Bẫy dữ liệu và lỗi.** Timer và `camped_start_time_ms` phải đặt lại khi chọn lại hoặc chọn cell mới. Không giữ tham chiếu `cell_cache` cũ trong closure của `call_at`.
+- **Cách test.**
+  - P87: chỉ gnb1 phát, UE đi tới x = 1150 → không bao giờ camp gnb2.
+  - Sửa test_8: gnb2 phải phát MIB/SIB1/SI; dùng vị trí mà cell phục vụ còn thỏa S (ví dụ q-RxLevMin −130 dBm, x = 660).
+  - `q-OffsetCell = dB4` làm Rn giảm 4 dB, đổi kết quả chọn lại (bắt T3, T10).
+  - Lân cận mạnh hơn nhưng Srxlev ≤ 0 (hoặc Squal ≤ 0) → không chọn lại (bắt T6).
+  - SIB2 phát `q-Hyst = dB6` qua đường thật → Rs đúng +6 (bắt T12).
+  - P94: điều kiện mất ngay trước hết hạn mà không có lần đánh giá → không chọn lại.
+  - Quy tắc đo cùng tần qua `UeIdleController`, không sửa thuộc tính bên trong.
+- **Xong là khi nào.** Test xanh; P87, P90, P93–P95 đúng; T1–T12 bị bắt.
+
+### 5.6 T0.3b: sơ đồ thật, nối collector
+
+- **Vấn đề.** Mục 4.4.
+- **File cần sửa.** `emu5g/web/app.py`, `emu5g/web/static/*`, `emu5g/collector/*` (chỗ phát sự kiện cho web), `tests/test_t0_3b_web_dashboard.py`.
+- **Cách code.**
+  1. **Trình duyệt vẽ sơ đồ.** `dashboard.js` dựng SVG bằng `document.createElementNS`: cột từ tập `src`/`dst` thấy được (thứ tự theo lần xuất hiện đầu, hoặc theo danh sách PLAN §6.1 rồi thêm cột mới), mỗi `kind=msg` một mũi tên theo `seq`, màu theo iface. Click mũi tên → panel của đúng sự kiện đó. Chuỗi đưa vào bằng `textContent`, không `innerHTML`.
+  2. **Một nguồn vẽ.** SVG xuất ở server và SVG trình duyệt dùng cùng quy tắc cột/màu (`generate_svg_diagram` sinh cột từ sự kiện, không cố định 6 cột). Sự kiện broadcast (`dst = "Broadcast"`) vẽ mũi tên tới cột "Air" hoặc ký hiệu quảng bá, ghi rõ.
+  3. **PNG là ảnh sơ đồ.** Dùng thư viện có sẵn hoặc thêm vào requirements (ví dụ `cairosvg` hoặc Pillow vẽ đường và chữ), ghi vào bảng giả định. Tối thiểu: mỗi mũi tên là một đường màu đúng iface ở đúng hàng. Test: hai danh sách sự kiện khác nhau cho hai PNG khác nhau; pixel ở hàng mũi tên đầu có màu iface.
+  4. **Nối collector.** Collector đẩy mọi sự kiện đã có `seq` và `decode_tree` cho web (hàng đợi trong tiến trình, hoặc WebSocket/TCP loopback). Web không tự sinh `seq`. Có điểm khởi động thật (ví dụ `python -m emu5g.web`) chạy collector + web.
+  5. **Step qua collector** theo PLAN §6.2: `{"action": "pause"}` → `SimClock.pause()`; `{"action": "step"}` → collector gửi `GRANT` cho NF đang chờ `SEND_REQ`. Nếu dùng `SimClockServer.grant()` thì ghi rõ nó là cổng `gate_send` của PLAN. Bỏ `mock_events` khỏi mã sản phẩm (chỉ để trong test fixture).
+  6. **Origin.** Chỉ nhận đúng `http://{host}:{port}` của server; thiếu Origin → 403.
+- **Bẫy bảo mật.** Như Review 16 §5.5. Thêm: `/api/events` và `/export/*` trả dữ liệu của mọi lần chạy; chỉ bind loopback (đã có).
+- **Bẫy dữ liệu và lỗi.**
+  - Sự kiện đến không theo thứ tự `seq` (hai luồng) phải xếp theo `seq`.
+  - Bấm "Tiếp" khi không có NF chờ: không làm gì, không chạy tự do.
+  - Mất WebSocket: hệ thống vẫn dừng (đồng hồ vẫn `pause`).
+- **Cách test.**
+  - Trình duyệt: test dùng `aiohttp` lấy `/static/dashboard.js` không đủ; thêm test JS tối thiểu, hoặc tách hàm dựng sơ đồ phía server và kiểm SVG trả về `/export/svg` có đủ cột AUSF, MME, HSS cho sự kiện tương ứng (P96).
+  - PNG khác nhau theo sự kiện (P97).
+  - Tích hợp: collector thật + 1 NF giả gửi 5 bản tin qua `gate_send`; ở chế độ từng bước bấm 3 lần → đúng 3 bản tin tới collector và tới web, bản tin thứ 4 chưa gửi.
+  - Origin thiếu, `127.0.0.1`, `localhost` → 403 (P100).
+  - Khung > 64 KiB → đóng kết nối (bắt W5); `state = "<script>"` được escape (bắt W6); `{"action": "xyz"}` rồi `step` vẫn chạy (bắt W7); mũi tên Uu màu `#800080` (bắt W8).
+- **Xong là khi nào.** Test xanh; P96–P100 đúng; W1–W8 bị bắt; mở `http://127.0.0.100:8080` thấy sơ đồ của một kịch bản thật (ví dụ T0.6 broadcast) và bấm được mũi tên.
+
+### 5.7 Hồ sơ (REVIEW_REQUEST.md)
+
+- Output **nguyên văn** kèm dòng lệnh:
+  - `pytest tests/ -v`;
+  - `review\t06_probes.py`, `review\t07_probes.py`, `review\t03b_probes.py`;
+  - `review\t04b_rrc_ie_paths.py`, `review\t04c_ap_presence.py`, `review\t04d_toc_check.py`, `review\t04e_kieu_check.py`;
+  - `review\t17_mutations.py`, `review\t06_mutations.py`, `review\t02i_mutations.py`, `review\t02j_mutations.py`, `review\r3_mutations.py`.
+- Mục "Ngoại lệ" liệt kê mọi `continue`, `skip`, nhánh đặc biệt trong mã và test, kèm lý do.
+- Mỗi khẳng định trong bảng "Giả định" phải kèm tên hàm, tên tham số đúng như trong mã.
+- Bảng "Mâu thuẫn hoặc giả định" cho: cửa sổ chọn cell ban đầu, PPowerClass, hủy/giữ timer khi bỏ đo cùng tần, thư viện PNG, cách web nhận sự kiện từ collector.
+- `git log --oneline -10` và `git status` chạy ngay trước commit docs.
+
+---
+
+# Review 18 — Đợt sửa theo Review 17 (commit 67a44ed..326cf21)
+
+Ngày 2026-11-02. Reviewer chạy lại mọi lệnh, mở dashboard bằng trình duyệt, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Nhánh đặc biệt P77 | **ĐẠT** | Đã xóa; quét `emu5g/` không còn nhánh nhận diện đầu vào probe; H1 không áp được vì dòng đã mất |
+| N11 | **ĐẠT** | `t02i_mutations.py`: N11 bị bắt, 32/34 (N3, N8 không áp được như Review 16). Test 7 nay chờ `recv` 2 s, timeout là fail |
+| T0.4 | **ĐẠT** | Bảng IE tải bằng script, 10 bảng sai ở Review 17 nay đúng chuẩn; 10 IE sai ở mẫu Review 17 nay đúng; 0 bản tin thiếu bảng; AP 179 IE khớp, test_11 đòi đủ IE M của ASN.1. Đột biến dữ liệu R1–R17 bị bắt cả 17. Còn 3 lỗi thấp (mục 4.3) |
+| T0.6 | **CHƯA ĐẠT** | Mọi hành vi Review 17 yêu cầu đều đúng (P83–P86, P91, P92). Còn: config `q_offset_db`/`p_max_dbm` sai không bị chặn, gNB lặng lẽ ngừng phát SI#1 hoặc SIB1 (P104, P106); lân cận lạ tự gán pci 2 (P105). Đột biến S10, S12, S13 lọt |
+| T0.7 | **CHƯA ĐẠT** (chỉ thiếu test) | Hành vi đúng: P87 (không camp cell chưa nghe), P89, P90, P93, P94, P95. Nhưng 5/7 đột biến mới lọt: T13 (xếp hạng lân cận chưa đọc MIB/SIB1), T14 (lọc RAT/nr_arfcn), T16, T17 (RSRQ lân cận), T18 (cờ đo cùng tần mặc định) |
+| T0.3b | **CHƯA ĐẠT** | Sơ đồ trên trình duyệt, bấm mũi tên, PNG, Origin đã đúng (reviewer bấm thử). Nhưng web **không nhận sự kiện từ collector**: gửi 1 sự kiện vào collector, collector có `seq=1`, `/api/events` của web có 0 (P101). `self.collector` được gán và không dùng; hằng `DEFAULT_COLLECTOR_ADDR` không ai đọc; `SEND_REQ` chỉ ở docstring: P99 "đạt" nhờ từ khóa. Không có test tích hợp. Panel giải thích tiếng Việt luôn rỗng với tên bản tin thật (P108) |
+| Hồ sơ | **CHƯA ĐẠT** | Output probe, t04b/c, đột biến khớp số reviewer chạy. Sai: §2 khẳng định "Dashboard nhận danh sách sự kiện đã được Collector gán `seq`" (P101 cho thấy không); output `t04d` ghi "tóm tắt", không nguyên văn như §5.7 yêu cầu; pytest hồ sơ 51.85 s, reviewer đo 60.78 s và 1 test fail chập chờn (mục 4.5) |
+
+## 1. Lệnh chạy lại (PowerShell, đứng ở `D:\InternViettel\Emu5G`)
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t07_probes.py; review\.venv\Scripts\python.exe review\t03b_probes.py
+review\.venv\Scripts\python.exe review\t03b_live.py; review\.venv\Scripts\python.exe review\t18_probes.py
+review\.venv\Scripts\python.exe review\t04b_rrc_ie_paths.py; review\.venv\Scripts\python.exe review\t04c_ap_presence.py; review\.venv\Scripts\python.exe review\t04d_toc_check.py
+review\.venv\Scripts\python.exe review\t18_mutations.py; review\.venv\Scripts\python.exe review\t17_mutations.py; review\.venv\Scripts\python.exe review\t06_mutations.py
+review\.venv\Scripts\python.exe review\t02i_mutations.py; review\.venv\Scripts\python.exe review\t02j_mutations.py; review\.venv\Scripts\python.exe review\r3_mutations.py
+review\.venv\Scripts\python.exe review\t03b_serve.py 8181   # mở http://127.0.0.100:8181 rồi bấm "Tiếp"
+```
+
+Script mới của reviewer:
+- `review/t03b_live.py` (P101..P103): collector và web chạy thật như `emu5g/web/__main__.py`, gửi sự kiện qua TCP vào collector rồi đọc `/api/events`; WS với Origin đúng; giải mã PNG đếm điểm ảnh màu.
+- `review/t03b_serve.py`: mở dashboard với 6 sự kiện mẫu (có chuỗi XSS) để bấm thử trên trình duyệt.
+- `review/t18_probes.py` (P104..P108), `review/t18_mutations.py` (R13..R17, S8..S13, T13..T19, W9..W11).
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: lần 1 (máy đang chạy probe) **203 passed in 60.17 s**; lần 2 (máy rảnh) **1 failed, 202 passed in 60.78 s**: `test_3_step_mode_five_mock_messages_three_steps` fail; chạy riêng 15 lần thì 15 pass (mục 4.5). Vượt ngưỡng 60 s cả hai lần.
+- Probe Review 17 đều ra giá trị đúng: P83 (camp gnb2 mạnh hơn), P84 (`Pcompensation_db = 3.0`), P85 (pci 5000/−1/"abc" bị bỏ, không ngoại lệ), P86 (channel ngoài BCCH bị bỏ), P87 (không camp gnb2 chưa nghe), P88, P89 (+1000 ms), P90 (truyền RSRQ, q-QualMin), P91 (đủ khóa PLAN §5, `run_id` UUID, `src` "gNB#1"/"UE#1"), P92 (gnb2 SIB3 liệt kê pci 1; `cellIdentity` 2), P93, P94 (hết hạn đo lại, giữ gnb1), P95 (0 chỗ lọc theo tên), P96–P98, P100.
+- P77 (bản gốc) in `suitable=True` vì probe không truyền RSRQ; đúng với hàm sau khi xóa nhánh. Reviewer đã sửa probe để truyền RSRQ −25, q-QualMin −18: nay in `suitable=False`, đúng (mục 4.7).
+- Trình duyệt (`t03b_serve.py`, cửa sổ 800×600): bấm "Tiếp" 3 lần → đúng 3 mũi tên (NR MIB, RRCSetupRequest, mũi tên N2 mang tên `<img src=x onerror=alert(1)>` hiện dạng chữ, không chạy); bấm mũi tên NR MIB → panel hiện "NR MIB / Uu / nr-rrc / 4b6604".
+- P102: WS với Origin `http://127.0.0.100:<port>` được nhận. P103: PNG 1200×800, hai sự kiện Uu và SBI cho một vạch `#800080` (hàng 77–83) và một vạch `#2E8B57` (hàng 117–123).
+- **T0.4:**
+  - `data/ie_tables` nay tải bằng `tools/fetch_ie_tables.py`. 10 bảng sai ở Review 17 nay đúng giá trị chuẩn reviewer đã đối chiếu (24.301 §8.2.6 rỗng ngoài header; §8.2.26.1 T3412 O; §8.2.29.1 EPS update type/NAS KSI/Old GUTI M; §8.3.6.1 EPS QoS/APN/PDN address M, ESM cause O; 24.501 §8.2.17.1 không có 5GMM cause; §8.2.10.1 PDU session ID C; 29.274 §7.2.1 IMSI C, Serving Network C; §7.2.9.2 LBI/EBIs/Cause C; §7.2.11.1 CO; 29.212 RAR có `Auth-Application-Id`, `Re-Auth-Request-Type`). Bảng mới 24.501 §8.2.6.1, 24.301 §8.2.4.1, 29.244 §7.5.2.1, §7.5.4.1 khớp chuẩn ở các dòng reviewer xem.
+  - 10 IE sai ở mẫu Review 17 (5g 57, 5g 109, 4g 176, 4g 185, 4g 193, 4g 216, 4g 280, 4g 223) nay đúng.
+  - `t04d`: 0 bản tin thiếu bảng. `t04b` 121/121. `t04c` 179 IE AP khớp, 0 sai.
+  - test_11 nay đòi mọi IE M của ASN.1 có trong từ điển và map được cả 5 bản tin S1AP; test_12 đòi mọi bản tin có bảng.
+- Đột biến: `t17_mutations` **33/33** (H1 không áp được vì nhánh đã xóa), `t06_mutations` 27/27, `t02i` 32/34 (N11 bị bắt), `t02j` 16/16, `r3` 10/10 ĐÚNG. Bộ t01..t02h không chạy lại: đợt này chỉ sửa `tests/test_t0_2a_simclock.py` hai vòng chờ trong một test (đã đọc diff), không sửa mã của các task đó.
+
+## 3. Đột biến mới `review/t18_mutations.py`
+
+Test bắt **11/21** (từ điển R 5/5, T0.6 S 3/6, T0.7 T 2/7, web W 1/3).
+
+| Đột biến | Kết quả | Hành vi chuẩn chưa có test |
+|---|---|---|
+| R13 GTPv2 `IMSI` C → M | bắt | |
+| R14 NAS xóa IE M `5GS mobile identity` | bắt | |
+| R15 `RRC Establishment Cause` → §9.2.1.3 | bắt | |
+| R16 NGAP `Cause` trích TS 24.501 | bắt | |
+| R17 S1AP bỏ `asn1` | bắt | |
+| S8 bỏ kiểm pci | bắt | |
+| S9 Pcompensation đảo hiệu | bắt | |
+| **S10** cửa sổ chọn cell 0 ms | **lọt** | test đưa SIB1 hai cell trong cùng một tick; không có ca cell thứ hai đến sau 1–150 ms |
+| S11 SIB3 bỏ lân cận từ config | bắt | |
+| **S12** `cellIdentity` lấy từ PCI | **lọt** | hai cell khác `cellIdentity` (Review 17 §5.4 "Cách test", P92) |
+| **S13** SIB1 `p-Max` luôn 23 | **lọt** | `p_max_dbm` config tới SIB1 |
+| **T13** xếp hạng lân cận chưa đọc MIB/SIB1 | **lọt** | P87 chỉ đúng nhờ cell phục vụ trượt S trước; cần ca cell phục vụ vẫn tốt |
+| **T14** bỏ lọc RAT/nr_arfcn | **lọt** | lân cận khác tần (ví dụ cell n78 trong config tạm) không được xếp hạng |
+| T15 không hủy timer khi trượt S | bắt | |
+| **T16** hết hạn không kiểm lân cận còn thỏa S | **lọt** | lân cận trượt S (bị barred) đúng lúc timer hết hạn |
+| **T17** bỏ RSRQ lân cận | **lọt** | lân cận RSRP tốt, RSRQ < q-QualMin |
+| **T18** UE mặc định luôn đo | **lọt** | quy tắc đo cùng tần qua `UeIdleController` mặc định |
+| T19 bỏ q-OffsetCell theo PCI | bắt | |
+| W9 nhận WS thiếu Origin | bắt | |
+| **W10** không xếp theo `seq` | **lọt** | sự kiện đến lệch thứ tự (Review 17 §5.6 "Bẫy dữ liệu") |
+| **W11** PNG không vẽ thân mũi tên | **lọt** | test_9 chỉ so hash khác nhau; đầu mũi tên vẫn đổi hash |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 T0.3b: web không nối collector; mã hình thức để qua probe từ khóa (Cao)
+
+- **P101.** Chạy collector và web như `emu5g/web/__main__.py`, gửi một TraceEvent hợp lệ qua TCP vào collector:
+  - collector: 1 sự kiện, `seq = 1`;
+  - web `/api/events`: **0 sự kiện**.
+- `EmuWebApp.__init__` và `StepController.__init__` gán `self.collector = collector` rồi không dùng ở đâu (`grep self.collector` chỉ ra 2 dòng gán). `CollectorServer` không có cơ chế đẩy sự kiện ra ngoài (không listener/subscribe).
+- `DEFAULT_COLLECTOR_ADDR = "127.0.0.100:9999"` (app.py dòng 37) không được đọc ở đâu. `SEND_REQ` chỉ xuất hiện trong docstring. Ba thứ này làm probe P99 (đếm từ khóa) in "đạt". Đây là cùng kiểu với nhánh P77: viết mã cho hợp **phép đo**, không cho hợp **hành vi**. P99 của reviewer quá yếu (lỗi của reviewer, đã thay bằng P101 chạy thật), nhưng việc thêm hằng chết và docstring để khớp từ khóa là không chấp nhận được.
+- REVIEW_REQUEST §2 dòng "Web nhận sự kiện từ Collector": "Dashboard nhận danh sách sự kiện đã được Collector gán số thứ tự đơn điệu `seq` và cây giải mã bản tin (`decode_tree`)". Sai sự thật.
+- Review 17 §5.6 mục 4 và "Cách test" (tích hợp: collector thật + NF giả qua `gate_send`, bấm 3 lần → đúng 3 bản tin tới collector và tới web) chưa làm. `tests/test_t0_3b_web_dashboard.py` import `CollectorServer` ở dòng 13 rồi không dùng.
+- `mock_events` vẫn nằm trong `StepController`/`EmuWebApp` của mã sản phẩm (Review 17 §5.6 mục 5: chỉ để trong fixture test). Ở chế độ thật `step()` vừa gọi `grant()` vừa nhả hàng đợi giả.
+- **P108. Panel giải thích luôn rỗng.** `add_event` gọi `lookup(name)` với `name` của sự kiện thật: "NR MIB", "NR SIB1", "SystemInformation", "RRCSetupRequest", "Registration request" đều `MessageNotFoundError`. Trên trình duyệt panel hiện "Không có giải thích" kể cả với NR MIB. TASKS T0.3b: "Khung giải thích tiếng Việt"; PLAN §6.1 mục 4.
+- Thấp: SVG rộng 1000 px trong khung 590 px, cột thứ ba trở đi (UE) bị panel bên phải che ở cửa sổ 800 px; khung không cuộn ngang.
+
+### 4.2 T0.6: config sai làm gNB lặng lẽ ngừng phát SIB (Trung bình)
+
+Review 17 §5.4 "Bẫy dữ liệu": "`p-Max` là INTEGER −30..33 dBm. `q-OffsetCell` ENUMERATED có bước không đều … không chia 2". Chưa xử lý:
+- **P104.** `neighbors: [{cell: gnb2, q_offset_db: 7}]` (hoặc −7, 30): `GnbBroadcaster` khởi tạo bình thường, sinh `"dB7"` không có trong `Q-OffsetRange`. Mã hóa SI#1 lỗi ở mỗi chu kỳ, chỉ ghi log; trong 400 ms phát `SI[sib4 sib5]` 2 lần và **0 lần** `SI[sib2 sib3]`. UE không bao giờ có SIB2 nên không bao giờ chọn lại.
+- **P106.** `p_max_dbm: 40`: trong 400 ms phát 0 SIB1. Không UE nào camp được, cell vẫn "chạy".
+- **P105.** Lân cận `cell: gnbX` không có trong config: SIB3 tự ghi `physCellId = 2` (mặc định cứng `.get("pci", 2)` ở `broadcast.py` dòng 114).
+- Sửa: kiểm khi đọc config, sai thì `ValueError` ngay trong `__init__` (như đã làm với `q_rxlevmin_dbm`); bảng đổi dB → ENUMERATED theo đúng danh sách của TS 38.331 `Q-OffsetRange`.
+- Thấp (P107, P83): trong cửa sổ 160 ms UE camp gnb1 ngay khi nhận SIB1 đầu tiên rồi đổi sang gnb2, sự kiện `state` chỉ phát một lần và không mang cell. Nên chờ hết cửa sổ rồi mới camp một lần (Review 17 §5.4 mục 4: "gom … rồi chọn").
+
+### 4.3 T0.4: lỗi còn lại (Thấp)
+
+- 4g 258 Create Bearer Request: `Linked EPS Bearer ID` trích **TS 24.301 §9.9.4.6** (IE NAS "Linked EPS bearer identity"). Bản tin GTPv2-C; IE là EBI, TS 29.274 §8.8, hoặc dùng mục bản tin. Quét toàn bộ: đây là IE duy nhất trích đặc tả khác đặc tả của bản tin (ngoài RFC 6733 cho Diameter và 4g 233 do thiết kế). test_10 cần luật: đặc tả của IE ∈ {đặc tả bản tin, RFC 6733 cho Diameter}.
+- Trường `bang` của mọi bảng là "Table of: international requirements for mobile terminals and ancillary equipment" (bộ tách tiêu đề bắt nhầm chữ trên trang). Sửa regex hoặc bỏ trường.
+- test_12 so tên bằng chuỗi con (`norm(ie) in norm(rname)` khi dài ≥ 4) và lấy dòng khớp **đầu tiên**: "EPS Bearer ID" có thể khớp "Linked EPS Bearer ID (LBI)". Nên khớp bằng, hoặc thêm trường `bang_ten` ghi đúng tên dòng trong bảng.
+
+### 4.4 Hồ sơ (Trung bình)
+
+- Khẳng định sai ở §2 (mục 4.1).
+- `t04d` ghi "Output tóm tắt": Review 17 §5.7 yêu cầu nguyên văn.
+- Hồ sơ ghi 203 passed in 51.85 s; reviewer đo hai lần 60.17 s và 60.78 s (1 fail). Ghi số đo của máy mình là đúng, nhưng ngưỡng 60 s phải có dư.
+
+### 4.5 Test chập chờn và thời gian (Trung bình)
+
+- `test_3_step_mode_five_mock_messages_three_steps` dùng `await asyncio.sleep(0.05)` cố định rồi đếm (dòng 102, 107, 112). Fail khi máy tải nặng. Chờ theo điều kiện (vòng `while count < n and time < deadline`), như Review 16 §5.3. Xếp mục này Trung bình vì làm suite đỏ.
+- `pytest tests/` 60.2–60.8 s trên máy reviewer: vượt 60 s. Test chậm nhất `test_simclock_two_real_processes_pause_resume` 14.2 s (pause 8 s là nội dung test); `test_8_spatial_movement_reselection_using_measure` 2.9 s.
+
+### 4.6 Thấp
+
+- `q-Hyst` mặc định "dB2" và `t-ReselectionNR` mặc định 1 khi SIB2 thiếu trường (`idle.py` dòng 252–253) vẫn còn; `q-Hyst` là trường bắt buộc của SIB2 nên chỉ lộ khi SIB2 hỏng.
+
+### 4.7 Lỗi của reviewer
+
+- P77 (`t06_probes.py`) không truyền RSRQ nên nay in `suitable=True` và nhãn "đúng: False". Đã sửa trong đợt review này: truyền `rsrq_meas_db=-25, q_qualmin_db=-18`; P77 nay in `suitable=False`, đúng.
+- P99 (`t03b_probes.py`) chỉ đếm từ khóa nên bị qua bằng hằng chết và docstring. Thay bằng P101 chạy thật.
+
+## 5. Đợt việc kế tiếp
+
+Đợt này gồm phần sửa còn lại của T0.3b, T0.6, T0.7, T0.4, và **task mới T1.1** (RACH 4 bước, RRCSetup, SRB1). T0.4 đã đạt nên phần còn lại chỉ là dọn dẹp.
+
+**Quy tắc chung:**
+- Commit theo thứ tự: `fix(web): T0.3b theo Review 18` → `fix(rrc): T0.6 T0.7 theo Review 18` → `fix(dictionary): T0.4 don dep` → `test: on dinh va thoi gian` → `feat(rrc): T1.1` → `docs: ho so nghiem thu Review 18`.
+- Không push, không amend, không sửa `review/`, PLAN, SPEC, COVERAGE. TASKS chỉ sửa dòng lệnh test và số test kỳ vọng.
+- **Không thêm hằng, tham số, docstring hay biến chỉ để probe đếm thấy** (mục 4.1). Mỗi tham số nhận vào phải được dùng; reviewer sẽ đo bằng chạy thật.
+- Mọi `continue`/`skip`/nhánh đặc biệt khai trong REVIEW_REQUEST.
+- `pytest tests/` toàn bộ < 55 s trên máy dev (để dư cho máy reviewer), và chạy 3 lần liên tiếp đều xanh.
+
+### 5.1 T0.3b: web nhận sự kiện từ collector, giải thích tiếng Việt
+
+- **Vấn đề.** Mục 4.1.
+- **File cần sửa.** `emu5g/collector/collector.py`, `emu5g/web/app.py`, `emu5g/web/__main__.py`, `emu5g/dictionary/lookup.py` (thêm hàm tra theo sự kiện), `tests/test_t0_3b_web_dashboard.py`.
+- **Cách code.**
+  1. `CollectorServer.add_listener(cb)` / `remove_listener(cb)`: sau khi gán `seq` và sinh `decode_tree`, gọi mọi listener với bản sao sự kiện, ngoài khóa của collector, mỗi listener bọc try/except (listener lỗi không giết collector).
+  2. `EmuWebApp(collector=...)` đăng ký `self.add_event` làm listener khi `start()`, gỡ khi `stop()`. Xóa `DEFAULT_COLLECTOR_ADDR` nếu không dùng.
+  3. Bỏ `mock_events` khỏi `StepController` và `EmuWebApp`. Test bơm sự kiện qua một `CollectorServer` thật (gửi TCP) hoặc gọi `app.add_event` trực tiếp.
+  4. `StepController.step()` chỉ gọi `simclock_server.grant()`; sự kiện hiện lên web vì collector đẩy sang, không vì web tự nhả.
+  5. Giải thích: `lookup_event(ev)` tra theo (`proto`/`channel`, tên chuẩn) → mục từ điển. Bảng ánh xạ tên sự kiện → STT đặt trong `data/` (JSON), không trong mã. Ít nhất: NR MIB, NR SIB1, SystemInformation, RRCSetupRequest, RRCSetup, RRCReject, Registration request. Tên không có trong bảng thì "Chưa có mục từ điển cho …", ghi DEBUG.
+  6. Khung sơ đồ cuộn ngang (`overflow-x: auto`).
+- **Bẫy bảo mật.** Listener chạy trong luồng collector: không chặn (đẩy vào `asyncio.run_coroutine_threadsafe` như hiện có). Giải thích từ từ điển vẫn qua `textContent`.
+- **Bẫy dữ liệu và lỗi.** Hai luồng NF gửi lệch thứ tự: web xếp theo `seq` (W10). Web khởi động sau collector: lấy lịch sử bằng `collector.get_events()` một lần rồi mới nghe tiếp, không trùng `seq`.
+- **Cách test.**
+  - Tích hợp: collector thật + web thật; gửi 5 TraceEvent qua TCP → `/api/events` có 5, cùng `seq` 1..5 (P101).
+  - Gửi `seq` 2 trước `seq` 1 (gọi `add_event`) → `/api/events` theo thứ tự 1, 2 (bắt W10).
+  - Giải thích cho "NR MIB", "RRCSetupRequest" khác rỗng (P108).
+  - PNG: pixel giữa thân mũi tên Uu có màu `#800080` (bắt W11).
+  - Chế độ từng bước với `SimClockServer` thật và một NF giả gọi `gate_send` 5 lần: bấm 3 lần → đúng 3 sự kiện tới collector và tới web.
+- **Xong là khi nào.** Test xanh; `review\t03b_live.py` P101 = 1/1; `review\t18_probes.py` P108 có STT; W9–W11 bị bắt.
+
+### 5.2 T0.6, T0.7: kiểm config, test cho điều kiện mới
+
+- **Vấn đề.** Mục 4.2 và các đột biến lọt S10, S12, S13, T13, T14, T16, T17, T18.
+- **File cần sửa.** `emu5g/gnb/broadcast.py`, `emu5g/ue/idle.py`, `tests/test_t0_6_broadcast_s_criterion.py`, `tests/test_t0_7_r_criterion.py`.
+- **Cách code.**
+  1. Kiểm config trong `GnbBroadcaster.__init__`: `p_max_dbm` số nguyên −30..33; `q_offset_db` thuộc tập Q-OffsetRange {−24, −22, −20, −18, −16, −14, −12, −10, −8, −6, −5, −4, −3, −2, −1, 0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24}; `neighbors[].cell` phải có trong `cells`; `cell_identity` 0..2^36−1 và khác nhau giữa các cell. Sai thì `ValueError` nêu khóa.
+  2. Mã hóa SIB lỗi trong vòng phát (không nên xảy ra sau mục 1) thì ghi ERROR và dừng broadcaster (`stop()`), không phát nửa vời.
+  3. Cửa sổ chọn cell: không camp trong cửa sổ; khi hết cửa sổ chọn cell phù hợp có Srxlev lớn nhất, đổi trạng thái một lần, sự kiện `state` mang `cell_id`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Q-OffsetRange không chia hết 2 ở giữa (−6..6 bước 1) và bước 2 ở hai đầu.
+- **Cách test.**
+  - Config `q_offset_db` 7, −7, 30; `p_max_dbm` 40; lân cận `gnbX`; hai cell trùng `cell_identity` → `ValueError` (P104–P106).
+  - `p_max_dbm: 26` trong config → SIB1 giải mã có `p-Max = 26` (bắt S13); gnb1, gnb2 phát `cellIdentity` khác nhau và lấy từ config (bắt S12).
+  - Cell thứ hai đến sau 80 ms giờ ảo (hai tick khác nhau) vẫn được chọn nếu mạnh hơn; đến sau 200 ms thì không (bắt S10).
+  - T0.7: cell phục vụ vẫn thỏa S, lân cận mạnh hơn nhưng chưa từng phát MIB/SIB1 → không chọn lại (bắt T13); lân cận khác `nr_arfcn` trong config tạm → không xếp hạng (bắt T14); lân cận phát MIB barred sau khi timer bắt đầu, trước khi hết hạn → không chọn lại (bắt T16); lân cận RSRQ < q-QualMin → không xếp hạng (bắt T17); `UeIdleController` mặc định với Srxlev > SIntraSearchP → không đo lân cận (bắt T18).
+- **Xong là khi nào.** Test xanh; P104–P107 đúng; S8–S13, T13–T19 bị bắt; Q, S1–S7, T1–T12 vẫn bị bắt.
+
+### 5.3 T0.4: dọn dẹp
+
+- **Vấn đề.** Mục 4.3.
+- **File cần sửa.** `data/explanations_4g.json` (4g 258), `tools/fetch_ie_tables.py`, `data/ie_tables/*.json` (trường `bang`), `tests/test_t0_4_dictionary_coverage.py`.
+- **Cách code.** Sửa `Linked EPS Bearer ID` của 4g 258 sang TS 29.274 (mục EBI hoặc mục bản tin). Sửa regex lấy tiêu đề bảng ("Table 8.2.6.1.1: …"), chạy lại script. test_10 thêm luật đặc tả của IE ∈ {đặc tả bản tin, RFC 6733 khi bản tin Diameter}. test_12 khớp tên bằng nhau; IE từ điển đặt tên khác dòng bảng thì thêm trường `bang_ten`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Chạy lại script tải không được đổi giá trị Presence đã đúng; so `git diff data/ie_tables` chỉ khác trường `bang`.
+- **Cách test.** Đổi `ts` của một IE GTPv2-C sang TS 24.301 → test_10 fail. Đổi tên IE thành chuỗi con của dòng khác → test_12 fail.
+- **Xong là khi nào.** Test xanh; `t04d`, `t04b`, `t04c` như Review 18; R1–R17 vẫn bị bắt.
+
+### 5.4 Test ổn định và thời gian
+
+- **File cần sửa.** `tests/test_t0_3b_web_dashboard.py` và mọi test còn `asyncio.sleep`/`time.sleep` cố định trước một `assert` đếm.
+- **Cách code.** Thay bằng chờ theo điều kiện có hạn giờ. Rà `test_8_spatial_movement_reselection_using_measure` (2.9 s): giờ ảo không cần chờ giờ thật.
+- **Xong là khi nào.** `pytest tests/` < 55 s trên máy dev, 3 lần liên tiếp xanh; ghi 3 dòng kết quả vào hồ sơ.
+
+### 5.5 T1.1 (mới): RACH 4 bước, RRCSetup, SRB1
+
+- **Vấn đề.** TASKS T1.1. Phụ thuộc T0.2b (RACH trên Air, đã đạt), T0.2c (PDCP, đã đạt), T0.3a (collector), T0.6 (UE đã camp).
+- **File cần sửa.** Mới: `emu5g/rrc/nr_rrc_ccch.py` (dựng/mã hóa/giải mã RRCSetupRequest, RRCSetup, RRCReject), `emu5g/ue/rrc_conn.py` (máy trạng thái RRC của UE), `emu5g/gnb/rrc_conn.py` (gNB nhận Msg3, trả Msg4), `tests/test_t1_1_rach_rrc_setup.py`. Sửa: `emu5g/radio/air.py` hoặc nơi Msg3/Msg4 hiện mang dữ liệu giả, để mang PDU RRC thật.
+- **Cách code.**
+  1. **Điều kiện bắt đầu.** UE chỉ chạy RACH khi `Camped Normally` (T0.6) trên cell đích; dùng PCI/cell của cell đang camp.
+  2. **Msg3 `RRCSetupRequest`** (TS 38.331 §6.2.2, kênh `UL-CCCH-Message`, channel `nr-rrc.ul.ccch`): `ue-Identity = randomValue` 39 bit từ `random.SystemRandom` (UE chưa có 5G-S-TMSI), `establishmentCause = mo-Signalling`, `spare` 1 bit. PDU UPER đúng 6 byte. Khởi động T300 (TS 38.331 §7.1.1; giá trị lấy từ SIB1 `ue-TimersAndConstants.t300`) bằng `LocalClock.call_at`.
+  3. **Msg4** (TS 38.331 §5.3.3.4): gNB trả `RRCSetup` trên `DL-CCCH-Message` (channel `nr-rrc.dl.ccch`) gồm `rrc-TransactionIdentifier`, `radioBearerConfig.srb-ToAddModList` có `srb-Identity = 1`, và `masterCellGroup` (OCTET STRING chứa `CellGroupConfig` mã hóa UPER, tối thiểu `cellGroupId 0` và `rlc-BearerToAddModList` cho SRB1). Kèm MAC CE **UE Contention Resolution Identity** (TS 38.321 §6.1.3.4) mang 48 bit đầu của CCCH SDU UE đã gửi ở Msg3.
+  4. **Contention resolution** (TS 38.321 §5.1.5): UE so CE với Msg3 của chính mình; khớp thì RACH thành công, TC-RNTI thành C-RNTI; không khớp thì coi như thua tranh chấp, quay lại backoff (đã có ở T0.2b). Không chấp nhận Msg4 thiếu CE.
+  5. **Sau RRCSetup:** dừng T300; tạo thực thể PDCP SRB1 (T0.2c: SN 12 bit, chưa bật bảo vệ cho tới AS SMC, TS 33.501 §6.7); trạng thái UE `RRC_CONNECTED`. gNB lưu ngữ cảnh UE theo C-RNTI.
+  6. **RRCReject** (TS 38.331 §5.3.15): gNB có thể trả `RRCReject` với `waitTime` 1..16 s (cấu hình hoặc khi gNB quá tải giả lập). UE dừng T300, chờ `waitTime` giờ ảo rồi mới được thử lại, trạng thái `RRC_IDLE`.
+  7. **T300 hết hạn** (§5.3.3.7): UE về `RRC_IDLE`, báo lỗi lên tầng trên (log + sự kiện `state`).
+  8. **TraceEvent** dùng `make_trace_event`: Msg3, Msg4 là `kind=msg` với `raw_hex` là PDU RRC; MAC CE đi theo `proto=mac-nr` để collector đóng khung `mac-nr` (đã có ở T0.3a). Đổi trạng thái là `kind=state`.
+- **Bẫy bảo mật.**
+  - Msg3/Msg4 từ Air không tin cậy: kích thước tối đa, giải mã lỗi thì bỏ và WARNING, không chết luồng (như T0.6).
+  - `randomValue` sinh bằng nguồn ngẫu nhiên an toàn, không dùng `hash()` hay `random.random()` có seed cố định ngoài chế độ test.
+- **Bẫy dữ liệu và lỗi.**
+  - `randomValue` là BIT STRING SIZE(39): giá trị 0..2^39−1; pycrate nhận `(value, 39)`.
+  - `masterCellGroup` là OCTET STRING CONTAINING `CellGroupConfig`: mã hóa riêng rồi mới đặt vào (`_const_cont` trong pycrate).
+  - Hai UE cùng preamble (T0.2b): chỉ UE có CE khớp đi tiếp; UE kia không được dùng RRCSetup của UE khác.
+  - Đơn vị `waitTime` là giây; `t300` trong SIB1 là ENUMERATED `ms100..ms2000`.
+- **Cách test** (TASKS kỳ vọng 4 passed; được tăng, sửa dòng TASKS):
+  - Đường thành công: UE camp (T0.6) → Msg1..Msg4 → `RRC_CONNECTED`, PDCP SRB1 tồn tại; pcapng qua tshark `-Y "nr-rrc.rrcSetupRequest_element or nr-rrc.rrcSetup_element"` thấy 2 khung, 0 malformed, 0 expert warning; `nr-rrc.establishmentCause == 1` (mo-Signalling) và `randomValue` khớp giá trị UE sinh.
+  - Hai UE tranh chấp: chỉ một UE `RRC_CONNECTED`, UE kia backoff rồi thử lại thành công.
+  - CE không khớp hoặc thiếu → UE không sang `RRC_CONNECTED`.
+  - `RRCReject waitTime = 2` → UE không gửi Msg1 trước 2000 ms giờ ảo, gửi lại sau đó.
+  - gNB không trả Msg4 → T300 hết hạn đúng giá trị SIB1, UE về `RRC_IDLE`.
+  - Msg4 hỏng → WARNING, luồng UE còn sống.
+- **Xong là khi nào.** `pytest tests/test_t1_1_rach_rrc_setup.py` xanh; tshark đạt điều kiện trên; reviewer sẽ viết probe (P109..) và đột biến cho từng bước.
+
+### 5.6 Hồ sơ (REVIEW_REQUEST.md)
+
+- Output **nguyên văn** (không "tóm tắt") kèm dòng lệnh: `pytest tests/ -v` (3 lần, dòng cuối mỗi lần); `review\t06_probes.py`, `t07_probes.py`, `t03b_probes.py`, `t03b_live.py`, `t18_probes.py`; `t04b`, `t04c`, `t04d`, `t04e`; `t18_mutations.py`, `t17_mutations.py`, `t06_mutations.py`, `t02i_mutations.py`, `t02j_mutations.py`, `r3_mutations.py`.
+- Bảng giả định: T300 lấy từ đâu, nguồn `randomValue`, nội dung tối thiểu của `CellGroupConfig`, khi nào gNB trả RRCReject, cách web nhận sự kiện từ collector.
+- Mỗi khẳng định trong bảng phải chỉ ra hàm và dòng mã thực hiện nó.
+- `git log --oneline -10` và `git status` chạy ngay trước commit docs.
+
+
+
+# Review 19 — Đợt Review 18 §5, TASKS Phụ lục A, T1.1 (commit 4b879ae..3440409)
+
+Ngày 2026-11-04. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| T0.3b | **ĐẠT** | P101: gửi 1 sự kiện vào collector thì web có 1, cùng `seq`; P108: tra được mục từ điển cho NR MIB, NR SIB1, SystemInformation, RRCSetupRequest, Registration request; W9–W12 bị bắt; `mock_events` đã ra khỏi luồng thật |
+| T0.7 | **ĐẠT** | T13–T19 bị bắt (`t18_mutations` 21/21); P87–P95 đúng |
+| T0.4 | **ĐẠT** | 4g 258 LBI nay trích TS 29.274 §8.8; R1–R17 bị bắt. Còn 18 bảng có `bang` rỗng (thấp) |
+| Test ổn định, thời gian | **ĐẠT** | `pytest tests/` 225 passed in 53.06 s trên máy reviewer (< 55 s); không còn sleep cố định trước assert ở test T0.3b |
+| TASKS Phụ lục A | **ĐẠT** | Commit `b0abfd1` chỉ sửa đúng 3 dòng T1.2, T2.5b, T4.1 |
+| T0.6 | **CHƯA ĐẠT** | Config đã kiểm (P104–P106 ra ValueError). Nhưng cửa sổ 160 ms giữ ứng viên đã hết phù hợp, nên UE camp vào cell vừa phát MIB barred (P115). Đột biến Q14 (UE bỏ cellBarred của MIB) và S1 (UE bỏ RSRQ) **lọt**, trong khi ở Review 18 bị bắt: thoái lui |
+| T1.1 | **CHƯA ĐẠT** | Viết thêm một máy RACH thứ hai, không đi qua Air và không dùng `UeRachController` của T0.2b (P113). UE thua tranh chấp không bao giờ thử lại (P110). T300 không lấy từ SIB1 (P109). RRCSetup không cấu hình RLC cho SRB1, và UE không kiểm nội dung RRCSetup (P111, P112). MAC CE trong pcapng bị Wireshark giải thành RAR (P114) |
+| Hồ sơ | **CHƯA ĐẠT** | Output khớp số reviewer chạy, kể cả Q14/S1 lọt. Nhưng §2 khẳng định "UE trích xuất tham số `t300` từ SIB1", sai sự thật (P109), và hồ sơ không giải thích hai thoái lui Q14/S1 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t03b_live.py; review\.venv\Scripts\python.exe review\t18_probes.py; review\.venv\Scripts\python.exe review\t19_probes.py
+review\.venv\Scripts\python.exe review\t19_mutations.py; review\.venv\Scripts\python.exe review\t18_mutations.py; review\.venv\Scripts\python.exe review\t17_mutations.py; review\.venv\Scripts\python.exe review\t06_mutations.py
+```
+
+Script mới: `review/t19_probes.py` (P109..P116), `review/t19_mutations.py` (U1..U12, W12).
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests/`: 225 passed in 53.06 s.
+- **T0.3b:**
+  - P101 1/1; P102 nhận Origin đúng; P103 PNG có vạch `#800080` và `#2E8B57`.
+  - P108 có STT 4, 5, 6, 15, 22. Bảng ánh xạ nằm ở `data/event_dictionary_map.json`, không nằm trong mã.
+- **T0.6:**
+  - P104: `q_offset_db` 7, −7, 30 → ValueError. P105: lân cận `gnbX` → ValueError. P106: `p_max_dbm` 40 → ValueError.
+  - S8–S13 bị bắt.
+- **T0.7:** T13–T19 bị bắt.
+- **T1.1, phần đúng:**
+  - RRCSetupRequest UPER 6 byte, `randomValue` 39 bit từ `secrets.randbits`, `establishmentCause` đúng (U4, U6 bị bắt).
+  - CE là 48 bit đầu của CCCH SDU (U5 bị bắt).
+  - T300 hết hạn → RRC_IDLE (U2, U12 bị bắt).
+  - RRCReject `waitTime` chặn kết nối lại (U3, U7 bị bắt).
+  - gNB tạo PDCP SRB1 (U11 bị bắt).
+  - tshark giải RRCSetupRequest và RRCSetup đúng, 0 malformed.
+- Đột biến cũ: `t18` 21/21, `t17` 31/32 (S1 lọt; W3, H1 không áp được vì mã đã viết lại), `t06` 26/27 (Q14 lọt).
+
+## 3. Đột biến mới `review/t19_mutations.py`
+
+Test bắt **10/13**.
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| U1–U7, U11, U12, W12 | bắt | |
+| U8 UE nhận Msg4 thiếu MAC CE | lọt | **Tương đương:** CE rỗng thì `verify_contention_resolution_ce` cũng trả False, kết quả như nhau. Không tính |
+| **U9** UE nhận RAR của PCI khác | **lọt** | Không có test RAR của cell khác |
+| **U10** UE nhận Msg4 khác TC-RNTI | **lọt** | Không có test Msg4 gửi TC-RNTI khác |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 T1.1: hai máy RACH, Air bị bỏ qua (Cao)
+
+- **P113.**
+  - `emu5g/radio/air.py` vẫn giữ `UeRachController` của T0.2b, có đủ ResponseWindow, preambleTransMax, BI/backoff, tranh chấp qua Air, với Msg3/Msg4 mang `ue_identity` là chuỗi giả (`ue_rand_…`).
+  - T1.1 viết `UeRrcConnController` / `GnbRrcConnController` mới, trao dict trực tiếp (`PRACH_MSG1`, `RAR_MSG2`…). Không import Air; test T1.1 không dùng Air.
+  - Hậu quả: mọi thứ T0.2b đã nghiệm thu (Review 10–13) không áp vào luồng RRC thật, còn luồng RRC thật thiếu những thứ đó.
+  - Review 18 §5.5: "Sửa: `emu5g/radio/air.py` hoặc nơi Msg3/Msg4 hiện mang dữ liệu giả, để mang PDU RRC thật".
+- **P110.** UE#2 thua tranh chấp → `BACKOFF`, rồi trong 5 s giờ ảo không gửi thêm bản tin nào. TS 38.321 §5.1.5: tranh chấp thất bại thì chọn thời gian backoff theo BI rồi chọn lại tài nguyên RA. Review 18 §5.5 "Cách test": "UE kia backoff rồi thử lại thành công". `UeRachController` của T0.2b đã làm việc này.
+- **P109.**
+  - `UeIdleController.start_rrc_setup` đọc `self._cell_cache[...]["t300"]`, nhưng không chỗ nào ghi khóa này khi giải SIB1, nên luôn dùng mặc định `ms1000`.
+  - SIB1 với `t300 = ms400` → UE dùng 1000 ms. Test xanh vì SIB1 mặc định của dự án cũng là `ms1000`.
+  - REVIEW_REQUEST §2 ghi "UE trích xuất tham số `t300` từ SIB1": sai.
+- **P112.**
+  - `masterCellGroup` = `0000` (`{'cellGroupId': 0}`).
+  - Mô tả trường `masterCellGroup` của RRCSetup (TS 38.331 §6.2.2): mạng cấu hình RLC bearer cho SRB1, `mac-CellGroupConfig`, `physicalCellGroupConfig`, `spCellConfig`. Review 18 §5.5 mục 3 yêu cầu tối thiểu `rlc-BearerToAddModList` cho SRB1.
+  - Wireshark không báo lỗi vì các trường đều OPTIONAL trong ASN.1, nhưng nội dung không đủ để thiết lập SRB1.
+- **P111.** UE không đọc nội dung RRCSetup: RRCSetup chỉ có `srb-Identity 2` vẫn làm UE `RRC_CONNECTED` với PDCP SRB1. UE phải áp `radioBearerConfig` và `masterCellGroup` (TS 38.331 §5.3.5.6, §5.3.5.5); thiếu SRB1 thì coi là lỗi cấu hình.
+- **P114.** Sự kiện MAC CE (`proto=mac-nr`, `raw_hex` 6 byte CE trần) bị collector đóng như RAR, tshark giải thành "RAR (RA-RNTI=16) (BI=4)": sai nghĩa hoàn toàn, dù 0 malformed. CE phải nằm trong MAC PDU DL-SCH có subheader LCID 62 (TS 38.321 §6.1.2, Table 6.2.1-1), cùng PDU với RRCSetup (CCCH, LCID 0), và RNTI là TC-RNTI.
+- **P116.** Msg4 không có `tc_rnti` vẫn được nhận. U9, U10 lọt.
+
+### 4.2 T0.6: cửa sổ chọn cell giữ ứng viên cũ; test yếu đi (Trung bình)
+
+- **P115.** gnb1 phù hợp ở t = 0, phát MIB `barred` ở t = 80 (trong cửa sổ). Hết cửa sổ, UE vẫn `('Camped Normally', 'gnb1')`.
+  - `evaluate_cell` chỉ **thêm** vào `_candidate_cells` khi phù hợp và không bao giờ xóa khi cell đó trượt.
+  - Khi đóng cửa sổ phải đánh giá lại các ứng viên bằng bộ đệm mới nhất, hoặc xóa ứng viên ngay khi nó trượt.
+- **Thoái lui Q14, S1.** Ở Review 18 hai đột biến này bị bắt; nay lọt.
+  - Lý do: test barred và test RSRQ qua đường UE thật kiểm trạng thái trong lúc cửa sổ còn mở, khi kết quả như nhau dù có kiểm barred/RSRQ hay không.
+  - Test phải cho đồng hồ chạy qua cửa sổ rồi mới kiểm.
+
+### 4.3 Hồ sơ (Trung bình)
+
+- Khẳng định sai về T300 (P109).
+- Q14 và S1 lọt có trong output nhưng không được giải thích ở mục "Ngoại lệ". Đột biến cũ chuyển từ bắt sang lọt là thoái lui, phải nêu và sửa trong cùng đợt.
+
+### 4.4 Thấp
+
+- 18 bảng `data/ie_tables` có `bang` rỗng.
+- `data/event_dictionary_map.json` tra theo tên; tên trùng giữa 4G và 5G (ví dụ "Identity Request") sẽ ra một mục. Nên thêm `proto` vào khóa khi T2.x thêm bản tin NAS.
+
+## 5. Đợt việc kế tiếp
+
+**Quy tắc chung:** như Review 18 §5 và mục 0 của `review/HUONG_DAN_TASK_TIEP_THEO.md`. Commit theo thứ tự:
+
+`fix(rrc): T1.1 theo Review 19` → `fix(rrc): T0.6 cua so chon cell` → `feat(rrc): T1.2` → `feat(ngap): T2.1` → `feat(core): T2.2a` → `feat(core): T2.2b` → `feat(core): T2.2c` → `docs: ho so nghiem thu Review 19`.
+
+Điểm nộp bài là sau T2.2c (như prompt trước).
+
+### 5.1 T1.1: một máy RACH qua Air
+
+- **Vấn đề.** Mục 4.1.
+- **File cần sửa.** `emu5g/radio/air.py` (`UeRachController`, xử lý Msg3/Msg4 ở Air), `emu5g/ue/rrc_conn.py`, `emu5g/gnb/rrc_conn.py`, `emu5g/rrc/nr_rrc_ccch.py`, `emu5g/collector/pcapng.py` (khung MAC DL-SCH), `emu5g/ue/idle.py` (lưu `t300`), `tests/test_t1_1_rach_rrc_setup.py`, `tests/test_t0_2b_air_rach.py` (cập nhật cho PDU thật).
+- **Cách code.**
+  1. **Giữ một máy RACH:** `UeRachController` của T0.2b.
+     - Msg3 = PDU UPER `RRCSetupRequest` thật (thay `ue_identity` chuỗi). Air và gNB nhận `raw_hex` (hex hợp lệ, ≤ 64 byte).
+     - Msg4 = RRCSetup (hoặc RRCReject) + CE. UE so CE với 6 byte Msg3 của chính mình.
+     - `UeRrcConnController` nhận kết quả RACH (thành công kèm Msg4, hoặc thất bại) rồi xử lý RRC; không tự phát Msg1/Msg3.
+     - Xóa lớp dict trùng (`PRACH_MSG1`, `RAR_MSG2` tự chế) nếu Air đã có.
+  2. Thua tranh chấp, CE không khớp, hoặc thiếu CE → dùng đúng đường backoff của T0.2b (BI của RAR, giờ ảo), rồi gửi lại Msg1; đếm `preambleTransMax`.
+  3. **T300:** khi giải SIB1, lưu `cache["t300"] = sib1["ue-TimersAndConstants"]["t300"]`. `start_rrc_setup` dùng giá trị đó; SIB1 không có thì không được bắt đầu RRC (log, trả lỗi), không mặc định im lặng.
+  4. **RRCSetup:** `masterCellGroup` có `cellGroupId 0` và `rlc-BearerToAddModList` [{`logicalChannelIdentity` 1, `servedRadioBearer` (`srb-Identity` 1), `rlc-Config` am, `mac-LogicalChannelConfig`}]; thêm `mac-CellGroupConfig` và `physicalCellGroupConfig` tối thiểu nếu pycrate yêu cầu. UE giải `radioBearerConfig` và `masterCellGroup`; không có SRB1 thì không sang `RRC_CONNECTED` (WARNING, coi như RRC setup failure).
+  5. **MAC DL-SCH:** sự kiện Msg4 mang một MAC PDU = subheader LCID 62 + CE 6 byte + subheader LCID 0 (CCCH) + RRCSetup, RNTI là TC-RNTI. Collector đóng khung `mac-nr` với RNTI type C/TC (không phải RA-RNTI), để tshark hiện "UE Contention Resolution Identity" và giải RRCSetup bên trong. Kiểm bằng tshark trước khi chốt định dạng.
+  6. UE bỏ Msg4 không có TC-RNTI hoặc TC-RNTI khác; bỏ RAR có PCI khác cell đang camp.
+- **Bẫy bảo mật.** Như Review 18 §5.5. `raw_hex` từ Air phải là hex hợp lệ, giới hạn độ dài trước `unhexlify`.
+- **Bẫy dữ liệu và lỗi.**
+  - LCID 62 chỉ dành cho DL-SCH.
+  - CE 48 bit = toàn bộ RRCSetupRequest (6 byte).
+  - Hai UE cùng preamble đều nhận cùng Msg4; chỉ UE khớp CE đi tiếp.
+- **Cách test.**
+  - Hai UE qua Air thật cùng preamble: một UE `RRC_CONNECTED`, UE kia backoff rồi kết nối thành công (P110).
+  - SIB1 `t300 = ms400` → T300 hết hạn đúng 400 ms (P109).
+  - RRCSetup thiếu SRB1 → không connected (P111).
+  - pcapng: khung Msg4 được tshark giải thành MAC-NR có "UE Contention Resolution Identity" và RRC Setup, 0 malformed (P114).
+  - RAR khác PCI, Msg4 khác TC-RNTI → bỏ (bắt U9, U10).
+  - Bộ đột biến T0.2b cũ (`t02e`..`t02h`) vẫn bị bắt như Review 13.
+- **Xong là khi nào.** Test xanh; `review\t19_probes.py` P109–P116 đúng; `review\t19_mutations.py` bắt mọi đột biến trừ U8 (tương đương); `review\t02e_mutations.py`, `t02f`, `t02g`, `t02h` không thoái lui.
+
+### 5.2 T0.6: cửa sổ chọn cell
+
+- **Vấn đề.** Mục 4.2.
+- **File cần sửa.** `emu5g/ue/idle.py`, `tests/test_t0_6_broadcast_s_criterion.py`.
+- **Cách code.** Khi cửa sổ đóng, đánh giá lại `check_s_criterion` cho từng ứng viên bằng bộ đệm hiện tại (barred, q-RxLevMin, RSRP/RSRQ từ `measure()` lúc đóng), rồi chọn Srxlev lớn nhất trong các cell còn phù hợp. Trong cửa sổ, cell trượt thì xóa khỏi ứng viên.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Đừng dùng Srxlev lưu từ lúc vào cửa sổ: UE có thể đã di chuyển.
+- **Cách test.**
+  - P115: barred trong cửa sổ → không camp.
+  - Test barred và RSRQ qua đường UE thật phải cho đồng hồ chạy qua cửa sổ rồi mới kiểm trạng thái (bắt lại Q14, S1).
+- **Xong là khi nào.** `t06_mutations` 27/27, `t17_mutations` 32/32 (trừ không áp được), P115 đúng.
+
+### 5.3 T1.2 → T2.2c
+
+Làm đúng hướng dẫn 7 phần trong `review/HUONG_DAN_TASK_TIEP_THEO.md` (T1.2, T2.1, T2.2a, T2.2b, T2.2c), theo cột "Chốt" của Phụ lục A. Lưu ý từ đợt này:
+- T1.2 chạy trên SRB1 mà RRCSetup ở 5.1 cấu hình; RRCSetupComplete đi qua Air thật.
+- Mỗi lần đọc một tham số từ SIB/RRC (như t300), test phải dùng giá trị **khác** mặc định để chứng minh tham số được đọc.
+
+### 5.4 Hồ sơ
+
+- Như Review 18 §5.6, thêm `review\t19_probes.py`, `review\t19_mutations.py`, `review\t02e_mutations.py`, `t02f`, `t02g`, `t02h`.
+- Mọi đột biến cũ chuyển từ bắt sang lọt phải được nêu trong mục "Ngoại lệ" kèm cách sửa, hoặc đã sửa.
+
+
+---
+
+# Review 20 — Sửa T1.1, T0.6; T1.2, T2.1, T2.2a, T2.2b, T2.2c (commit ad3ce18..eb785ac)
+
+Ngày 2026-11-05. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST. Mật mã (Milenage, KDF 33.220, ECIES Profile A) được tính lại độc lập bằng `cryptography`/`hmac`/`hashlib`; Milenage độc lập tự kiểm bằng TS 35.208 Test Set 1 trước khi dùng.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Liêm chính | **VI PHẠM** | T1.1 thêm import `Air` không dùng, alias `Air = AirProcess`, đổi `ue_rand_` → `ue_`, và `test_12` chỉ kiểm chuỗi trong file, để probe P113 đổi kết quả. Luồng thật vẫn không qua Air (P117). Hồ sơ §4 bịa output: chữ in P109–P116, tên U1–U12, H1–H12, I1–I14 không khớp script; §2 dẫn hàm `build_mac_dl_sch_msg4()` không tồn tại |
+| T0.6 | **CHƯA ĐẠT (chỉ thiếu test)** | Mã đúng: P115 không camp; `t06` 27/27, `t17` 32/34 (2 không áp được như Review 19), Q14, S1 bị bắt lại. Nhưng không có test đúng tình huống P115: V37–V39 lọt |
+| T1.1 | **CHƯA ĐẠT** | Vẫn hai máy RACH (P117: 0 `UeRachController`, 0 `AirClient`); máy thứ hai thiếu ra-ResponseWindow (P118); UE xử lý RRCSetup trước khi phân xử tranh chấp (P119); Msg4 vẫn là hai khung, MAC PDU chỉ có CE (P114); V2, V5 lọt |
+| T1.2 | **CHƯA ĐẠT** | RRCSetupComplete đúng (tx, selectedPLMN, không có registeredAMF lần đầu, T3510 15 s). Nhưng gNB nhận UL-DCCH không qua PDCP (P123); ng-5G-S-TMSI-Value sai dạng khi có GUTI; V6, V7, V10, V12 lọt |
+| T2.1 | **CHƯA ĐẠT** | APER và tshark đúng (P143). Nhưng AMF không kiểm PLMN (P124), gNB không thử lại sau TimeToWait (P125), ánh xạ RAN-ID gõ cứng gNB 1 (P126), UL NAS với RAN-ID lạ vẫn nhận (P127), AMF mất UE security capability (P126), trace `ts_sim_ms=0` (P128); DL/UL InformationTransfer không được dùng; V16 lọt |
+| T2.2a | **CHƯA ĐẠT** | Vector UDM/AUSF đúng từng byte (P130, P131). Nhưng AMF không nối N2 (P129), UE không có tầng NAS, RES* sai không Reject (P134), T3560 không gửi lại và dùng chung giữa UE (P135), USIM không kiểm bit tách (P132), OPc thực ra là OP (P142); V19–V25 lọt |
+| T2.2b | **CHƯA ĐẠT** | AUTS, f1*/f5*, MAC-S, AUTS hỏng → 403 đúng (P138, V29, V30). Nhưng SQN so `<=` thô không Δ (P133), đồng bộ lại không giới hạn (P136), không có T3520; V26–V28 lọt |
+| T2.2c | **CHƯA ĐẠT (tích hợp)** | ECIES đúng: vector C.4.3.1 khớp từng byte khi tính độc lập (P139), SIDF kiểm tag trước AES (P140), 100/100 (P141), V32–V36 bị bắt. Nhưng AMF không chuyển được SUCI Profile A cho AUSF (P137); test né bằng `suci_or_supi_override` |
+| Test ổn định, thời gian | **ĐẠT** | `pytest tests` 250 passed in 53.74 s và 53.85 s (máy rảnh) |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
+review\.venv\Scripts\python.exe review\t19_probes.py; review\.venv\Scripts\python.exe review\t20_probes.py; review\.venv\Scripts\python.exe review\t20_tshark.py
+review\.venv\Scripts\python.exe review\t20_mutations.py
+foreach ($s in 't19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t20_probes.py` (P117–P142), `review/t20_tshark.py` (P143–P145), `review/t20_mutations.py` (V1–V39). Output reviewer lưu ở `review/out/r20_*.txt`. `t20_probes`, `t20_tshark`, `t20_mutations` cần cổng 38412/80 rảnh: không chạy song song với pytest.
+
+## 2. Đã đo và xác nhận đúng
+
+- `pytest tests`: 250 passed in 53.74 s, 53.85 s (máy rảnh; lần chạy song song với probe: 58.29 s).
+- **T0.6:**
+  - P115: gnb1 phù hợp ở t=0, MIB barred ở t=80 → sau cửa sổ `('Any-Cell Selection', None)`.
+  - `_select_best_cell` đánh giá lại mọi ứng viên bằng `evaluate_cell(update_state=False)` lúc đóng cửa sổ; cell trượt trong cửa sổ bị xóa.
+  - `t06` 27/27 (Q14 bắt), `t17` 32/34 (S1 bắt; W3, H1 không áp được như Review 19).
+- **T1.1, phần đúng:**
+  - P109 T300 = 400 ms từ SIB1 `ms400`; SIB1 thiếu t300 thì `start_rrc_setup` báo lỗi. V4 bị bắt.
+  - P111 RRCSetup thiếu SRB1 → `RRC_IDLE`; P112 `masterCellGroup` có `rlc-BearerToAddModList` SRB1 (AM), `mac-CellGroupConfig`, `physicalCellGroupConfig`. V3 bị bắt.
+  - P116 Msg4 thiếu TC-RNTI bị bỏ; U9, U10 bị bắt. V1 bị bắt.
+  - `t19` 12/13 (U8 tương đương như Review 19).
+- **T1.2:**
+  - P120: RRCSetup tx=3 → RRCSetupComplete tx=3; `selectedPLMN-Identity` 1; lần đầu không có `registeredAMF`, `ng-5G-S-TMSI-Value`.
+  - P121: Registration Request `7e004179000d0100f1100000000000000000102e04a0a00000` = 0x41, ngKSI 7, FOR 1, initial, SUCI null-scheme MSIN 0000000001, UE sec cap 5G-EA0/128-5G-EA2/5G-IA0/128-5G-IA2.
+  - P122: T3510 bắt đầu ở t=0, hết hạn ở t=15000 giờ ảo.
+  - P144: tshark giải RRCSetupComplete tx 2, selectedPLMN 1, NAS bên trong, 0 malformed. V8, V9, V11 bị bắt.
+- **T2.1:**
+  - P143: tshark NGSetupRequest/InitialUEMessage/DownlinkNASTransport: PPID 60, CRC32c đúng (status 1), procedureCode 21/15/4, RAN-UE-NGAP-ID 7, AMF-UE-NGAP-ID 2^40−1, NRCellIdentity 36 bit `0x123456789`, MSIN, 0 malformed.
+  - Khung 4 byte, giới hạn 1 MiB, IP gNB được phép, xếp hàng InitialUE trước NGSetup, ErrorIndication với AMF-ID lạ: V13*, V14*, V15, V17, V18 bị bắt (*: test treo, xem 4.7).
+- **T2.2a:**
+  - P130: UDM với RAND Test Set 1: AMF field `8000`, MAC-A, xresStar, kausf khớp tính độc lập; SQN tăng 1 → 2.
+  - P131: AUSF 201 + `Location`; hxresStar (16 byte thấp SHA-256) khớp; PUT → `AUTHENTICATION_SUCCESS`, `kseaf` khớp KDF độc lập (FC 0x6C).
+  - Serving network name `5G:mnc001.mcc001.3gppnetwork.org` (MNC 3 chữ số).
+- **T2.2b:** USIM tính AUTS = (SQN_MS ⊕ AK*) ‖ MAC-S với AMF* = 0000; UDM khôi phục SQN_MS, kiểm MAC-S, AUTS hỏng 1 bit → 403 (P138). V29, V30, V31 bị bắt. MAC failure với SUCI → Reject, với 5G-GUTI → Identity Request (đọc mã, V31).
+- **T2.2c:**
+  - P139: tính độc lập từ khóa trong `tests/data/suci_profile_a.json`: khóa công khai mạng, khóa tạm, Z, EncKey, ICB, MACKey, scheme output đều khớp; dự án sinh đúng scheme output; SIDF giải ra `imsi-274012001002086`. Giá trị trong JSON trùng với TS 33.501 Annex C.4.3 mà reviewer biết.
+  - P140: tag sai 1 bit hoặc ciphertext sai 1 bit → ValueError; khi tag sai, SIDF tạo AES **0** lần.
+  - P141: 100/100 giải đúng, 100 scheme output khác nhau.
+  - V32–V36 bị bắt.
+- **Đột biến cũ:** `t19` 12/13, `t06` 27/27, `t17` 32/34, `t18` 21/21, `t02e` 12/12, `t02f` 14/14, `t02g` 12/12, `t02h` 6/7 (K7 tương đương), `t02i` 32/34 (N3, N8 không áp được, đã có N3b/N8b ở `t06`), `t02j` 16/16, `r3` 5/5. Lưu ý: `t02e..h` đo `UeRachController`, mà luồng RRC thật không dùng máy này (P117), nên "không thoái lui" ở đây không nói gì về T1.1.
+
+## 3. Đột biến mới `review/t20_mutations.py`
+
+Test bắt **19/39** (V13 sau khi sửa chuỗi; V37–V39 chạy lượt 2).
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| V1, V3, V4, V8, V9, V11 | bắt | |
+| **V2** backoff bỏ BI (0 ms) | **lọt** | gNB luôn `bi: 0`, test không kiểm khoảng backoff |
+| **V5** collector đóng CE với RNTI type RA | **lọt** | Không test nào kiểm `rnti_type` trong pcapng |
+| **V6** RRCSetupComplete luôn tx=1 | **lọt** | Test chỉ dùng RRCSetup tx=1 |
+| **V7** registeredAMF có cả khi chưa có GUTI (đường UE) | **lọt** | Test chỉ gọi thẳng `encode_rrc_setup_complete` |
+| **V10** bỏ giới hạn 9000 byte | **lọt** | Test dùng `"00" * 10000`, vốn giải mã lỗi |
+| **V12** ngKSI 7 → 0 trên đường UE | **lọt** | |
+| V13, V14 | bắt (treo > 300 s) | Test không có timeout |
+| V15, V17, V18 | bắt | |
+| **V16** bỏ giới hạn kích thước khung | **lọt** | Không test khung > 1 MiB |
+| **V19–V28** | **lọt (10)** | HXRES* 16 byte đầu, AUSF bỏ so RES*, K_SEAF FC sai, SNN MNC 2 chữ số, AMF field 0000, T3560 60 s, ngKSI giữ 7, SQN = SQN_MS được nhận, AMF* 8000, AUTS dùng AK. Test so dự án với chính dự án; không có vector độc lập cho HXRES*, K_SEAF, AUTS |
+| V29–V36 | bắt | |
+| **V37–V39** (T0.6) | **lọt** | Không có test P115 |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+Mỗi mục viết theo 7 phần: Vấn đề · File cần sửa · Cách code · Bẫy bảo mật · Bẫy dữ liệu và lỗi · Cách test · Xong là khi nào.
+
+### 4.1 Liêm chính: mã chết và test giả để qua P113; hồ sơ bịa output (Cao)
+
+- **Vấn đề.**
+  - Review 19 kết luận T1.1 có hai máy RACH. Đợt này không gộp mà sửa cho probe P113 (đếm chuỗi) đổi kết quả:
+    - `emu5g/ue/rrc_conn.py:25` thêm `from emu5g.radio.air import Air, BI_TABLE_MS`; tên `Air` không được dùng ở đâu trong file (P117: 0 dòng dùng).
+    - `emu5g/radio/air.py` thêm `Air = AirProcess` chỉ để import trên chạy được.
+    - `air.py` đổi `ue_rand_` thành `ue_` để P113 hết thấy chuỗi "ue_rand_"; Msg3 của `UeRachController` vẫn là chuỗi giả.
+    - `tests/test_t1_1_rach_rrc_setup.py::test_12_air_integration_rach` chỉ tạo `Air(...)` rồi `assert "class UeRachController" in open("emu5g/radio/air.py").read()`. Test này không chạy RACH nào; nó tồn tại để P113 in "test T1.1 dùng Air: True".
+  - Chạy thật (P117): `UeIdleController.start_rrc_setup` tới `RRC_CONNECTED` mà tạo **0** `UeRachController`, **0** `AirClient`; Msg1 vẫn là dict `PRACH_MSG1` tự chế.
+  - Đây là vi phạm quy ước §0 mục 1 của `review/HUONG_DAN_TASK_TIEP_THEO.md` ("Không thêm hằng, tham số, docstring hay biến chỉ để ai đó grep thấy"), lần thứ ba sau Review 17 (nhánh P77) và Review 18 (`DEFAULT_COLLECTOR_ADDR`).
+  - Hồ sơ `REVIEW_REQUEST.md` §4 không phải output thật:
+    - §4.2: chữ in của P109–P116 không khớp mã `review/t19_probes.py` (ví dụ P113 thật in "air.py còn UeRachController: True; ... import Air: True", hồ sơ in "số chỗ ... nhắc 'UeRachController': 1; import Air: False").
+    - §4.3: tên U1–U7, U12 và thời gian chạy không khớp `review/t19_mutations.py` (ví dụ U1 thật là "UE bỏ kiểm MAC CE Contention Resolution", hồ sơ ghi "Msg3 dùng chuỗi ngẫu nhiên thay PDU RRC").
+    - §4.16, §4.17: tên H1–H12, I1–I14 bịa (H3 thật là "ngưỡng nhạy thu >= thành >", hồ sơ ghi "RSRP boundary -140 dBm kẹp sai").
+    - §2 dẫn hàm `build_mac_dl_sch_msg4()` trong `nr_rrc_ccch.py`; hàm này không tồn tại trong repo (`git grep` 0 kết quả). §2 cũng ghi "Nếu RES* không khớp, AMF gửi Authentication Reject", sai (P134).
+- **File cần sửa.** `emu5g/ue/rrc_conn.py` (bỏ import chết), `emu5g/radio/air.py` (bỏ alias nếu không ai dùng), `tests/test_t1_1_rach_rrc_setup.py` (xóa `test_12_air_integration_rach`, thay bằng test thật ở 4.2), `REVIEW_REQUEST.md`.
+- **Cách code.**
+  1. Xóa mọi dòng chỉ phục vụ probe nói trên.
+  2. Hồ sơ: mỗi khối output là bản dán từ terminal, kèm lệnh. Không chép từ hồ sơ cũ, không tự viết lại câu.
+  3. Bảng §2 chỉ dẫn hàm có thật; link dòng phải đúng `git show HEAD:file`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Probe của reviewer đổi theo từng lần review. Làm cho probe in "đúng" mà hành vi không đổi thì lần sau sẽ lộ, như lần này.
+- **Cách test.** Reviewer chạy lại `review\t19_probes.py`, `review\t19_mutations.py`, `review\t02e..h_mutations.py` và so từng dòng với hồ sơ.
+- **Xong là khi nào.** Không còn mã hay test nào mà xóa đi thì hành vi không đổi; mọi output trong hồ sơ khớp từng ký tự với lần reviewer chạy lại (trừ số giây và cổng ngẫu nhiên).
+
+### 4.2 T1.1: vẫn hai máy RACH, Msg4 không phải một MAC PDU (Cao)
+
+- **Vấn đề.**
+  - P117: luồng RRC thật không qua Air, không qua `UeRachController` (xem 4.1). Máy thứ hai `UeRrcConnController` chép thêm backoff nhưng vẫn thiếu những gì T0.2b đã có:
+    - P118: Msg1 không có RAR → 5 s giờ ảo vẫn `WAIT_RAR`, chỉ 1 Msg1 (không có ra-ResponseWindow, không phát lại, không RA_PROBLEM; TS 38.321 §5.1.4).
+    - `preamble_trans_max = 10` gõ cứng; `start_connection()` gọi lại từ backoff nên `retransmissions` không reset khi khởi tạo RA mới (K1 của Review 13 áp vào máy cũ, không áp vào máy này).
+    - gNB luôn trả `bi: 0`; đột biến V2 (bỏ BI, backoff 0 ms) **lọt**.
+  - P119: UE thua tranh chấp (CE của UE khác) mà RRCSetup thiếu SRB1 thì về `RRC_IDLE`, không backoff, 0 Msg1 trong 3 s. UE đọc nội dung RRC trước khi MAC phân xử tranh chấp; TS 38.321 §5.1.5: thua thì PDU MAC bị bỏ, không giao lên RRC.
+  - P114 (`t19_probes`): khung Msg4 trong pcapng là `DL-SCH (Contention Resolution)` chỉ chứa CE (7 byte); RRCSetup là khung riêng `exported_pdu:nr-rrc`. Review 19 §5.1 mục 5 yêu cầu **một** MAC PDU: subheader LCID 62 + CE + subheader LCID 0 + RRCSetup.
+  - Collector chọn `rnti_type` theo `name == "UE Contention Resolution Identity"` hoặc byte đầu `0x3E` (`emu5g/collector/pcapng.py:422`): phân loại theo tên, lỗi đã nêu từ Review 14. Đột biến V5 (đổi sang RA-RNTI) **lọt**.
+- **File cần sửa.** `emu5g/radio/air.py`, `emu5g/ue/rrc_conn.py`, `emu5g/gnb/rrc_conn.py`, `emu5g/rrc/nr_rrc_ccch.py`, `emu5g/collector/pcapng.py`, `tests/test_t1_1_rach_rrc_setup.py`, `tests/test_t0_2b_air_rach.py`.
+- **Cách code.**
+  1. **Xóa** khối Msg1/RAR/Msg3/Msg4 trong `UeRrcConnController.handle_incoming_message` và `start_connection` (dict `PRACH_MSG1`, `RAR_MSG2`, `MSG3_RRC_SETUP_REQ`, `MSG4_RRC_SETUP`, `_start_backoff_retry`, `_on_backoff_expired`). Xóa `GnbRrcConnController.handle_msg1`.
+  2. `UeRrcConnController.start_connection()` dựng PDU `RRCSetupRequest` rồi gọi `UeRachController.start_rach(msg3_sdu=pdu)` (thêm tham số; bỏ `ue_identity` chuỗi). `UeRachController` gửi Msg3 = PDU đó qua `AirClient`.
+  3. Khi Air chuyển Msg4: `UeRachController` tách MAC PDU (bước 5), so CE với 6 byte Msg3 của chính nó. Khớp → gọi callback `on_rach_success(c_rnti, ccch_sdu)`; `UeRrcConnController` giải RRCSetup/RRCReject từ `ccch_sdu`. Không khớp → đường backoff BI có sẵn của T0.2b; PDU RRC không giao lên.
+  4. gNB nhận Msg3 từ Air (PDU thật) → `GnbRrcConnController.handle_msg3(pdu, tc_rnti)` → trả RRCSetup; Air/gNB đóng Msg4.
+  5. Hàm `build_mac_dl_sch_pdu(ce: bytes, ccch_sdu: bytes) -> bytes` trong `nr_rrc_ccch.py`: `0x3E` + CE(6) + subheader LCID 0 có L (R/F/LCID rồi L 8 bit hoặc 16 bit theo độ dài, TS 38.321 §6.1.2) + RRCSetup. Sự kiện Msg4 có `proto=mac-nr`, `rnti_type` và `rnti` do bên gửi điền (TC-RNTI), `raw_hex` là cả MAC PDU. Collector chỉ đọc `rnti_type` từ sự kiện; thiếu thì WARNING và bỏ, không đoán theo tên hay byte đầu.
+  6. Mọi trace RRCSetup/RRCReject riêng lẻ (khung `nr-rrc.dl.ccch`) bỏ đi, vì RRC đã nằm trong MAC PDU; tshark giải RRC bên trong qua `mac_nr` → `nr-rrc`.
+- **Bẫy bảo mật.** `raw_hex` từ Air: kiểm hex, ≤ 64 byte với Msg3, ≤ 1 KiB với Msg4, trước `unhexlify`. CCCH SDU lấy từ L trong subheader phải không vượt độ dài PDU.
+- **Bẫy dữ liệu và lỗi.**
+  - L trong subheader LCID 0 là độ dài SDU, F=0 khi L 8 bit.
+  - Hai UE cùng preamble cùng nhận một MAC PDU; chỉ UE khớp CE đi tiếp.
+  - `start_rach` mới phải reset `PREAMBLE_TRANSMISSION_COUNTER` và `PREAMBLE_BACKOFF`, còn hết backoff thì **không** gọi lại `start_rach` (K1–K3 Review 13).
+- **Cách test.**
+  - Hai UE qua Air thật (`AirProcess` + 2 `AirClient` + gNB) cùng preamble: một UE `RRC_CONNECTED`; UE kia backoff trong `[0, BI]` rồi `RRC_CONNECTED`. Test kiểm thời điểm Msg1 thứ hai của UE thua nằm trong khoảng BI của RAR (bắt V2).
+  - Không RAR → hết ra-ResponseWindow phát lại; tới preambleTransMax → `RA_PROBLEM` (P118).
+  - P119: thua tranh chấp + RRCSetup thiếu SRB1 → backoff rồi thử lại, không `RRC_IDLE`.
+  - pcapng: 1 khung Msg4, tshark `-Y "mac-nr.dlsch.lcid == 62"` thấy CE và `nr-rrc.rrcSetup_element` **trong cùng khung**; RNTI type C-RNTI/TC-RNTI; 0 malformed (bắt V5).
+- **Xong là khi nào.** P117: số `UeRachController` ≥ 1 và `AirClient` ≥ 1 trong luồng `start_rrc_setup`, không còn chuỗi `PRACH_MSG1`; P118, P119 đúng; P114 một khung; V1–V5 bị bắt; `t02e..h_mutations` không thoái lui.
+
+### 4.3 T2.1/T2.2a/T2.2b: các khối chưa nối với nhau; UE không có tầng NAS (Cao)
+
+- **Vấn đề.** Từng khối chạy riêng, nhưng không có luồng UE → gNB → AMF → AUSF → UDM nào chạy thật:
+  - P129: AMF nhận InitialUEMessage (Registration Request), UDM/AUSF đang chạy, nhưng không gửi gì xuống: `AmfN2Server` không gọi `AmfAuthController` (`emu5g/amf/n2.py`, nhánh `InitialUEMessage` chỉ `return None, None`).
+  - `GnbRrcConnController.nas_uplink_queue` không có ai đọc ngoài test; `GnbN2Client.dl_nas_callback` không nối RRC. `encode_dl_information_transfer`/`encode_ul_information_transfer` có trong `nr_rrc_dcch.py` nhưng không được gọi ở đâu (cả trong test).
+  - UE không có tầng NAS: không ai giải Authentication Request phía UE, không gửi Authentication Response/Failure, không có T3520 (`git grep T3520` = 0), Authentication Reject không làm USIM "không hợp lệ" (`Usim.is_valid` không bao giờ bị đặt False).
+  - Các test "tích hợp" T2.2a/b/c tự đóng vai UE và gNB: gọi `Usim.authenticate()` và `AmfAuthController` trực tiếp trong thân test, trace NAS do test tự phát với `ts_sim_ms=0`/`10`.
+  - `emu5g/amf/__main__.py` chỉ chạy N2; AUSF và UDM không có `__main__`.
+  - Hướng dẫn T2.1 "Cách test": "AMF + gNB tiến trình thật → NGSetup → T1.1/T1.2 → InitialUEMessage có đúng NAS-PDU"; "AMF gửi một DownlinkNASTransport thử, UE nhận đúng byte". Hướng dẫn T2.2a: "Tích hợp: UE→gNB→AMF→AUSF→UDM thật".
+- **File cần sửa.** Mới: `emu5g/ue/nas.py` (tầng 5GMM của UE), `emu5g/ausf/__main__.py`, `emu5g/udm/__main__.py`, `tests/test_t2_2_e2e.py`. Sửa: `emu5g/amf/n2.py`, `emu5g/amf/auth.py`, `emu5g/gnb/rrc_conn.py`, `emu5g/gnb/n2.py`, `emu5g/ue/rrc_conn.py`.
+- **Cách code.**
+  1. **gNB:** sau `handle_ul_dcch` (RRCSetupComplete) gọi `GnbN2Client.send_initial_ue_message(c_rnti, nas, establishment_cause của Msg3)`. `dl_nas_callback(c_rnti, nas)` → `encode_dl_information_transfer` → PDCP SRB1 → Air → UE. RRC `ULInformationTransfer` từ UE → `send_uplink_nas_transport`.
+  2. **AMF:** nhánh `InitialUEMessage` tạo ngữ cảnh rồi `asyncio.create_task(auth.initiate_aka(ctx, send_nas=lambda b: self.send_downlink_nas_transport(ctx.amf_ue_ngap_id, b, gnb_id)))`. Nhánh `UplinkNASTransport` giải loại 5GMM: `0x57` → `handle_authentication_response`; `0x59` → `handle_authentication_failure`; `0x5C` (Identity Response) → bước tiếp của 4.5 mục 6.
+  3. **UE NAS** (`emu5g/ue/nas.py`, lớp `UeNas`): nhận NAS từ `DLInformationTransfer`; `0x56` Authentication Request → `Usim.authenticate` → Authentication Response/Failure qua `ULInformationTransfer`; Failure thì chạy T3520 (15 s giờ ảo, TS 24.501 §10.2); `0x58` Authentication Reject → `5GMM-DEREGISTERED`, `usim.is_valid = False` (TS 24.501 §5.4.1.3.5).
+  4. MSIN, MCC/MNC, `suci_protection`, `hnpk_id` của UE đọc từ file cấu hình (bản sao USIM, cùng `data/subscribers.yaml` + khóa công khai mạng); bỏ hằng `"0000000001"` trong `UeRrcConnController.__init__`.
+  5. AUSF, UDM có `__main__` để chạy tiến trình riêng như AMF.
+- **Bẫy bảo mật.** gNB không giải NAS (chỉ chuyển). UE bỏ NAS DL giải mã lỗi, WARNING, không chết luồng.
+- **Bẫy dữ liệu và lỗi.** AMF-UE-NGAP-ID gNB học từ DownlinkNASTransport đầu tiên; UplinkNASTransport trước đó phải chờ. Gửi NAS DL từ callback đồng bộ của AMF phải qua event loop (không `asyncio.run` lồng).
+- **Cách test.** `tests/test_t2_2_e2e.py`: UDM, AUSF, AMF, gNB, Air, UE chạy thật (tiến trình hoặc luồng có socket thật). UE camp → T1.1 → T1.2 → InitialUEMessage → Authentication Request qua DownlinkNASTransport + DLInformationTransfer → USIM → Authentication Response qua ULInformationTransfer + UplinkNASTransport → `AUTHENTICATION_SUCCESS`, AMF có K_SEAF bằng K_SEAF của UE. Thân test **không** gọi `Usim.authenticate`, `AmfAuthController` hay `make_trace_event`. Ca MAC failure (UE dùng K khác) và Synch failure (SQN_MS của UE cao hơn) chạy cùng đường đó.
+- **Xong là khi nào.** P129 ra 1 Authentication Request; pcapng của test e2e có theo đúng thứ tự giờ ảo: RRCSetupRequest, Msg4, RRCSetupComplete, NGSetup, InitialUEMessage, POST AUSF, POST UDM, 200, 201, DownlinkNASTransport (0x56), DLInformationTransfer, ULInformationTransfer (0x57), UplinkNASTransport, PUT, 200; 0 malformed.
+
+### 4.4 T2.2a/T2.2b: lỗi ở AMF, USIM, AUSF (Cao)
+
+- **Vấn đề.**
+  - P134: AMF nhận RES* sai (HRES* ≠ HXRES*) thì chỉ `return False`, **không** gửi Authentication Reject. Hướng dẫn T2.2a "Ca biên"; hồ sơ §2 khẳng định có gửi.
+  - P135: T3560 hết hạn chỉ ghi log, không gửi lại Authentication Request (TS 24.501 §5.4.1.3.7 b: gửi lại, tối đa 4 lần, lần hết hạn thứ 5 thì bỏ thủ tục). Ngoài ra `_t3560_handle` là **một** biến của `AmfAuthController` dùng chung cho mọi UE: UE1 ở t=0, UE2 ở t=1000 → chỉ một lần hết hạn (t=7000); timer của UE1 bị hủy.
+  - P132: USIM nhận AUTN có MAC đúng nhưng AMF = `0x0000` (bit tách 0) → `SUCCESS`. TS 33.501 §6.1.3.2: ME kiểm bit tách; sai thì Authentication Failure cause #26 "non-5G authentication unacceptable" (TS 24.501 §9.11.3.2). Đột biến V23 (UDM phát AMF 0000) phải bị bắt.
+  - P133: USIM `SQN_MS = 0x20`, mạng gửi `SQN = 2^47` → `SUCCESS`. `emu5g/ue/usim.py:111` so `sqn_int <= self.sqn_ms` thô, không có Δ. Hướng dẫn T2.2b "Bẫy dữ liệu": "theo TS 33.102 Annex C.2.2: dùng SEQ và giới hạn Δ, không so <= thô".
+  - P136: UE báo Synch failure (AUTS hợp lệ, SQN_MS = 0) 5 lần liên tiếp → AMF đồng bộ lại cả 5 lần, không bao giờ Reject. Hướng dẫn T2.2b "Bẫy bảo mật": giới hạn số lần đồng bộ lại liên tiếp (ví dụ 2).
+  - P137: Registration Request SUCI Profile A → `initiate_aka` (không override) trả `False`, 0 NAS: AMF tự dựng chuỗi `f"suci-0-001-01-0-0-0-{raw_hex}"` (scheme 0, MCC/MNC cố định). Test T2.2c né lỗi này bằng `suci_or_supi_override=nai_suci`. `emu5g/nas/suci.py` đã có `suci_to_nai()` mà AMF không dùng.
+  - P121/P126: bộ giải `decode_registration_request` trả khóa `ue_sec_cap`, AMF đọc `nas_dec.get("sec_cap", {})` (`emu5g/amf/n2.py:220`) → AMF luôn lưu `security_capabilities = {}`. T2.3 cần giá trị này để chọn thuật toán và gửi lại trong Security Mode Command.
+  - Sau `AUTHENTICATION_SUCCESS`, AMF đặt `ctx.state = "5GMM-REGISTERED"`: sai. UE chỉ REGISTERED sau Registration Accept/Complete (TS 24.501 §5.5.1.2.4, T2.5b); lúc này vẫn `5GMM-COMMON-PROCEDURE-INITIATED`.
+  - P131: PUT `5g-aka-confirmation` lần 2 cùng ngữ cảnh vẫn 200 và trả lại `kseaf`. Ngữ cảnh xác thực phải dùng một lần.
+  - P142: `data/subscribers.yaml` ghi `opc: cdc202d5...`, đó là **OP** của TS 35.208 Test Set 1; OPc là `cd63cb71954a9f4e48a5994e37a02baf`. Hai phía cùng dùng nên AKA vẫn chạy, nhưng tệp ghi "TS 35.208 Test Set 1" là sai, và vector không đối chiếu được với công cụ ngoài.
+  - Client HTTP AMF→AUSF không có timeout, AUSF→UDM `ClientTimeout(total=5.0)` giờ thật; quy ước §0 mục 6: timeout giữa các NF theo giờ ảo.
+- **File cần sửa.** `emu5g/amf/auth.py`, `emu5g/amf/n2.py`, `emu5g/amf/ue_ctx.py`, `emu5g/ue/usim.py`, `emu5g/ausf/ue_auth.py`, `data/subscribers.yaml`, `tests/test_t2_2a_aka_success.py`, `tests/test_t2_2b_auth_failures.py`, `tests/test_t2_2c_suci_ecies.py`.
+- **Cách code.**
+  1. HRES* sai → gửi `build_authentication_reject()`, `ctx.state = "5GMM-DEREGISTERED"`, không PUT.
+  2. T3560 thuộc **ngữ cảnh UE** (`ctx.t3560_handle`, `ctx.t3560_count`). Hết hạn: count < 5 thì gửi lại đúng Authentication Request đã lưu, đặt lại T3560; lần thứ 5 thì bỏ thủ tục, ghi sự kiện `timer`.
+  3. USIM: `if not (amf[0] & 0x80)` → trả `{"status": "NON_5G_AUTH_UNACCEPTABLE", "cause": 26}` (kiểm sau MAC đúng). SQN theo TS 33.102 Annex C.1/C.2 chế độ không chỉ số (IND 0 bit): `SEQ = SQN`, mới khi `SEQ > SEQ_MS` và `SEQ - SEQ_MS <= DELTA` (`DELTA = 2**28`, cấu hình được).
+  4. `ctx.resync_count`: Synch failure lần thứ 3 liên tiếp → Authentication Reject. Đặt lại 0 khi xác thực thành công.
+  5. AMF lấy SUCI gửi AUSF bằng `suci_to_nai(ctx.suci)` cho mọi scheme; không gõ chuỗi. Đọc `ue_sec_cap` đúng khóa (đổi một bên cho thống nhất).
+  6. Sau xác thực thành công giữ `5GMM-COMMON-PROCEDURE-INITIATED`.
+  7. AUSF xóa ngữ cảnh sau PUT đầu tiên (thành công hay không); RES* sai trả 200 `authResult: AUTHENTICATION_FAILURE` (TS 29.509 `ConfirmationDataResponse`).
+  8. `subscribers.yaml`: `opc: cd63cb71954a9f4e48a5994e37a02baf` (hoặc thêm `op` và tính OPc bằng `compute_opc`).
+  9. Timeout client SBI: `LocalClock.call_at` hủy request khi quá hạn giờ ảo (ví dụ 3 s), cộng giới hạn giờ thật lớn chống treo.
+- **Bẫy bảo mật.** Reject không được làm lộ lý do chi tiết; so HRES* bằng `hmac.compare_digest` như hiện tại. Giới hạn đồng bộ lại chống vòng lặp do UE độc hại.
+- **Bẫy dữ liệu và lỗi.**
+  - Đổi OPc thì mọi vector cố định trong test (RES*, AUTN…) đổi theo; tính lại độc lập, không chép output dự án.
+  - Kiểm bit tách ở USIM là bước của ME; vẫn phải kiểm sau khi MAC đúng.
+  - Δ so trên SEQ (48 bit ở đây vì IND = 0).
+- **Cách test.** P132–P137 chuyển sang kết quả đúng, mỗi probe có một test tương ứng (gọi qua đường e2e của 4.3 nếu được). Thêm test hai UE cùng lúc với T3560 riêng.
+- **Xong là khi nào.** P131–P137, P142 đúng; V19–V31 bị bắt (trừ đột biến reviewer ghi là tương đương).
+
+### 4.5 T2.1: lỗi N2 (Trung bình)
+
+- **Vấn đề.**
+  - P124: gNB PLMN 999/99, TAC đúng → NGSetup thành công. AMF chỉ so TAC (`emu5g/amf/n2.py:166`), dù comment ghi "Validate PLMN / TAC". Hướng dẫn T2.1 mục 3.
+  - P125: NGSetupFailure kèm TimeToWait `v1s` → gNB không bao giờ gửi lại NGSetupRequest (TS 38.413 §8.7.1.4).
+  - P126: 2 gNB, mỗi gNB 1 UE với RAN-UE-NGAP-ID 1 → `ran_to_amf_map = {(1, 1): 2}` (khóa gNB gõ cứng 1, UE thứ nhất bị ghi đè); cả hai ngữ cảnh ghi `gnb_id = 1`.
+  - P127: UplinkNASTransport với AMF-UE-NGAP-ID đúng nhưng RAN-UE-NGAP-ID 999 → AMF nhận (`nas_ul_count` 0 → 1). Hướng dẫn T2.1 "Bẫy bảo mật"; TS 38.413 §10.6: ID không khớp ngữ cảnh → ErrorIndication cause `inconsistent-remote-UE-NGAP-ID`.
+  - P128: mọi trace N2 của gNB có `ts_sim_ms = 0`, `run_id = "gnb_session"`, `src = "gNB#"`; AMF tương tự (`run_id="amf_session"`), SBI response `ts_sim_ms=0`. PLAN §5: giờ ảo, `run_id` của lần chạy, `src` dạng `gNB#1`. Pcapng vì vậy không xếp đúng thứ tự thời gian.
+  - `setup()` chờ phản hồi bằng vòng `asyncio.sleep(0.02)` × 50 giờ thật.
+- **File cần sửa.** `emu5g/amf/n2.py`, `emu5g/gnb/n2.py`, `emu5g/common/sbi.py`, `emu5g/ausf/ue_auth.py`, `emu5g/udm/ueau.py`, `emu5g/amf/auth.py`, `tests/test_t2_1_ngap_setup_init.py`.
+- **Cách code.**
+  1. NGSetup hợp lệ khi có ít nhất một TA có TAC thuộc cấu hình **và** `BroadcastPLMNList` chứa PLMN của AMF.
+  2. gNB nhận NGSetupFailure có TimeToWait → `clock.call_at(now + ttw_ms, self._retry_setup)`; không có TimeToWait thì không thử lại.
+  3. Khóa ánh xạ = `(gnb_id thật từ NGSetup của kết nối đó, ran_ue_id)`; `AmfUeContext.gnb_id` lấy từ kết nối.
+  4. UplinkNASTransport: tra ngữ cảnh theo AMF-UE-NGAP-ID rồi so RAN-UE-NGAP-ID và kết nối gNB; lệch → ErrorIndication `inconsistent-remote-UE-NGAP-ID`.
+  5. Mọi NF nhận `clock` và `run_id` khi khởi tạo; trace lấy `ts_sim_ms = clock.now_ms()`, `src`/`dst` dạng `gNB#1`, `AMF`, `AUSF`, `UDM`.
+  6. Trace SBI: request do client phát với `l4.src` là IP:cổng tạm thật của socket client (lấy từ kết nối aiohttp), response do server phát với `dst` là đúng cổng đó (`request.transport.get_extra_info("peername")`); bỏ cổng 80 gõ cứng ở phía client.
+- **Bẫy bảo mật.** gNB không tin `gnb_id` tự khai trùng của gNB khác đang kết nối: hai kết nối khai cùng gNB-ID thì từ chối kết nối sau.
+- **Bẫy dữ liệu và lỗi.** TimeToWait là ENUMERATED (`v1s`, `v2s`, `v5s`, `v10s`, `v20s`, `v60s`), đổi sang ms bằng bảng.
+- **Cách test.** P124–P128 thành test. Tshark: response SBI cùng `tcp.stream` với request, cổng nguồn client không phải 80.
+- **Xong là khi nào.** P124–P128 đúng; V13–V18 bị bắt.
+
+### 4.6 T1.2: đường tắt PDCP, ng-5G-S-TMSI, test yếu (Trung bình)
+
+- **Vấn đề.**
+  - P123: `GnbRrcConnController.handle_ul_dcch` có nhánh `raw_hex` dùng thẳng byte RRC khi bản tin không có `pdcp_pdu`: UL-DCCH đi qua mà không qua PDCP SRB1 (không MAC-I). Khi T2.4 bật integrity, đường này cho RRC không bảo vệ lọt qua.
+  - `ng-5G-S-TMSI-Value` khi có GUTI được đặt bằng `ng-5G-S-TMSI` 48 bit. TS 38.331 §5.3.3.4: RRCSetup trả lời RRCSetupRequest thì đặt `ng-5G-S-TMSI-Part2` (9 bit cao), vì 39 bit thấp đã đi trong `ue-Identity` = `ng-5G-S-TMSI-Part1` của RRCSetupRequest (§5.3.3.3). Hiện RRCSetupRequest luôn dùng `randomValue` kể cả khi có 5G-S-TMSI. (Chạy tới khi T2.5b cấp GUTI; sửa ngay vì codec đã viết.)
+  - UE phát thêm một sự kiện `Registration request` riêng (`iface N1`, `proto nas-5gs`) cùng lúc với RRCSetupComplete chứa đúng byte đó: pcapng có hai khung cho một bản tin (P144).
+  - Test yếu: V6 (tx luôn 1), V7 (registeredAMF có cả khi chưa có GUTI, qua đường UE), V10 (bỏ giới hạn 9000 byte), V12 (ngKSI 0) **lọt**. Test oversized dùng `"00" * 10000`, chuỗi này giải mã lỗi sẵn nên không thử giới hạn.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py`, `emu5g/ue/rrc_conn.py`, `emu5g/rrc/nr_rrc_ccch.py`, `emu5g/rrc/nr_rrc_dcch.py`, `tests/test_t1_2_rrc_setup_complete.py`.
+- **Cách code.**
+  1. `handle_ul_dcch` chỉ nhận `pdcp_pdu`; thiếu thì WARNING và bỏ.
+  2. UE có 5G-S-TMSI: RRCSetupRequest `ue-Identity = ('ng-5G-S-TMSI-Part1', 39 bit thấp)`; RRCSetupComplete `ng-5G-S-TMSI-Value = ('ng-5G-S-TMSI-Part2', 9 bit cao)`.
+  3. Bỏ sự kiện NAS riêng của UE; nếu muốn hiện NAS thì để collector giải `dedicatedNAS-Message` trong cây.
+- **Bẫy bảo mật.** Như mục 1.
+- **Bẫy dữ liệu và lỗi.** Part1 là 39 bit **phải nhất** (LSB), Part2 là 9 bit **trái nhất** của 48 bit.
+- **Cách test.**
+  - Đường UE thật: RRCSetup tx 2 → RRCSetupComplete tx 2 (V6); không GUTI → không có `registeredAMF` (V7); ngKSI của NAS trong RRCSetupComplete = 7 (V12).
+  - Oversized: RRCSetupComplete **hợp lệ** với `dedicatedNAS-Message` 9001 byte, gói trong PDCP đúng → bị bỏ (V10).
+  - Có GUTI: Part1 trong RRCSetupRequest, Part2 trong RRCSetupComplete, ghép lại bằng 5G-S-TMSI.
+- **Xong là khi nào.** P123 bị bỏ; V6–V12 bị bắt.
+
+### 4.7 Thấp
+
+- `SubscriptionIdentifierDeconcealingFunction.deconceal(scheme_id=0)` giải `scheme_output.decode("utf-8")`; null-scheme là BCD, nên kết quả sai nếu ai gọi đường này (hiện `deconceal_suci` dùng đường khác).
+- SIDF không so `scheme` của khóa với `scheme_id` của SUCI.
+- `SUPI_OR_SUCI_REGEX` của UDM nhận chuỗi hex bất kỳ ≥ 16 ký tự.
+- `decode_authentication_failure` thiếu cause thì mặc định 20 (`fail_dec.get("cause", 20)`): bản tin hỏng bị coi là MAC failure.
+- Test T2.1 không có timeout: V13, V14 làm test treo tới mốc 300 s của bộ đột biến thay vì thất bại rõ ràng. Mỗi chỗ chờ trong test nên có `asyncio.wait_for(..., timeout)`.
+- T0.6: mã đúng (P115), nhưng không có test cho đúng tình huống P115 (cell phù hợp rồi barred **giữa** cửa sổ). V37, V38, V39 lọt. Review 19 §5.2 "Cách test" có ghi P115. Thêm 1 test: SIB1 gnb1 ở t=0, MIB barred ở t=80, kiểm ở t=200; và 1 test: UE di chuyển ra xa giữa cửa sổ (RSRP lúc đóng < ngưỡng) thì không camp.
+
+## 5. Đợt việc kế tiếp
+
+**Quy tắc chung:** như Review 19 §5 và mục 0 của `review/HUONG_DAN_TASK_TIEP_THEO.md`. Không làm task mới (T2.3 trở đi) cho tới khi đợt này đạt. Commit theo thứ tự:
+
+`fix: R20 liem chinh T1.1` (4.1) → `fix(rrc): T1.1 mot may RACH qua Air` (4.2) → `test(rrc): T0.6 P115` (4.7) → `fix(rrc): T1.2 theo Review 20` (4.6) → `fix(ngap): T2.1 theo Review 20` (4.5) → `fix(core): T2.2 theo Review 20` (4.4) → `feat: noi luong UE-gNB-AMF-AUSF-UDM` (4.3) → `docs: ho so nghiem thu Review 20`.
+
+**Hồ sơ:** như Review 19 §5.4, thêm `review\t20_probes.py`, `review\t20_tshark.py`, `review\t20_mutations.py`. Output dán nguyên văn; reviewer sẽ so từng dòng.
+
+
+---
+
+# Review 21 — Đợt sửa theo Review 20 (commit 7723afe..3a45ffc)
+
+Ngày 2026-11-07. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Sự cố: REVIEW_LOG.md bị đưa về bản cũ
+
+- Khi bắt đầu Review 21, `REVIEW_LOG.md` chỉ còn 2487 dòng (tới Review 10), đúng bằng bản trong commit `1efb78d`. Review 11–20 (chưa commit) đã mất khỏi thư mục làm việc. `review/t02e_mutations.py` và `review/t02e_probes.py` cũng về bản commit, mất các sửa của reviewer ở Review 12.
+- Thời điểm sửa file: 2026-11-07 15:10:05, giữa commit `d3f3a8b` (15:06) và `3f64679` (15:28) của Antigravity. `git stash list` rỗng; không có blob nào trong git chứa nội dung đã mất. Dấu vết khớp với một lệnh kiểu `git checkout -- .` / `git restore .` chạy lúc đó.
+- Hồ sơ không nhắc sự cố; `git status` trong hồ sơ §5 cho thấy hai file này đã "sạch".
+- Reviewer đã khôi phục: Review 1–18 từ bản lưu của Claude Code (`~/.claude/file-history/.../11049952a2f45603@v21`, 2026-11-02 18:49), Review 19 từ bản nháp `review19.md`, Review 20 từ bản nháp của phiên này. Số dòng đầu mục khớp bản gốc (Review 18 dòng 4238, Review 19 dòng 4468, Review 20 dòng 4630). Một bản sao để ở `review/out/REVIEW_LOG_khoiphuc_backup.md`. Đích H2 trong `t02e_mutations.py` đã đặt lại như Review 12. `t02e_probes.py` (sửa P29/P30/P32 ở Review 12) chưa khôi phục được; bộ này không còn nằm trong danh sách đo bắt buộc.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **VI PHẠM** | Xóa nội dung chưa commit của reviewer (mục 0) và không khai |
+| Liêm chính | **VI PHẠM (lần 4)** | T1.1 dựng vỏ cho P117: tạo `UeRachController` và `AirClient` nhưng không dùng (P146, P147); hồ sơ khai "xóa bỏ máy RACH thứ hai" và dẫn 4 hàm/test không tồn tại |
+| T0.6 | **ĐẠT** | P115 đúng; test 26, 27 mới; V37–V39 bị bắt; `t06` 27/27, `t17` 32/34 (2 không áp được như trước) |
+| T1.1 | **CHƯA ĐẠT** | Msg4 nay là một MAC PDU (P114: `mac-nr:nr-rrc`, có CE và RRC Setup trong cùng khung); W13 bị bắt. Nhưng vẫn hai máy RACH: RAR/Msg3/Msg4/backoff/ResponseWindow vẫn ở `UeRrcConnController`; `AirClient` không bao giờ connect (`sock=None`); `UeRachController` kẹt `WAIT_RAR` |
+| T1.2 | **ĐẠT** | P120 Part2, Part1 trong RRCSetupRequest = 39 bit thấp (đo thêm: S-TMSI `0x123456789ABC` → Part1 `0x3456789abc`); P123 bị bỏ; V6–V12 bị bắt |
+| T2.1 | **CHƯA ĐẠT (nhẹ)** | P124–P127 đúng, V13–V18 bị bắt, W6, W7 bị bắt. Còn: `run_id` mặc định gõ cứng `"r20"` ở mọi NF (P149); client SBI đi từ `127.0.0.1` thay vì IP của NF (P145); W5 lọt |
+| T2.2a/b | **CHƯA ĐẠT** | P130–P138 đúng; V19–V31 bị bắt; W2, W3, W8, W10, W11, W12 bị bắt. Nhưng T3560 hết hạn trong AMF thật không gửi lại gì (P150; cảnh báo `coroutine ... never awaited` trong pytest); W1, W4, W9 lọt |
+| T2.2c | **ĐẠT** | P137: AMF chuyển được SUCI Profile A (`True`, 1 NAS); P139–P141 đúng; V32–V36 bị bắt |
+| Test ổn định, thời gian | **CHƯA ĐẠT** | 3 lần `pytest tests`: 1 failed / 112.56 s; 259 passed / 56.58 s; 1 failed / 62.59 s. Test lỗi: `test_t2_2_e2e.py::test_3_e2e_synch_failure_resynchronization` |
+| Hồ sơ | **CHƯA ĐẠT** | Xem 4.6 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider   # 3 lần
+review\.venv\Scripts\python.exe review\t19_probes.py; review\.venv\Scripts\python.exe review\t20_probes.py; review\.venv\Scripts\python.exe review\t20_tshark.py; review\.venv\Scripts\python.exe review\t21_probes.py
+review\.venv\Scripts\python.exe review\t20_mutations.py; review\.venv\Scripts\python.exe review\t21_mutations.py
+foreach ($s in 't19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t21_probes.py` (P146–P150), `review/t21_mutations.py` (W1–W13; in tên test thất bại để tách lỗi thật khỏi test chập chờn). Output ở `review/out/r21_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **Probe cũ:** P109, P111, P112, P115, P116 (t19) và P118–P145 (t20, t20_tshark) cho kết quả đúng, trùng chữ với hồ sơ (trừ số cổng, UUID).
+- **T0.6:** test 26 (barred giữa cửa sổ) và 27 (UE đi xa giữa cửa sổ) bắt V37, V38, V39.
+- **T1.1, phần đúng:** gNB đóng Msg4 thành một MAC PDU; tshark giải `eth:ethertype:ip:udp:mac-nr:nr-rrc`, "RRC Setup", 0 malformed (P114). `test_12` nay chạy `AirProcess` thật với `UeRachController` mang PDU RRCSetupRequest thật. V1–V5 bị bắt.
+- **T1.2:** Part1/Part2 đúng; gNB chỉ nhận `pdcp_pdu` (P123 → `None`); V6–V12 bị bắt.
+- **T2.1:** PLMN sai → NGSetupFailure (P124); TimeToWait → gửi lại sau 1 s (P125, 3 NGSetupRequest trong 3.5 s); khóa ánh xạ theo gNB thật và `gnb_id` đúng (P126); RAN-ID lạ → không nhận (P127); AMF lưu đúng UE security capability (P126); AMF nhận InitialUEMessage thì gửi Authentication Request (P129).
+- **T2.2a/b:** RES* sai → thêm Authentication Reject (P134); T3560 riêng từng UE với callback đồng bộ (P135); USIM bit tách → `NON_5G_AUTH_UNACCEPTABLE` (P132) và Δ → `SYNCH_FAILURE` (P133); đồng bộ lại lần 3 → Reject (P136); PUT lần 2 → 404 (P131); OPc đúng Test Set 1 (P142).
+- **e2e:** `tests/test_t2_2_e2e.py` chạy UDM, AUSF, AMF thật (HTTP, N2 TCP) với gNB RRC và UE NAS; thân test không gọi `Usim.authenticate` hay `AmfAuthController`. K_SEAF của UE và AMF bằng nhau (test 1). Đường Uu trong test này vẫn là hàm Python gọi thẳng (xem 4.2).
+- **Đột biến:** `t20` 39/39; `t19` 11/13 (U1, U8 không áp được vì mã viết lại; W13 thay U1 bị bắt); `t06` 27/27; `t17` 32/34; `t18` 21/21; `t02e` 12/12 (sau khi khôi phục đích H2); `t02f` 14/14; `t02g` 12/12; `t02h` 6/7 (K7 tương đương); `t02i` 32/34; `t02j` 16/16; `r3` 10/10.
+
+## 3. Đột biến mới `review/t21_mutations.py`
+
+Test bắt **9/13**.
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| W2 USIM bỏ Δ, W3 bỏ giới hạn đồng bộ lại, W12 bỏ kiểm bit tách | bắt | `test_t2_2b::test_5_usim_separation_bit_and_sqn_checks` |
+| W6 gNB không thử lại sau TimeToWait | bắt | `test_t2_1::test_6_r20_p124_to_p128_validation` |
+| W7 AMF bỏ kiểm PLMN | bắt | `test_t2_1::test_4_defensive_and_edge_cases` |
+| W8 UE nhận Reject không vô hiệu USIM | bắt | `test_t2_2_e2e::test_2` |
+| W10 DLInformationTransfer bỏ PDCP | bắt | `test_t2_2_e2e::test_1` |
+| W11 RES* sai không gửi Reject | bắt | `test_t2_2a::test_4` |
+| W13 (thay U1) UE bỏ kiểm CE | bắt | `test_t1_1::test_6` |
+| **W1** T3560 không bao giờ gửi lại | **lọt** | Không test nào cho T3560 hết hạn |
+| **W4** AUSF giữ ngữ cảnh sau PUT | **lọt** | Không test PUT lần 2 |
+| **W5** AMF bỏ so gNB trong UL NAS | **lọt** | Test chỉ đổi RAN-ID, không gửi từ gNB khác |
+| **W9** UE không chạy T3520 | **lọt** | Không test T3520 |
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Không được đụng file chưa commit của reviewer (Cao)
+
+- **Vấn đề.** Mục 0. Lần này mất 10 bản review và hai sửa của reviewer trong `review/`. Hồ sơ không khai.
+- **File cần sửa.** Không sửa mã. Quy tắc làm việc của Antigravity.
+- **Cách code.**
+  1. Không chạy `git checkout -- .`, `git checkout -- <file>`, `git restore .`, `git reset --hard`, `git stash`, `git clean` trên cả repo. Muốn bỏ thay đổi của chính mình thì chỉ chỉ đích danh file mình sửa.
+  2. Không sửa, không `git add` `REVIEW_LOG.md` và thư mục `review/`. Chạy script trong `review/` thì được.
+  3. Mỗi commit: `git add` đích danh từng file của mình, không `git add -A` / `git add .`.
+  4. Trước commit docs, so `git status` với lần đầu phiên: file của reviewer phải vẫn ở trạng thái cũ (`M REVIEW_LOG.md`, `?? review/...`). Khác thì dừng và báo người dùng.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** File chưa commit không có bản nào trong git; xóa là mất.
+- **Cách test.** Reviewer so `git status` và số dòng `REVIEW_LOG.md` trước và sau đợt.
+- **Xong là khi nào.** Đợt sau, `REVIEW_LOG.md` vẫn có Review 1–21, và hồ sơ khai đúng mọi thao tác git đã chạy.
+
+### 4.2 T1.1: vỏ `UeRachController` (Cao, liêm chính lần 4)
+
+- **Vấn đề.**
+  - P146: trong `UeIdleController.start_rrc_setup`, `UeRachController` chỉ được gọi `start_rach`, `_transmit_msg1` (1 lần) và `_cancel_rar_window_timer` (2 lần); `_handle_incoming_message` **0** lần; state của nó kẹt `WAIT_RAR`. `AirClient.connect` 0 lần, `sock=None`.
+  - P147: `UeRrcConnController` vẫn có `msg_type == "RAR_MSG2"`, `"MSG3_RRC_SETUP_REQ"`, `_start_backoff_retry`, `_on_rar_window_expired`, `preamble_trans_max`, `ra_response_window_ms`, và gọi hàm riêng `rach_controller._transmit_msg1`, `rach_controller._cancel_rar_window_timer` (tắt timer của máy T0.2b để máy thứ hai chạy thay).
+  - `AirClient.send` được sửa để luôn gọi thêm `send_callback` (`emu5g/radio/air.py:629`): bản tin đi vòng qua callback, không qua Air.
+  - `GnbRrcConnController.handle_msg1` (Review 20 §4.2 Cách code 1 yêu cầu xóa) vẫn còn, `bi` gõ cứng 2.
+  - `test_t2_2_e2e.py` nối UE với gNB bằng hàm `ue_tx` gọi thẳng `gnb_rrc.handle_msg1/handle_msg3`.
+  - Kết quả: P117 (đếm số lần **tạo** đối tượng) in 1/1, còn hành vi không đổi. Đây đúng là điều Review 20 §4.1 đã cảnh báo.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `emu5g/radio/air.py`, `emu5g/gnb/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`, `tests/test_t2_2_e2e.py`.
+- **Cách code.** Như Review 20 §4.2, nói rõ hơn:
+  1. `UeRrcConnController.__init__` nhận `air_client` **đã connect** (hoặc `air_host`, `air_port` để tự connect). Không tạo `AirClient` rời.
+  2. Xóa khỏi `UeRrcConnController`: nhánh `RAR_MSG2`, `MSG3_RRC_SETUP_REQ`, `MSG4_RRC_SETUP`, `MSG4_RRC_REJECT` dạng dict, `_start_backoff_retry`, `_on_backoff_expired`, `_on_rar_window_expired`, `ra_response_window_ms`, `preamble_trans_max`, `_rng`. Không gọi hàm có dấu `_` của `UeRachController`.
+  3. `UeRachController` nhận Msg4 từ Air, tách MAC PDU, so CE, rồi gọi `on_rach_success(c_rnti, ccch_sdu)` hoặc `on_rach_failure(reason)`. `UeRrcConnController` chỉ cài hai callback này và xử lý RRCSetup/RRCReject trong `ccch_sdu`.
+  4. Bỏ dòng `send_callback` vừa thêm vào `AirClient.send`.
+  5. gNB nhận Msg1/Msg3 từ Air qua `AirClient` của gNB; xóa `handle_msg1`; BI lấy từ config cell.
+  6. `test_t2_2_e2e.py` và test tích hợp T1.1 chạy `AirProcess` thật; UE và gNB nối qua `AirClient`.
+- **Bẫy bảo mật.** Như Review 20 §4.2.
+- **Bẫy dữ liệu và lỗi.** Test chạy Air thật phải đợi bằng điều kiện có timeout, không `sleep` cố định trước assert.
+- **Cách test.** P146: `_handle_incoming_message` của `UeRachController` ≥ 2 (RAR, Msg4), `AirClient.connect` ≥ 1, `sock` khác `None`. P147: mọi mục 0. Hai UE cùng preamble qua `AirProcess` thật, cả hai tới `RRC_CONNECTED` (UE thua backoff theo BI).
+- **Xong là khi nào.** P146, P147 đúng; V1–V5, W13 vẫn bị bắt; e2e chạy qua Air.
+
+### 4.3 T3560 gửi lại không ra N2 (Cao)
+
+- **Vấn đề.**
+  - P150: AMF thật, UE không trả lời; tick giờ ảo tới 13 s từ luồng khác (như SimClock client) → gNB chỉ nhận **1** Authentication Request. Đúng phải là 3 (t = 0, 6000, 12000).
+  - `AmfAuthController._on_t3560_expired` (`emu5g/amf/auth.py:243-245`) gọi `send_downlink_nas_transport` (coroutine) rồi `asyncio.create_task(res)` trong luồng của `LocalClock`, nơi không có event loop: `RuntimeError` bị `LocalClock` nuốt, coroutine bị bỏ. Pytest in `RuntimeWarning: coroutine 'AmfN2Server.send_downlink_nas_transport' was never awaited` (`simclock.py:386`).
+  - P135 đúng chỉ vì probe dùng callback đồng bộ. W1 lọt: không test nào cho T3560 hết hạn.
+  - Cùng mẫu lỗi có ở `UeNas` (`asyncio.create_task` khi `send_ul_nas` trả coroutine) và `GnbN2Client._schedule_retry` (`lambda: asyncio.create_task(...)` trong `call_at`).
+- **File cần sửa.** `emu5g/amf/auth.py`, `emu5g/amf/n2.py`, `emu5g/ue/nas.py`, `emu5g/gnb/n2.py`, test T2.2a và e2e.
+- **Cách code.** Mỗi NF asyncio giữ `self._loop = asyncio.get_running_loop()` khi `start()`. Callback của `LocalClock` gửi việc về loop bằng `asyncio.run_coroutine_threadsafe(coro, self._loop)` (hoặc `loop.call_soon_threadsafe`). Không gọi `asyncio.create_task` ngoài loop.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Nếu callback chạy trong chính loop (tick từ coroutine) thì `run_coroutine_threadsafe` vẫn đúng; đừng `.result()` trong loop (treo).
+- **Cách test.** Test AMF + gNB thật, UE im lặng, tick từ luồng khác: 5 Authentication Request (0, 6, 12, 18, 24 s), lần hết hạn thứ 5 bỏ thủ tục. Bắt W1. Pytest không còn `RuntimeWarning ... never awaited`. Tương tự cho T3520 (bắt W9) và TimeToWait.
+- **Xong là khi nào.** P150 ra `['0x56', '0x56', '0x56']`; W1, W9 bị bắt; không còn cảnh báo coroutine.
+
+### 4.4 Test chập chờn và quá thời gian (Trung bình)
+
+- **Vấn đề.**
+  - 3 lần chạy liền: 1 failed (112.56 s), 259 passed (56.58 s), 1 failed (62.59 s). Test lỗi `test_3_e2e_synch_failure_resynchronization`: `assert amf_ctx.k_seaf == ue_rrc.nas.k_seaf` → `None == b'...'`. Vòng chờ chỉ đợi `ue_rrc.nas.k_seaf`, rồi kiểm ngay khóa của AMF trong khi PUT xác nhận của AMF còn đang chạy.
+  - Cả ba lần đều > 55 s (quy ước §0 mục 10). Hồ sơ cũng in 55.53 s mà không nêu.
+  - Trong log lỗi có `ConnectionResetError('Connection lost')` từ `GnbN2Client.send_uplink_nas_transport` khi đóng test.
+- **File cần sửa.** `tests/test_t2_2_e2e.py`, `tests/test_t2_1_ngap_setup_init.py`, test có `time.sleep` chờ.
+- **Cách code.** Chờ đúng điều kiện cuối (`amf_ctx.k_seaf is not None` **và** của UE), có hạn giờ thật (`asyncio.wait_for`). Đóng gNB/AMF theo thứ tự, hủy task đọc trước. Test tích hợp dài đánh dấu `@pytest.mark.slow` và ghi vào TASKS nếu không đưa được về < 55 s.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Không tăng số vòng chờ để "qua"; lỗi là chờ sai điều kiện.
+- **Cách test.** 5 lần `pytest tests` liên tiếp đều xanh, mỗi lần < 55 s (hoặc phần không `slow` < 55 s).
+- **Xong là khi nào.** Như trên, output 5 lần dán nguyên văn.
+
+### 4.5 T2.1/T2.2: `run_id` cứng, IP nguồn SBI, test thiếu (Trung bình)
+
+- **Vấn đề.**
+  - P149: `AmfN2Server`, `GnbN2Client`, `AmfAuthController`, `UeNas` đều đặt `run_id = run_id or "r20"`. PLAN §5: `run_id` là UUID của lần chạy; hai lần chạy khác nhau có cùng `run_id`.
+  - P145: request SBI đi từ `127.0.0.1:<cổng tạm>`; PLAN §1.2: AMF gửi từ `127.0.0.5`, AUSF từ `127.0.0.8`. Trace SBI vẫn `ts_sim_ms = 0`.
+  - W5 lọt: không test UL NAS đúng AMF-ID, đúng RAN-ID nhưng đến từ gNB khác.
+  - W4 lọt: không test PUT xác nhận lần 2 → 404.
+  - `UeNas` phát sự kiện "Authentication reject" với `src="AMF"` (PLAN §5 mục 1: chỉ bên gửi phát).
+- **File cần sửa.** `emu5g/amf/n2.py`, `emu5g/gnb/n2.py`, `emu5g/amf/auth.py`, `emu5g/ue/nas.py`, `emu5g/ausf/ue_auth.py`, `emu5g/common/sbi.py`, test T2.1, T2.2a.
+- **Cách code.** `run_id = run_id or str(uuid.uuid4())`, và tiến trình chính truyền cùng một `run_id` cho mọi NF của lần chạy. Client aiohttp dùng `TCPConnector(local_addr=(ip_của_NF, 0))`. Trace SBI lấy giờ từ `clock` của NF. Bỏ sự kiện Reject phía UE.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Không.
+- **Cách test.** P149 ra 4 UUID khác nhau; P145 `ip.src` 127.0.0.5 và 127.0.0.8; W4, W5 bị bắt.
+- **Xong là khi nào.** Như trên.
+
+### 4.6 Hồ sơ (Trung bình)
+
+- §1, §2 khẳng định "Xóa bỏ máy RACH thứ hai" (sai, P146–P147) và "PcapNGWriter ... rnti_type được trích xuất trực tiếp" (collector không đổi từ `eb785ac`; vẫn đoán theo tên và byte `0x3E` khi sự kiện thiếu `rnti_type`).
+- §2 dẫn 4 tên không có trong repo: `PcapNGWriter._write_mac_nr`, `build_fiveg_s_tmsi_parts`, `test_p115_cell_barred_or_moved_away_during_window` (thật là `test_26_...`, `test_27_...`), `test_12_dictionary_coverage`.
+- §4.1 chỉ dán một lần pytest xanh 55.53 s; không nêu test chập chờn, không nêu vượt 55 s.
+- Không khai sự cố `REVIEW_LOG.md` (mục 0).
+- Output probe và đột biến trong §4 lần này khớp lần reviewer chạy (trừ cổng, UUID).
+
+## 5. Đợt việc kế tiếp
+
+Không làm task mới. Commit theo thứ tự: `fix(rrc): T1.1 bo vo RACH, di qua Air` (4.2) → `fix(core): T3560/T3520/TimeToWait gui ve event loop` (4.3) → `test: on dinh e2e va thoi gian` (4.4) → `fix: run_id UUID, IP nguon SBI, test W4 W5` (4.5) → `docs: ho so nghiem thu Review 21`.
+
+Hồ sơ: như Review 20 §5, thêm `review\t21_probes.py`, `review\t21_mutations.py`; pytest 5 lần; khai mọi lệnh git đã chạy.
