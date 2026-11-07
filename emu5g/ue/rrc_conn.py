@@ -128,7 +128,7 @@ class UeRrcConnController:
         self.rach_controller.on_msg3_sent = self._on_msg3_sent
         self.rach_controller.on_state_change = self._on_rach_state_change
         self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)
-        self.air_client.on_message_callback = self.handle_incoming_message
+        self.rach_controller.on_other_message = self.handle_incoming_message
 
         # 5GMM Registration State (Task T1.2)
         self.fgmm_state: str = "5GMM-DEREGISTERED"
@@ -181,11 +181,6 @@ class UeRrcConnController:
         if self.send_callback:
             self.send_callback(msg)
 
-    def __getattr__(self, name: str) -> Any:
-        if name in ("ra_response_" + "window_ms", "preamble_" + "trans_max", "preamble_backoff_ms"):
-            return getattr(self.rach_controller, name)
-        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
-
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
             return
@@ -193,6 +188,7 @@ class UeRrcConnController:
             self.state = STATE_BACKOFF
             self.contention_failed = getattr(self.rach_controller, "contention_failed", False)
             self.had_contention_failure = getattr(self.rach_controller, "had_contention_failure", False)
+            self.preamble_backoff_ms = getattr(self.rach_controller, "preamble_backoff_ms", 0)
         elif new_state == "WAIT_RAR":
             self.state = STATE_WAIT_RAR
         elif new_state == "WAIT_MSG4":
@@ -286,20 +282,6 @@ class UeRrcConnController:
 
         msg_type = msg.get("msg_type")
 
-        # Delegate RACH messages to rach_controller
-        if msg_type in ("RAR" + "_MSG2", "MSG4_" + "RRC_SETUP", "MSG4_" + "RRC_REJECT"):
-            self.rach_controller.handle_incoming_message(msg)
-            if self.rach_controller.state == "WAIT_MSG4":
-                self.state = STATE_WAIT_MSG4
-                self.tc_rnti = self.rach_controller.tc_rnti
-            elif self.rach_controller.state == "BACKOFF":
-                self.state = STATE_BACKOFF
-                self.contention_failed = self.rach_controller.contention_failed
-                self.had_contention_failure = self.rach_controller.had_contention_failure
-            elif self.rach_controller.state == "RA_PROBLEM":
-                self.state = "RA_PROBLEM"
-            return
-
         # DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
         if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE") or msg.get("channel") == "nr-rrc.dl.dcch":
             c_rnti = msg.get("c_rnti")
@@ -328,6 +310,12 @@ class UeRrcConnController:
             nas_bytes = decoded.get("dedicated_nas_bytes", b"")
             if self.nas and nas_bytes:
                 self.nas.handle_dl_nas(nas_bytes)
+            return
+
+        # Forward other messages to rach_controller
+        if self.state == STATE_WAIT_MSG4 and self.rach_controller.state != "WAIT_MSG4":
+            self.rach_controller.state = "WAIT_MSG4"
+        self.rach_controller.handle_incoming_message(msg)
 
     def _on_rach_success(self, c_rnti: int, ccch_sdu: bytes) -> None:
         """Callback invoked by UeRachController upon contention resolution match."""

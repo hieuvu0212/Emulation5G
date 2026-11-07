@@ -766,6 +766,7 @@ class UeRachController:
         self.verify_ce_callback: Optional[Callable[[bytes], bool]] = None
         self.on_msg3_sent: Optional[Callable[[dict], None]] = None
         self.on_state_change: Optional[Callable[[str], None]] = None
+        self.on_other_message: Optional[Callable[[dict], None]] = None
         self._lock = threading.RLock()
 
         self.air_client.on_message_callback = self._handle_incoming_message
@@ -1047,6 +1048,10 @@ class UeRachController:
                 if on_fail:
                     on_fail("contention_mismatch")
                 self._start_backoff()
+        else:
+            cb_other = getattr(self, "on_other_message", None)
+            if cb_other is not None:
+                cb_other(msg)
 
     def _on_backoff_expired(self) -> None:
         """Callback triggered when virtual backoff timer expires."""
