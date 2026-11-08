@@ -20,6 +20,12 @@ from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgmm import decode_registration_request
+from emu5g.nas.security import (
+    EXEMPT_UL_MSG_TYPES,
+    SEC_HDR_INTEGRITY,
+    SEC_HDR_INTEGRITY_CIPHERED,
+    SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+)
 from emu5g.ngap.codec import (
     decode_ngap_pdu,
     encode_downlink_nas_transport,
@@ -53,6 +59,7 @@ class AmfN2Server:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         auth: Optional[Any] = None,
         ausf_url: str = "http://127.0.0.8:80",
+        auto_smc: bool = True,
     ):
         self.ip = ip
         self.port = port
@@ -64,6 +71,7 @@ class AmfN2Server:
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
+        self.auto_smc = auto_smc
         self.auth = auth or AmfAuthController(
             clock=clock,
             run_id=self.run_id,
@@ -256,6 +264,7 @@ class AmfN2Server:
                     ctx.supi = nas_dec.get("suci", {}).get("supi")
                     ctx.ngksi = nas_dec.get("ngksi", 7)
                     ctx.security_capabilities = nas_dec.get("ue_sec_cap") or nas_dec.get("sec_cap", {})
+                    ctx.reg_request_raw = nas_pdu
                     ctx.state = "5GMM-COMMON-PROCEDURE-INITIATED"
                     ctx.nas_messages_received.append(nas_pdu)
                 except Exception as e:
@@ -313,45 +322,103 @@ class AmfN2Server:
                 )
                 return err_pdu, None, "ErrorIndication"
 
-            ctx.nas_ul_count += 1
-            ctx.nas_messages_received.append(nas_pdu)
             logger.info(f"AMF: Received UplinkNASTransport for AMF-UE-NGAP-ID={amf_ue_id} ({len(nas_pdu)} bytes)")
 
-            # Dispatch NAS 5GMM message (Review 20 §4.3 item 2)
-            if len(nas_pdu) >= 3 and nas_pdu[0] == 0x7E:
-                msg_type = nas_pdu[2]
-                if msg_type == 0x57:  # Authentication Response
-                    if self.auth:
-                        asyncio.create_task(
-                            self.auth.handle_authentication_response(
-                                ctx=ctx,
-                                nas_pdu=nas_pdu,
-                                send_nas_callback=lambda b: self.send_downlink_nas_transport(
-                                    amf_ue_id=ctx.amf_ue_ngap_id,
-                                    nas_pdu=b,
-                                    gnb_id=ctx.gnb_id,
-                                ),
-                            )
+            if not nas_pdu or len(nas_pdu) < 3 or nas_pdu[0] != 0x7E:
+                logger.warning(f"AMF: Discarding malformed UL NAS PDU ({len(nas_pdu) if nas_pdu else 0} bytes)")
+                return None, None, None
+
+            sec_hdr = nas_pdu[1] & 0x0F
+
+            # 1. Security Mode Complete (header type 4)
+            if sec_hdr == SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX:
+                if self.auth:
+                    ok = await self.auth.handle_security_mode_complete(ctx=ctx, nas_pdu=nas_pdu)
+                    if not ok:
+                        return None, None, None
+                ctx.nas_ul_count += 1
+                ctx.nas_messages_received.append(nas_pdu)
+                return None, None, None
+
+            # 2. Protected UL NAS message (header types 1 or 2)
+            if sec_hdr in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
+                # Check if this is a Security Mode Reject protected with an existing security context
+                if ctx.pending_nas_sec_ctx is not None and ctx.nas_security_active and self.auth:
+                    plain_pdu = self.auth.unprotect_ul_nas(ctx=ctx, nas_pdu=nas_pdu)
+                    if plain_pdu is None:
+                        return None, None, None
+                    ctx.nas_ul_count += 1
+                    ctx.nas_messages_received.append(plain_pdu)
+                    if len(plain_pdu) >= 3 and plain_pdu[2] == 0x5F:
+                        await self.auth.handle_security_mode_reject(ctx=ctx, nas_pdu=plain_pdu)
+                    return None, None, None
+
+                if self.auth:
+                    plain_pdu = self.auth.unprotect_ul_nas(ctx=ctx, nas_pdu=nas_pdu)
+                    if plain_pdu is None:
+                        return None, None, None
+                    ctx.nas_ul_count += 1
+                    ctx.nas_messages_received.append(plain_pdu)
+                else:
+                    ctx.nas_ul_count += 1
+                    ctx.nas_messages_received.append(nas_pdu)
+                return None, None, None
+
+            # 3. Plain UL NAS message (header type 0)
+            msg_type = nas_pdu[2]
+            if ctx.nas_security_active and msg_type not in EXEMPT_UL_MSG_TYPES:
+                logger.warning(
+                    f"AMF: Discarding unprotected UL NAS message 0x{msg_type:02x} while NAS security is active"
+                )
+                return None, None, None
+
+            ctx.nas_ul_count += 1
+            ctx.nas_messages_received.append(nas_pdu)
+
+            # Dispatch NAS 5GMM message (Review 20 §4.3 item 2 & Task T2.3)
+            if msg_type == 0x57:  # Authentication Response
+                if self.auth:
+                    asyncio.create_task(self._handle_auth_response_and_smc(ctx, nas_pdu))
+            elif msg_type == 0x59:  # Authentication Failure
+                if self.auth:
+                    asyncio.create_task(
+                        self.auth.handle_authentication_failure(
+                            ctx=ctx,
+                            nas_pdu=nas_pdu,
+                            send_nas_callback=lambda b: self.send_downlink_nas_transport(
+                                amf_ue_id=ctx.amf_ue_ngap_id,
+                                nas_pdu=b,
+                                gnb_id=ctx.gnb_id,
+                            ),
+                            mcc=self.supported_mcc,
+                            mnc=self.supported_mnc,
                         )
-                elif msg_type == 0x59:  # Authentication Failure
-                    if self.auth:
-                        asyncio.create_task(
-                            self.auth.handle_authentication_failure(
-                                ctx=ctx,
-                                nas_pdu=nas_pdu,
-                                send_nas_callback=lambda b: self.send_downlink_nas_transport(
-                                    amf_ue_id=ctx.amf_ue_ngap_id,
-                                    nas_pdu=b,
-                                    gnb_id=ctx.gnb_id,
-                                ),
-                                mcc=self.supported_mcc,
-                                mnc=self.supported_mnc,
-                            )
-                        )
+                    )
+            elif msg_type == 0x5F:  # Security Mode Reject (plain, no prior security context)
+                if self.auth:
+                    await self.auth.handle_security_mode_reject(ctx=ctx, nas_pdu=nas_pdu)
 
             return None, None, None
 
         return None, None, None
+
+    async def _handle_auth_response_and_smc(self, ctx: AmfUeContext, nas_pdu: bytes) -> None:
+        """Process Authentication Response and automatically initiate NAS SMC upon AKA success."""
+        send_cb = lambda b: self.send_downlink_nas_transport(
+            amf_ue_id=ctx.amf_ue_ngap_id,
+            nas_pdu=b,
+            gnb_id=ctx.gnb_id,
+        )
+        ok = await self.auth.handle_authentication_response(
+            ctx=ctx,
+            nas_pdu=nas_pdu,
+            send_nas_callback=send_cb,
+        )
+        if ok and self.auto_smc and hasattr(self.auth, "initiate_smc"):
+            await self.auth.initiate_smc(
+                ctx=ctx,
+                send_nas_callback=send_cb,
+            )
 
     async def send_downlink_nas_transport(
         self,

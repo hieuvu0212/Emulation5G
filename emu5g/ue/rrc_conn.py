@@ -454,6 +454,8 @@ class UeRrcConnController:
             hnpk_id=self.hnpk_id,
             hn_pub_bytes=self.hn_pub_bytes,
         )
+        if self.nas is not None and hasattr(self.nas, "record_registration_request"):
+            self.nas.record_registration_request(nas_pdu)
 
         # 4. Build RRCSetupComplete
         registered_amf = None

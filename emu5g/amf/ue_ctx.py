@@ -34,3 +34,15 @@ class AmfUeContext:
     autn: Optional[bytes] = None
     hxres_star: Optional[bytes] = None
     confirmation_url: Optional[str] = None
+    abba: bytes = b"\x00\x00"
+    selected_ciph_algo: int = 2
+    selected_integ_algo: int = 2
+    k_nas_enc: Optional[bytes] = None
+    k_nas_int: Optional[bytes] = None
+    nas_sec_ctx: Optional[Any] = None
+    pending_nas_sec_ctx: Optional[Any] = None
+    nas_security_active: bool = False
+    imeisv: Optional[str] = None
+    reg_request_raw: Optional[bytes] = None
+    last_smc_nas: Optional[bytes] = None
+    smc_reject_cause: Optional[int] = None

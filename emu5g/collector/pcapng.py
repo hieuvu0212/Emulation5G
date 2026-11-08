@@ -234,6 +234,7 @@ class PcapNGWriter:
     def __init__(self, file_path: Union[str, os.PathLike]):
         self.file_path = str(file_path)
         os.makedirs(os.path.dirname(os.path.abspath(self.file_path)), exist_ok=True)
+        self._lock = threading.Lock()
         self.f = open(self.file_path, "wb")
         self._interfaces: Dict[int, int] = {}
         self._tcp_flows: Dict[Tuple[str, int, str, int], int] = {}
@@ -267,18 +268,20 @@ class PcapNGWriter:
 
     def _get_or_create_if(self, linktype: int) -> int:
         """Return or declare Interface Description Block (IDB) for given linktype."""
-        if linktype not in self._interfaces:
-            if_id = len(self._interfaces)
-            self._interfaces[linktype] = if_id
+        with self._lock:
+            if linktype not in self._interfaces:
+                if_id = len(self._interfaces)
+                self._interfaces[linktype] = if_id
 
-            # IDB: Linktype (2B), Reserved (2B), SnapLen (4B)
-            # Option 9: if_tsresol = 3 (10^-3 s, milliseconds)
-            tsresol_opt = struct.pack("<HH", 9, 1) + b"\x03\x00\x00\x00"
-            end_opt = struct.pack("<HH", 0, 0)
-            idb_body = struct.pack("<HHI", linktype, 0, 65535) + tsresol_opt + end_opt
-            self.f.write(_blk(1, idb_body))
-            self.f.flush()
-        return self._interfaces[linktype]
+                # IDB: Linktype (2B), Reserved (2B), SnapLen (4B)
+                # Option 9: if_tsresol = 3 (10^-3 s, milliseconds)
+                tsresol_opt = struct.pack("<HH", 9, 1) + b"\x03\x00\x00\x00"
+                end_opt = struct.pack("<HH", 0, 0)
+                idb_body = struct.pack("<HHI", linktype, 0, 65535) + tsresol_opt + end_opt
+                if getattr(self, "f", None) is not None and not self.f.closed:
+                    self.f.write(_blk(1, idb_body))
+                    self.f.flush()
+            return self._interfaces[linktype]
 
     def write_pkt(
         self,
@@ -313,8 +316,11 @@ class PcapNGWriter:
         padded_data = data + (b"\x00" * pad_data if pad_data else b"")
 
         body = epb_hdr + padded_data + options
-        self.f.write(_blk(6, body))
-        self.f.flush()
+        with self._lock:
+            if getattr(self, "f", None) is None or self.f.closed:
+                return
+            self.f.write(_blk(6, body))
+            self.f.flush()
 
     def write_event(self, event: Dict[str, Any]) -> int:
         """Encapsulate and write a TraceEvent v1 record according to PLAN §2.2.

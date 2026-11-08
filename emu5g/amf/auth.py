@@ -31,8 +31,24 @@ from emu5g.nas.fgmm import (
     build_authentication_request,
     build_authentication_response,
     build_identity_request,
+    build_security_mode_command,
     decode_authentication_failure,
     decode_authentication_response,
+    decode_security_mode_complete,
+    decode_security_mode_reject,
+)
+from emu5g.nas.security import (
+    EXEMPT_UL_MSG_TYPES,
+    NAS_ALG_128_NEA2,
+    NAS_ALG_128_NIA2,
+    NAS_DIR_DOWNLINK,
+    NAS_DIR_UPLINK,
+    NasSecurityContext,
+    NasSecurityError,
+    SEC_HDR_INTEGRITY,
+    SEC_HDR_INTEGRITY_CIPHERED,
+    SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+    SEC_HDR_INTEGRITY_NEW_CTX,
 )
 from emu5g.nas.suci import suci_to_nai
 
@@ -61,12 +77,18 @@ class AmfAuthController:
         ausf_url: str = AUSF_BASE_URL,
         t3560_ms: int = 6000,  # 6 s virtual time per TS 24.501 §10.2
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        ciph_algo: int = NAS_ALG_128_NEA2,
+        integ_algo: int = NAS_ALG_128_NIA2,
+        allow_nea0: bool = True,
     ):
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
         self.ausf_url = ausf_url
         self.t3560_ms = t3560_ms
         self.trace_callback = trace_callback
+        self.ciph_algo = ciph_algo
+        self.integ_algo = integ_algo
+        self.allow_nea0 = allow_nea0
         self._t3560_handle: Optional[Any] = None
         self._active_ue_auth: Dict[int, AmfUeContext] = {}
         self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
@@ -300,6 +322,9 @@ class AmfAuthController:
         if len(res_star) != 16:
             logger.warning(f"AMF: Invalid RES* length in Auth Response: {len(res_star)}")
             return False
+        if not ctx.rand or not ctx.hxres_star:
+            logger.warning("AMF: Missing RAND or HXRES* in UE context for Auth Response")
+            return False
 
         # Compute HRES*
         hres_star = hashlib.sha256(ctx.rand + res_star).digest()[-16:]
@@ -441,3 +466,250 @@ class AmfAuthController:
         if asyncio.iscoroutine(res):
             await res
         return {"action": "AUTHENTICATION_REJECT", "cause": cause}
+
+    async def initiate_smc(
+        self,
+        ctx: AmfUeContext,
+        send_nas_callback: Optional[Callable[[bytes], Any]] = None,
+        ciph_algo: Optional[int] = None,
+        integ_algo: Optional[int] = None,
+        imeisv_req: int = 1,
+        rinmr: int = 1,
+        replayed_ue_sec_cap_override: Optional[Any] = None,
+    ) -> bytes:
+        """Initiate 5GMM NAS Security Mode Command procedure (Task T2.3, TS 24.501 §5.4.2.2).
+
+        1. Derives K_NASenc and K_NASint from K_AMF in a new candidate NasSecurityContext.
+        2. Builds inner plain Security Mode Command (0x5D) with selected algorithms, ngKSI,
+           replayed UE security capabilities, IMEISV request=1, and RINMR=1.
+        3. Wraps SMC in security header type 3 (integrity protected with new context, not ciphered).
+        4. Starts T3560 virtual timer (6 s, up to 4 retransmissions).
+        5. Sends wrapped SMC via send_nas_callback.
+        """
+        if self._loop is None:
+            try:
+                self._loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+
+        if ctx.k_amf is None:
+            if ctx.k_seaf is None:
+                raise ValueError("Cannot initiate SMC without K_AMF or K_SEAF")
+            ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi or "001010000000001", abba=ctx.abba)
+
+        sel_ciph = ciph_algo if ciph_algo is not None else self.ciph_algo
+        sel_integ = integ_algo if integ_algo is not None else self.integ_algo
+
+        ngksi = ctx.ngksi if 0 <= ctx.ngksi < 7 else 0
+        ctx.ngksi = ngksi
+        ctx.selected_ciph_algo = sel_ciph
+        ctx.selected_integ_algo = sel_integ
+
+        pending_ctx = NasSecurityContext(
+            k_amf=ctx.k_amf,
+            ciph_algo=sel_ciph,
+            integ_algo=sel_integ,
+            ngksi=ngksi,
+            abba=ctx.abba,
+            allow_nea0=self.allow_nea0,
+        )
+        ctx.pending_nas_sec_ctx = pending_ctx
+        ctx.k_nas_enc = pending_ctx.k_nas_enc
+        ctx.k_nas_int = pending_ctx.k_nas_int
+
+        replayed_cap = (
+            replayed_ue_sec_cap_override
+            if replayed_ue_sec_cap_override is not None
+            else (ctx.security_capabilities or None)
+        )
+        smc_plain = build_security_mode_command(
+            ngksi=ngksi,
+            ciph_algo=sel_ciph,
+            integ_algo=sel_integ,
+            replayed_ue_sec_cap=replayed_cap,
+            imeisv_req=imeisv_req,
+            rinmr=rinmr,
+        )
+        smc_wire = pending_ctx.protect_nas_pdu(
+            plain_pdu=smc_plain,
+            sec_hdr_type=SEC_HDR_INTEGRITY_NEW_CTX,
+            direction=NAS_DIR_DOWNLINK,
+        )
+
+        if send_nas_callback is not None:
+            ctx.send_nas_callback = send_nas_callback
+            self._send_nas_callbacks[ctx.amf_ue_ngap_id] = send_nas_callback
+
+        ctx.last_smc_nas = smc_wire
+        ctx.last_auth_request_nas = smc_wire
+        ctx.t3560_count = 0
+
+        if self.clock:
+            self._start_t3560(ctx)
+
+        cb = send_nas_callback or getattr(ctx, "send_nas_callback", None) or self._send_nas_callbacks.get(ctx.amf_ue_ngap_id)
+        if cb:
+            res = cb(smc_wire)
+            if asyncio.iscoroutine(res):
+                await res
+        return smc_wire
+
+    async def handle_security_mode_complete(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+    ) -> bool:
+        """Process incoming NAS Security Mode Complete (0x5E, TS 24.501 §5.4.2.4).
+
+        1. Verifies security header type 4, MAC (hmac.compare_digest), and anti-replay.
+        2. Decrypts inner Security Mode Complete using 128-NEA2.
+        3. Cancels T3560.
+        4. Activates the new NAS security context on AMF.
+        5. Extracts IMEISV and full Registration Request from NAS message container (if RINMR=1).
+        """
+        sec_ctx = ctx.pending_nas_sec_ctx or ctx.nas_sec_ctx
+        if sec_ctx is None:
+            logger.warning("AMF: Received Security Mode Complete without pending/active security context; discarding")
+            return False
+
+        try:
+            plain_pdu, _, _ = sec_ctx.unprotect_nas_pdu(
+                protected_pdu=nas_pdu,
+                direction=NAS_DIR_UPLINK,
+                expected_sec_hdr=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+            )
+            decoded = decode_security_mode_complete(plain_pdu)
+        except Exception as e:
+            logger.warning(f"AMF: Failed to verify or decode Security Mode Complete: {e}; discarding")
+            return False
+
+        self._cancel_t3560(ctx)
+        ctx.nas_sec_ctx = sec_ctx
+        ctx.pending_nas_sec_ctx = None
+        ctx.nas_security_active = True
+        ctx.k_nas_enc = sec_ctx.k_nas_enc
+        ctx.k_nas_int = sec_ctx.k_nas_int
+
+        if decoded.get("imeisv"):
+            ctx.imeisv = decoded["imeisv"]
+        if decoded.get("nas_container"):
+            ctx.reg_request_raw = decoded["nas_container"]
+
+        logger.info(
+            "AMF: NAS Security Mode Complete verified for %s (IMEISV=%s)",
+            ctx.supi or ctx.amf_ue_ngap_id,
+            ctx.imeisv,
+        )
+        return True
+
+    async def handle_security_mode_reject(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+    ) -> Dict[str, Any]:
+        """Process incoming NAS Security Mode Reject (0x5F, TS 24.501 §5.4.2.5 / TS 33.501 §6.7.2).
+
+        - If an old NAS security context was active, verifies protection using the old context.
+        - If no prior NAS security context existed (initial registration), accepts plain Reject.
+        - Stops T3560, discards pending security context, and keeps old context (if any).
+        """
+        if not nas_pdu or len(nas_pdu) < 4 or nas_pdu[0] != 0x7E:
+            logger.warning("AMF: Malformed Security Mode Reject PDU; discarding")
+            return {"status": "DISCARDED", "cause": None}
+
+        sec_hdr = nas_pdu[1] & 0x0F
+        if sec_hdr in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
+            if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
+                logger.warning("AMF: Protected Security Mode Reject received without active old security context; discarding")
+                return {"status": "DISCARDED", "cause": None}
+            try:
+                plain_pdu, _, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(
+                    protected_pdu=nas_pdu,
+                    direction=NAS_DIR_UPLINK,
+                )
+            except NasSecurityError as e:
+                logger.warning(f"AMF: Security Mode Reject failed old-context MAC verification: {e}; discarding")
+                return {"status": "DISCARDED", "cause": None}
+        elif sec_hdr == 0:
+            if ctx.nas_security_active and ctx.nas_sec_ctx is not None:
+                logger.warning("AMF: Unprotected Security Mode Reject received when old security context is active; discarding")
+                return {"status": "DISCARDED", "cause": None}
+            plain_pdu = nas_pdu
+        else:
+            logger.warning(f"AMF: Unexpected security header {sec_hdr} on Security Mode Reject; discarding")
+            return {"status": "DISCARDED", "cause": None}
+
+        try:
+            decoded = decode_security_mode_reject(plain_pdu)
+        except Exception as e:
+            logger.warning(f"AMF: Failed to decode Security Mode Reject: {e}; discarding")
+            return {"status": "DISCARDED", "cause": None}
+
+        self._cancel_t3560(ctx)
+        cause = decoded.get("cause", 24)
+        ctx.smc_reject_cause = cause
+        ctx.pending_nas_sec_ctx = None
+        if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
+            ctx.k_nas_enc = None
+            ctx.k_nas_int = None
+        else:
+            ctx.k_nas_enc = ctx.nas_sec_ctx.k_nas_enc
+            ctx.k_nas_int = ctx.nas_sec_ctx.k_nas_int
+
+        logger.warning(f"AMF: UE rejected NAS Security Mode Command with cause #{cause}")
+        return {"status": "REJECTED", "cause": cause}
+
+    def protect_dl_nas(
+        self,
+        ctx: AmfUeContext,
+        plain_pdu: bytes,
+        sec_hdr_type: int = SEC_HDR_INTEGRITY_CIPHERED,
+    ) -> bytes:
+        """Protect an outgoing DL NAS PDU using the active NAS security context (header type 2)."""
+        if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
+            raise ValueError("NAS security context is not active for UE")
+        return ctx.nas_sec_ctx.protect_nas_pdu(
+            plain_pdu=plain_pdu,
+            sec_hdr_type=sec_hdr_type,
+            direction=NAS_DIR_DOWNLINK,
+        )
+
+    def unprotect_ul_nas(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+    ) -> Optional[bytes]:
+        """Verify and decrypt an incoming UL NAS PDU after SMC activation.
+
+        Returns inner plain NAS bytes on success, or None (with WARNING) on MAC failure,
+        replay, or disallowed plain NAS message.
+        """
+        if not nas_pdu or len(nas_pdu) < 3 or nas_pdu[0] != 0x7E:
+            logger.warning("AMF: Malformed UL NAS PDU; discarding")
+            return None
+
+        sec_hdr = nas_pdu[1] & 0x0F
+        if sec_hdr == 0:
+            msg_type = nas_pdu[2]
+            if ctx.nas_security_active and msg_type not in EXEMPT_UL_MSG_TYPES:
+                logger.warning(
+                    "AMF: Discarding unprotected UL NAS message 0x%02x while NAS security is active",
+                    msg_type,
+                )
+                return None
+            return nas_pdu
+
+        if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
+            logger.warning("AMF: Discarding protected UL NAS message when NAS security is not active")
+            return None
+
+        try:
+            plain_pdu, _, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(
+                protected_pdu=nas_pdu,
+                direction=NAS_DIR_UPLINK,
+            )
+            return plain_pdu
+        except NasSecurityError as e:
+            logger.warning(f"AMF: Discarding UL NAS PDU due to security error ({e.reason}): {e}")
+            return None
+

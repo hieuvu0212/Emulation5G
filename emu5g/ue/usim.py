@@ -32,17 +32,21 @@ class Usim:
         sqn_ms: int = 0,
         delta: int = 1 << 28,
         subscribers_path: str = "data/subscribers.yaml",
+        imeisv: Optional[str] = None,
     ):
         self.supi = supi
         self.is_valid = True
         self.sqn_ms = sqn_ms
         self.delta = delta
+        self.imeisv: str = imeisv or "1122334455667701"
 
         if k is not None and opc is not None:
             self.k = k
             self.opc = opc
         else:
             self._load_from_yaml(subscribers_path)
+            if imeisv is not None:
+                self.imeisv = imeisv
 
     def _load_from_yaml(self, path: str) -> None:
         """Load K and OPc for supi from subscribers YAML file."""
@@ -56,6 +60,8 @@ class Usim:
                 self.k = unhexlify(s["k"])
                 self.opc = unhexlify(s["opc"])
                 self.sqn_ms = int(s.get("sqn", "000000000000"), 16)
+                if s.get("imeisv"):
+                    self.imeisv = str(s["imeisv"])
                 return
         raise KeyError(f"Subscriber {self.supi} not found in {path}")
 

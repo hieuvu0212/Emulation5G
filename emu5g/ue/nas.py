@@ -1,16 +1,20 @@
-"""UE 5GMM NAS layer (Task T2.2 per TS 24.501 §5.4.1).
+"""UE 5GMM NAS layer (Task T2.2, T2.3 per TS 24.501 §5.4.1, §5.4.2 and TS 33.501 §6.7.2).
 
 Handles:
 - Processing of DL NAS messages received over DLInformationTransfer:
     - 0x56 Authentication Request (TS 24.501 §8.2.1) -> validates via USIM -> sends Authentication Response or Failure.
     - 0x58 Authentication Reject (TS 24.501 §8.2.5) -> marks USIM invalid, moves to 5GMM-DEREGISTERED.
+    - 0x5D Security Mode Command (TS 24.501 §8.2.25, outer security header type 3) -> validates replayed
+      UE security capabilities, selected algorithms, and 128-NIA2 MAC -> sends Security Mode Complete
+      (0x5E, header type 4) or Security Mode Reject (0x5F, cause #23 or #24).
+    - Protected DL NAS messages (header types 1, 2) -> verifies MAC and anti-replay before decrypting.
 - Virtual timer T3520 (15 s per TS 24.501 §10.2).
-- Transmission of UL NAS messages (0x57 Auth Response, 0x59 Auth Failure) via ULInformationTransfer.
+- Transmission of UL NAS messages via ULInformationTransfer.
 """
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 import uuid
 
 from emu5g.amf.auth import format_serving_network_name
@@ -19,7 +23,28 @@ from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgmm import (
     build_authentication_failure,
     build_authentication_response,
+    build_registration_request,
+    build_security_mode_complete,
+    build_security_mode_reject,
     decode_authentication_request,
+    decode_registration_request,
+    decode_security_mode_command,
+    encode_ue_sec_cap,
+)
+from emu5g.nas.security import (
+    EXEMPT_DL_MSG_TYPES,
+    NAS_ALG_128_NEA2,
+    NAS_ALG_128_NIA2,
+    NAS_ALG_NEA0,
+    NAS_ALG_NIA0,
+    NAS_DIR_DOWNLINK,
+    NAS_DIR_UPLINK,
+    NasSecurityContext,
+    NasSecurityError,
+    SEC_HDR_INTEGRITY,
+    SEC_HDR_INTEGRITY_CIPHERED,
+    SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+    SEC_HDR_INTEGRITY_NEW_CTX,
 )
 from emu5g.ue.usim import Usim
 
@@ -42,6 +67,8 @@ class UeNas:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         t3520_ms: int = 15000,  # 15 s per TS 24.501 §10.2
         loop: Optional[asyncio.AbstractEventLoop] = None,
+        imeisv: Optional[str] = None,
+        allow_nea0: bool = True,
     ):
         self.usim = usim
         self.clock = clock
@@ -56,7 +83,28 @@ class UeNas:
         self.state: str = "5GMM-DEREGISTERED"
         self.t3520_handle: Optional[Any] = None
         self.k_seaf: Optional[bytes] = None
+        self.k_amf: Optional[bytes] = None
+        self.k_nas_enc: Optional[bytes] = None
+        self.k_nas_int: Optional[bytes] = None
+        self.nas_sec_ctx: Optional[NasSecurityContext] = None
+        self.nas_security_active: bool = False
+        self.ngksi: int = 7
+        self.abba: bytes = b"\x00\x00"
+        self.imeisv: str = imeisv or getattr(usim, "imeisv", "1122334455667701")
+        self.allow_nea0: bool = allow_nea0
+        self.sent_ue_sec_cap: Dict[str, bool] = {
+            "5G-EA0": True,
+            "5G-EA1_128": False,
+            "5G-EA2_128": True,
+            "5G-IA0": True,
+            "5G-IA1_128": False,
+            "5G-IA2_128": True,
+        }
+        self.sent_ue_sec_cap_raw: bytes = encode_ue_sec_cap(self.sent_ue_sec_cap)
+        self.last_reg_request_pdu: Optional[bytes] = None
         self.last_rx_nas: Optional[bytes] = None
+        self.last_smc_reject_cause: Optional[int] = None
+        self.dl_nas_received: List[bytes] = []
         if loop is None:
             try:
                 loop = asyncio.get_running_loop()
@@ -67,6 +115,17 @@ class UeNas:
     @property
     def serving_network_name(self) -> str:
         return format_serving_network_name(self.mcc, self.mnc)
+
+    def record_registration_request(self, reg_pdu: bytes) -> None:
+        """Record the Registration Request PDU and UE security capabilities sent by the UE."""
+        self.last_reg_request_pdu = bytes(reg_pdu)
+        try:
+            decoded = decode_registration_request(reg_pdu)
+            if decoded.get("ue_sec_cap"):
+                self.sent_ue_sec_cap = dict(decoded["ue_sec_cap"])
+                self.sent_ue_sec_cap_raw = encode_ue_sec_cap(self.sent_ue_sec_cap)
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: Failed to decode own Registration Request: {e}")
 
     def _start_t3520(self) -> None:
         self._cancel_t3520()
@@ -125,14 +184,221 @@ class UeNas:
                     logger.error(f"UE {self.ue_id}: no running event loop for UL NAS coroutine")
                     res.close()
 
+    def send_protected_ul_nas(
+        self,
+        plain_pdu: bytes,
+        sec_hdr_type: int = SEC_HDR_INTEGRITY_CIPHERED,
+    ) -> bytes:
+        """Protect and dispatch an uplink NAS message using the active NAS security context."""
+        if not self.nas_security_active or self.nas_sec_ctx is None:
+            raise ValueError(f"UE {self.ue_id}: NAS security context is not active")
+        wire_pdu = self.nas_sec_ctx.protect_nas_pdu(
+            plain_pdu=plain_pdu,
+            sec_hdr_type=sec_hdr_type,
+            direction=NAS_DIR_UPLINK,
+        )
+        self._dispatch_ul_nas(wire_pdu)
+        return wire_pdu
+
+    def _send_security_mode_reject(self, cause: int, now_ms: int = 0) -> bytes:
+        """Build and transmit NAS Security Mode Reject (0x5F, TS 24.501 §8.2.27 / TS 33.501 §6.7.2).
+
+        - If UE has an existing active 5G NAS security context, protect Reject with the old context.
+        - If UE has no prior security context (initial registration), send Reject unprotected (header type 0).
+        - Never activates the rejected candidate security context.
+        """
+        self.last_smc_reject_cause = cause
+        rej_plain = build_security_mode_reject(cause=cause)
+
+        if self.nas_security_active and self.nas_sec_ctx is not None:
+            rej_wire = self.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=rej_plain,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_UPLINK,
+            )
+        else:
+            rej_wire = rej_plain
+
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Security mode reject",
+                kind="msg",
+                raw_hex=rej_wire.hex(),
+                plain_hex=rej_plain.hex(),
+            )
+            self.trace_callback(ev)
+
+        self._dispatch_ul_nas(rej_wire)
+        return rej_wire
+
+    def _handle_security_mode_command(self, raw_bytes: bytes, now_ms: int) -> Optional[bytes]:
+        """Process incoming NAS Security Mode Command (outer security header type 3, inner 0x5D)."""
+        if len(raw_bytes) < 14:
+            logger.warning(f"UE {self.ue_id}: Runt Security Mode Command ({len(raw_bytes)} bytes); rejecting (#24)")
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        inner_bytes = bytes(raw_bytes[7:])
+        if inner_bytes[0] != 0x7E or (inner_bytes[1] & 0x0F) != 0 or inner_bytes[2] != 0x5D:
+            logger.warning(f"UE {self.ue_id}: Invalid inner header in Security Mode Command; rejecting (#24)")
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        try:
+            decoded = decode_security_mode_command(inner_bytes)
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: Malformed Security Mode Command: {e}; rejecting (#24)")
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        if self.trace_callback:
+            ev_smc = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src="AMF",
+                dst=f"UE#{self.ue_id}",
+                iface="N1",
+                proto="nas-5gs",
+                name="Security mode command",
+                kind="msg",
+                raw_hex=raw_bytes.hex(),
+                plain_hex=raw_bytes.hex(),
+            )
+            self.trace_callback(ev_smc)
+
+        # 1. Verify replayed UE security capabilities match what UE sent in Registration Request
+        expected_cap_raw = encode_ue_sec_cap(self.sent_ue_sec_cap)
+        if (
+            decoded.get("replayed_ue_sec_cap") != self.sent_ue_sec_cap
+            or decoded.get("replayed_ue_sec_cap_raw") != expected_cap_raw
+        ):
+            logger.warning(
+                "UE %s: Replayed UE security capabilities mismatch; sending Security Mode Reject (#23)",
+                self.ue_id,
+            )
+            return self._send_security_mode_reject(cause=23, now_ms=now_ms)
+
+        # 2. Verify selected NAS security algorithms are supported and allowed
+        ciph_algo = decoded.get("ciph_algo")
+        integ_algo = decoded.get("integ_algo")
+
+        if integ_algo == NAS_ALG_NIA0 or integ_algo != NAS_ALG_128_NIA2 or not self.sent_ue_sec_cap.get("5G-IA2_128", True):
+            logger.warning(
+                "UE %s: Unsupported or forbidden NAS integrity algorithm (%s); sending Security Mode Reject (#24)",
+                self.ue_id,
+                integ_algo,
+            )
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        if ciph_algo == NAS_ALG_NEA0 and (not self.allow_nea0 or not self.sent_ue_sec_cap.get("5G-EA0", True)):
+            logger.warning(
+                "UE %s: 5G-EA0 ciphering not allowed by configuration; sending Security Mode Reject (#24)",
+                self.ue_id,
+            )
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        if ciph_algo == NAS_ALG_128_NEA2 and not self.sent_ue_sec_cap.get("5G-EA2_128", True):
+            logger.warning(
+                "UE %s: 128-5G-EA2 not supported by UE capabilities; sending Security Mode Reject (#24)",
+                self.ue_id,
+            )
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        if ciph_algo not in (NAS_ALG_NEA0, NAS_ALG_128_NEA2) or self.k_seaf is None:
+            logger.warning(
+                "UE %s: Invalid ciphering algorithm (%s) or missing K_SEAF; sending Security Mode Reject (#24)",
+                self.ue_id,
+                ciph_algo,
+            )
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        # 3. Derive candidate NAS security context and verify 4-byte MAC via hmac.compare_digest
+        try:
+            candidate_ctx = NasSecurityContext.from_k_seaf(
+                k_seaf=self.k_seaf,
+                supi=self.usim.supi,
+                abba=self.abba,
+                ciph_algo=ciph_algo,
+                integ_algo=integ_algo,
+                ngksi=decoded.get("ngksi", 0),
+                allow_nea0=self.allow_nea0,
+            )
+            candidate_ctx.unprotect_nas_pdu(
+                protected_pdu=raw_bytes,
+                direction=NAS_DIR_DOWNLINK,
+                expected_sec_hdr=SEC_HDR_INTEGRITY_NEW_CTX,
+            )
+        except Exception as e:
+            logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
+            return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
+        # 4. Activate new 5G NAS security context and send Security Mode Complete (header type 4)
+        self.nas_sec_ctx = candidate_ctx
+        self.nas_security_active = True
+        self.k_amf = candidate_ctx.k_amf
+        self.k_nas_enc = candidate_ctx.k_nas_enc
+        self.k_nas_int = candidate_ctx.k_nas_int
+        self.ngksi = decoded.get("ngksi", 0)
+        self.dl_nas_received.append(inner_bytes)
+
+        imeisv_val = self.imeisv if decoded.get("imeisv_req", 1) == 1 else None
+        nas_container = None
+        if decoded.get("rinmr", 1) == 1:
+            if self.last_reg_request_pdu is not None:
+                nas_container = self.last_reg_request_pdu
+            else:
+                supi_str = getattr(self.usim, "supi", "imsi-001010000000001")
+                digits = supi_str[5:] if supi_str.startswith("imsi-") else supi_str
+                msin = digits[5:] if len(digits) > 5 else "0000000001"
+                nas_container = build_registration_request(
+                    mcc=self.mcc,
+                    mnc=self.mnc,
+                    msin=msin,
+                    ngksi=7,
+                    follow_on_req=True,
+                )
+                self.last_reg_request_pdu = nas_container
+
+        smcp_plain = build_security_mode_complete(
+            imeisv=imeisv_val,
+            nas_container=nas_container,
+        )
+        smcp_wire = self.nas_sec_ctx.protect_nas_pdu(
+            plain_pdu=smcp_plain,
+            sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+            direction=NAS_DIR_UPLINK,
+        )
+
+        if self.trace_callback:
+            ev_cp = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Security mode complete",
+                kind="msg",
+                raw_hex=smcp_wire.hex(),
+                plain_hex=smcp_plain.hex(),
+            )
+            self.trace_callback(ev_cp)
+
+        self._dispatch_ul_nas(smcp_wire)
+        return smcp_wire
+
     def handle_dl_nas(self, raw_bytes: bytes) -> Optional[bytes]:
         """Process incoming downlink NAS message from DLInformationTransfer.
         
         Defensive handling:
         - Drops malformed packets with WARNING, does not crash thread.
-        - Dispatches based on 5GMM message type:
-            - 0x56: Authentication Request
-            - 0x58: Authentication Reject
+        - Dispatches based on security header type and 5GMM message type:
+            - sec_hdr == 3: Security Mode Command (0x5D)
+            - sec_hdr in (1, 2): Protected DL NAS message
+            - sec_hdr == 0: Plain NAS (0x56 Auth Request, 0x58 Auth Reject)
         """
         if not raw_bytes or len(raw_bytes) < 3:
             logger.warning(f"UE {self.ue_id}: Discarding runt DL NAS PDU ({len(raw_bytes) if raw_bytes else 0} bytes)")
@@ -144,8 +410,51 @@ class UeNas:
             return None
 
         self.last_rx_nas = raw_bytes
-        msg_type = raw_bytes[2]
+        sec_hdr = raw_bytes[1] & 0x0F
         now_ms = self.clock.now_ms() if self.clock else 0
+
+        # -------------------------------------------------------------
+        # A. Security Mode Command (outer security header type 3)
+        # -------------------------------------------------------------
+        if sec_hdr == SEC_HDR_INTEGRITY_NEW_CTX:
+            return self._handle_security_mode_command(raw_bytes, now_ms)
+
+        # -------------------------------------------------------------
+        # B. Protected DL NAS Message (outer security header type 1 or 2)
+        # -------------------------------------------------------------
+        if sec_hdr in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
+            if not self.nas_security_active or self.nas_sec_ctx is None:
+                logger.warning(f"UE {self.ue_id}: Discarding protected DL NAS when security is not active")
+                return None
+            try:
+                plain_pdu, _, _ = self.nas_sec_ctx.unprotect_nas_pdu(
+                    protected_pdu=raw_bytes,
+                    direction=NAS_DIR_DOWNLINK,
+                )
+            except NasSecurityError as e:
+                logger.warning(f"UE {self.ue_id}: Discarding DL NAS PDU due to security error ({e.reason}): {e}")
+                return None
+
+            self.dl_nas_received.append(plain_pdu)
+            raw_bytes = plain_pdu
+            if len(raw_bytes) < 3 or raw_bytes[0] != 0x7E:
+                return None
+        elif sec_hdr != 0:
+            logger.warning(f"UE {self.ue_id}: Unsupported DL NAS security header type {sec_hdr}; discarding")
+            return None
+        else:
+            # Plain NAS message (sec_hdr == 0)
+            msg_type_plain = raw_bytes[2]
+            if msg_type_plain == 0x5D:
+                logger.warning(f"UE {self.ue_id}: Unprotected Security Mode Command rejected (#24)")
+                return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+            if self.nas_security_active and msg_type_plain not in EXEMPT_DL_MSG_TYPES:
+                logger.warning(
+                    f"UE {self.ue_id}: Discarding unprotected DL NAS message 0x{msg_type_plain:02x} while security is active"
+                )
+                return None
+
+        msg_type = raw_bytes[2]
 
         # -------------------------------------------------------------
         # 1. Authentication Request (0x56)
@@ -173,6 +482,8 @@ class UeNas:
                 self._cancel_t3520()
                 res_star = auth_res["res_star"]
                 self.k_seaf = auth_res.get("k_seaf")
+                self.ngksi = decoded.get("ngksi", 0)
+                self.abba = decoded.get("abba", b"\x00\x00")
                 resp_pdu = build_authentication_response(res_star)
 
                 if self.trace_callback:
