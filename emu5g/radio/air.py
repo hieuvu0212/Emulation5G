@@ -557,7 +557,6 @@ class AirProcess:
             else:
                 to_send = None
 
-            self._schedule_prach_record_expiry(key)
             cached_rar = self._rar_cache.get(key)
             if cached_rar is not None:
                 to_send = None

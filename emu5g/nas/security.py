@@ -117,13 +117,7 @@ def derive_nas_keys(
             reason="INVALID_KEY",
             cause=24,
         )
-    if integ_algo == NAS_ALG_NIA0:
-        raise NasSecurityError(
-            "5G-IA0 (null integrity) is forbidden for non-emergency NAS security",
-            reason="UNSUPPORTED_ALGORITHM",
-            cause=24,
-        )
-    if integ_algo != NAS_ALG_128_NIA2:
+    if integ_algo not in (NAS_ALG_NIA0, NAS_ALG_128_NIA2):
         raise NasSecurityError(
             f"Unsupported NAS integrity algorithm ID: {integ_algo}",
             reason="UNSUPPORTED_ALGORITHM",
@@ -331,13 +325,16 @@ class NasSecurityContext:
 
         # 2. Integrity protection (MAC computed over SQN || ciphered_or_plain_payload)
         mac_input = bytes([sqn_byte]) + payload
-        mac = compute_nia2(
-            key=self.k_nas_int,
-            count=count,
-            bearer=NAS_BEARER_3GPP,
-            direction=direction,
-            message=mac_input,
-        )
+        if self.integ_algo == NAS_ALG_NIA0:
+            mac = b"\x00\x00\x00\x00"
+        else:
+            mac = compute_nia2(
+                key=self.k_nas_int,
+                count=count,
+                bearer=NAS_BEARER_3GPP,
+                direction=direction,
+                message=mac_input,
+            )
 
         if count_override is None:
             self._increment_tx_count(direction)
@@ -450,13 +447,16 @@ class NasSecurityContext:
             )
 
         # Constant-time MAC verification BEFORE decryption (Encrypt-then-MAC)
-        computed_mac = compute_nia2(
-            key=self.k_nas_int,
-            count=est_count,
-            bearer=NAS_BEARER_3GPP,
-            direction=direction,
-            message=mac_input,
-        )
+        if self.integ_algo == NAS_ALG_NIA0:
+            computed_mac = b"\x00\x00\x00\x00"
+        else:
+            computed_mac = compute_nia2(
+                key=self.k_nas_int,
+                count=est_count,
+                bearer=NAS_BEARER_3GPP,
+                direction=direction,
+                message=mac_input,
+            )
         if not hmac.compare_digest(computed_mac, rx_mac):
             logger.warning(
                 "NAS Security: MAC verification failed on direction=%d, est_count=%d",

@@ -41,6 +41,7 @@ from emu5g.nas.security import (
     EXEMPT_UL_MSG_TYPES,
     NAS_ALG_128_NEA2,
     NAS_ALG_128_NIA2,
+    NAS_ALG_NIA0,
     NAS_DIR_DOWNLINK,
     NAS_DIR_UPLINK,
     NasSecurityContext,
@@ -527,6 +528,12 @@ class AmfAuthController:
 
         sel_ciph = ciph_algo if ciph_algo is not None else self.ciph_algo
         sel_integ = integ_algo if integ_algo is not None else self.integ_algo
+        if sel_integ == NAS_ALG_NIA0:
+            raise NasSecurityError(
+                "5G-IA0 (null integrity) is forbidden for non-emergency NAS security",
+                reason="UNSUPPORTED_ALGORITHM",
+                cause=24,
+            )
 
         ngksi = ctx.ngksi if 0 <= ctx.ngksi < 7 else 0
         ctx.ngksi = ngksi

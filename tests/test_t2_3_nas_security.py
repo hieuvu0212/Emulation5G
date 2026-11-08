@@ -544,6 +544,9 @@ def test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23()
         smc_valid = await amf_auth.initiate_smc(ctx, ciph_algo=NAS_ALG_128_NEA2, integ_algo=NAS_ALG_128_NIA2)
         smcp_wire = ue_nas.handle_dl_nas(smc_valid)
         assert (smcp_wire[1] & 0x0F) == SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX
+        # SMC Complete with security header type 2 instead of 4 must be rejected by AMF (kills C16)
+        smcp_hdr2 = bytes([0x7E, SEC_HDR_INTEGRITY_CIPHERED]) + smcp_wire[2:]
+        assert await amf_auth.handle_security_mode_complete(ctx, smcp_hdr2) is False
         assert await amf_auth.handle_security_mode_complete(ctx, smcp_wire) is True
         old_ue_ctx = ue_nas.nas_sec_ctx
         old_amf_ctx = ctx.nas_sec_ctx
