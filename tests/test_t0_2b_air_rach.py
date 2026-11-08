@@ -1307,3 +1307,74 @@ def test_ue_relative_config_path_resolved_against_project_root(monkeypatch, tmp_
     finally:
         if os.path.exists(full_path):
             os.remove(full_path)
+
+
+def test_air_one_rar_per_rach_occasion_when_second_msg1_arrives_after_rar():
+    """Review 27 §4.4: AirProcess keeps (pci, slot, preamble) until ra-ResponseWindow expires in virtual time.
+    If a second Msg1 with the same (pci, slot, preamble) arrives after RAR was already sent, AirProcess
+    replays the cached RAR to the second UE without forwarding Msg1 to gNB a second time.
+    """
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port, clock=clk)
+    air.start()
+
+    grx: List[dict] = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = grx.append
+    g.connect()
+
+    rx1: List[dict] = []
+    u1 = AirClient("ue1", "ue", air_port=port, pci=1, position=(50.0, 0.0))
+    u1.on_message_callback = rx1.append
+    u1.connect()
+
+    rx2: List[dict] = []
+    u2 = AirClient("ue2", "ue", air_port=port, pci=1, position=(60.0, 0.0))
+    u2.on_message_callback = rx2.append
+    u2.connect()
+    time.sleep(0.05)
+
+    try:
+        # 1. UE 1 sends Msg1 at slot 0, preamble 23
+        u1.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 23, "slot": 0})
+        for _ in range(50):
+            if any(m.get("msg_type") == "PRACH_MSG1" for m in grx):
+                break
+            time.sleep(0.01)
+        assert sum(1 for m in grx if m.get("msg_type") == "PRACH_MSG1") == 1
+
+        # 2. gNB responds with RAR (tc_rnti=77) for (pci=1, slot=0, rapid=23)
+        g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 23, "tc_rnti": 77})
+        for _ in range(50):
+            if any(m.get("msg_type") == "RAR_MSG2" for m in rx1):
+                break
+            time.sleep(0.01)
+        rar1 = [m for m in rx1 if m.get("msg_type") == "RAR_MSG2"]
+        assert len(rar1) == 1 and rar1[0]["tc_rnti"] == 77
+        assert (1, 0, 23) in air._prach_records
+
+        # 3. UE 2 sends Msg1 with the SAME (pci=1, slot=0, preamble=23) AFTER RAR was already sent
+        u2.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 23, "slot": 0})
+        for _ in range(50):
+            if any(m.get("msg_type") == "RAR_MSG2" for m in rx2):
+                break
+            time.sleep(0.01)
+        rar2 = [m for m in rx2 if m.get("msg_type") == "RAR_MSG2"]
+        assert len(rar2) == 1 and rar2[0]["tc_rnti"] == 77
+        assert sum(1 for m in grx if m.get("msg_type") == "PRACH_MSG1") == 1, (
+            "AirProcess must NOT forward duplicate Msg1 for the same RACH occasion after RAR"
+        )
+        assert set(air._tc_rnti_to_ues.get((1, 77), [])) == {"ue1", "ue2"}
+
+        # 4. Advance virtual clock to end of ra-ResponseWindow -> record cleaned up
+        clk.on_tick(air.ra_response_window_ms)
+        assert (1, 0, 23) not in air._prach_records
+        assert (1, 0, 23) not in air._rar_cache
+    finally:
+        u1.close()
+        u2.close()
+        g.close()
+        air.stop()
+        clk.close()

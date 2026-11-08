@@ -132,6 +132,12 @@ class AirProcess:
 
         # PRACH contention tracking: (pci, slot, preamble_index) -> list of ue_id
         self._prach_records: Dict[Tuple[int, int, int], List[str]] = {}
+        # Cached RAR per RACH occasion (pci, slot, rapid) during ra-ResponseWindow
+        self._rar_cache: Dict[Tuple[int, int, int], dict] = {}
+        self._prach_expiry_handles: Dict[Tuple[int, int, int], Any] = {}
+        self.ra_response_window_ms: int = int(
+            self.config.get("rach", {}).get("ra_response_window_ms", 10)
+        )
         # Mapping (pci, tc_rnti) -> list of ue_id that received this RAR
         self._tc_rnti_to_ues: Dict[Tuple[int, int], List[str]] = {}
 
@@ -240,6 +246,14 @@ class AirProcess:
             self._sock_to_entity.clear()
             self._pci_to_gnb.clear()
             self._prach_records.clear()
+            self._rar_cache.clear()
+            if self.clock is not None and hasattr(self.clock, "cancel"):
+                for h in list(self._prach_expiry_handles.values()):
+                    try:
+                        self.clock.cancel(h)
+                    except Exception:
+                        pass
+            self._prach_expiry_handles.clear()
             self._tc_rnti_to_ues.clear()
 
         if self._accept_thread and self._accept_thread.is_alive():
@@ -497,6 +511,25 @@ class AirProcess:
         for sock, m in to_send:
             self._enqueue_msg(sock, m, m.get("target_ue"))
 
+    def _schedule_prach_record_expiry(self, key: Tuple[int, int, int]) -> None:
+        """Schedule cleanup of (pci, slot, preamble) at the end of ra-ResponseWindow in virtual time."""
+        if self.clock is None or not hasattr(self.clock, "call_at") or not hasattr(self.clock, "now_ms"):
+            return
+        if key in self._prach_expiry_handles:
+            return
+        deadline = int(self.clock.now_ms()) + self.ra_response_window_ms
+        self._prach_expiry_handles[key] = self.clock.call_at(
+            deadline,
+            lambda k=key: self._expire_prach_record(k),
+        )
+
+    def _expire_prach_record(self, key: Tuple[int, int, int]) -> None:
+        """Remove expired RACH occasion record after ra-ResponseWindow (T02b-6 / P35)."""
+        with self._lock:
+            self._prach_records.pop(key, None)
+            self._rar_cache.pop(key, None)
+            self._prach_expiry_handles.pop(key, None)
+
     def _handle_prach_msg1(self, sock: socket.socket, msg: dict) -> None:
         """Handle Msg1 PRACH Preamble transmission and track contention."""
         ue_id = self._sock_to_entity.get(sock) or msg.get("ue_id")
@@ -524,7 +557,23 @@ class AirProcess:
             else:
                 to_send = None
 
-        if to_send:
+            self._schedule_prach_record_expiry(key)
+            cached_rar = self._rar_cache.get(key)
+            if cached_rar is not None:
+                to_send = None
+                tc_rnti = cached_rar.get("tc_rnti")
+                if tc_rnti is not None:
+                    rnti_key = (pci, int(tc_rnti))
+                    ues = self._tc_rnti_to_ues.setdefault(rnti_key, [])
+                    if ue_id not in ues:
+                        ues.append(ue_id)
+                replay_rar = (sock, dict(cached_rar))
+            else:
+                replay_rar = None
+
+        if replay_rar is not None:
+            self._enqueue_msg(replay_rar[0], replay_rar[1], ue_id)
+        elif to_send:
             self._enqueue_msg(to_send[0], to_send[1], gnb_id)
 
     def _handle_rar_msg2(self, sock: socket.socket, msg: dict) -> None:
@@ -536,7 +585,10 @@ class AirProcess:
 
         key = (pci, slot, rapid)
         to_send = []
+        expire_now = False
         with self._lock:
+            if key in self._rar_cache:
+                return
             contending_ues = self._prach_records.get(key, [])
             if tc_rnti is not None:
                 self._tc_rnti_to_ues[(pci, int(tc_rnti))] = list(contending_ues)
@@ -546,8 +598,14 @@ class AirProcess:
                     ue_sock = self._entities[ue_id]["sock"]
                     to_send.append((ue_sock, msg))
 
-            # Pop key after scheduling RAR to prevent table swelling (T02b-6 / P35)
-            self._prach_records.pop(key, None)
+            if self.clock is not None and hasattr(self.clock, "call_at"):
+                self._rar_cache[key] = dict(msg)
+                self._schedule_prach_record_expiry(key)
+            else:
+                expire_now = True
+
+        if expire_now:
+            self._expire_prach_record(key)
 
         for s, m in to_send:
             self._enqueue_msg(s, m)
