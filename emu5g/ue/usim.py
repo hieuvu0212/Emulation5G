@@ -34,11 +34,13 @@ class Usim:
         subscribers_path: str = "data/subscribers.yaml",
         imeisv: Optional[str] = None,
     ):
+        if not supi:
+            raise ValueError("USIM requires a non-empty SUPI")
         self.supi = supi
         self.is_valid = True
         self.sqn_ms = sqn_ms
         self.delta = delta
-        self.imeisv: str = imeisv or "1122334455667701"
+        self.imeisv: Optional[str] = imeisv
 
         if k is not None and opc is not None:
             self.k = k
@@ -49,7 +51,7 @@ class Usim:
                 self.imeisv = imeisv
 
     def _load_from_yaml(self, path: str) -> None:
-        """Load K and OPc for supi from subscribers YAML file."""
+        """Load K, OPc, SQN, and IMEISV for supi from subscribers YAML file."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"Subscribers file {path} not found")
@@ -57,11 +59,15 @@ class Usim:
             data = yaml.safe_load(f)
         for s in data.get("subscribers", []):
             if s.get("supi") == self.supi:
+                if not s.get("k") or not s.get("opc"):
+                    raise ValueError(f"Subscriber {self.supi} in {path} is missing required 'k' or 'opc'")
                 self.k = unhexlify(s["k"])
                 self.opc = unhexlify(s["opc"])
                 self.sqn_ms = int(s.get("sqn", "000000000000"), 16)
                 if s.get("imeisv"):
                     self.imeisv = str(s["imeisv"])
+                elif self.imeisv is None:
+                    raise ValueError(f"Subscriber {self.supi} in {path} is missing required 'imeisv' field")
                 return
         raise KeyError(f"Subscriber {self.supi} not found in {path}")
 

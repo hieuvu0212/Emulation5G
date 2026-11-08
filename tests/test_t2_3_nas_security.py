@@ -577,6 +577,52 @@ def test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23()
         res_bad_mac = await amf_auth.handle_security_mode_reject(ctx, bytes(bad_prot_rej))
         assert res_bad_mac["status"] == "DISCARDED"
 
+        # -------------------------------------------------------------------
+        # 3e. Missing mandatory context fields (P179, P180, missing IMEISV)
+        # -------------------------------------------------------------------
+        ctx_no_supi = AmfUeContext(amf_ue_ngap_id=2, ran_ue_ngap_id=102, supi=None, ngksi=0, k_seaf=k_seaf)
+        with pytest.raises(ValueError, match="SUPI"):
+            await amf_auth.initiate_smc(ctx_no_supi)
+
+        ue_no_reg = UeNas(usim=usim, clock=clock)
+        ue_no_reg.k_seaf = k_seaf
+        ctx_no_reg = AmfUeContext(
+            amf_ue_ngap_id=3,
+            ran_ue_ngap_id=103,
+            supi="imsi-001010000000001",
+            ngksi=0,
+            k_seaf=k_seaf,
+            security_capabilities=dict(ue_no_reg.sent_ue_sec_cap),
+        )
+        smc_no_reg = await amf_auth.initiate_smc(ctx_no_reg)
+        resp_no_reg = ue_no_reg.handle_dl_nas(smc_no_reg)
+        assert resp_no_reg is not None and (resp_no_reg[1] & 0x0F) == 0
+        assert decode_security_mode_reject(resp_no_reg)["cause"] == 24
+        assert ue_no_reg.nas_security_active is False
+
+        usim_no_imeisv = Usim(supi="imsi-001010000000001", k=bytes(16), opc=bytes(16), imeisv=None)
+        ue_no_imeisv = UeNas(usim=usim_no_imeisv, clock=clock, imeisv=None)
+        ue_no_imeisv.k_seaf = k_seaf
+        ue_no_imeisv.record_registration_request(ue_nas.last_reg_request_pdu)
+        with pytest.raises(ValueError, match="IMEISV"):
+            ue_no_imeisv.handle_dl_nas(await amf_auth.initiate_smc(ctx_no_reg))
+
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as tf:
+            tf.write(
+                "subscribers:\n"
+                "  - supi: imsi-001010000000009\n"
+                "    k: 465b5ce8b199b49faa5f0a2ee238a6bc\n"
+                "    opc: cd63cb71954a9f4e48a5994e37a02baf\n"
+                "    sqn: '000000000002'\n"
+            )
+            tf_path = tf.name
+        try:
+            with pytest.raises(ValueError, match="imeisv"):
+                Usim(supi="imsi-001010000000009", subscribers_path=tf_path)
+        finally:
+            os.remove(tf_path)
+
     asyncio.run(_run())
 
 
@@ -591,6 +637,9 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
         ul_sent = []
         ue_nas = UeNas(usim=usim, clock=clock, send_ul_nas=ul_sent.append)
         ue_nas.k_seaf = k_seaf
+        ue_nas.record_registration_request(
+            build_registration_request(mcc="001", mnc="01", msin="0000000001", ngksi=7)
+        )
 
         amf_auth = AmfAuthController(clock=clock)
         ctx = AmfUeContext(

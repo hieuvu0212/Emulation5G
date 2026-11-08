@@ -93,7 +93,7 @@ class UeNas:
         self._sec_ctx_by_key: Dict[Tuple[int, bytes], NasSecurityContext] = {}
         self.ngksi: int = 7
         self.abba: bytes = b"\x00\x00"
-        self.imeisv: str = imeisv or getattr(usim, "imeisv", "1122334455667701")
+        self.imeisv: Optional[str] = imeisv or getattr(usim, "imeisv", None)
         self.allow_nea0: bool = allow_nea0
         self.sent_ue_sec_cap: Dict[str, bool] = {
             "5G-EA0": True,
@@ -380,6 +380,20 @@ class UeNas:
                 logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
                 return self._send_security_mode_reject(cause=24, now_ms=now_ms)
 
+        nas_container = None
+        if decoded.get("rinmr", 1) == 1:
+            if self.last_reg_request_pdu is None:
+                logger.error(
+                    "UE %s: SMC requested RINMR=1 but no Registration Request has been recorded; sending Security Mode Reject (#24)",
+                    self.ue_id,
+                )
+                return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+            nas_container = self.last_reg_request_pdu
+
+        if decoded.get("imeisv_req", 1) == 1 and not self.imeisv:
+            raise ValueError(f"UE {self.ue_id}: Missing IMEISV required by Security Mode Command")
+        imeisv_val = self.imeisv if decoded.get("imeisv_req", 1) == 1 else None
+
         # 4. Activate new 5G NAS security context and send Security Mode Complete (header type 4)
         self._sec_ctx_by_key[ctx_key] = candidate_ctx
         self.nas_sec_ctx = candidate_ctx
@@ -389,24 +403,6 @@ class UeNas:
         self.k_nas_int = candidate_ctx.k_nas_int
         self.ngksi = decoded.get("ngksi", 0)
         self.dl_nas_received.append(inner_bytes)
-
-        imeisv_val = self.imeisv if decoded.get("imeisv_req", 1) == 1 else None
-        nas_container = None
-        if decoded.get("rinmr", 1) == 1:
-            if self.last_reg_request_pdu is not None:
-                nas_container = self.last_reg_request_pdu
-            else:
-                supi_str = getattr(self.usim, "supi", "imsi-001010000000001")
-                digits = supi_str[5:] if supi_str.startswith("imsi-") else supi_str
-                msin = digits[5:] if len(digits) > 5 else "0000000001"
-                nas_container = build_registration_request(
-                    mcc=self.mcc,
-                    mnc=self.mnc,
-                    msin=msin,
-                    ngksi=7,
-                    follow_on_req=True,
-                )
-                self.last_reg_request_pdu = nas_container
 
         smcp_plain = build_security_mode_complete(
             imeisv=imeisv_val,

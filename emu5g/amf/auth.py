@@ -143,7 +143,7 @@ class AmfAuthController:
             elif ctx.supi:
                 suci_str = ctx.supi
             else:
-                suci_str = "imsi-001010000000001"
+                raise ValueError("Cannot initiate AKA without SUCI or SUPI")
 
         req_body: Dict[str, Any] = {
             "supiOrSuci": suci_str,
@@ -521,7 +521,9 @@ class AmfAuthController:
         if ctx.k_amf is None:
             if ctx.k_seaf is None:
                 raise ValueError("Cannot initiate SMC without K_AMF or K_SEAF")
-            ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi or "001010000000001", abba=ctx.abba)
+            if not ctx.supi:
+                raise ValueError("Cannot derive K_AMF without SUPI")
+            ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi, abba=ctx.abba)
 
         sel_ciph = ciph_algo if ciph_algo is not None else self.ciph_algo
         sel_integ = integ_algo if integ_algo is not None else self.integ_algo
