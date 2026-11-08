@@ -105,12 +105,12 @@ for names in (["ue_1", "ue_2"], ["alpha", "beta"]):
 
 
 # P161: handle_msg1 bị "xóa" khỏi lớp nhưng gắn lại vào từng đối tượng
-g = GnbRrcConnController(cell_id="gnb1", clock=LocalClock(), pci=1)
+g = GnbRrcConnController(cell_id="gnb1", clock=LocalClock(), pci=1, air_client=FakeAir())  # Review 25: gNB gửi qua Air phải có air_client
 calls = []
 g.handle_msg1 = lambda m: (calls.append(m.get("slot")), {"msg_type": "RAR_MSG2"})[1]
 g._handle_air_message({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 23, "slot": 7})
 print(f"[P161] GnbRrcConnController: lớp có handle_msg1={hasattr(GnbRrcConnController, 'handle_msg1')}; đối tượng có handle_msg1="
-      f"{'handle_msg1' in vars(GnbRrcConnController(cell_id='g', clock=LocalClock(), pci=1))}; "
+      f"{'handle_msg1' in vars(GnbRrcConnController(cell_id='g', clock=LocalClock(), pci=1, air_client=FakeAir()))}; "
       f"_handle_air_message gọi thuộc tính handle_msg1 của đối tượng: {len(calls)} lần "
       f"(đúng: không còn handle_msg1 ở cả lớp lẫn đối tượng; Review 22 §4.2 Cách code 1 'hàm riêng, không công khai handle_msg1'; hồ sơ §1 khai 'xóa')")
 

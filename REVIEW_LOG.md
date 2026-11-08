@@ -5482,3 +5482,111 @@ Không làm task mới. Commit theo thứ tự: `fix(rach): bo vong de quy MAC-R
 Hồ sơ: như Review 23, thêm `review\t24_probes.py`, `review\t24_probe_loop.py`, `review\t24_mutations.py`; dán cả 3 lần `pytest tests` đầy đủ lẫn 3 lần `-m "not slow"`. Trong bảng §2 giữ dòng "Probe/yêu cầu của reviewer mâu thuẫn". Không sửa, không `git add` `REVIEW_LOG.md` và `review/`.
 
 Sau khi 4.1 và 4.2 đạt, T1.1 đóng; đợt kế tiếp nhận T2.3 trở đi theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.
+
+# Review 25 — Đợt sửa theo Review 24 (commit 31b797b..e132674)
+
+Ngày 2026-11-08. Bên sửa lần này là một session Claude (Sonnet), thay Antigravity. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- Đủ 4 commit, đúng thứ tự Review 24 §5. `git diff 31b797b HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng. Không push. Working tree sạch.
+- Commit 3 bị `git commit --amend` một lần trước khi push (chưa push), và hồ sơ tự khai điều này kèm lý do (gộp sửa `test_t1_2::test_5` sau khi đột biến V10 lọt). Chấp nhận được; lần sau nên thêm commit mới thay vì amend.
+- `REVIEW_LOG.md` 5484 dòng, đủ Review 1–24.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Không có mã chỉ để probe in "đúng". Hai probe của reviewer vỡ (P161, P168) được ghi vào hồ sơ §2, kèm lần chạy bản sao có ghi rõ "chỉ để thông tin" |
+| T1.1 | **ĐẠT, còn một mục mới (trung bình)** | 4.1, 4.2, 4.3 của Review 24 làm đúng và có test giữ (mục 2, 3). Còn: UE gửi được DL-DCCH giả cho UE khác bằng `UNICAST` mang `channel: "nr-rrc.dl.dcch"` (P171), lách kiểm tra mới ở nhánh DL-DCCH. Xem 4.1 |
+| T1.2 | **ĐẠT** | V6–V12 vẫn bị bắt; `test_5` nay có ca đối chứng 8900 byte nên V10 không còn xanh nhầm |
+| T2.1, T2.2a/b/c | **ĐẠT** | Đột biến cũ như Review 24 |
+| Test ổn định, thời gian | **CHƯA ĐẠT (thấp)** | `pytest tests` 3 lần: 302 passed (84.79 s), **1 failed** `test_t0_2a_simclock::test_e14_ticker_deadline_compensation_rate` (76.44 s: tỉ lệ 0.9696 < 0.98, sim 1500 ms / thật 1.547 s), 302 passed (73.21 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 299 passed (46.35 s, 45.37 s, 44.73 s). `test_6` không còn đỏ. Lần đỏ là test đo giờ thật của T0.2a, không do đợt này, xem 4.2 |
+| Hồ sơ | **ĐẠT** | Khai đúng với lần reviewer chạy; tự sửa các lời khai sai của hồ sơ Review 23 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t25_probes.py; ...\t24_probes.py; ...\t24_probe_loop.py; ...\t23_probes.py; ...\t22_probes.py; ...\t21_probes.py; ...\t20_probes.py; ...\t20_tshark.py; ...\t19_probes.py
+foreach ($s in 't25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t25_probes.py` (P171–P173), `review/t25_mutations.py` (A1–A16). Output ở `review/out/r25_*.txt`.
+
+Reviewer sửa probe cũ (hồ sơ §2 ghi đúng là chúng vỡ):
+- t23 P161 tạo gNB không `air_client` rồi gọi `_handle_air_message`; nay gNB gửi RAR mà không có Air thì raise (đúng theo Review 24 §4.3). P161 nay tạo gNB với `FakeAir()`.
+- t24 P168 truyền `send_callback`; nay ra `TypeError` (đúng). Probe bắt `TypeError` để chạy tiếp tới P169.
+- t20 P123 gọi `handle_ul_dcch` không có `ue_id`; nay bị bỏ ở bước kiểm `ue_id` trước khi tới bước nó muốn đo (UL-DCCH chỉ có `raw_hex`). P123 nay ghi `ue_id` đúng chủ.
+
+## 2. Đã đo và xác nhận đúng
+
+- **4.1 của Review 24, vòng đệ quy:** P170 bốn dòng đều `ok`, không `RecursionError`; RAR lần hai giữ `WAIT_MSG4`. `UeRachController._handle_incoming_message` tra bảng state cho `RAR_MSG2`, `MSG4_RRC_SETUP`, `MSG4_RRC_REJECT`, sai state thì `logger.debug` và bỏ. `test_22`–`test_28` gọi qua cả RRC lẫn MAC; `test_28` cho UE nhận hai RAR qua `AirProcess` thật. Hồ sơ nêu thêm thay đổi hành vi: RRCReject trước đây không kiểm state, nay chỉ có hiệu lực ở `WAIT_MSG4`; đúng TS 38.321 §5.1.5 (Msg4 chỉ xét khi ra-ContentionResolutionTimer chạy).
+- **4.2 của Review 24, DCCH:** P165 `[]` và `[]`; P166 `[]`; P172 UL-DCCH giả bị bỏ, UL-DCCH thật của `ue_1` vẫn tới gNB. `AirProcess` nhận DL-DCCH chỉ từ `gnb`/`enb`, UL-DCCH chỉ từ `ue`, ghi đè `ue_id`, `pci` theo thực thể gửi; gNB so `ue_id` với chủ C-RNTI, bỏ giá trị mặc định `ue_{c_rnti}`.
+- **4.3 của Review 24:** P167 và P173 gNB không Air thì `ConnectionError`, PDCP SN không bị tiêu; P168 `TypeError`; `test_32`–`test_38` thêm đúng các ca Review 24 yêu cầu. Hai chỗ `except RuntimeError: pass` nay `logger.error` + `coro.close()`; chạy với `-W error::RuntimeWarning` không còn cảnh báo coroutine.
+- **Probe cũ:** P159–P164 như Review 24; t19–t22, t20_tshark khác Review 24 chỉ ở UUID, thứ tự UE thắng tranh chấp (P154), và P151 nay raise `TypeError` thay vì `ValueError` (vì `start_rrc_setup` không còn tham số `send_callback`; vẫn đúng: không bản tin nào đi). P123 sau khi ghi `ue_id` đúng chủ: UL-DCCH chỉ có `raw_hex` vẫn bị bỏ, hàng đợi NAS 0.
+- **Đột biến cũ:** t23 10/16 (6 không áp được, như Review 24), t22 17/18 (X15 tương đương), t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 11/12, t02f 13/14, t02g 12/12, t02h 6/7 (K7 tương đương), t02i 32/34, t02j 16/16, r3 10/10: giống Review 24.
+- **Đột biến Review 24 (t24):** 10/10 (Review 24: 1/10). Z1–Z8, Z10 nay đều bị test bắt; Z9 vẫn bị `test_5` bắt.
+
+## 3. Đột biến mới `review/t25_mutations.py`
+
+Chạy trên bản sao với file test T1.1, T1.2, e2e (thêm T0.2b cho đột biến ở `air.py`, T2.2a cho N2).
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| A1 MAC xử lý RAR ở mọi state | bắt | `test_22` |
+| A2 MAC xử lý Msg4 RRCSetup ở mọi state | lọt, **tương đương** | Nhánh `MSG4_RRC_SETUP` tự kiểm `state != "WAIT_MSG4"` trong khóa (`air.py` ~1004), hồ sơ §2 đã nói |
+| A3 MAC xử lý RRCReject ở mọi state | bắt | `test_24` |
+| A4 bản tin RACH sai state lại đẩy lên `on_other_message` (vòng cũ) | bắt | `test_22` |
+| A5 `AirProcess` nhận UL-DCCH từ mọi loại thực thể | bắt | `test_30` |
+| A6 UL-DCCH giữ `ue_id` người gửi tự khai | bắt | `test_30` |
+| A7 UL-DCCH lấy `pci` trong bản tin | bắt | `test_30` |
+| A8 `AirProcess` nhận DL-DCCH từ mọi loại thực thể | bắt | `test_6` |
+| A9 DL-DCCH lấy `pci` trong bản tin | bắt | `test_29` |
+| A10 gNB bỏ so `ue_id` với chủ C-RNTI | bắt | `test_30` |
+| A11 gNB cho qua UL-DCCH thiếu `ue_id` | bắt | `test_31` |
+| A12 gNB `_send_over_air` không Air thì lặng lẽ bỏ | bắt | `test_37` |
+| A13 gNB DLInformationTransfer bỏ raise sớm (PDCP tiêu SN rồi mới raise) | bắt | `test_37` |
+| A14 bỏ `coro.close()` cả hai chỗ | bắt | `test_38` |
+| A15 bỏ `logger.error` (InitialUE) | bắt | `test_38` |
+| A16 UE chuyển mọi bản tin không phải DCCH cho MAC | bắt | `test_27` |
+
+Test bắt 15/16; trên đột biến thật (trừ A2) 15/15.
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 DL-DCCH giả qua UNICAST (Trung bình, mục mới)
+
+- **Vấn đề.** `UeRrcConnController.handle_incoming_message` (`emu5g/ue/rrc_conn.py:264`) coi một bản tin là DL-DCCH nếu `msg_type` là `DL_DCCH`/`DL_DCCH_MESSAGE` **hoặc** `channel == "nr-rrc.dl.dcch"`. `AirProcess._handle_unicast` (`emu5g/radio/air.py:591`) chuyển `UNICAST` của bất kỳ thực thể nào tới bất kỳ `target_id` nào, chỉ ghi lại `source_id`. MAC không biết `UNICAST`, đẩy lên RRC qua `on_other_message`, RRC thấy `channel` là DL-DCCH và giải. P171: `ue_2` gửi `{"msg_type": "UNICAST", "target_id": "ue_1", "channel": "nr-rrc.dl.dcch", "c_rnti": 10, "pdcp_pdu": ...}` → `UeNas` của `ue_1` nhận NAS giả `7e00...GIA_UNICAST`. Đây đúng là lỗi P165 của Review 24, đi đường khác; kiểm tra mới ở nhánh DL-DCCH của `AirProcess` không được chạy.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`.
+- **Cách code.** UE chỉ xét DL-DCCH theo `msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE")`; bỏ điều kiện `or msg.get("channel") == "nr-rrc.dl.dcch"`. gNB hiện chỉ gửi `msg_type` `DL_DCCH_MESSAGE` nên không cần đổi gNB. Không thêm kiểm tra `source_id` ở UE: Air đã định tuyến DL-DCCH, UE không nên tự xử lý bản tin RRC đến qua kênh khác.
+- **Bẫy bảo mật.** NAS của một UE bị UE khác ghi đè. Đừng chặn ở `_handle_unicast` bằng danh sách `channel` cấm: một trường do người gửi khai không phải là chỗ để quyết định có chuyển hay không; sửa ở chỗ UE phân loại bản tin.
+- **Bẫy dữ liệu và lỗi.** Tìm mọi chỗ khác dùng `channel` để phân loại bản tin vào (grep `"channel"` trong `emu5g/`); nếu có, xử lý giống.
+- **Cách test.** Qua `AirProcess` thật như `test_29`: UE gửi `UNICAST` mang `channel: "nr-rrc.dl.dcch"`, C-RNTI của UE kia → `UeNas` của UE kia không nhận gì; gNB gửi DL-DCCH thật → nhận.
+- **Xong là khi nào.** P171 `[]`; đột biến trả lại điều kiện `channel` bị test bắt.
+
+### 4.2 `test_e14` đo giờ thật, đỏ khi máy bận (Thấp)
+
+- **Vấn đề.** `tests/test_t0_2a_simclock.py:798`: chạy `SimClockServer` 1.5 s thật rồi đòi `giờ ảo / giờ thật >= 0.98`. Lần chạy đầy đủ thứ 2 ra 0.9696 (1500 ms ảo, 1.547 s thật): chỉ cần 30 ms trễ lịch của hệ điều hành là đỏ. Không liên quan đợt này (test có từ `c1a0270`, T0.2a), nhưng làm `pytest tests` không xanh 3/3.
+- **File cần sửa.** `tests/test_t0_2a_simclock.py`.
+- **Cách code.** Đo tốc độ, không đo tổng: lấy `(t_real, t_sim)` sau khi ticker đã chạy ổn (ví dụ sau 0.2 s), rồi lấy lại sau 1.5 s, so tỉ lệ của hiệu hai lần đo. Giữ ngưỡng 0.98 (đây là điều E14 đo: bù hạn chót giữ tốc độ). Không nới ngưỡng xuống để test xanh.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Đột biến E14 cũ (`review/t02b_mutations_new.py`: ticker không bù trễ, sleep cố định) phải vẫn bị bắt sau khi sửa: chạy lại `review	02b_mutations_new.py E14` và dán output.
+- **Cách test.** Chạy riêng `test_e14` 20 lần liên tiếp, xanh cả 20; `pytest tests` 3 lần xanh.
+- **Xong là khi nào.** Như trên; đột biến E14 vẫn bị bắt.
+
+### 4.3 Việc nhỏ (Thấp)
+
+- `test_18` vẫn gán tay `rach_controller.tc_rnti = None` (hồ sơ khai đúng và giải thích: giữ để X3 bị bắt). Chấp nhận; X3 coi là tương đương ở state đạt được, nếu bỏ dòng đó thì ghi X3 tương đương trong hồ sơ.
+- Lần sau thêm commit mới thay cho `git commit --amend`, kể cả khi chưa push, để lịch sử khớp hồ sơ.
+
+## 5. Đợt việc kế tiếp
+
+Commit theo thứ tự: `fix(rrc): UE chi nhan DL-DCCH theo msg_type` (4.1) → `test: e14 do toc do, khong do tong` (4.2) → `docs: ho so nghiem thu Review 25`.
+
+Hồ sơ: như Review 24, thêm `review\t25_probes.py`, `review\t25_mutations.py`. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
+
+Sau khi 4.1 đạt, T1.1 đóng. Đợt kế tiếp có thể nhận T2.3 trở đi theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.

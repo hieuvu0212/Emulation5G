@@ -196,7 +196,7 @@ m4 = g.handle_msg3({"ue_id": "UE#123", "tc_rnti": ue.tc_rnti, "raw_hex": ue.msg3
 crnti = m4["tc_rnti"]
 from emu5g.rrc.nr_rrc_dcch import encode_rrc_setup_complete
 pdu = encode_rrc_setup_complete(tx_id=0, selected_plmn_id=1, dedicated_nas_bytes=b"\x7e\x00\x41\x79")
-res = g.handle_ul_dcch({"c_rnti": crnti, "raw_hex": pdu.hex()})
+res = g.handle_ul_dcch({"c_rnti": crnti, "ue_id": "UE#123", "raw_hex": pdu.hex()})  # Review 25: ue_id đúng chủ để đo đúng đường raw_hex
 print(f"[P123] gNB nhận UL-DCCH chỉ có raw_hex (bỏ qua PDCP SRB1, không MAC-I) -> {res and res.get('status')}; hàng đợi NAS={len(g.nas_uplink_queue)} "
       f"(đúng: SRB1 chỉ nhận PDU PDCP; khi T2.4 bật integrity, đường tắt này cho RRC không bảo vệ đi qua; TS 38.323 §5.9)")
 

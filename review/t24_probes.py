@@ -138,10 +138,13 @@ print(f"[P167] GnbRrcConnController không air_client: send_dl_information_trans
 
 # P168: tham số send_callback của UeRrcConnController/start_rrc_setup còn không, có ai gọi không
 called = []
-u = UeRrcConnController(ue_id="u168", clock=LocalClock(), pci=1, seed=4, air_client=FakeAir(), send_callback=called.append)
-u.start_connection(preamble_index=5)
-print(f"[P168] UeRrcConnController nhận send_callback; sau start_connection số lần gọi: {len(called)}; "
-      f"UE còn thuộc tính send_callback: {hasattr(u, 'send_callback')} (đúng: không còn tham số; nhận rồi bỏ lặng lẽ làm người gọi tưởng bản tin đi qua callback)")
+try:  # Review 25: bỏ tham số thì truyền vào phải TypeError; bắt để probe chạy tiếp
+    u = UeRrcConnController(ue_id="u168", clock=LocalClock(), pci=1, seed=4, air_client=FakeAir(), send_callback=called.append)
+    u.start_connection(preamble_index=5)
+    r168 = f"nhận; sau start_connection số lần gọi: {len(called)}; UE còn thuộc tính send_callback: {hasattr(u, 'send_callback')}"
+except TypeError as e:
+    r168 = f"TypeError ({e})"
+print(f"[P168] UeRrcConnController(..., send_callback=...) -> {r168} (đúng: TypeError; nhận rồi bỏ lặng lẽ làm người gọi tưởng bản tin đi qua callback)")
 
 
 # P169: hồ sơ khai tách test_7 thành test_7a/test_7b
