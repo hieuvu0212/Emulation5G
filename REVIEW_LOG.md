@@ -5590,3 +5590,77 @@ Commit theo thứ tự: `fix(rrc): UE chi nhan DL-DCCH theo msg_type` (4.1) → 
 Hồ sơ: như Review 24, thêm `review\t25_probes.py`, `review\t25_mutations.py`. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
 
 Sau khi 4.1 đạt, T1.1 đóng. Đợt kế tiếp có thể nhận T2.3 trở đi theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.
+
+# Review 26 — Đợt sửa theo Review 25 (commit c407eba..7e9852d)
+
+Ngày 2026-11-08. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- Đủ 3 commit, đúng thứ tự Review 25 §5, không amend. `git diff c407eba HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng. Không push. Working tree sạch.
+- `REVIEW_LOG.md` 5592 dòng, đủ Review 1–25.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Sửa đúng một dòng ở `rrc_conn.py:264`; test thêm vào `test_29`, `test_36` và `test_39` mới; không có mã cho probe |
+| T1.1 | **ĐẠT — đóng task** | P171 `[]` (UNICAST mang `channel` DL-DCCH không tới `UeNas`); P165, P166, P170, P172, P173 như Review 25; đột biến B1, B2 (trả lại lỗi P171) bị bắt |
+| T1.2 | **ĐẠT** | Đột biến cũ như Review 25 |
+| T2.1, T2.2a/b/c | **ĐẠT** | Đột biến cũ như Review 25 |
+| Test ổn định, thời gian | **ĐẠT** | `pytest tests` 3 lần: 303 passed (78.89 s, 68.49 s, 66.39 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 300 passed (45.79 s, 47.39 s, 55.08 s). `test_e14` chạy riêng 20 lần: 20/20 xanh |
+| Hồ sơ | **ĐẠT** | Khớp lần reviewer chạy |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate   # 20 lần
+review\.venv\Scripts\python.exe review\t26_probes.py; ...\t25_probes.py; ...\t24_probes.py; ...\t24_probe_loop.py; ...\t23_probes.py; ...\t22_probes.py; ...\t21_probes.py; ...\t20_probes.py; ...\t20_tshark.py; ...\t19_probes.py
+review\.venv\Scripts\python.exe review\t02b_mutations_new.py
+foreach ($s in 't26','t25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t26_probes.py` (P174), `review/t26_mutations.py` (B1–B3). Output ở `review/out/r26_*.txt`. Không phải sửa probe cũ lần này.
+
+## 2. Đã đo và xác nhận đúng
+
+- **4.1 của Review 25:** `UeRrcConnController.handle_incoming_message` chỉ xét DL-DCCH theo `msg_type`. P171: `ue_2` gửi `UNICAST` mang `channel: "nr-rrc.dl.dcch"` → `UeNas` của `ue_1` nhận `[]`. `test_39` đi qua `AirProcess` thật (UNICAST giả bị bỏ, DL-DCCH thật của gNB tới); `test_29` và `test_36` thêm ca UNICAST. Hồ sơ đã grep `"channel"` trong `emu5g/` như Review 25 yêu cầu và nêu chỗ còn lại duy nhất là `UeIdleController.handle_broadcast_message` (xem 4.1).
+- **4.2 của Review 25:** `test_e14` đo tỉ lệ giữa hai lần đọc sau 0.2 s khởi động, giữ ngưỡng 0.98, `server.stop()` trong `finally`. 20/20 xanh khi chạy riêng; trong 6 lần chạy pytest không đỏ. `review/t02b_mutations_new.py`: E14 (ticker sleep cố định, không bù trễ) vẫn bị `test_e14` bắt; cả bộ 12/14 (2 không áp được, như trước).
+- **Các probe:** P159–P173 cho cùng kết quả đúng như Review 25. t19–t22, t20_tshark khác Review 25 chỉ ở UUID và thứ tự UE thắng tranh chấp (P154).
+- **Đột biến:** t25 15/16 (A2 tương đương), t24 10/10, t23 10/16 (6 không áp được), t22 17/18 (X15 tương đương), t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 11/12, t02f 13/14, t02g 12/12, t02h 6/7 (K7 tương đương), t02i 32/34, t02j 16/16, r3 10/10: giống Review 25.
+
+## 3. Đột biến mới `review/t26_mutations.py`
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| B1 UE lại phân loại DL-DCCH theo `channel` (lỗi P171) | bắt | `test_29` |
+| B2 UE coi `UNICAST` là DL-DCCH | bắt | `test_29` |
+| B3 UE chỉ nhận `DL_DCCH_MESSAGE`, bỏ tên `DL_DCCH` | lọt | Không ai gửi `msg_type` `DL_DCCH` (gNB chỉ gửi `DL_DCCH_MESSAGE`); tên này là mã chết, xem 4.2 |
+
+Test bắt 2/3; B3 không phải lỗi hành vi.
+
+## 4. Ghi chú cho task sau (không chặn)
+
+### 4.1 `handle_broadcast_message` phân loại theo `channel`, không kiểm `msg_type` (Thấp, để dành)
+
+P174: `UeIdleController.handle_broadcast_message` nhận `{"msg_type": "UNICAST", "source_id": "ue_2", "channel": "nr-rrc.bcch.bch", ...}` → trả `True`, `ue_2` thành một ô trong `_cell_cache` (với `rsrp_dbm` do người gửi tự ghi). Hiện `emu5g/` chưa nối `AirClient` của UE vào hàm này (chỉ test nối thẳng `GnbBroadcaster`), nên chưa ai lợi dụng được. Khi một task sau nối Air cho phía idle (chọn/chọn lại ô qua Air), sửa cùng lúc:
+- chỉ nhận `msg_type == "BROADCAST"` (Air đã chỉ nhận BROADCAST từ `gnb`/`enb` và ghi `source_id`);
+- `rsrp_dbm` lấy từ Air tính theo vị trí, không từ trường bản tin nếu Air không ghi đè.
+
+Ghi vào bảng giả định của task đó; không làm ở đợt này.
+
+### 4.2 Tên `DL_DCCH` không ai dùng (Thấp, dọn khi tiện)
+
+`AirProcess` (nhánh DL-DCCH) và `UeRrcConnController.handle_incoming_message` nhận cả `DL_DCCH` lẫn `DL_DCCH_MESSAGE`; gNB chỉ gửi `DL_DCCH_MESSAGE`. B3 (bỏ `DL_DCCH` ở UE) lọt vì không đường nào dùng tên này. Khi chạm lại các file này ở task sau, chỉ giữ `DL_DCCH_MESSAGE` ở cả hai chỗ (cặp với `UL_DCCH_MESSAGE`).
+
+## 5. Đợt việc kế tiếp
+
+T1.1 đóng. Các task T0.x, T1.x, T2.1, T2.2a/b/c đã đạt. Đợt kế tiếp nhận task mới theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (T2.3 trở đi), với cùng quy tắc:
+- Không sửa, không `git add` `REVIEW_LOG.md` và `review/`; không push; không amend.
+- Không viết mã chỉ để probe in "đúng"; probe mâu thuẫn thì ghi vào hồ sơ.
+- Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning`, nguyên văn.
+- Mỗi hành vi mới có test qua `AirProcess`/tiến trình thật khi hành vi đi qua Air hoặc mạng, không chỉ test đơn vị đưa dict vào.
