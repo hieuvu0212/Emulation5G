@@ -800,15 +800,21 @@ def test_e14_ticker_deadline_compensation_rate():
     port = get_free_port()
     server = SimClockServer(host="127.0.0.100", port=port, tick_interval_s=0.010)
     server.start()
+    try:
+        time.sleep(0.2)
+        t_real_0 = time.monotonic()
+        t_sim_0 = server.clock.now_ms()
 
-    t0 = time.monotonic()
-    time.sleep(1.5)
-    t_real = time.monotonic() - t0
-    t_sim = server.clock.now_ms()
-    server.stop()
+        time.sleep(1.5)
+        t_real_1 = time.monotonic()
+        t_sim_1 = server.clock.now_ms()
+    finally:
+        server.stop()
 
-    ratio = (t_sim / 1000.0) / t_real
-    assert ratio >= 0.98, f"Drift compensation ratio must be >= 0.98, got {ratio:.4f} (sim={t_sim}ms, real={t_real:.3f}s)"
+    dt_real = t_real_1 - t_real_0
+    dt_sim = (t_sim_1 - t_sim_0) / 1000.0
+    ratio = dt_sim / dt_real
+    assert ratio >= 0.98, f"Drift compensation ratio must be >= 0.98, got {ratio:.4f} (sim={dt_sim*1000:.1f}ms, real={dt_real:.3f}s)"
 
 
 def test_p15_async_gate_send_selective_grant():
