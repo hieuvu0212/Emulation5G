@@ -300,16 +300,16 @@ def test_5_defensive_oversized_and_malformed_ul_dcch():
     assert res_unknown is None
 
     # 2. Missing pdcp_pdu discarded cleanly
-    res_no_pdcp = gnb.handle_ul_dcch({"c_rnti": c_rnti, "raw_hex": "00"})
+    res_no_pdcp = gnb.handle_ul_dcch({"c_rnti": c_rnti, "ue_id": "ue_test", "raw_hex": "00"})
     assert res_no_pdcp is None
 
     # 3. Corrupt hex discarded cleanly
-    res_corrupt = gnb.handle_ul_dcch({"c_rnti": c_rnti, "pdcp_pdu": "not_hex"})
+    res_corrupt = gnb.handle_ul_dcch({"c_rnti": c_rnti, "ue_id": "ue_test", "pdcp_pdu": "not_hex"})
     assert res_corrupt is None
 
     # 4. Oversized payload discarded cleanly
     oversized_hex = "00" * 10000
-    res_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti, "pdcp_pdu": oversized_hex})
+    res_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti, "ue_id": "ue_test", "pdcp_pdu": oversized_hex})
     assert res_oversized is None
     assert len(gnb.nas_uplink_queue) == 0
 
@@ -328,9 +328,20 @@ def test_5_defensive_oversized_and_malformed_ul_dcch():
         dedicated_nas_bytes=oversized_nas,
     )
     pdcp_pdu_oversized = srb1_ue.send(valid_rrc_oversized)
-    res_valid_oversized = gnb.handle_ul_dcch({"c_rnti": c_rnti_valid, "pdcp_pdu": pdcp_pdu_oversized.hex()})
+    res_valid_oversized = gnb.handle_ul_dcch(
+        {"c_rnti": c_rnti_valid, "ue_id": "ue_valid_oversized", "pdcp_pdu": pdcp_pdu_oversized.hex()}
+    )
     assert res_valid_oversized is None
     assert len(gnb.nas_uplink_queue) == 0
+
+    # 6. Đối chứng: cùng đường đi với NAS 8900 byte (PDCP PDU dưới 9000 byte) vẫn nhận, giới hạn không chặn nhầm
+    max_nas = b"\x7e\x00\x41" + b"\x00" * 8897  # 8900 bytes
+    rrc_max = encode_rrc_setup_complete(tx_id=1, selected_plmn_id=1, dedicated_nas_bytes=max_nas)
+    res_max = gnb.handle_ul_dcch(
+        {"c_rnti": c_rnti_valid, "ue_id": "ue_valid_oversized", "pdcp_pdu": srb1_ue.send(rrc_max).hex()}
+    )
+    assert res_max is not None and len(res_max["dedicated_nas"]) == 8900
+    assert len(gnb.nas_uplink_queue) == 1
 
 
 def test_6_tx_id_echo_and_no_registered_amf_without_guti():

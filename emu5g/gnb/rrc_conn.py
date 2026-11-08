@@ -79,14 +79,19 @@ class GnbRrcConnController:
         mtype = msg.get("msg_type")
         if mtype == "PRACH_MSG1":
             rar = self._handle_msg1(msg)
-            if self.air_client:
-                self.air_client.send(rar)
+            self._send_over_air(rar)
         elif mtype == "MSG3_RRC_SETUP_REQ":
             msg4 = self.handle_msg3(msg)
-            if msg4 and self.air_client:
-                self.air_client.send(msg4)
+            if msg4:
+                self._send_over_air(msg4)
         elif mtype == "UL_DCCH_MESSAGE":
             self.handle_ul_dcch(msg)
+
+    def _send_over_air(self, msg: Dict[str, Any]) -> None:
+        """Gửi bản tin qua Air; không có air_client thì raise thay vì bỏ lặng lẽ."""
+        if self.air_client is None:
+            raise ConnectionError(f"gNB {self.cell_id}: no air_client; cannot send {msg.get('msg_type')}")
+        self.air_client.send(msg)
 
     def _allocate_rnti(self) -> int:
         rnti = self._next_rnti
@@ -247,6 +252,9 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: send_dl_information_transfer for unknown C-RNTI 0x{c_rnti:04x}")
             return None
 
+        if self.air_client is None:
+            raise ConnectionError(f"gNB {self.cell_id}: no air_client; cannot send DLInformationTransfer")
+
         rrc_pdu = encode_dl_information_transfer(dedicated_nas_bytes=nas_pdu)
         srb1_pdcp = ctx.get("srb1_pdcp")
         pdcp_pdu = srb1_pdcp.send(rrc_pdu) if srb1_pdcp else rrc_pdu
@@ -276,8 +284,7 @@ class GnbRrcConnController:
             "channel": "nr-rrc.dl.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
         }
-        if self.air_client:
-            self.air_client.send(msg)
+        self._send_over_air(msg)
 
         return pdcp_pdu
 
@@ -381,7 +388,10 @@ class GnbRrcConnController:
                     try:
                         asyncio.get_running_loop().create_task(coro)
                     except RuntimeError:
-                        pass
+                        logger.error(
+                            f"gNB {self.cell_id}: no running event loop for N2 InitialUEMessage; dropping message for C-RNTI {c_rnti}"
+                        )
+                        coro.close()
 
             return {
                 "status": "OK",
@@ -413,7 +423,10 @@ class GnbRrcConnController:
                     try:
                         asyncio.get_running_loop().create_task(coro)
                     except RuntimeError:
-                        pass
+                        logger.error(
+                            f"gNB {self.cell_id}: no running event loop for N2 UplinkNASTransport; dropping message for C-RNTI {c_rnti}"
+                        )
+                        coro.close()
             return {
                 "status": "OK",
                 "c_rnti": c_rnti,

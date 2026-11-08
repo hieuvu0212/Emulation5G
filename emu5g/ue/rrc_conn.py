@@ -57,7 +57,6 @@ class UeRrcConnController:
         pci: int = 1,
         t300_ms: int = 1000,
         seed: Optional[int] = None,
-        send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         run_id: Optional[str] = None,
         mcc: str = "001",
@@ -75,7 +74,6 @@ class UeRrcConnController:
         self.pci = pci
         self.t300_ms = parse_t300_ms(t300_ms)
         self.seed = seed
-        self.send_callback = send_callback
         self.trace_callback = trace_callback
         self.run_id = run_id or str(uuid.uuid4())
 

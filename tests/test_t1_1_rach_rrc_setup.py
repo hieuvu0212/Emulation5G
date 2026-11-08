@@ -1344,3 +1344,172 @@ def test_31_gnb_ul_dcch_requires_ue_id_to_match_c_rnti_owner():
         out = net.gnb.handle_ul_dcch(_ul_msg("ue_1", 1, c1, b"\x7e\x00OK", 21))
         assert out is not None and out["c_rnti"] == c1
         assert wait(lambda: net.n2.calls == [("UplinkNAS", c1, b"\x7e\x00OK")], 1.0), net.n2.calls
+
+
+# ---------------------------------------------------------------------------
+# Review 24 §4.3: Air bắt buộc, UL-DCCH chỉ mang pdcp_pdu, bỏ send_callback, lỗi N2 không nuốt
+# ---------------------------------------------------------------------------
+
+UL_DCCH_KEYS = {"msg_type", "ue_id", "pci", "c_rnti", "channel", "pdcp_pdu"}
+
+
+def _connected_fake_ue(uid="u43"):
+    """UE (FakeAirClient) đã qua RACH tới RRC_CONNECTED với C-RNTI 10; air.sent chứa RRCSetupComplete."""
+    ue, air = _make_ue(uid)
+    ue.start_connection(preamble_index=5)
+    ue.handle_incoming_message(_rar(tc_rnti=10))
+    ue.handle_incoming_message(_msg4_setup(ue, 10))
+    assert ue.state == STATE_RRC_CONNECTED and ue.c_rnti == 10
+    return ue, air
+
+
+def test_32_ue_requires_connected_air_client():
+    """Test 32 (§4.3, bắt Z1, Z2): UeRrcConnController không có air_client (hoặc chưa connect) thì raise ValueError."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    with pytest.raises(ValueError):
+        UeRrcConnController(ue_id="x", clock=clock, pci=1)
+    with pytest.raises(ValueError):
+        UeRrcConnController(ue_id="x", clock=clock, pci=1, air_client=None)
+    unconnected = AirClient(entity_id="ue_x", entity_type="ue", air_port=free_port(), pci=1, local_clock=clock)
+    assert unconnected.sock is None
+    with pytest.raises(ValueError):
+        UeRrcConnController(ue_id="x", clock=clock, pci=1, air_client=unconnected)
+    fake = FakeAirClient("x")
+    fake.sock = None
+    with pytest.raises(ValueError):
+        UeRrcConnController(ue_id="x", clock=clock, pci=1, air_client=fake)
+
+
+def test_33_air_client_send_before_connect_raises():
+    """Test 33 (§4.3, bắt Z3): AirClient.send chưa connect() thì raise ConnectionError, không bỏ lặng lẽ."""
+    ac = AirClient(entity_id="ue_x", entity_type="ue", air_port=free_port(), pci=1)
+    with pytest.raises(ConnectionError):
+        ac.send({"msg_type": "PRACH_MSG1"})
+    ac2 = AirClient(entity_id="ue_y", entity_type="ue", air_port=free_port(), pci=1)
+    with pytest.raises(ConnectionError):
+        ac2.update_position(1.0, 2.0)
+
+
+def test_34_send_callback_parameter_removed():
+    """Test 34 (§4.3): send_callback không còn là tham số của UeRrcConnController và start_rrc_setup."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    with pytest.raises(TypeError):
+        UeRrcConnController(ue_id="x", clock=clock, pci=1, air_client=FakeAirClient("x"), send_callback=lambda m: None)
+    ue_idle = UeIdleController(ue_id="x", clock=clock)
+    with pytest.raises(TypeError):
+        ue_idle.start_rrc_setup(send_callback=lambda m: None, air_client=FakeAirClient("x"))
+    assert not hasattr(UeRrcConnController(ue_id="x", clock=clock, pci=1, air_client=FakeAirClient("x")), "send_callback")
+
+
+def test_35_ul_dcch_messages_carry_only_pdcp_pdu():
+    """Test 35 (§4.3, bắt Z6, Z7): UL-DCCH UE gửi có đúng tập khóa, không mang NAS rõ; pdcp_pdu giải bằng PDCP phía gNB ra đúng PDU RRC."""
+    from emu5g.rrc.nr_rrc_dcch import decode_rrc_setup_complete, decode_ul_information_transfer
+
+    ue, air = _connected_fake_ue()
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+
+    complete = [m for m in air.sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
+    assert len(complete) == 1
+    assert set(complete[0].keys()) == UL_DCCH_KEYS
+    assert complete[0]["c_rnti"] == 10 and complete[0]["channel"] == "nr-rrc.ul.dcch"
+    rrc = gnb_pdcp.receive(bytes.fromhex(complete[0]["pdcp_pdu"]))
+    nas_in_complete = decode_rrc_setup_complete(rrc)["dedicated_nas_bytes"]
+    assert nas_in_complete and nas_in_complete[0] == 0x7E  # 5GMM Registration Request, chỉ trong pdcp_pdu
+
+    nas = b"\x7e\x00\x41\x01"
+    returned_rrc = ue.send_ul_information_transfer(nas)
+    uplink = [m for m in air.sent if m.get("msg_type") == "UL_DCCH_MESSAGE"][1]
+    assert set(uplink.keys()) == UL_DCCH_KEYS
+    rrc2 = gnb_pdcp.receive(bytes.fromhex(uplink["pdcp_pdu"]))
+    assert rrc2 == returned_rrc
+    assert decode_ul_information_transfer(rrc2)["dedicated_nas_bytes"] == nas
+
+
+def test_36_ue_discards_dl_dcch_for_other_c_rnti():
+    """Test 36 (§4.3, bắt Z8): UE có C-RNTI 10 bỏ DL-DCCH cho C-RNTI 11, nhận DL-DCCH cho C-RNTI 10."""
+    from emu5g.rrc.nr_rrc_dcch import encode_dl_information_transfer
+
+    ue, _air = _connected_fake_ue()
+    spy = _SpyNas()
+    ue.nas = spy
+
+    def dl(c_rnti, nas):
+        pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+        pdu = pdcp.send(encode_dl_information_transfer(dedicated_nas_bytes=nas))
+        return {"msg_type": "DL_DCCH_MESSAGE", "c_rnti": c_rnti, "pdcp_pdu": pdu.hex()}
+
+    ue.handle_incoming_message(dl(11, b"\x7e\x00OTHER"))
+    assert spy.dl == []
+    ue.handle_incoming_message(dl(None, b"\x7e\x00NONE"))
+    assert spy.dl == []
+    ue.handle_incoming_message(dl(10, b"\x7e\x00MINE"))
+    assert spy.dl == [b"\x7e\x00MINE"]
+
+
+def test_37_gnb_without_air_client_raises_on_send():
+    """Test 37 (§4.3): gNB gửi qua Air mà không có air_client thì raise ConnectionError; các đường không gửi vẫn chạy."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
+    gnb.ue_contexts[0x10] = {"c_rnti": 0x10, "tc_rnti": 0x10, "ue_id": "ue_1", "state": "RRC_CONNECTED",
+                              "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")}
+    with pytest.raises(ConnectionError):
+        gnb.send_dl_information_transfer(c_rnti=0x10, nas_pdu=b"\x7e\x00\x56")
+    # lỗi xảy ra trước khi PDCP tăng SN
+    assert gnb.ue_contexts[0x10]["srb1_pdcp"].tx_sn == 0
+    with pytest.raises(ConnectionError):
+        gnb._handle_air_message({"msg_type": "PRACH_MSG1", "preamble_index": 5, "slot": 0, "pci": 1})
+    # không gửi: _handle_msg1 và handle_ul_dcch không cần air_client
+    assert gnb._handle_msg1({"preamble_index": 5, "slot": 0})["msg_type"] == "RAR_MSG2"
+    assert gnb.handle_ul_dcch({"msg_type": "UL_DCCH_MESSAGE", "c_rnti": 0x99}) is None
+
+    # có FakeAirClient thì gửi được
+    fake = FakeAirClient("gnb1")
+    gnb2 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=fake)
+    gnb2.ue_contexts[0x10] = {"c_rnti": 0x10, "tc_rnti": 0x10, "ue_id": "ue_1", "state": "RRC_CONNECTED"}
+    gnb2.send_dl_information_transfer(c_rnti=0x10, nas_pdu=b"\x7e\x00\x56")
+    assert [m["msg_type"] for m in fake.sent] == ["DL_DCCH_MESSAGE"]
+    assert fake.sent[0]["ue_id"] == "ue_1"
+
+
+def test_38_gnb_n2_without_event_loop_logs_error_and_closes_coroutine(caplog):
+    """Test 38 (§4.3): không có event loop cho N2 thì ghi ERROR và đóng coroutine, không nuốt lặng lẽ."""
+    import logging
+    from emu5g.rrc.nr_rrc_dcch import encode_rrc_setup_complete, encode_ul_information_transfer
+
+    class CoroN2:
+        _loop = None
+
+        def __init__(self):
+            self.coros = []
+
+        async def _noop(self):
+            return None
+
+        def send_initial_ue_message(self, **kw):
+            c = self._noop()
+            self.coros.append(c)
+            return c
+
+        def send_uplink_nas_transport(self, **kw):
+            c = self._noop()
+            self.coros.append(c)
+            return c
+
+    clock = LocalClock()
+    clock.on_tick(0)
+    n2 = CoroN2()
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, n2_client=n2)
+    gnb.ue_contexts[0x10] = {"c_rnti": 0x10, "tc_rnti": 0x10, "ue_id": "ue_1", "state": "RRC_CONNECTED"}
+
+    complete = encode_rrc_setup_complete(tx_id=1, selected_plmn_id=1, dedicated_nas_bytes=b"\x7e\x00\x41")
+    uplink = encode_ul_information_transfer(dedicated_nas_bytes=b"\x7e\x00\x41")
+    with caplog.at_level(logging.ERROR):
+        for rrc in (complete, uplink):
+            assert gnb.handle_ul_dcch({"c_rnti": 0x10, "ue_id": "ue_1", "pdcp_pdu": rrc.hex()}) is not None
+    assert len(n2.coros) == 2
+    assert all(c.cr_frame is None for c in n2.coros), "coroutine phải được đóng"
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 2, [r.getMessage() for r in errors]
