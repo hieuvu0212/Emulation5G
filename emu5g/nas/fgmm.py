@@ -6,7 +6,7 @@ Uses pycrate_mobile.TS24501_FGMM and pycrate_mobile.TS24501_IE.
 """
 
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 
 from pycrate_mobile import TS24501_FGMM as FGMM
 from pycrate_mobile import TS24501_IE as IE
@@ -352,3 +352,248 @@ def decode_identity_request(raw_bytes: bytes) -> Dict[str, Any]:
         "msg_type": id_req["5GMMHeader"]["Type"].get_val(),
         "id_type": id_type,
     }
+
+
+def encode_ue_sec_cap(cap: Optional[Union[bytes, Dict[str, Any]]] = None) -> bytes:
+    """Encode UE security capability dictionary or raw bytes into UESecCap V bytes."""
+    if isinstance(cap, (bytes, bytearray)):
+        return bytes(cap)
+    sec_cap = IE.UESecCap()
+    if isinstance(cap, dict):
+        for k, v in cap.items():
+            if k in sec_cap._by_name:
+                sec_cap[k].set_val(1 if v else 0)
+    else:
+        sec_cap["5G-EA0"].set_val(1)
+        sec_cap["5G-EA2_128"].set_val(1)
+        sec_cap["5G-IA0"].set_val(1)
+        sec_cap["5G-IA2_128"].set_val(1)
+    return sec_cap.to_bytes()
+
+
+def decode_ue_sec_cap(sec_cap_obj: Any) -> Dict[str, bool]:
+    """Extract standard 5G UE security capability flags from a pycrate UESecCap element."""
+    return {
+        "5G-EA0": bool(sec_cap_obj["5G-EA0"].get_val()),
+        "5G-EA1_128": bool(sec_cap_obj["5G-EA1_128"].get_val()),
+        "5G-EA2_128": bool(sec_cap_obj["5G-EA2_128"].get_val()),
+        "5G-IA0": bool(sec_cap_obj["5G-IA0"].get_val()),
+        "5G-IA1_128": bool(sec_cap_obj["5G-IA1_128"].get_val()),
+        "5G-IA2_128": bool(sec_cap_obj["5G-IA2_128"].get_val()),
+    }
+
+
+def build_security_mode_command(
+    ngksi: int = 0,
+    ciph_algo: int = 2,
+    integ_algo: int = 2,
+    replayed_ue_sec_cap: Optional[Union[bytes, Dict[str, Any]]] = None,
+    imeisv_req: int = 1,
+    rinmr: int = 1,
+    hdp: int = 0,
+    tsc: int = 0,
+) -> bytes:
+    """Build inner plain NAS Security Mode Command message (0x5D, TS 24.501 §8.2.25).
+
+    Mandatory IEs:
+    - Selected NAS security algorithms (ciph_algo: 2=128-5G-EA2 or 0=5G-EA0; integ_algo: 2=128-5G-IA2).
+    - ngKSI (matches Authentication Request).
+    - Replayed UE security capabilities (copied from Registration Request).
+    Optional IEs:
+    - IMEISV request (IEI 0xE-, value 1 = "IMEISV requested").
+    - Additional 5G security information (IEI 0x36, RINMR=1 if full Registration Request requested).
+    """
+    smc = FGMM.FGMMSecurityModeCommand()
+    smc["5GMMHeader"]["SecHdr"].set_val(0)
+
+    algo = IE.NASSecAlgo(val={"CiphAlgo": ciph_algo & 0x07, "IntegAlgo": integ_algo & 0x07})
+    smc["NASSecAlgo"]["V"].set_val(algo.to_bytes())
+
+    ksi_val = ((tsc & 0x01) << 3) | (ngksi & 0x07)
+    smc["NAS_KSI"]["V"].set_val(ksi_val)
+
+    cap_bytes = encode_ue_sec_cap(replayed_ue_sec_cap)
+    smc["UESecCap"]["V"].set_val(cap_bytes)
+
+    if imeisv_req is not None:
+        smc["IMEISVReq"].set_trans(False)
+        smc["IMEISVReq"]["V"].set_val(imeisv_req & 0x07)
+    else:
+        smc["IMEISVReq"].set_trans(True)
+
+    if rinmr is not None:
+        add5g = IE.Add5GSecInfo(val={"spare": 0, "RINMR": rinmr & 0x01, "HDP": hdp & 0x01})
+        smc["Add5GSecInfo"].set_trans(False)
+        smc["Add5GSecInfo"]["V"].set_val(add5g.to_bytes())
+    else:
+        smc["Add5GSecInfo"].set_trans(True)
+
+    return smc.to_bytes()
+
+
+def decode_security_mode_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode inner plain NAS Security Mode Command (0x5D, TS 24.501 §8.2.25)."""
+    if len(raw_bytes) < 7:
+        raise ValueError(f"Security Mode Command too short: {len(raw_bytes)} bytes")
+
+    smc = FGMM.FGMMSecurityModeCommand()
+    smc.from_bytes(raw_bytes)
+
+    epd = smc["5GMMHeader"]["EPD"].get_val()
+    sec_hdr = smc["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = smc["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x5D:
+        raise ValueError(f"Expected Security Mode Command (0x5D), got 0x{msg_type:02x}")
+
+    algo_ie = smc["NASSecAlgo"]["NASSecAlgo"]
+    ciph_algo = int(algo_ie["CiphAlgo"].get_val())
+    integ_algo = int(algo_ie["IntegAlgo"].get_val())
+
+    ksi_ie = smc["NAS_KSI"]["NAS_KSI"]
+    tsc = int(ksi_ie["TSC"].get_val())
+    ngksi = int(ksi_ie["Value"].get_val())
+
+    sec_cap_obj = smc["UESecCap"]["UESecCap"]
+    replayed_cap_raw = sec_cap_obj.to_bytes()
+    replayed_cap_dict = decode_ue_sec_cap(sec_cap_obj)
+
+    imeisv_req = 0
+    if not smc["IMEISVReq"].get_trans():
+        imeisv_req = int(smc["IMEISVReq"]["IMEISVReq"]["Value"].get_val())
+
+    rinmr = 0
+    hdp = 0
+    if not smc["Add5GSecInfo"].get_trans():
+        add_ie = smc["Add5GSecInfo"]["Add5GSecInfo"]
+        rinmr = int(add_ie["RINMR"].get_val())
+        hdp = int(add_ie["HDP"].get_val())
+
+    return {
+        "epd": epd,
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "ciph_algo": ciph_algo,
+        "integ_algo": integ_algo,
+        "tsc": tsc,
+        "ngksi": ngksi,
+        "replayed_ue_sec_cap": replayed_cap_dict,
+        "replayed_ue_sec_cap_raw": replayed_cap_raw,
+        "imeisv_req": imeisv_req,
+        "rinmr": rinmr,
+        "hdp": hdp,
+    }
+
+
+def build_security_mode_complete(
+    imeisv: Optional[str] = "1122334455667701",
+    nas_container: Optional[bytes] = None,
+) -> bytes:
+    """Build inner plain NAS Security Mode Complete message (0x5E, TS 24.501 §8.2.26).
+
+    Optional IEs:
+    - IMEISV (IEI 0x77, 5GS mobile identity type IMEISV = 5, 16 BCD digits).
+    - NAS message container (IEI 0x71, full plain Registration Request when RINMR=1).
+    """
+    smcp = FGMM.FGMMSecurityModeComplete()
+    smcp["5GMMHeader"]["SecHdr"].set_val(0)
+
+    if imeisv:
+        digits = "".join(ch for ch in str(imeisv) if ch.isdigit())
+        if len(digits) != 16:
+            raise ValueError(f"IMEISV must be 16 digits, got '{imeisv}'")
+        fgsid = IE.FGSID()
+        fgsid.encode(IE.FGSIDTYPE.IMEISV, digits)
+        smcp["IMEISV"].set_trans(False)
+        smcp["IMEISV"]["V"].set_val(fgsid.to_bytes())
+    else:
+        smcp["IMEISV"].set_trans(True)
+
+    if nas_container is not None:
+        smcp["NASContainer"].set_trans(False)
+        smcp["NASContainer"]["V"].set_val(bytes(nas_container))
+    else:
+        smcp["NASContainer"].set_trans(True)
+
+    return smcp.to_bytes()
+
+
+def decode_security_mode_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode inner plain NAS Security Mode Complete (0x5E, TS 24.501 §8.2.26)."""
+    if len(raw_bytes) < 3:
+        raise ValueError(f"Security Mode Complete too short: {len(raw_bytes)} bytes")
+
+    smcp = FGMM.FGMMSecurityModeComplete()
+    smcp.from_bytes(raw_bytes)
+
+    epd = smcp["5GMMHeader"]["EPD"].get_val()
+    sec_hdr = smcp["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = smcp["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x5E:
+        raise ValueError(f"Expected Security Mode Complete (0x5E), got 0x{msg_type:02x}")
+
+    imeisv = None
+    if not smcp["IMEISV"].get_trans():
+        if "5GSID" in smcp["IMEISV"]._by_name:
+            id_type, id_val = smcp["IMEISV"]["5GSID"].decode()
+            if id_type == IE.FGSIDTYPE.IMEISV:
+                imeisv = id_val
+        elif "V" in smcp["IMEISV"]._by_name:
+            fgsid = IE.FGSID()
+            fgsid.from_bytes(smcp["IMEISV"]["V"].to_bytes())
+            _, imeisv = fgsid.decode()
+
+    nas_container = None
+    if not smcp["NASContainer"].get_trans():
+        if "V" in smcp["NASContainer"]._by_name:
+            nas_container = smcp["NASContainer"]["V"].to_bytes()
+        else:
+            nas_container = smcp["NASContainer"].to_bytes()[3:]
+
+    return {
+        "epd": epd,
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "imeisv": imeisv,
+        "nas_container": nas_container,
+    }
+
+
+def build_security_mode_reject(cause: int = 24) -> bytes:
+    """Build inner plain NAS Security Mode Reject message (0x5F, TS 24.501 §8.2.27).
+
+    Mandatory IE:
+    - 5GMM cause (#23 UE security capabilities mismatch, #24 Security mode rejected, unspecified).
+    """
+    smr = FGMM.FGMMSecurityModeReject()
+    smr["5GMMHeader"]["SecHdr"].set_val(0)
+    smr["5GMMCause"]["V"].set_val(bytes([cause & 0xFF]))
+    return smr.to_bytes()
+
+
+def decode_security_mode_reject(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode inner plain NAS Security Mode Reject (0x5F, TS 24.501 §8.2.27)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Security Mode Reject too short: {len(raw_bytes)} bytes")
+
+    smr = FGMM.FGMMSecurityModeReject()
+    smr.from_bytes(raw_bytes)
+
+    epd = smr["5GMMHeader"]["EPD"].get_val()
+    sec_hdr = smr["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = smr["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x5F:
+        raise ValueError(f"Expected Security Mode Reject (0x5F), got 0x{msg_type:02x}")
+
+    if "5GMMCause" in smr["5GMMCause"]._by_name:
+        cause = int(smr["5GMMCause"]["5GMMCause"].get_val())
+    else:
+        cval = smr["5GMMCause"].get_val()
+        cause = int(cval[0]) if isinstance(cval, (list, tuple)) and len(cval) > 0 else 24
+
+    return {
+        "epd": epd,
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "cause": cause,
+    }
+
