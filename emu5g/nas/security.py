@@ -215,6 +215,26 @@ class NasSecurityContext:
             allow_nea0=allow_nea0,
         )
 
+    def update_algorithms(
+        self,
+        ciph_algo: int,
+        integ_algo: int,
+        allow_nea0: Optional[bool] = None,
+    ) -> None:
+        """Update selected NAS algorithms and re-derive K_NASenc/K_NASint without resetting NAS COUNT."""
+        allow = self.allow_nea0 if allow_nea0 is None else allow_nea0
+        k_nas_enc, k_nas_int = derive_nas_keys(
+            k_amf=self.k_amf,
+            ciph_algo=ciph_algo,
+            integ_algo=integ_algo,
+            allow_nea0=allow,
+        )
+        self.allow_nea0 = allow
+        self.ciph_algo = ciph_algo
+        self.integ_algo = integ_algo
+        self.k_nas_enc = k_nas_enc
+        self.k_nas_int = k_nas_int
+
     @property
     def ul_count(self) -> int:
         """Current 24-bit Uplink NAS COUNT: (ul_overflow << 8) | ul_sqn."""

@@ -192,6 +192,8 @@ class AmfAuthController:
 
         ctx.send_nas_callback = send_nas_callback
         self._send_nas_callbacks[ctx.amf_ue_ngap_id] = send_nas_callback
+        ctx.smc_pending = False
+        ctx.last_smc_plain = None
         ctx.last_auth_request_nas = auth_req_nas
 
         # Start T3560 virtual timer
@@ -269,6 +271,18 @@ class AmfAuthController:
             target.t3560_handle = None
             target.t3560_count += 1
             if target.t3560_count < 5:
+                if (
+                    getattr(target, "smc_pending", False)
+                    and target.last_smc_plain is not None
+                    and target.pending_nas_sec_ctx is not None
+                ):
+                    smc_wire = target.pending_nas_sec_ctx.protect_nas_pdu(
+                        plain_pdu=target.last_smc_plain,
+                        sec_hdr_type=SEC_HDR_INTEGRITY_NEW_CTX,
+                        direction=NAS_DIR_DOWNLINK,
+                    )
+                    target.last_smc_nas = smc_wire
+                    target.last_auth_request_nas = smc_wire
                 cb = getattr(target, "send_nas_callback", None) or self._send_nas_callbacks.get(target.amf_ue_ngap_id)
                 if cb and target.last_auth_request_nas:
                     res = cb(target.last_auth_request_nas)
@@ -288,6 +302,8 @@ class AmfAuthController:
                     target.t3560_handle = self.clock.call_at(target.t3560_deadline_ms, self._on_t3560_expired)
             else:
                 logger.warning(f"AMF: T3560 expired 5th time for UE {target.supi or target.amf_ue_ngap_id}; aborting")
+                target.smc_pending = False
+                target.last_smc_plain = None
                 target.state = "5GMM-DEREGISTERED"
                 self._active_ue_auth.pop(target.amf_ue_ngap_id, None)
                 if self.trace_callback:
@@ -316,9 +332,13 @@ class AmfAuthController:
         4. Calls AUSF PUT 5g-aka-confirmation.
         5. Saves K_SEAF and derives K_AMF.
         """
+        plain_pdu = self.unprotect_ul_nas(ctx, nas_pdu)
+        if plain_pdu is None:
+            return False
+
         self._cancel_t3560(ctx)
 
-        resp_decoded = decode_authentication_response(nas_pdu)
+        resp_decoded = decode_authentication_response(plain_pdu)
         res_star = resp_decoded.get("res_star", b"")
         if len(res_star) != 16:
             logger.warning(f"AMF: Invalid RES* length in Auth Response: {len(res_star)}")
@@ -368,6 +388,7 @@ class AmfAuthController:
         ctx.supi = confirm_res.get("supi")
         ctx.k_seaf = unhexlify(confirm_res.get("kseaf", ""))
         ctx.k_amf = derive_k_amf(ctx.k_seaf, ctx.supi, abba=b"\x00\x00")
+        ctx.sec_ctx_by_key.pop((ctx.ngksi & 0x07, ctx.k_amf), None)
         ctx.state = "5GMM-COMMON-PROCEDURE-INITIATED"
         ctx.resync_count = 0
 
@@ -393,9 +414,13 @@ class AmfAuthController:
             - Calls AUSF with resynchronizationInfo -> UDM resynchronizes SQN.
             - Retries authentication procedure with new vector.
         """
+        plain_pdu = self.unprotect_ul_nas(ctx, nas_pdu)
+        if plain_pdu is None:
+            return {"action": "DISCARDED", "cause": None}
+
         self._cancel_t3560(ctx)
 
-        fail_dec = decode_authentication_failure(nas_pdu)
+        fail_dec = decode_authentication_failure(plain_pdu)
         cause = fail_dec.get("cause")
         auts = fail_dec.get("auts")
 
@@ -506,14 +531,29 @@ class AmfAuthController:
         ctx.selected_ciph_algo = sel_ciph
         ctx.selected_integ_algo = sel_integ
 
-        pending_ctx = NasSecurityContext(
-            k_amf=ctx.k_amf,
-            ciph_algo=sel_ciph,
-            integ_algo=sel_integ,
-            ngksi=ngksi,
-            abba=ctx.abba,
-            allow_nea0=self.allow_nea0,
-        )
+        ctx_key = (ngksi & 0x07, ctx.k_amf)
+        existing_ctx = ctx.sec_ctx_by_key.get(ctx_key)
+        if existing_ctx is None and ctx.nas_sec_ctx is not None:
+            if ctx.nas_sec_ctx.ngksi == (ngksi & 0x07) and ctx.nas_sec_ctx.k_amf == ctx.k_amf:
+                existing_ctx = ctx.nas_sec_ctx
+
+        if existing_ctx is not None:
+            existing_ctx.update_algorithms(
+                ciph_algo=sel_ciph,
+                integ_algo=sel_integ,
+                allow_nea0=self.allow_nea0,
+            )
+            pending_ctx = existing_ctx
+        else:
+            pending_ctx = NasSecurityContext(
+                k_amf=ctx.k_amf,
+                ciph_algo=sel_ciph,
+                integ_algo=sel_integ,
+                ngksi=ngksi,
+                abba=ctx.abba,
+                allow_nea0=self.allow_nea0,
+            )
+            ctx.sec_ctx_by_key[ctx_key] = pending_ctx
         ctx.pending_nas_sec_ctx = pending_ctx
         ctx.k_nas_enc = pending_ctx.k_nas_enc
         ctx.k_nas_int = pending_ctx.k_nas_int
@@ -541,6 +581,8 @@ class AmfAuthController:
             ctx.send_nas_callback = send_nas_callback
             self._send_nas_callbacks[ctx.amf_ue_ngap_id] = send_nas_callback
 
+        ctx.last_smc_plain = smc_plain
+        ctx.smc_pending = True
         ctx.last_smc_nas = smc_wire
         ctx.last_auth_request_nas = smc_wire
         ctx.t3560_count = 0
@@ -585,6 +627,8 @@ class AmfAuthController:
             return False
 
         self._cancel_t3560(ctx)
+        ctx.smc_pending = False
+        ctx.last_smc_plain = None
         ctx.nas_sec_ctx = sec_ctx
         ctx.pending_nas_sec_ctx = None
         ctx.nas_security_active = True
@@ -616,6 +660,8 @@ class AmfAuthController:
             return {"status": "DISCARDED", "cause": None}
 
         self._cancel_t3560(ctx)
+        ctx.smc_pending = False
+        ctx.last_smc_plain = None
         cause = decoded.get("cause", 24)
         ctx.smc_reject_cause = cause
         ctx.pending_nas_sec_ctx = None

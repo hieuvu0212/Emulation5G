@@ -639,6 +639,11 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
         assert amf_auth.unprotect_ul_nas(ctx, ul_frames[0][0]) is None
         # Replay SMC Complete (COUNT=0) -> rejected
         assert amf_auth.unprotect_ul_nas(ctx, smcp_wire) is None
+        # Replay captured SMC (P178: COUNT=0 already seen) -> UE discards without resetting UL COUNT (stays 4)
+        ul_len_before_replay = len(ul_sent)
+        assert ue_nas.handle_dl_nas(smc_wire) is None
+        assert len(ul_sent) == ul_len_before_replay
+        assert ue_nas.nas_sec_ctx.ul_count == 4
 
         # Verify MAC failure does NOT invoke compute_nea2 decryption
         import emu5g.nas.security as sec_mod
@@ -737,6 +742,7 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
             clock_t.on_tick(t)
 
         assert [t for t, _ in smc_tx_log] == [0, 6000, 12000, 18000, 24000]
+        assert [b[6] for _, b in smc_tx_log] == [0, 1, 2, 3, 4]
         assert ctx_t.t3560_count == 5
         assert ctx_t.state == "5GMM-DEREGISTERED"
 

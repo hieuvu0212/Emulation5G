@@ -14,12 +14,13 @@ Handles:
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 
 from emu5g.amf.auth import format_serving_network_name
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
+from emu5g.crypto.kdf import derive_k_amf
 from emu5g.nas.fgmm import (
     build_authentication_failure,
     build_authentication_response,
@@ -89,6 +90,7 @@ class UeNas:
         self.k_nas_int: Optional[bytes] = None
         self.nas_sec_ctx: Optional[NasSecurityContext] = None
         self.nas_security_active: bool = False
+        self._sec_ctx_by_key: Dict[Tuple[int, bytes], NasSecurityContext] = {}
         self.ngksi: int = 7
         self.abba: bytes = b"\x00\x00"
         self.imeisv: str = imeisv or getattr(usim, "imeisv", "1122334455667701")
@@ -316,27 +318,70 @@ class UeNas:
             )
             return self._send_security_mode_reject(cause=24, now_ms=now_ms)
 
-        # 3. Derive candidate NAS security context and verify 4-byte MAC via hmac.compare_digest
+        # 3. Derive or reuse NAS security context by (ngKSI, K_AMF) and verify 4-byte MAC via hmac.compare_digest
+        smc_ngksi = decoded.get("ngksi", 0) & 0x07
         try:
-            candidate_ctx = NasSecurityContext.from_k_seaf(
-                k_seaf=self.k_seaf,
-                supi=self.usim.supi,
-                abba=self.abba,
-                ciph_algo=ciph_algo,
-                integ_algo=integ_algo,
-                ngksi=decoded.get("ngksi", 0),
-                allow_nea0=self.allow_nea0,
-            )
-            candidate_ctx.unprotect_nas_pdu(
-                protected_pdu=raw_bytes,
-                direction=NAS_DIR_DOWNLINK,
-                expected_sec_hdr=SEC_HDR_INTEGRITY_NEW_CTX,
-            )
+            k_amf = derive_k_amf(k_seaf=self.k_seaf, supi=self.usim.supi, abba=self.abba)
         except Exception as e:
-            logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
+            logger.warning(f"UE {self.ue_id}: Failed to derive K_AMF ({e}); sending Security Mode Reject (#24)")
             return self._send_security_mode_reject(cause=24, now_ms=now_ms)
 
+        ctx_key = (smc_ngksi, k_amf)
+        existing_ctx = self._sec_ctx_by_key.get(ctx_key)
+        if existing_ctx is None and self.nas_sec_ctx is not None:
+            if self.nas_sec_ctx.ngksi == smc_ngksi and self.nas_sec_ctx.k_amf == k_amf:
+                existing_ctx = self.nas_sec_ctx
+
+        if existing_ctx is not None:
+            old_ciph = existing_ctx.ciph_algo
+            old_integ = existing_ctx.integ_algo
+            old_allow = existing_ctx.allow_nea0
+            try:
+                existing_ctx.update_algorithms(
+                    ciph_algo=ciph_algo,
+                    integ_algo=integ_algo,
+                    allow_nea0=self.allow_nea0,
+                )
+                existing_ctx.unprotect_nas_pdu(
+                    protected_pdu=raw_bytes,
+                    direction=NAS_DIR_DOWNLINK,
+                    expected_sec_hdr=SEC_HDR_INTEGRITY_NEW_CTX,
+                )
+                candidate_ctx = existing_ctx
+            except NasSecurityError as e:
+                existing_ctx.update_algorithms(old_ciph, old_integ, old_allow)
+                if e.reason == "REPLAY":
+                    logger.warning(
+                        f"UE {self.ue_id}: Discarding replayed Security Mode Command ({e})"
+                    )
+                    return None
+                logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
+                return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+            except Exception as e:
+                existing_ctx.update_algorithms(old_ciph, old_integ, old_allow)
+                logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
+                return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+        else:
+            try:
+                candidate_ctx = NasSecurityContext(
+                    k_amf=k_amf,
+                    ciph_algo=ciph_algo,
+                    integ_algo=integ_algo,
+                    ngksi=smc_ngksi,
+                    abba=self.abba,
+                    allow_nea0=self.allow_nea0,
+                )
+                candidate_ctx.unprotect_nas_pdu(
+                    protected_pdu=raw_bytes,
+                    direction=NAS_DIR_DOWNLINK,
+                    expected_sec_hdr=SEC_HDR_INTEGRITY_NEW_CTX,
+                )
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: SMC MAC verification failed ({e}); sending Security Mode Reject (#24)")
+                return self._send_security_mode_reject(cause=24, now_ms=now_ms)
+
         # 4. Activate new 5G NAS security context and send Security Mode Complete (header type 4)
+        self._sec_ctx_by_key[ctx_key] = candidate_ctx
         self.nas_sec_ctx = candidate_ctx
         self.nas_security_active = True
         self.k_amf = candidate_ctx.k_amf
@@ -489,6 +534,12 @@ class UeNas:
                 self.k_seaf = auth_res.get("k_seaf")
                 self.ngksi = decoded.get("ngksi", 0)
                 self.abba = decoded.get("abba", b"\x00\x00")
+                if self.k_seaf is not None and getattr(self.usim, "supi", None):
+                    try:
+                        fresh_k_amf = derive_k_amf(self.k_seaf, self.usim.supi, abba=self.abba)
+                        self._sec_ctx_by_key.pop((self.ngksi & 0x07, fresh_k_amf), None)
+                    except Exception:
+                        pass
                 resp_pdu = build_authentication_response(res_star)
 
                 if self.trace_callback:
