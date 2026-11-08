@@ -297,6 +297,14 @@ class GnbRrcConnController:
             return None
 
         ctx = self.ue_contexts[c_rnti]
+        # Air ghi ue_id theo thực thể gửi; UL-DCCH mang C-RNTI của UE khác thì bỏ
+        ctx_ue_id = ctx.get("ue_id")
+        if ctx_ue_id is None or msg.get("ue_id") != ctx_ue_id:
+            logger.warning(
+                f"gNB {self.cell_id}: UL-DCCH ue_id {msg.get('ue_id')!r} does not own C-RNTI {c_rnti} "
+                f"(context ue_id {ctx_ue_id!r}); discarding"
+            )
+            return None
         srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
 
         # Extract PDU bytes
@@ -345,7 +353,7 @@ class GnbRrcConnController:
             ctx["dedicated_nas_bytes"] = dedicated_nas
             nas_entry = {
                 "c_rnti": c_rnti,
-                "ue_id": ctx.get("ue_id", f"ue_{c_rnti}"),
+                "ue_id": ctx_ue_id,
                 "selected_plmn_id": decoded.get("selected_plmn_id", 1),
                 "nas_pdu": dedicated_nas,
                 "registered_amf": decoded.get("registered_amf"),

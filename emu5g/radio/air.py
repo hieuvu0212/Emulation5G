@@ -356,13 +356,22 @@ class AirProcess:
                 return
             self._handle_msg4(msg)
         elif msg_type == "UL_DCCH_MESSAGE":
-            pci = int(msg.get("pci", 1))
+            if sender_type != "ue":
+                logger.warning(f"Rejecting UL_DCCH_MESSAGE from non-UE {sender_id}")
+                return
+            # ue_id và pci do Air ghi theo thực thể gửi, không tin giá trị người gửi tự khai (như Msg3)
+            msg["ue_id"] = sender_id
+            msg["pci"] = pci = sender_info.get("pci")
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
                 self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)
         elif msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
+            if sender_type not in ("gnb", "enb"):
+                logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
+                return
+            # pci lấy theo trạm gửi, không tin trường pci trong bản tin
+            msg["pci"] = pci = sender_info.get("pci")
             ue_id = msg.get("ue_id")
-            pci = int(msg.get("pci", 1))
             target_ue = None
             if ue_id and ue_id in self._entities:
                 ue_info = self._entities[ue_id]
@@ -370,7 +379,7 @@ class AirProcess:
                     target_ue = ue_id
                 else:
                     logger.warning(
-                        f"DL_DCCH discarded: ue_id {ue_id} type={ue_info.get('type')} pci={ue_info.get('pci')} mismatch with pci {pci}"
+                        f"DL_DCCH discarded: ue_id {ue_id} type={ue_info.get('type')} pci={ue_info.get('pci')} mismatch with sender pci {pci}"
                     )
             else:
                 logger.warning(f"DL_DCCH discarded: missing or unknown ue_id {ue_id}")

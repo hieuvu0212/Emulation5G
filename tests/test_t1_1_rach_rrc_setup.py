@@ -1136,3 +1136,211 @@ def test_28_duplicate_rar_over_air_process_reaches_rrc_connected(caplog):
             except Exception:
                 pass
         ap.stop()
+
+
+# ---------------------------------------------------------------------------
+# Review 24 §4.2: AirProcess kiểm thực thể gửi DL-DCCH / UL-DCCH; gNB kiểm chủ C-RNTI
+# ---------------------------------------------------------------------------
+
+import contextlib
+import types
+
+
+class _SpyN2:
+    """n2_client giả của gNB: ghi lại NAS gNB chuyển lên AMF theo C-RNTI."""
+    _loop = None
+
+    def __init__(self):
+        self.calls = []
+
+    async def _noop(self):
+        return None
+
+    def send_initial_ue_message(self, c_rnti, nas_pdu, **kw):
+        self.calls.append(("InitialUE", c_rnti, nas_pdu))
+        return self._noop()
+
+    def send_uplink_nas_transport(self, c_rnti, nas_pdu, **kw):
+        self.calls.append(("UplinkNAS", c_rnti, nas_pdu))
+        return self._noop()
+
+
+class _SpyNas:
+    def __init__(self):
+        self.dl = []
+
+    def handle_dl_nas(self, nas_bytes):
+        self.dl.append(nas_bytes)
+
+
+def _pdcp_pdu(side, rrc_bytes, sn):
+    p = PdcpEntity(rb_id=1, is_srb=True, entity_side=side)
+    p.tx_sn = sn
+    return p.send(rrc_bytes).hex()
+
+
+@contextlib.contextmanager
+def _two_connected_ues():
+    """AirProcess thật; gNB pci 1 (n2 giả), gNB pci 2, hai UE ue_1 và ue_2 làm RACH thật tới RRC_CONNECTED."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
+        n2 = _SpyN2()
+        gnb.n2_client = n2
+        gb = AirClient(entity_id="gnb2", entity_type="gnb", air_port=port, pci=2, local_clock=clock, position=(9000.0, 0.0))
+        gb.connect(); clients.append(gb)
+
+        ues, uas = [], []
+        for i in (1, 2):
+            ua = AirClient(entity_id=f"ue_{i}", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+            ua.connect(); clients.append(ua)
+            ues.append(UeRrcConnController(ue_id=f"ue_{i}", clock=clock, pci=1, seed=100 + i, air_client=ua))
+            uas.append(ua)
+        time.sleep(0.2)
+        for i, ue in enumerate(ues):
+            ue.start_connection(preamble_index=23 + i, slot=0)
+        # Đồng hồ ảo đứng yên: preamble khác nhau nên không tranh chấp, không hết ra-ResponseWindow vì độ trễ thật
+        assert wait(lambda: all(ue.state == STATE_RRC_CONNECTED for ue in ues), 5.0)
+        assert wait(lambda: len(gnb.ue_contexts) == 2, 5.0)
+        time.sleep(0.2)
+        n2.calls.clear()
+        yield types.SimpleNamespace(gnb=gnb, gnb_air=ga, gnb2_air=gb, ues=ues, uas=uas, n2=n2)
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+
+
+def _dl_msg(ue_id, pci, c_rnti, nas, sn):
+    from emu5g.rrc.nr_rrc_dcch import encode_dl_information_transfer
+    return {
+        "msg_type": "DL_DCCH_MESSAGE", "ue_id": ue_id, "pci": pci, "c_rnti": c_rnti,
+        "channel": "nr-rrc.dl.dcch",
+        "pdcp_pdu": _pdcp_pdu("gnb", encode_dl_information_transfer(dedicated_nas_bytes=nas), sn),
+    }
+
+
+def _ul_msg(ue_id, pci, c_rnti, nas, sn):
+    from emu5g.rrc.nr_rrc_dcch import encode_ul_information_transfer
+    return {
+        "msg_type": "UL_DCCH_MESSAGE", "ue_id": ue_id, "pci": pci, "c_rnti": c_rnti,
+        "channel": "nr-rrc.ul.dcch",
+        "pdcp_pdu": _pdcp_pdu("ue", encode_ul_information_transfer(dedicated_nas_bytes=nas), sn),
+    }
+
+
+def test_29_air_dl_dcch_only_from_base_station_of_target_cell():
+    """Test 29 (§4.2, bắt Z4, Z5): DL-DCCH chỉ giao khi gửi từ gNB/eNB, pci theo trạm gửi, đích là UE cùng cell."""
+    with _two_connected_ues() as net:
+        ue1, ue2 = net.ues
+        spy1, spy2 = _SpyNas(), _SpyNas()
+        ue1.nas, ue2.nas = spy1, spy2
+        c1 = ue1.c_rnti
+
+        # UE khác giả DL-DCCH cho ue_1
+        net.uas[1].send(_dl_msg("ue_1", 1, c1, b"\x7e\x00FROM_UE2", 20))
+        # gNB khác cell ghi pci=1 trong bản tin
+        net.gnb2_air.send(_dl_msg("ue_1", 1, c1, b"\x7e\x00FROM_GNB2_FAKE_PCI", 21))
+        # gNB khác cell, ghi đúng pci của mình (2) nhưng ue_1 thuộc cell pci 1
+        net.gnb2_air.send(_dl_msg("ue_1", 2, c1, b"\x7e\x00FROM_GNB2_OWN_PCI", 22))
+        # gNB đúng cell nhưng đích là một gNB (không phải UE)
+        seen_gnb = []
+        orig_cb = net.gnb_air.on_message_callback
+        net.gnb_air.on_message_callback = lambda m: (seen_gnb.append(m), orig_cb(m))[1]
+        net.gnb_air.send(_dl_msg("gnb1", 1, c1, b"\x7e\x00TO_GNB", 23))
+        time.sleep(0.4)
+        assert spy1.dl == [], f"ue_1 nhận NAS giả: {spy1.dl}"
+        assert spy2.dl == []
+        assert seen_gnb == [], "DL-DCCH không được giao cho thực thể loại gnb"
+
+        # gNB đúng cell: chỉ UE đích nhận
+        net.gnb.send_dl_information_transfer(c_rnti=c1, nas_pdu=b"\x7e\x00REAL")
+        assert wait(lambda: spy1.dl == [b"\x7e\x00REAL"], 2.0), spy1.dl
+        time.sleep(0.2)
+        assert spy2.dl == []
+
+
+def test_30_air_ul_dcch_only_from_ue_with_sender_identity():
+    """Test 30 (§4.2): UL-DCCH chỉ từ UE; ue_id, pci do Air ghi theo thực thể gửi; gNB không chuyển NAS của UE khác."""
+    with _two_connected_ues() as net:
+        ue1, ue2 = net.ues
+        ua1, ua2 = net.uas
+        c1, c2 = ue1.c_rnti, ue2.c_rnti
+        assert c1 != c2
+        seen_g2 = []
+        net.gnb2_air.on_message_callback = lambda m: seen_g2.append(m)
+
+        # ue_2 giả UL-DCCH mang C-RNTI của ue_1 (kể cả khi tự ghi ue_id=ue_1)
+        for ue_claim in ("ue_2", "ue_1"):
+            ua2.send(_ul_msg(ue_claim, 1, c1, b"\x7e\x00GIA_UL_UE2", 20))
+        time.sleep(0.4)
+        assert net.n2.calls == [], f"gNB chuyển NAS của UE khác lên AMF: {net.n2.calls}"
+
+        # gNB gửi UL-DCCH (không phải UE) bị Air từ chối: không tới gNB nào, kể cả gNB gửi
+        net.gnb_air.send(_ul_msg("ue_1", 1, c1, b"\x7e\x00FROM_GNB", 21))
+        net.gnb2_air.send(_ul_msg("ue_1", 2, c1, b"\x7e\x00FROM_GNB2", 21))
+        time.sleep(0.3)
+        assert net.n2.calls == []
+        assert seen_g2 == [], f"Air giao UL-DCCH của gNB cho gNB: {seen_g2}"
+
+        # UE gửi UL-DCCH của chính nó: gNB chuyển đúng C-RNTI
+        ue1.send_ul_information_transfer(b"\x7e\x00THAT")
+        assert wait(lambda: net.n2.calls == [("UplinkNAS", c1, b"\x7e\x00THAT")], 2.0), net.n2.calls
+
+        # ue_2 tự ghi ue_id=ue_1 và pci=2 trên UL-DCCH hợp lệ của nó: Air sửa theo thực thể gửi -> tới gNB pci 1 dưới tên ue_2
+        net.n2.calls.clear()
+        orig_send = ua2.send
+
+        def forged(m):
+            m = dict(m)
+            if m.get("msg_type") == "UL_DCCH_MESSAGE":
+                m["ue_id"] = "ue_1"
+                m["pci"] = 2
+            orig_send(m)
+
+        ua2.send = forged
+        ue2.send_ul_information_transfer(b"\x7e\x00UE2_REAL")
+        assert wait(lambda: net.n2.calls == [("UplinkNAS", c2, b"\x7e\x00UE2_REAL")], 2.0), net.n2.calls
+        time.sleep(0.2)
+        assert [m for m in seen_g2 if m.get("msg_type") == "UL_DCCH_MESSAGE"] == [], "UL-DCCH không được tới gNB cell khác"
+
+
+def test_31_gnb_ul_dcch_requires_ue_id_to_match_c_rnti_owner():
+    """Test 31 (§4.2): gNB so ue_id của bản tin với chủ của C-RNTI; không dùng ue_id mặc định khi thiếu."""
+    with _two_connected_ues() as net:
+        ue1, ue2 = net.ues
+        c1 = ue1.c_rnti
+        assert net.gnb.ue_contexts[c1]["ue_id"] == "ue_1"
+        net.n2.calls.clear()
+
+        # ue_id khác chủ C-RNTI, thiếu ue_id, ue_id mặc định kiểu f"ue_{c_rnti}" -> bỏ
+        for bad in ({"ue_id": "ue_2"}, {}, {"ue_id": f"ue_{c1}"}):
+            m = _ul_msg("x", 1, c1, b"\x7e\x00BAD", 20)
+            m.pop("ue_id")
+            m.update(bad)
+            assert net.gnb.handle_ul_dcch(m) is None
+        assert net.n2.calls == []
+
+        # ngữ cảnh thiếu ue_id thì không nhận UL-DCCH nào
+        net.gnb.ue_contexts[c1]["ue_id"] = None
+        m = _ul_msg("ue_1", 1, c1, b"\x7e\x00NOOWNER", 20)
+        assert net.gnb.handle_ul_dcch(m) is None
+        m = _ul_msg(None, 1, c1, b"\x7e\x00NOOWNER", 20)
+        assert net.gnb.handle_ul_dcch(m) is None
+        assert net.n2.calls == []
+        net.gnb.ue_contexts[c1]["ue_id"] = "ue_1"
+
+        # đúng chủ: chuyển
+        out = net.gnb.handle_ul_dcch(_ul_msg("ue_1", 1, c1, b"\x7e\x00OK", 21))
+        assert out is not None and out["c_rnti"] == c1
+        assert wait(lambda: net.n2.calls == [("UplinkNAS", c1, b"\x7e\x00OK")], 1.0), net.n2.calls
