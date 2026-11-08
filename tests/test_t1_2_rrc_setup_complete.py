@@ -43,6 +43,21 @@ def free_port():
         return s.getsockname()[1]
 
 
+class FakeAirClient:
+    """Mock connected AirClient for unit tests."""
+    def __init__(self, entity_id: str = "ue1") -> None:
+        self.entity_id = entity_id
+        self.sent = []
+        self.on_message_callback = None
+        self.sock = object()
+
+    def send(self, msg: dict) -> None:
+        self.sent.append(msg)
+
+    def close(self) -> None:
+        pass
+
+
 def wait(cond, t=3.0):
     end = time.time() + t
     while time.time() < end:
@@ -243,8 +258,9 @@ def test_4_t3510_virtual_timer_lifecycle():
     clock = LocalClock()
     clock.on_tick(0)
     events = []
+    fake_air = FakeAirClient(entity_id="ue_t3510")
 
-    ue = UeRrcConnController(ue_id="ue_t3510", clock=clock, pci=1, trace_callback=events.append)
+    ue = UeRrcConnController(ue_id="ue_t3510", clock=clock, pci=1, trace_callback=events.append, air_client=fake_air)
     ue.state = STATE_RRC_CONNECTED
     ue.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
 
@@ -321,8 +337,8 @@ def test_6_tx_id_echo_and_no_registered_amf_without_guti():
     """Test 6: Real UE path echoes RRCSetup tx_id (catches V6), omits registeredAMF when no GUTI (catches V7), ngKSI=7 (catches V12)."""
     clock = LocalClock()
     clock.on_tick(0)
-    sent = []
-    ue = UeRrcConnController(ue_id="ue_tx_echo", clock=clock, pci=1, seed=7, send_callback=sent.append)
+    fake_air = FakeAirClient(entity_id="ue_tx_echo")
+    ue = UeRrcConnController(ue_id="ue_tx_echo", clock=clock, pci=1, seed=7, air_client=fake_air)
     assert ue.fiveg_guti is None
 
     # Step 1: Start connection
@@ -344,16 +360,17 @@ def test_6_tx_id_echo_and_no_registered_amf_without_guti():
     assert ue.state == STATE_RRC_CONNECTED
 
     # Verify sent UL-DCCH message
-    ul_msgs = [m for m in sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
+    ul_msgs = [m for m in fake_air.sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
     assert len(ul_msgs) == 1
     ul_msg = ul_msgs[0]
 
     # Verify PDCP PDU is present and not bare RRC (catches V9)
     assert "pdcp_pdu" in ul_msg
-    assert ul_msg["pdcp_pdu"] != ul_msg["raw_hex"]
 
-    # Decode RRCSetupComplete payload
-    decoded_rrc = decode_rrc_setup_complete(bytes.fromhex(ul_msg["raw_hex"]))
+    # Decode RRCSetupComplete payload via PDCP on gNB side
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    rrc_bytes = gnb_pdcp.receive(bytes.fromhex(ul_msg["pdcp_pdu"]))
+    decoded_rrc = decode_rrc_setup_complete(rrc_bytes)
     assert decoded_rrc["tx_id"] == 2, f"RRCSetupComplete tx_id must echo RRCSetup tx_id (expected 2, got {decoded_rrc['tx_id']})"
     assert decoded_rrc["registered_amf"] is None, "registeredAMF must be absent without 5G-GUTI (catches V7)"
     assert decoded_rrc["s_tmsi"] is None, "ng-5G-S-TMSI-Value must be absent without 5G-GUTI (catches V7)"
@@ -367,8 +384,8 @@ def test_7_fiveg_s_tmsi_part1_and_part2():
     """Test 7: When UE has 5G-GUTI, RRCSetupRequest carries Part1 (39 bits) and RRCSetupComplete carries Part2 (9 bits)."""
     clock = LocalClock()
     clock.on_tick(0)
-    sent = []
-    ue = UeRrcConnController(ue_id="ue_s_tmsi", clock=clock, pci=1, seed=8, send_callback=sent.append)
+    fake_air = FakeAirClient(entity_id="ue_s_tmsi")
+    ue = UeRrcConnController(ue_id="ue_s_tmsi", clock=clock, pci=1, seed=8, air_client=fake_air)
 
     full_s_tmsi = 0x123456789ABC  # 48-bit value: 0x123 (9 bits MSB), 0x0456789ABC (39 bits LSB)
     expected_part1 = full_s_tmsi & ((1 << 39) - 1)
@@ -397,9 +414,11 @@ def test_7_fiveg_s_tmsi_part1_and_part2():
         "mac_ce": {"raw_hex": cc.build_contention_resolution_ce(ue.msg3_bytes).hex()},
     })
 
-    ul_msgs = [m for m in sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
+    ul_msgs = [m for m in fake_air.sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
     assert len(ul_msgs) == 1
-    dec_complete = decode_rrc_setup_complete(bytes.fromhex(ul_msgs[0]["raw_hex"]))
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    rrc_bytes = gnb_pdcp.receive(bytes.fromhex(ul_msgs[0]["pdcp_pdu"]))
+    dec_complete = decode_rrc_setup_complete(rrc_bytes)
     assert dec_complete["tx_id"] == 3
     assert dec_complete["registered_amf"] is not None
     s_tmsi_val = dec_complete["s_tmsi"]

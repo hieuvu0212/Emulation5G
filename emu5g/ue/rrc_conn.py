@@ -69,8 +69,6 @@ class UeRrcConnController:
         usim: Optional[Any] = None,
         nas: Optional[Any] = None,
         air_client: Optional[AirClient] = None,
-        air_host: str = "127.0.0.1",
-        air_port: int = 38400,
     ):
         self.ue_id = ue_id
         self.clock = clock
@@ -100,20 +98,9 @@ class UeRrcConnController:
         self.retransmissions: int = 0
 
         # Air Client and RACH Controller (Task T1.1 via Air)
-        if air_client is not None:
-            self.air_client = air_client
-        else:
-            self.air_client = AirClient(
-                entity_id=f"ue_{self.ue_id}",
-                pci=self.pci,
-                air_host=air_host,
-                air_port=air_port,
-                local_clock=self.clock,
-            )
-            try:
-                self.air_client.connect()
-            except Exception:
-                pass
+        if air_client is None or getattr(air_client, "sock", None) is None:
+            raise ValueError("air_client is required and must be connected")
+        self.air_client = air_client
         self.rach_controller = UeRachController(
             ue_id=self.ue_id,
             air_client=self.air_client,
@@ -305,10 +292,9 @@ class UeRrcConnController:
                 self.nas.handle_dl_nas(nas_bytes)
             return
 
-        # Forward other messages to rach_controller
-        if self.state == STATE_WAIT_MSG4 and self.rach_controller.state != "WAIT_MSG4":
-            self.rach_controller.state = "WAIT_MSG4"
-        self.rach_controller.handle_incoming_message(msg)
+        # Forward RACH messages to rach_controller
+        if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_REJECT"):
+            self.rach_controller.handle_incoming_message(msg)
 
     def _on_rach_success(self, c_rnti: int, ccch_sdu: bytes) -> None:
         """Callback invoked by UeRachController upon contention resolution match."""
@@ -512,13 +498,8 @@ class UeRrcConnController:
             "c_rnti": self.c_rnti,
             "channel": "nr-rrc.ul.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
-            "raw_hex": rrc_pdu.hex(),
-            "dedicated_nas": nas_pdu.hex(),
         }
-        if self.air_client and self.air_client.sock:
-            self.air_client.send(msg)
-        elif self.send_callback:
-            self.send_callback(msg)
+        self.air_client.send(msg)
 
         return rrc_pdu
 
@@ -567,12 +548,7 @@ class UeRrcConnController:
             "c_rnti": self.c_rnti,
             "channel": "nr-rrc.ul.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
-            "raw_hex": rrc_pdu.hex(),
-            "dedicated_nas": nas_pdu.hex(),
         }
-        if self.air_client and self.air_client.sock:
-            self.air_client.send(msg)
-        elif self.send_callback:
-            self.send_callback(msg)
+        self.air_client.send(msg)
 
         return rrc_pdu

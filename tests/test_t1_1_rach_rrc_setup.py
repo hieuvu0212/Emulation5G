@@ -66,6 +66,21 @@ def free_port():
         return s.getsockname()[1]
 
 
+class FakeAirClient:
+    """Mock connected AirClient for unit tests."""
+    def __init__(self, entity_id: str = "ue1") -> None:
+        self.entity_id = entity_id
+        self.sent = []
+        self.on_message_callback = None
+        self.sock = object()
+
+    def send(self, msg: dict) -> None:
+        self.sent.append(msg)
+
+    def close(self) -> None:
+        pass
+
+
 def wait(cond, t=3.0):
     end = time.time() + t
     while time.time() < end:
@@ -332,36 +347,43 @@ def test_7_missing_mac_ce_or_ce_mismatch_prevents_connected():
     clock = LocalClock(timeout_s=10.0)
     clock.on_tick(0)
 
-    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
-    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=999)
-
-    ue.start_connection(preamble_index=5)
-    rar = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 10, "rapid": 5, "slot": 0, "bi": 2}
-    ue.handle_incoming_message(rar)
-    assert ue.state == STATE_WAIT_MSG4
-
     # Case A: Msg4 without MAC CE
+    fake_air1 = FakeAirClient(entity_id="ue1")
+    ue1 = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=999, air_client=fake_air1)
+
+    ue1.start_connection(preamble_index=5)
+    rar1 = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 10, "rapid": 5, "slot": 0, "bi": 2}
+    ue1.handle_incoming_message(rar1)
+    assert ue1.state == STATE_WAIT_MSG4
+
     setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
     msg4_no_ce = {
         "msg_type": "MSG4_RRC_SETUP",
-        "tc_rnti": ue.tc_rnti,
+        "tc_rnti": ue1.tc_rnti,
         "raw_hex": setup_bytes.hex(),
     }
-    ue.handle_incoming_message(msg4_no_ce)
-    assert ue.state == STATE_BACKOFF
-    assert ue.contention_failed is True
+    ue1.handle_incoming_message(msg4_no_ce)
+    assert ue1.state == STATE_BACKOFF
+    assert ue1.contention_failed is True
 
-    # Case B: Msg4 with mismatched MAC CE
-    ue.state = STATE_WAIT_MSG4
+    # Case B: Msg4 with mismatched MAC CE (separate UE instance without manual state overwrite)
+    fake_air2 = FakeAirClient(entity_id="ue2")
+    ue2 = UeRrcConnController(ue_id="UE#2", clock=clock, pci=1, seed=888, air_client=fake_air2)
+
+    ue2.start_connection(preamble_index=6)
+    rar2 = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 12, "rapid": 6, "slot": 0, "bi": 2}
+    ue2.handle_incoming_message(rar2)
+    assert ue2.state == STATE_WAIT_MSG4
+
     msg4_bad_ce = {
         "msg_type": "MSG4_RRC_SETUP",
-        "tc_rnti": ue.tc_rnti,
+        "tc_rnti": ue2.tc_rnti,
         "raw_hex": setup_bytes.hex(),
         "contention_resolution_id": "001122334455",
     }
-    ue.handle_incoming_message(msg4_bad_ce)
-    assert ue.state == STATE_BACKOFF
-    assert ue.contention_failed is True
+    ue2.handle_incoming_message(msg4_bad_ce)
+    assert ue2.state == STATE_BACKOFF
+    assert ue2.contention_failed is True
 
 
 def test_8_rrc_reject_wait_time():
@@ -370,7 +392,8 @@ def test_8_rrc_reject_wait_time():
     clock.on_tick(0)
 
     gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, reject_mode=True, reject_wait_time_s=3)
-    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=777)
+    fake_air = FakeAirClient(entity_id="ue_8")
+    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=777, air_client=fake_air)
 
     ue.start_connection(preamble_index=12)
     rar = {"msg_type": "RAR_MSG2", "cell_id": "gnb1", "pci": 1, "tc_rnti": 10, "rapid": 12, "slot": 0, "bi": 2}
@@ -406,12 +429,14 @@ def test_9_t300_timer_expiry_returns_to_idle():
     clock.on_tick(0)
 
     trace_events = []
+    fake_air = FakeAirClient(entity_id="ue_9")
     ue = UeRrcConnController(
         ue_id="UE#1",
         clock=clock,
         pci=1,
         t300_ms=400,  # 400 ms T300
         seed=555,
+        air_client=fake_air,
         trace_callback=trace_events.append,
     )
 
@@ -444,7 +469,8 @@ def test_10_defensive_decoding_corrupt_messages():
     clock.on_tick(0)
 
     gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
-    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1)
+    fake_air = FakeAirClient(entity_id="ue_10")
+    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, air_client=fake_air)
 
     # Corrupt Msg3 to gNB
     res = gnb.handle_msg3({"raw_hex": "deadbeef1234"})
@@ -453,8 +479,10 @@ def test_10_defensive_decoding_corrupt_messages():
     res_empty = gnb.handle_msg3({"raw_hex": ""})
     assert res_empty is None
 
-    # Corrupt Msg4 to UE
-    ue.state = STATE_WAIT_MSG4
+    # Corrupt Msg4 to UE (missing tc_rnti and malformed payload must be discarded, staying in WAIT_MSG4)
+    ue.start_connection(preamble_index=5)
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "rapid": 5, "tc_rnti": 10, "slot": 0})
+    assert ue.state == STATE_WAIT_MSG4
     ue.handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "raw_hex": "badhex"})
     assert ue.state == STATE_WAIT_MSG4, "UE must remain alive and discard malformed Msg4"
 
@@ -555,13 +583,13 @@ def test_13_defensive_tc_rnti_and_pci_and_srb1():
     """Test 13: Defensive filtering for RAR PCI, Msg4 TC-RNTI, SRB1 requirement, and contention retry."""
     clock = LocalClock()
     clock.on_tick(0)
-    sent_msgs = []
+    fake_air = FakeAirClient(entity_id="ue_def")
     ue = UeRrcConnController(
         ue_id="UE_defensive",
         clock=clock,
         pci=1,
         seed=123,
-        send_callback=sent_msgs.append,
+        air_client=fake_air,
     )
 
     # 1. Start connection -> WAIT_RAR
@@ -675,7 +703,8 @@ def test_14_t300_from_sib1_ms400():
     clock.on_tick(200)
     assert ue.state == STATE_CAMPED_NORMALLY
 
-    rrc = ue.start_rrc_setup(send_callback=lambda m: None)
+    fake_air = FakeAirClient(entity_id="ue_t300")
+    rrc = ue.start_rrc_setup(air_client=fake_air)
     assert rrc.t300_ms == 400
 
 
@@ -755,7 +784,8 @@ def test_17_rar_missing_tc_rnti_discarded():
     """Test 17 (X2): RAR missing tc_rnti must be discarded by UE, remaining in WAIT_RAR."""
     clock = LocalClock(timeout_s=10.0)
     clock.on_tick(0)
-    ue = UeRrcConnController(ue_id="UE#x2", clock=clock, pci=1)
+    fake_air = FakeAirClient(entity_id="ue_x2")
+    ue = UeRrcConnController(ue_id="UE#x2", clock=clock, pci=1, air_client=fake_air)
     ue.start_connection()
     assert ue.state == STATE_WAIT_RAR
     ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "rapid": 23, "tc_rnti": None})
@@ -767,11 +797,12 @@ def test_18_msg4_missing_tc_rnti_discarded():
     """Test 18 (X3): Msg4 missing tc_rnti must be discarded by UE, remaining in WAIT_MSG4."""
     clock = LocalClock(timeout_s=10.0)
     clock.on_tick(0)
-    ue = UeRrcConnController(ue_id="UE#x3", clock=clock, pci=1, seed=5)
-    ue.start_connection()
-    ue.rach_controller.state = "WAIT_MSG4"
+    fake_air = FakeAirClient(entity_id="ue_x3")
+    ue = UeRrcConnController(ue_id="UE#x3", clock=clock, pci=1, seed=5, air_client=fake_air)
+    ue.start_connection(preamble_index=5)
+    ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "rapid": 5, "tc_rnti": 10, "slot": 0})
+    assert ue.state == STATE_WAIT_MSG4
     ue.rach_controller.tc_rnti = None
-    ue.state = STATE_WAIT_MSG4
     setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
     ce_bytes = build_contention_resolution_ce(ue.msg3_bytes or b"\x00" * 6)
     mac_pdu = build_mac_dl_sch_pdu(ce_bytes, setup_bytes)
@@ -782,4 +813,129 @@ def test_18_msg4_missing_tc_rnti_discarded():
     ue.handle_incoming_message(msg4)
     assert ue.state == STATE_WAIT_MSG4
     assert ue.rach_controller.state == "WAIT_MSG4"
+
+
+def test_19_gnb_uses_msg1_slot_not_local_time():
+    """Test 19 (Y6): gNB must take slot from Msg1, not local clock.
+    If local clock advances between Msg1 arrival and RAR generation,
+    RAR must still carry the original Msg1 slot so AirProcess routes it correctly."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+
+    cs = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect()
+        cs.append(ga)
+
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
+
+        # Wrap ga.on_message_callback to advance clock between Msg1 arrival and RAR generation
+        orig_cb = ga.on_message_callback
+        def advancing_cb(m):
+            if m.get("msg_type") == "PRACH_MSG1":
+                # Advance clock by 1 ms so self.clock.now_ms() != msg.get("slot") while within ra-ResponseWindow (10 ms)
+                clock.on_tick(clock.now_ms() + 1)
+            return orig_cb(m)
+        ga.on_message_callback = advancing_cb
+
+        ua = AirClient(entity_id="ue_y6", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect()
+        cs.append(ua)
+
+        ue = UeRrcConnController(ue_id="ue_y6", clock=clock, pci=1, seed=42, air_client=ua)
+        time.sleep(0.1)
+
+        # Start RACH at slot=0
+        ue.start_connection(preamble_index=23, slot=0)
+
+        # Wait until UE reaches RRC_CONNECTED
+        end_time = time.time() + 3.0
+        while time.time() < end_time and ue.state != STATE_RRC_CONNECTED:
+            time.sleep(0.02)
+
+        assert ue.state == STATE_RRC_CONNECTED, f"UE must reach RRC_CONNECTED even if clock advances, got {ue.state}"
+    finally:
+        for c in cs:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+
+
+def test_20_air_process_dl_dcch_without_ue_id_is_not_broadcast():
+    """Test 20 (Y7): AirProcess must NOT broadcast DL-DCCH when ue_id is missing."""
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+
+    cs = []
+    received_ue1 = []
+    received_ue2 = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect()
+        cs.append(ga)
+
+        ua1 = AirClient(entity_id="ue_1", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua1.on_message_callback = received_ue1.append
+        ua1.connect()
+        cs.append(ua1)
+
+        ua2 = AirClient(entity_id="ue_2", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua2.on_message_callback = received_ue2.append
+        ua2.connect()
+        cs.append(ua2)
+
+        time.sleep(0.1)
+
+        # Send DL-DCCH without ue_id
+        ga.send({"msg_type": "DL_DCCH_MESSAGE", "pci": 1, "c_rnti": 10, "pdcp_pdu": "00"})
+        time.sleep(0.2)
+
+        assert len(received_ue1) == 0, "ue_1 must not receive DL-DCCH when ue_id is missing"
+        assert len(received_ue2) == 0, "ue_2 must not receive DL-DCCH when ue_id is missing"
+    finally:
+        for c in cs:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
+
+
+def test_21_ue_without_c_rnti_discards_dl_dcch():
+    """Test 21 (Y8): UE must discard DL-DCCH if it has not yet established C-RNTI."""
+    clock = LocalClock()
+    clock.on_tick(0)
+    fake_air = FakeAirClient("ue1")
+    ue = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, air_client=fake_air)
+
+    class SpyNas:
+        def __init__(self):
+            self.dl_nas_calls = []
+        def handle_dl_nas(self, nas_bytes):
+            self.dl_nas_calls.append(nas_bytes)
+
+    spy_nas = SpyNas()
+    ue.nas = spy_nas
+    assert ue.c_rnti is None
+
+    from emu5g.rrc.nr_rrc_dcch import encode_dl_information_transfer
+    dl_transfer_pdu = encode_dl_information_transfer(dedicated_nas_bytes=b"\x7e\x00\x56\x00")
+
+    # Send DL_DCCH_MESSAGE when UE has no C-RNTI
+    ue.handle_incoming_message({
+        "msg_type": "DL_DCCH_MESSAGE",
+        "c_rnti": 10,
+        "pdcp_pdu": dl_transfer_pdu.hex(),
+    })
+
+    assert len(spy_nas.dl_nas_calls) == 0, "NAS must not receive DL-DCCH when UE has no C-RNTI"
 
