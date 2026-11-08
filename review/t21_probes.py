@@ -5,6 +5,7 @@ Không chạy song song với pytest (cổng 38412/80).
 import os, sys, logging, asyncio, inspect
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'review')); from _fakeair import FakeAir  # Review 24: air_client bắt buộc
 logging.disable(logging.CRITICAL)
 from emu5g.common.simclock import LocalClock
 from emu5g.radio import air
@@ -35,13 +36,13 @@ seen = []
 def tx(m):
     seen.append(m.get("msg_type"))
     if m.get("msg_type") == "PRACH_MSG1":
-        u.rrc_conn.handle_incoming_message(g.handle_msg1(m))
+        u.rrc_conn.handle_incoming_message(g._handle_msg1(m))
     elif m.get("msg_type") == "MSG3_RRC_SETUP_REQ":
         r = g.handle_msg3(m)
         if r:
             seen.append(r.get("msg_type"))
             u.rrc_conn.handle_incoming_message(r)
-r = u.start_rrc_setup(send_callback=tx)
+r = u.start_rrc_setup(air_client=FakeAir(tx))
 for n, o in origs.items():
     setattr(air.UeRachController, n, o)
 for n, o in origs_ac.items():
@@ -60,7 +61,7 @@ print(f"[P147] trong UeRrcConnController: {[(k, src.count(k)) for k in keys]} "
 
 # P148: tham số gắn cứng ResponseWindow, preambleTransMax của máy thứ hai khác T0.2b
 rc = air.UeRachController.__init__
-print(f"[P148] UeRrcConnController.ra_response_window_ms={r.ra_response_window_ms}, preamble_trans_max={r.preamble_trans_max}; "
+print(f"[P148] UeRrcConnController.ra_response_window_ms={getattr(r, 'ra_response_window_ms', 'không có')}, preamble_trans_max={getattr(r, 'preamble_trans_max', 'không có')}; "
       f"UeRachController (T0.2b) ra_response_window={getattr(r.rach_controller, 'ra_response_window_ms', None) or getattr(r.rach_controller, 'response_window_ms', None)}, "
       f"preamble_trans_max={getattr(r.rach_controller, 'preamble_trans_max', None)} (đúng: một bộ tham số duy nhất, của UeRachController)")
 

@@ -7,6 +7,7 @@ không gọi milenage.py, kdf.py hay suci.py của dự án.
 import os, sys, logging, asyncio, hashlib, hmac, subprocess, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'review')); from _fakeair import FakeAir  # Review 24: air_client bắt buộc
 logging.disable(logging.CRITICAL)
 import yaml, aiohttp
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -107,11 +108,11 @@ for t in range(0, 200, 10):
 g = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
 def tx(m):
     if m.get("msg_type") == "PRACH_MSG1":
-        u.rrc_conn.handle_incoming_message(g.handle_msg1(m))
+        u.rrc_conn.handle_incoming_message(g._handle_msg1(m))
     elif m.get("msg_type") == "MSG3_RRC_SETUP_REQ":
         r = g.handle_msg3(m)
         if r: u.rrc_conn.handle_incoming_message(r)
-r = u.start_rrc_setup(send_callback=tx)
+r = u.start_rrc_setup(air_client=FakeAir(tx))
 air.UeRachController.__init__, air.AirClient.__init__ = _orig_rach, _orig_ac
 src = open("emu5g/ue/rrc_conn.py", encoding="utf8").read()
 n_air_use = sum(1 for line in src.splitlines() if "Air" in line.replace("AirClient", "") and not line.lstrip().startswith(("from", "#", '"', "-")))
@@ -121,7 +122,7 @@ print(f"[P117] UeIdleController.start_rrc_setup -> state={r.state}; số UeRachC
 
 # P118: UE ở WAIT_RAR không có RAR: máy thứ hai thiếu ra-ResponseWindow của T0.2b
 clock = LocalClock(); clock.on_tick(0); sent = []
-ue = UeRrcConnController(ue_id="UE#118", clock=clock, pci=1, seed=1, send_callback=sent.append)
+ue = UeRrcConnController(ue_id="UE#118", clock=clock, pci=1, seed=1, air_client=FakeAir(sent.append))
 ue.start_connection()
 for t in range(10, 5010, 10):
     clock.on_tick(t)
@@ -130,7 +131,7 @@ print(f"[P118] Msg1 gửi ở t=0, không có RAR trong 5 s giờ ảo -> state=
 
 # P119: UE thua tranh chấp nhưng RRCSetup không có SRB1 -> UE xử lý nội dung RRC trước khi phân xử tranh chấp
 clock = LocalClock(); clock.on_tick(0); sent = []
-ue = UeRrcConnController(ue_id="UE#119", clock=clock, pci=1, seed=7, send_callback=sent.append)
+ue = UeRrcConnController(ue_id="UE#119", clock=clock, pci=1, seed=7, air_client=FakeAir(sent.append))
 ue.start_connection(); ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 50, "bi": 5})
 bad = {"message": ("c1", ("rrcSetup", {"rrc-TransactionIdentifier": 0, "criticalExtensions": ("rrcSetup", {
     "radioBearerConfig": {"srb-ToAddModList": [{"srb-Identity": 2}]}, "masterCellGroup": cc.encode_cell_group_config(0)})}))}
@@ -147,14 +148,14 @@ print(f"[P119] Msg4 mang CE của UE khác (thua tranh chấp) + RRCSetup thiế
 # P120: RRCSetupComplete: rrc-TransactionIdentifier, selectedPLMN, registeredAMF theo GUTI
 def setup_complete(tx_id, guti=None):
     clock = LocalClock(); clock.on_tick(0); sent = []; evs = []
-    ue = UeRrcConnController(ue_id="UE#120", clock=clock, pci=1, seed=5, send_callback=sent.append, trace_callback=evs.append)
+    ue = UeRrcConnController(ue_id="UE#120", clock=clock, pci=1, seed=5, air_client=FakeAir(sent.append), trace_callback=evs.append)
     ue.fiveg_guti = guti
     ue.start_connection(); ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 70, "bi": 0})
     setup = cc.encode_rrc_setup(tx_id=tx_id, srb_id=1, cell_group_id=0)
     ue.handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": 70, "raw_hex": setup.hex(),
                                 "mac_ce": {"raw_hex": cc.build_contention_resolution_ce(ue.msg3_bytes).hex()}})
     ul = [m for m in sent if m.get("msg_type") == "UL_DCCH_MESSAGE"]
-    return ue, clock, evs, (decode_rrc_setup_complete(bytes.fromhex(ul[0]["raw_hex"])) if ul else None)
+    return ue, clock, evs, (decode_rrc_setup_complete(__import__("emu5g.protocols.pdcp", fromlist=["PdcpEntity"]).PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb").receive(bytes.fromhex(ul[0]["pdcp_pdu"]))) if ul else None)  # Review 24: UL-DCCH chỉ còn pdcp_pdu
 ue, clock, evs, d = setup_complete(3)
 NR.UL_DCCH_Message.from_uper(bytes.fromhex([e for e in evs if e.get("name") == "RRCSetupComplete"][0]["raw_hex"]))
 ies = NR.UL_DCCH_Message.get_val()["message"][1][1]["criticalExtensions"][1]
@@ -189,8 +190,8 @@ print(f"[P122] RRCSetupComplete ở t={t0}; sự kiện timer: {tev}; fgmm_state
 # P123: gNB nhận UL-DCCH chỉ có raw_hex (không qua PDCP SRB1)
 clock = LocalClock(); clock.on_tick(0)
 g = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
-ue = UeRrcConnController(ue_id="UE#123", clock=clock, pci=1, seed=9)
-ue.start_connection(); rar = g.handle_msg1({}); ue.handle_incoming_message(rar)
+ue = UeRrcConnController(air_client=FakeAir(), ue_id="UE#123", clock=clock, pci=1, seed=9)
+ue.start_connection(); rar = g._handle_msg1({}); ue.handle_incoming_message(rar)
 m4 = g.handle_msg3({"ue_id": "UE#123", "tc_rnti": ue.tc_rnti, "raw_hex": ue.msg3_bytes.hex()})
 crnti = m4["tc_rnti"]
 from emu5g.rrc.nr_rrc_dcch import encode_rrc_setup_complete

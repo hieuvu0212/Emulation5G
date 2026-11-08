@@ -5,6 +5,7 @@ Cần cổng 127.0.0.8:80 và 127.0.0.9:80 rảnh.
 import os, sys, logging, asyncio, subprocess, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'review')); from _fakeair import FakeAir  # Review 24: air_client bắt buộc
 logging.disable(logging.CRITICAL)
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.trace import make_trace_event
@@ -50,7 +51,7 @@ print(f"[P143] tshark NGAP (frame, ppid, crc, procCode, RAN id, AMF id, nRCellId
 
 # P144: RRCSetupComplete qua collector
 clock = LocalClock(); clock.on_tick(0); evs = []
-ue = UeRrcConnController(ue_id="UE#144", clock=clock, pci=1, seed=5, trace_callback=evs.append)
+ue = UeRrcConnController(air_client=FakeAir(), ue_id="UE#144", clock=clock, pci=1, seed=5, trace_callback=evs.append)
 ue.start_connection(); ue.handle_incoming_message({"msg_type": "RAR_MSG2", "pci": 1, "tc_rnti": 70, "bi": 0})
 ue.handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": 70, "raw_hex": cc.encode_rrc_setup(tx_id=2, srb_id=1, cell_group_id=0).hex(),
                             "mac_ce": {"raw_hex": cc.build_contention_resolution_ce(ue.msg3_bytes).hex()}})

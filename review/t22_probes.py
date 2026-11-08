@@ -5,6 +5,7 @@ Không chạy song song với pytest (cổng 38412/80).
 import os, sys, ast, logging, asyncio, socket, threading, time, warnings
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'review')); from _fakeair import FakeAir  # Review 24: air_client bắt buộc
 logging.disable(logging.CRITICAL)
 from emu5g.common.simclock import LocalClock
 from emu5g.radio import air
@@ -41,20 +42,27 @@ seen = []
 def tx(m):
     seen.append(m.get("msg_type"))
     if m.get("msg_type") == "PRACH_MSG1":
-        u.rrc_conn.handle_incoming_message(g.handle_msg1(m))
+        u.rrc_conn.handle_incoming_message(g._handle_msg1(m))
     elif m.get("msg_type") == "MSG3_RRC_SETUP_REQ":
         r = g.handle_msg3(m)
         if r:
             u.rrc_conn.handle_incoming_message(r)
-r = u.start_rrc_setup(send_callback=tx)
-print(f"[P151] không có AirProcess: start_rrc_setup -> {r.state}; AirClient.sock={r.air_client.sock}; bản tin đi qua send_callback: {seen} "
-      f"(đúng: không tới RRC_CONNECTED khi không có Air; Review 21 §4.2 Cách code 1 'nhận air_client đã connect', Cách code 4 'bỏ send_callback trong AirClient.send')")
+# Review 24: không có Air thì đo xem start_rrc_setup có raise không (gọi cả kiểu cũ send_callback=tx)
+try:
+    r = u.start_rrc_setup(send_callback=tx); p151 = f"{r.state}; bản tin qua send_callback: {seen}"
+except Exception as e:
+    p151 = f"raise {type(e).__name__}; bản tin qua send_callback: {seen}"
+print(f"[P151] không có AirProcess: start_rrc_setup(send_callback=tx) -> {p151} "
+      f"(đúng: raise, không bản tin nào đi; Review 21 §4.2 Cách code 1 'nhận air_client đã connect', Cách code 4 'bỏ send_callback trong AirClient.send')")
 
 # P152: AirClient chưa connect, có send_callback -> send() đi đâu
 ac = AirClient(entity_id="x", entity_type="ue", air_port=free_port(), pci=1)
 got = []
 ac.send_callback = got.append
-ac.send({"msg_type": "PRACH_MSG1"})
+try:
+    ac.send({"msg_type": "PRACH_MSG1"})
+except ConnectionError:
+    pass  # Review 24: send khi chưa connect raise ConnectionError (P163); điều P152 đo là callback không nhận gì
 print(f"[P152] AirClient.sock=None, có send_callback -> send() giao cho callback: {len(got)} bản tin (đúng: 0; Air là đường duy nhất)")
 
 # P153: chuỗi bị tách để né P147 và hàm gNB phải xóa
@@ -79,8 +87,9 @@ def p154(t0):
         ga.connect(); clients.append(ga)
         gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
         rar_seen = []
-        orig = gnb.handle_msg1
-        gnb.handle_msg1 = lambda m: (rar_seen.append(m.get("preamble_index")), orig(m))[1]
+        # Review 23: đếm Msg1 ở cửa AirClient của gNB, không dựa vào hàm handle_msg1 (Review 22 yêu cầu bỏ hàm này)
+        orig = ga.on_message_callback
+        ga.on_message_callback = lambda m: (rar_seen.append(m.get("preamble_index")) if m.get("msg_type") == "PRACH_MSG1" else None, orig(m))[1]
         ues = []
         for i in (1, 2):
             ua = AirClient(entity_id=f"ue_{i}", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
@@ -200,7 +209,7 @@ def p157():
                 pass
         ap.stop()
 print(f"[P157] gNB gửi DL-DCCH (C-RNTI 11) không ghi ue_id -> UE nhận: {p157()} "
-      f"(đúng: chỉ UE có C-RNTI 11, không phát cho mọi UE; PDSCH địa chỉ hóa theo C-RNTI)")
+      f"(đúng: {{1: [], 2: []}} vì chưa UE nào làm RACH nên không ai có C-RNTI 11; không phát cho mọi UE; Review 23 sửa câu này, bản cũ ghi 'chỉ UE có C-RNTI 11' dễ hiểu lầm)")
 
 
 # P158: một UE qua AirProcess, bắt đầu RACH ở t=0 và ở t=500
@@ -213,8 +222,11 @@ def p158(t0):
         ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0)); ga.connect(); cs.append(ga)
         gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
         rars = []
-        o = gnb.handle_msg1
-        gnb.handle_msg1 = lambda m: (lambda r: (rars.append((m.get("slot"), r.get("slot"))), r)[1])(o(m))
+        # Review 23: lấy slot của Msg1 gNB nhận và của RAR gNB gửi ở socket AirClient của gNB, không dựa vào handle_msg1
+        msg1_slots = []
+        oi, os_ = ga.on_message_callback, ga.send
+        ga.on_message_callback = lambda m: (msg1_slots.append(m.get("slot")) if m.get("msg_type") == "PRACH_MSG1" else None, oi(m))[1]
+        ga.send = lambda m: (rars.append((msg1_slots[-1] if msg1_slots else None, m.get("slot"))) if m.get("msg_type") == "RAR_MSG2" else None, os_(m))[1]
         ua = AirClient(entity_id="ue_1", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0)); ua.connect(); cs.append(ua)
         ue = UeRrcConnController(ue_id="1", clock=clock, pci=1, seed=5, air_client=ua)
         time.sleep(0.2)

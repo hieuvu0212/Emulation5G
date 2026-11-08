@@ -4,6 +4,7 @@ Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t1
 import os, sys, logging, subprocess, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'review')); from _fakeair import FakeAir  # Review 24: air_client bắt buộc
 logging.disable(logging.CRITICAL)
 from pycrate_asn1dir import RRCNR
 from emu5g.common.simclock import LocalClock
@@ -34,17 +35,17 @@ u = UeIdleController(ue_id="u109", clock=clock, position=(50.0, 0.0))
 feed(u, "gnb1", 1, nb.encode_sib1(s1).hex())
 for t in range(10, 200, 10):
     clock.on_tick(t)
-rrc = u.start_rrc_setup(send_callback=lambda m: None)
+rrc = u.start_rrc_setup(air_client=FakeAir(lambda m: None))
 print(f"[P109] SIB1 t300=ms400 -> UE dùng t300_ms={rrc.t300_ms} (đúng: 400, TS 38.331 §7.1.1; REVIEW_REQUEST §2 ghi 'UE trích xuất t300 từ SIB1')")
 
 # P110: UE thua tranh chấp có thử lại không
 clock = LocalClock(); clock.on_tick(0)
 sent = []
 gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
-ue1 = UeRrcConnController(ue_id="UE#1", clock=clock, pci=1, seed=1)
-ue2 = UeRrcConnController(ue_id="UE#2", clock=clock, pci=1, seed=2, send_callback=sent.append)
+ue1 = UeRrcConnController(air_client=FakeAir(), ue_id="UE#1", clock=clock, pci=1, seed=1)
+ue2 = UeRrcConnController(ue_id="UE#2", clock=clock, pci=1, seed=2, air_client=FakeAir(sent.append))
 ue1.start_connection(preamble_index=23); ue2.start_connection(preamble_index=23)
-rar = gnb.handle_msg1({"preamble_index": 23}); ue1.handle_incoming_message(rar); ue2.handle_incoming_message(rar)
+rar = gnb._handle_msg1({"preamble_index": 23}); ue1.handle_incoming_message(rar); ue2.handle_incoming_message(rar)
 m4 = gnb.handle_msg3({"ue_id": "UE#1", "tc_rnti": ue1.tc_rnti, "raw_hex": ue1.msg3_bytes.hex()})
 ue1.handle_incoming_message(m4); ue2.handle_incoming_message(m4)
 n0 = len(sent)
@@ -58,8 +59,8 @@ bad = {"message": ("c1", ("rrcSetup", {"rrc-TransactionIdentifier": 1, "critical
     "radioBearerConfig": {"srb-ToAddModList": [{"srb-Identity": 2}]}, "masterCellGroup": cc.encode_cell_group_config(0)})}))}
 NR.DL_CCCH_Message.set_val(bad); bad_hex = NR.DL_CCCH_Message.to_uper().hex()
 clock = LocalClock(); clock.on_tick(0)
-ue = UeRrcConnController(ue_id="UE#3", clock=clock, pci=1, seed=3)
-ue.start_connection(); rar = gnb.handle_msg1({}); ue.handle_incoming_message(rar)
+ue = UeRrcConnController(air_client=FakeAir(), ue_id="UE#3", clock=clock, pci=1, seed=3)
+ue.start_connection(); rar = gnb._handle_msg1({}); ue.handle_incoming_message(rar)
 ce = cc.build_contention_resolution_ce(ue.msg3_bytes).hex()
 ue.handle_incoming_message({"msg_type": "MSG4_RRC_SETUP", "tc_rnti": ue.tc_rnti, "raw_hex": bad_hex, "mac_ce": {"raw_hex": ce}})
 print(f"[P111] RRCSetup chỉ có srb-Identity 2 (không có SRB1) -> state={ue.state}, srb1_pdcp={'có' if ue.srb1_pdcp else 'không'} "
@@ -81,8 +82,8 @@ print(f"[P113] air.py còn UeRachController: {'class UeRachController' in src_ai
 # P114: sự kiện MAC CE trong pcapng
 clock = LocalClock(); clock.on_tick(0); evs = []
 gnb2 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=evs.append)
-ue = UeRrcConnController(ue_id="UE#4", clock=clock, pci=1, seed=4, trace_callback=evs.append)
-ue.start_connection(); r = gnb2.handle_msg1({}); ue.handle_incoming_message(r)
+ue = UeRrcConnController(air_client=FakeAir(), ue_id="UE#4", clock=clock, pci=1, seed=4, trace_callback=evs.append)
+ue.start_connection(); r = gnb2._handle_msg1({}); ue.handle_incoming_message(r)
 m4 = gnb2.handle_msg3({"ue_id": "UE#4", "tc_rnti": ue.tc_rnti, "raw_hex": ue.msg3_bytes.hex()}); ue.handle_incoming_message(m4)
 d = tempfile.mkdtemp(); pc = os.path.join(d, 'p114.pcapng'); w = PcapNGWriter(pc)
 n = [w.write_event(e) or 0 for e in evs if e.get('kind') == 'msg']; w.close()
@@ -104,8 +105,8 @@ print(f"[P115] gnb1 phù hợp ở t=0, phát MIB barred ở t=80 (trong cửa s
 
 # P116: UE nhận Msg4 thiếu tc_rnti
 clock = LocalClock(); clock.on_tick(0)
-ue = UeRrcConnController(ue_id="UE#5", clock=clock, pci=1, seed=5)
-ue.start_connection(); r = gnb.handle_msg1({}); ue.handle_incoming_message(r)
+ue = UeRrcConnController(air_client=FakeAir(), ue_id="UE#5", clock=clock, pci=1, seed=5)
+ue.start_connection(); r = gnb._handle_msg1({}); ue.handle_incoming_message(r)
 m4 = gnb.handle_msg3({"ue_id": "UE#5", "tc_rnti": ue.tc_rnti, "raw_hex": ue.msg3_bytes.hex()}); m4 = dict(m4); m4.pop("tc_rnti")
 ue.handle_incoming_message(m4)
 print(f"[P116] Msg4 không có tc_rnti -> state={ue.state} (đúng: Msg4 trên PDSCH địa chỉ hóa bằng TC-RNTI; thiếu TC-RNTI thì bỏ)")

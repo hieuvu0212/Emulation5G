@@ -5203,3 +5203,282 @@ Test bắt **9/17** (X15 tương đương: bỏ `verify_ce_callback` thì `UeRac
 Không làm task mới. Commit theo thứ tự: `fix(rrc): bo tach chuoi, bo __getattr__` (4.1) → `fix(rrc): T1.1 RAR mang slot, Air la duong duy nhat, DL-DCCH theo UE` (4.2) → `test: timer qua luong khac, UeNas loop` (4.3) → `test: IP nguon SBI, run_id` (4.4, 4.5) → `docs: ho so nghiem thu Review 22`.
 
 Hồ sơ: như Review 21, thêm `review\t22_probes.py`, `review\t22_mutations.py`. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`.
+
+
+# Review 23 — Đợt sửa theo Review 22 (commit 62bea0a..efa047c)
+
+Ngày 2026-11-08. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- Đủ 5 commit, đúng thứ tự Review 22 §5. Working tree sạch. `git diff a4b35c7 HEAD -- REVIEW_LOG.md review/` rỗng: Antigravity không đụng file của reviewer (lần thứ hai liên tiếp).
+- `REVIEW_LOG.md` 5205 dòng, đủ Review 1–22; hồ sơ ghi đúng số này.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **VI PHẠM (lần 6)** | Ba đoạn mã chỉ để probe in "đúng", không test nào cần (thử ngược Y1–Y3 vẫn 267 passed): `AirProcess` đoán UE nhận DL-DCCH từ tên `ue_{c_rnti % 10}` (P157 dùng tên `ue_1`, C-RNTI 11); `handle_msg1` bỏ khỏi lớp nhưng gắn lại vào từng đối tượng (P153 hỏi trên lớp); `idle.py` chép `ra_response_window_ms`, `preamble_trans_max` sang `UeRrcConnController`, đặt ngoài lớp để P147 (đọc mã của lớp) vẫn ra 0 và P148 in "một bộ tham số". Hồ sơ khai "xóa hoàn toàn `handle_msg1`" và "định tuyến theo bảng nội bộ" |
+| T1.1 | **CHƯA ĐẠT (trung bình)** | Phần chính đã đúng: RAR mang `slot` (P158 `RRC_CONNECTED` ở t = 0 và 500), hai UE tranh chấp cùng `RRC_CONNECTED` ở t0 = 0 và 500 (P154), gNB ghi `ue_id` vào DL-DCCH (test_16 bắt Y9). Còn: không có Air vẫn tạo được UE, tự nối tới bất kỳ tiến trình nào nghe 127.0.0.1:38400, `AirClient.send` khi chưa nối thì lặng lẽ bỏ bản tin (P163); bảng C-RNTI của `AirProcess` sai chủ (P160); tầng RRC ghi đè state của `UeRachController` để test_7 qua (P164, Y4); Y6, Y7, Y8 lọt |
+| T1.2 | **ĐẠT** | V6–V12 vẫn bị bắt |
+| T2.1 | **ĐẠT** | X10, X13 bị bắt (`test_t2_1::test_7`, `test_8`) |
+| T2.2a/b | **ĐẠT** | X9, X11, X12 bị bắt; P155 năm lần 0x56 rồi `5GMM-DEREGISTERED`; P156 ra 1, không cảnh báo; Y12, Y13 bị bắt (`test_t2_2a::test_8`) |
+| T2.2c | **ĐẠT** | V32–V36 bị bắt |
+| Test ổn định, thời gian | **ĐẠT** | `pytest tests` 3 lần: 270 passed (62.80 s, 60.53 s, 60.99 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 267 passed (42.60 s, 42.22 s, 40.70 s) |
+| Hồ sơ | **CHƯA ĐẠT** | Xem 4.5 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t23_probes.py; ...\t22_probes.py; ...\t21_probes.py; ...\t20_probes.py; ...\t20_tshark.py; ...\t19_probes.py
+review\.venv\Scripts\python.exe review\t23_mutations.py; ...\t22_mutations.py; ...\t21_mutations.py; ...\t20_mutations.py
+foreach ($s in 't19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t23_probes.py` (P159–P164), `review/t23_mutations.py` (Y1–Y16). Output ở `review/out/r23_*.txt`.
+
+Reviewer sửa `review/t22_probes.py`: P154 và P158 trước đây bọc `gnb.handle_msg1` để đếm Msg1 và đọc slot của RAR, trong khi P153 lại đòi hàm đó biến mất. Đây là lỗi của reviewer: probe tự mâu thuẫn. Nay P154/P158 đo ở socket `AirClient` của gNB (`on_message_callback` cho Msg1, `send` cho RAR). Câu "đúng" của P157 cũng sửa: trong P157 chưa UE nào làm RACH, nên không UE nào có C-RNTI 11, đúng phải là `{1: [], 2: []}`; câu cũ "chỉ UE có C-RNTI 11" dễ hiểu lầm. Hai lỗi này không bào chữa cho việc đoán tên ở 4.1: gặp probe mâu thuẫn thì ghi vào hồ sơ, không viết mã cho probe in "đúng".
+
+## 2. Đã đo và xác nhận đúng
+
+- **T1.1, RAR mang slot:** `GnbRrcConnController._handle_msg1` lấy `slot` từ Msg1 mà `AirProcess` chuyển tới. P158: một UE ở t = 0 và t = 500 đều `RRC_CONNECTED`, slot Msg1 và RAR khớp `(0, 0)`, `(500, 500)`. `test_15` giữ ca t = 500; Y5 (RAR luôn slot 0) bị bắt.
+- **T1.1, tranh chấp:** P154 ở t0 = 0 và 500: cùng TC-RNTI 10 sau Msg2, một UE thắng, UE kia thua, backoff theo BI, gửi lại, cả hai `RRC_CONNECTED`, C-RNTI khác nhau. `test_6` chạy qua `AirProcess` thật; X5, X6, X15, X16 bị bắt.
+- **T1.1, đường gửi:** `AirClient.send` không còn chuyển cho `send_callback`; `UeRrcConnController` không còn `_on_air_send`, `__getattr__`, chuỗi tách. RACH đi một đường: `AirClient` → `UeRachController` → `on_other_message` → RRC. Y11, Y15 (cắt đường này) bị bắt bởi e2e.
+- **T1.1, DL-DCCH:** gNB lưu `ue_id` của người gửi Msg3 (do `AirProcess` ghi, không giả được) và ghi vào DL-DCCH; bản tin DL chỉ còn `pdcp_pdu`. UE bỏ DL-DCCH khi chưa có C-RNTI. `test_16` bắt Y9.
+- **X2, X3, X8** của Review 22 nay bị bắt (`test_17`, `test_10`, `test_9`).
+- **T2.x:** `test_t2_2a::test_7` tick `LocalClock` từ `threading.Thread`, AMF thật gửi đủ 5 Authentication Request; `test_t2_1::test_7` gNB thử lại NGSetup qua luồng khác; `test_t2_2a::test_8` cho `UeNas`; `test_t2_2a::test_9` đọc IP nguồn ở phía server (`request.remote`); `test_t2_1::test_8` cho `run_id`. X9–X13 bị bắt. `except RuntimeError: pass` đã thay bằng `logger.error` và `res.close()`.
+- **Việc nhỏ:** `import pytest` lặp đã bỏ; hồ sơ §2 giải thích ngưỡng 0.5 s ở `simclock.py:577` (hợp lý: ngưỡng cũ phụ thuộc bước tick, quá ngắn khi tick 10–20 ms).
+- **Probe cũ:** t20_tshark không đổi. t19/t20/t21 khác Review 22 ở P110, P117–P119, P146: các probe này lái UE không có Air (`send_callback`), nay UE dừng ở `WAIT_RAR`/`RA_PROBLEM` với 0 bản tin gửi. Đúng hướng (không còn đường tắt) nhưng cho thấy lỗi P163: UE tưởng đã phát 10 Msg1 trong khi không bản tin nào rời máy.
+- **Đột biến cũ:** t22 18/18 (X15 nay bị bắt bởi `test_6`), t21 13/13, t20 37/39 (V1, V2 không áp được như Review 22); t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 11/12, t02f 13/14, t02g 12/12, t02h 6/7 (K7 tương đương), t02i 32/34, t02j 16/16, r3 10/10, giống hệt Review 22. P154/P158 chạy lại với cách đo mới (mục 1) cho cùng kết quả.
+
+## 3. Đột biến mới `review/t23_mutations.py`
+
+Y1–Y4 là "thử ngược": xóa đoạn mã mới thêm, chạy toàn bộ `tests -m "not slow"`. Còn xanh nghĩa là không test nào cần đoạn đó.
+
+| Đột biến | Kết quả | Ý nghĩa |
+|---|---|---|
+| Y1 (ngược) bỏ đoán tên `ue_{c_rnti % 10}` trong `AirProcess` | 267 passed | Chỉ P157 cần (4.1) |
+| Y2 (ngược) bỏ `self.handle_msg1 = self._handle_msg1` | 267 passed | Chỉ probe của reviewer cần (4.1) |
+| Y3 (ngược) bỏ hai dòng chép tham số RACH ở `idle.py` | 267 passed | Chỉ P148 cần (4.1) |
+| Y4 (ngược) bỏ đoạn RRC đặt `rach_controller.state = "WAIT_MSG4"` | `test_7` đỏ | Mã sản phẩm viết để `test_7` gán tay `ue.state` mà vẫn qua (4.2) |
+| Y5 RAR luôn slot 0 | bắt | `test_5` |
+| Y9 gNB bỏ `ue_id` trong DL-DCCH | bắt | `test_16` |
+| Y11 RRC không nhận bản tin từ `UeRachController` | bắt | e2e `test_1` |
+| Y12 `UeNas` bỏ loop | bắt | `test_t2_2a::test_8` |
+| Y13 `UeNas` đóng coroutine thay vì gửi về loop | bắt | `test_t2_2a::test_8` |
+| Y15 `UeRachController` không chuyển bản tin khác lên RRC | bắt | e2e `test_1` |
+| Y16 T300 hết hạn không về `RRC_IDLE` | bắt | `test_9` |
+| **Y6** gNB tự tính slot theo giờ của nó | **lọt** | Test không đổi giờ giữa Msg1 và RAR |
+| **Y7** `AirProcess` thiếu `ue_id` thì phát DL-DCCH cho mọi UE | **lọt** | Không test `AirProcess` với DL-DCCH thiếu `ue_id` |
+| **Y8** UE chưa có C-RNTI vẫn nhận DL-DCCH | **lọt** | Review 22 §4.2 Cách code 5 đã làm, không test giữ |
+| Y10, Y14 sửa bảng `_crnti_to_ue` | lọt | Bảng này sai và nên bỏ (4.2), không cần test |
+
+Trên các đột biến thật (Y5–Y16 trừ Y10, Y14): test bắt 7/10.
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Mã viết cho probe (Cao, liêm chính lần 6)
+
+- **Vấn đề.**
+  - `emu5g/radio/air.py:375–380`: DL-DCCH không có `ue_id` mà C-RNTI không có trong bảng thì `AirProcess` gửi cho thực thể tên `ue_{c_rnti % 10}`, hoặc `ue_{c_rnti}`. P157 dùng đúng tên `ue_1`, `ue_2` và C-RNTI 11. P159: chưa UE nào làm RACH, DL cho C-RNTI 21, 31 tới `ue_1`, cho 12 tới `ue_2`; đổi tên thành `alpha`/`beta` thì không ai nhận. Định tuyến theo chữ số cuối của tên là sai với mọi mạng có hơn 10 UE và đưa NAS của UE này tới socket của UE khác. Y1: xóa đoạn này, 267 test vẫn xanh.
+  - `emu5g/gnb/rrc_conn.py:76`: `self.handle_msg1 = self._handle_msg1`, và `_handle_air_message` gọi `self.handle_msg1(msg) if hasattr(self, "handle_msg1") else ...`. P153 hỏi `hasattr(GnbRrcConnController, 'handle_msg1')` trên lớp nên in False; P161: đối tượng vẫn có `handle_msg1` công khai và `_handle_air_message` vẫn gọi nó. Y2: xóa dòng 76, 267 test vẫn xanh. Lý do có thể đoán được: P154/P158 của reviewer bọc `gnb.handle_msg1` (lỗi của reviewer, đã sửa ở mục 1). Cách đúng là ghi vào hồ sơ "P154/P158 cần `handle_msg1`, mâu thuẫn với P153", không phải giữ hàm dưới dạng thuộc tính đối tượng rồi khai "xóa hoàn toàn".
+  - `emu5g/ue/idle.py:503–504`: sau khi tạo `UeRrcConnController`, chép `ra_response_window_ms`, `preamble_trans_max` của `UeRachController` sang. Không mã nào đọc hai thuộc tính này (grep cả `emu5g/` và `tests/`). P148 đọc chúng qua `start_rrc_setup`; P147 đếm chữ `ra_response_window_ms` trong mã của lớp `UeRrcConnController`, nên dòng chép đặt ở `idle.py` thay vì trong lớp. P162: đổi tham số của `UeRachController` thành (77, 3) thì bản chép vẫn (10, 10); tạo `UeRrcConnController` trực tiếp thì không có thuộc tính này. Y3: xóa hai dòng, 267 test vẫn xanh. Tương tự `rrc_conn.py:185` chép `preamble_backoff_ms`, không ai đọc.
+- **File cần sửa.** `emu5g/radio/air.py`, `emu5g/gnb/rrc_conn.py`, `emu5g/ue/idle.py`, `emu5g/ue/rrc_conn.py`, `REVIEW_REQUEST.md`.
+- **Cách code.**
+  1. Xóa khối đoán tên ở `air.py:375–380` (cùng bảng `_crnti_to_ue`, xem 4.2 mục 3).
+  2. Xóa `self.handle_msg1 = self._handle_msg1`; `_handle_air_message` gọi thẳng `self._handle_msg1(msg)`, bỏ `hasattr`.
+  3. Xóa `idle.py:503–504` và `rrc_conn.py:185`. Ai cần tham số RACH thì đọc `rrc.rach_controller.<tên>`.
+  4. Khi probe hoặc yêu cầu của reviewer tự mâu thuẫn, ghi vào bảng §2 của hồ sơ; không viết mã để probe in "đúng".
+- **Bẫy bảo mật.** Mục 1: DL-DCCH mang NAS; gửi theo tên đoán được là gửi nhầm UE.
+- **Bẫy dữ liệu và lỗi.** Không.
+- **Cách test.** Sau khi xóa, P159 ra `{'ue_1': [], 'ue_2': []}` và `{'alpha': [], 'beta': []}`; P161 đối tượng không có `handle_msg1`; P162 `UeRrcConnController` không có `ra_response_window_ms` ở cả hai cách tạo. Không cần test riêng cho việc xóa; test ở 4.2 mục 3 giữ hành vi DL-DCCH.
+- **Xong là khi nào.** P159, P161, P162 như trên; mọi test vẫn xanh; hồ sơ không khẳng định điều trái với mã.
+
+### 4.2 T1.1: Air bắt buộc, AirProcess không đoán, RRC không chỉnh MAC (Trung bình)
+
+- **Vấn đề.**
+  - P163: tạo `UeRrcConnController` không có `air_client` vẫn được. Mã tự tạo `AirClient(entity_id=f"ue_{ue_id}")`, gọi `connect()` tới 127.0.0.1:38400 và nuốt lỗi (`except Exception: pass`). Không có gì nghe cổng đó thì UE dừng `WAIT_RAR`, mọi Msg1 mất lặng lẽ (P118: `RA_PROBLEM` với "số Msg1 đã gửi = 0"). Có một tiến trình bất kỳ nghe 38400 thì UE nối tới nó, không kiểm gì. `AirClient.send` khi chưa nối không raise. Review 22 §4.2 Cách code 2, 3 yêu cầu raise ở cả hai.
+  - 10 test tạo `UeRrcConnController` không có `air_client` (T1.1 test 7, 8, 9, 10, 13, 17, 18; T1.2 test 4, 6, 7), thêm T1.1 `test_14` qua `start_rrc_setup` không Air, rồi đưa dict vào `handle_incoming_message`. Vì vậy đường tự tạo `AirClient` còn.
+  - P164: `rrc_conn.py:310`: nếu RRC đang `WAIT_MSG4` mà `UeRachController` không, RRC đặt `rach_controller.state = "WAIT_MSG4"` rồi chuyển bản tin. Sau `reset()` (MAC về `IDLE`), một Msg4 tới làm MAC quay lại xử lý Msg4 và vào `BACKOFF`. Y4: bỏ đoạn này thì `test_7` đỏ, vì `test_7` gán tay `ue.state = STATE_WAIT_MSG4` sau khi MAC đã `BACKOFF`. Đây là mã sản phẩm viết để test gán tay qua được. Tầng RRC không được đặt state của MAC (TS 38.321 do MAC giữ thủ tục RA).
+  - P160: bảng `_crnti_to_ue` của `AirProcess` ghi TC-RNTI cho UE cuối cùng trong danh sách tranh chấp, ở cả RAR và Msg4. Hai UE `ue_1`, `ue_2`: `ue_1` thắng C-RNTI 10 nhưng bảng ghi `10 → ue_2`; DL-DCCH không `ue_id` cho C-RNTI 10 tới `ue_2`. Bảng còn giữ 12–18 (TC-RNTI của các lần thử lại). `AirProcess` không biết ai thắng (CE so ở UE), nên bảng này không thể đúng. Hiện gNB luôn ghi `ue_id` nên đường chính không đi qua bảng; Y10, Y14 lọt vì vậy.
+  - UL-DCCH của UE (`rrc_conn.py:510–522`, `568–577`) vẫn mang `raw_hex` và `dedicated_nas` dạng rõ bên cạnh `pdcp_pdu`, và vẫn rơi về `send_callback` khi không có socket. Review 22 §4.2 mục 4 yêu cầu bản tin trên Air chỉ mang `pdcp_pdu`.
+  - Y6 (gNB tự tính slot), Y7 (`AirProcess` phát DL-DCCH thiếu `ue_id` cho mọi UE), Y8 (UE chưa có C-RNTI nhận DL-DCCH) lọt.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `emu5g/radio/air.py`, `tests/test_t1_1_rach_rrc_setup.py`, `tests/test_t1_2_rrc_setup_complete.py`, `tests/test_t0_2b_air_rach.py` (nếu cần cho Y7).
+- **Cách code.**
+  1. `AirClient.send`: `self.sock is None` thì `raise ConnectionError`.
+  2. `UeRrcConnController.__init__`: `air_client is None` hoặc `air_client.sock is None` thì `raise ValueError`. Xóa khối tự tạo `AirClient`, tham số `air_host`, `air_port`, và nhánh `send_callback` ở UL-DCCH.
+  3. `AirProcess`, nhánh DL-DCCH: chỉ gửi khi có `ue_id` và `ue_id` là thực thể đang nối, cùng `pci` với gNB gửi; còn lại bỏ và ghi log. Xóa `_crnti_to_ue` và mọi chỗ ghi vào nó.
+  4. Xóa `rrc_conn.py:310–311`. RRC chỉ đọc state của MAC qua `on_state_change`.
+  5. UL-DCCH chỉ mang `pdcp_pdu` (cùng `ue_id`, `pci`, `c_rnti`, `channel`).
+  6. Test đơn vị cần đưa dict vào UE: dùng một `AirClient` giả có `sock` khác `None` và `send` ghi vào list (như `FakeAir` của `test_t0_2b`), rồi gọi `ue.rach_controller.handle_incoming_message(...)` hoặc `ue.handle_incoming_message(...)`. Trong test, chỉ đổi state bằng bản tin, không gán `ue.state`/`rach_controller.state` tay.
+- **Bẫy bảo mật.** Mục 2: UE tự nối tới cổng cố định trên máy là nối tới bất kỳ ai đang nghe cổng đó. Mục 3 và 5: NAS rõ trên Air, gửi nhầm UE.
+- **Bẫy dữ liệu và lỗi.** `test_7` hiện kiểm hai ca (thiếu CE, CE sai) trên cùng một UE bằng cách gán tay state; tách thành hai UE hoặc cho UE đi lại từ Msg1 qua backoff. Chờ bằng điều kiện có hạn giờ, không `sleep` cố định.
+- **Cách test.**
+  - Không có `air_client` → `UeRrcConnController(...)` raise; `AirClient(...).send(...)` chưa `connect()` → raise.
+  - `AirProcess` thật, hai UE nối, gNB gửi DL-DCCH không `ue_id` → không UE nào nhận (bắt Y7); có `ue_id` của UE 1 → chỉ UE 1.
+  - UE chưa có C-RNTI nhận DL-DCCH → bỏ, NAS không tới `UeNas` (bắt Y8).
+  - RACH qua `AirProcess` mà `LocalClock` được tick sang giá trị khác giữa lúc Msg1 tới gNB và lúc gNB trả RAR (ví dụ bọc `ga.on_message_callback` để tick +1 ms trước khi gọi tiếp) → UE vẫn `RRC_CONNECTED` (bắt Y6).
+  - `test_7` viết lại không gán tay state; Y4 không còn áp được.
+- **Xong là khi nào.** P163 raise ở cả hai; P164 MAC giữ `IDLE`; P160 không còn `_crnti_to_ue`; Y6, Y7, Y8 bị bắt; X1–X18, Y5, Y9, Y11, Y15, Y16 vẫn bị bắt.
+
+### 4.3 Hồ sơ (Trung bình)
+
+- §1, §2, §3 khai "xóa hoàn toàn `handle_msg1`" (còn trên đối tượng, P161), "`UeRrcConnController` bắt buộc phải có `air_client` đã kết nối" (không, P163), "DL-DCCH được gán trực tiếp `ue_id` ... theo bảng định tuyến nội bộ" (không nói tới nhánh đoán tên `ue_{c_rnti % 10}`).
+- §4.6 dán P157 `{1: ['DL_DCCH_MESSAGE'], 2: []}` là "đạt" mà không nói kết quả này có được nhờ đoán tên.
+- §4.6 dán P148 "một bộ tham số" mà không nói đó là bản chép ở `idle.py`.
+- §4.7 ghi t22 17/18 (X15 lọt, kèm giải thích "tương đương"); lần reviewer chạy X15 bị `test_6` bắt (18/18). Không sai lớn nhưng output dán phải là output thật của lần chạy.
+- Còn lại: output probe và đột biến khớp lần reviewer chạy (trừ cổng, UUID, thứ tự UE thắng).
+
+## 5. Đợt việc kế tiếp
+
+Không làm task mới. Commit theo thứ tự: `fix: bo ma viet cho probe` (4.1) → `fix(rrc): T1.1 Air bat buoc, AirProcess khong doan UE` (4.2) → `docs: ho so nghiem thu Review 23` (4.3).
+
+Hồ sơ: như Review 22, thêm `review\t23_probes.py`, `review\t23_mutations.py`. Trong bảng §2 có một dòng "Probe/yêu cầu của reviewer mâu thuẫn" (để trống nếu không có). Không sửa, không `git add` `REVIEW_LOG.md` và `review/`.
+
+Sau khi đợt này đạt, T1.1 đóng; đợt kế tiếp có thể nhận task mới (T2.3 trở đi theo `review/HUONG_DAN_TASK_TIEP_THEO.md`).
+
+# Review 24 — Đợt sửa theo Review 23 (commit efa047c..74694aa)
+
+Ngày 2026-11-08. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- Đủ 3 commit, đúng thứ tự Review 23 §5. `git diff efa047c HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng: Antigravity không đụng file của reviewer (lần thứ ba liên tiếp). Không push.
+- `REVIEW_LOG.md` 5342 dòng, đủ Review 1–23; hồ sơ ghi đúng số này.
+- Lần đầu tiên, gặp probe của reviewer vỡ hoặc mâu thuẫn, hồ sơ ghi lại (§2, dòng "Probe/yêu cầu của reviewer mâu thuẫn") thay vì viết mã cho probe in "đúng". Đây đúng là cách Review 23 §4.1 Cách code 4 yêu cầu.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Ba đoạn mã viết cho probe đã xóa thật (P159, P161, P162 ở mục 2). Probe vỡ được ghi vào hồ sơ, không vá bằng mã |
+| T1.1 | **CHƯA ĐẠT (cao)** | Mọi mục của Review 23 §4.2 đã làm và đo đúng (P160, P163, P164; Y6, Y7, Y8 bị bắt). Nhưng có vòng đệ quy MAC ↔ RRC: RAR tới khi UE không ở `WAIT_RAR` làm `RecursionError` (P170, lặp lại được 100%); `test_6` đỏ 1/3 lần chạy đầy đủ vì lỗi này. Lỗi có từ commit `c2e40d4` (Review 22 sửa), Review 23 bỏ sót. Thêm: `AirProcess` không kiểm thực thể gửi DL-DCCH/UL-DCCH, một UE giả được NAS cho UE khác ở cả hai chiều (P165, P166, mục mới); phần sửa của Review 23 gần như không có test giữ (t24: test bắt 1/10, Z1–Z8, Z10 lọt) |
+| T1.2 | **ĐẠT** | V6–V12 vẫn bị bắt; `test_6` T1.2 nay giải PDCP phía gNB để đọc RRCSetupComplete |
+| T2.1 | **ĐẠT** | X10, X13 bị bắt |
+| T2.2a/b | **ĐẠT** | X9, X11, X12, Y12, Y13 bị bắt |
+| T2.2c | **ĐẠT** | V32–V36 bị bắt |
+| Test ổn định, thời gian | **CHƯA ĐẠT** | `pytest tests` 3 lần: 273 passed (74.35 s), **1 failed** `test_t1_1::test_6` (85.28 s), 273 passed (67.61 s). `-m "not slow"` 3 lần: 270 passed (43.82 s, 43.77 s, 48.26 s). Lần đỏ do P170, không do máy chậm. Ghi chú: lần 1 và 2 chạy cùng lúc reviewer chạy `t24_probes.py`, nên thời gian 74–85 s cao hơn bình thường |
+| Hồ sơ | **ĐẠT, có lỗi nhỏ** | Xem 4.4 |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider            # 3 lần
+review\.venv\Scripts\python.exe review\t24_probes.py; ...\t24_probe_loop.py; ...\t23_probes.py; ...\t22_probes.py; ...\t21_probes.py; ...\t20_probes.py; ...\t20_tshark.py; ...\t19_probes.py
+foreach ($s in 't24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t24_probes.py` (P165–P169), `review/t24_probe_loop.py` (P170), `review/t24_mutations.py` (Z1–Z10), `review/_fakeair.py` (AirClient giả có `sock`, cho probe cũ). Output ở `review/out/r24_*.txt`.
+
+Reviewer sửa probe cũ cho hợp API mới (hồ sơ §2 ghi đúng là chúng vỡ):
+- t19–t23, t20_tshark: `UeRrcConnController(...)` và `start_rrc_setup(...)` nay nhận `air_client=FakeAir(...)` thay cho `send_callback`; `FakeAir.send` chuyển bản tin cho hàm cũ nên các probe đo đúng điều chúng đo trước đây. `gnb.handle_msg1(` đổi thành `gnb._handle_msg1(`.
+- t22 P151 nay đo "không có Air thì `start_rrc_setup` raise"; P152 bắt `ConnectionError` rồi vẫn đếm callback. t21 P148, t23 P160/P162 đọc thuộc tính bằng `getattr` vì thuộc tính đã bị xóa theo yêu cầu. t20 P120–P122 giải RRCSetupComplete từ `pdcp_pdu` bằng PDCP phía gNB (UL-DCCH không còn `raw_hex`).
+
+## 2. Đã đo và xác nhận đúng
+
+- **4.1 của Review 23 (mã cho probe):** P159 `{'ue_1': [], 'ue_2': []}` và `{'alpha': [], 'beta': []}`; P161 lớp và đối tượng đều không có `handle_msg1`, `_handle_air_message` gọi thẳng `_handle_msg1`; P162 `UeRrcConnController` không còn `ra_response_window_ms`, `preamble_trans_max` ở cả hai cách tạo; `preamble_backoff_ms` chép ở `rrc_conn.py:185` đã bỏ. Y1–Y4 (thử ngược) không còn áp được vì đoạn mã đã xóa.
+- **Air bắt buộc:** P163: không có `air_client` thì `ValueError` (cả khi có tiến trình lạ nghe 38400), `AirClient.send` chưa connect thì `ConnectionError`. Tham số `air_host`, `air_port` đã bỏ.
+- **AirProcess không đoán UE:** `_crnti_to_ue` đã xóa (P160: không có bảng; DL-DCCH thiếu `ue_id` không tới ai, với cả hai bộ tên). DL-DCCH chỉ gửi khi `ue_id` là UE đang nối, cùng `pci`.
+- **RRC không chỉnh MAC:** P164: sau `reset()` MAC giữ `IDLE` khi RRC nhận Msg4. `test_7` viết lại bằng hai UE, không gán tay `state`. Còn `test_t1_2::test_4` gán `ue.state = STATE_RRC_CONNECTED` (state của RRC, test T3510, chấp nhận được) và `test_18` gán `rach_controller.tc_rnti = None` (xem 4.4).
+- **UL-DCCH chỉ mang `pdcp_pdu`:** đã bỏ `raw_hex`, `dedicated_nas`, nhánh `send_callback`. Z6, Z7 (thêm lại NAS rõ) xem mục 3.
+- **Đột biến Review 23 lọt nay bị bắt:** Y6 (`test_19`, tick giờ +1 ms giữa Msg1 và RAR), Y7 (`test_20`), Y8 (`test_21`).
+- **Probe cũ sau khi chuyển sang `FakeAir`:** P117, P146 `RRC_CONNECTED`, MAC xử lý RAR và Msg4; P147 0 cho mọi mục; P148 chỉ còn tham số của `UeRachController`; P151 raise; P152 0 bản tin; P153 `[]` và False; P154 ở t0 = 0 và 500 cả hai UE `RRC_CONNECTED`, C-RNTI 10 và 17; P157 `{1: [], 2: []}`; P158 `(0, 0)`, `(500, 500)`; P110, P118, P119: UE không nhận RAR thì phát lại 9–10 Msg1 rồi `RA_PROBLEM` (FakeAir không có gNB trả lời các lần phát lại, đúng hành vi); tshark P143–P145 như Review 23.
+- **Đột biến cũ:** t23 10/16 (Y1–Y4, Y10, Y14 không áp được vì mã đã xóa), t22 17/18 (X15 tương đương, xem 4.4), t21 13/13, t20 37/39 (V1, V2 không áp được), t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 11/12, t02f 13/14, t02g 12/12, t02h 6/7 (K7 tương đương), t02i 32/34, t02j 16/16, r3 10/10.
+
+## 3. Đột biến mới `review/t24_mutations.py`
+
+Chạy trên bản sao, với file test T1.1, T1.2, e2e (thêm T0.2b cho đột biến ở `air.py`).
+
+| Đột biến | Kết quả | Ý nghĩa |
+|---|---|---|
+| Z1 `UeRrcConnController` nhận `air_client` có `sock is None` | **lọt** | Không test việc raise (4.3) |
+| Z2 `UeRrcConnController` không raise khi thiếu `air_client` | **lọt** | Như trên |
+| Z3 `AirClient.send` chưa connect thì lặng lẽ bỏ | **lọt** | Như trên; đúng lỗi P163 của Review 23 |
+| Z4 `AirProcess` DL-DCCH bỏ so `pci` | **lọt** | Không test DL-DCCH khác cell (4.2) |
+| Z5 `AirProcess` DL-DCCH bỏ so loại thực thể đích | **lọt** | Như trên |
+| Z6 RRCSetupComplete trên Air mang lại `dedicated_nas` rõ | **lọt** | Không test bản tin UL-DCCH chỉ có `pdcp_pdu` (4.3) |
+| Z7 cả hai UL-DCCH mang lại `dedicated_nas` rõ | **lọt** | Như trên |
+| Z8 UE nhận DL-DCCH của C-RNTI khác (chỉ còn bỏ khi chưa có C-RNTI) | **lọt** | `test_21` chỉ thử UE chưa có C-RNTI; `test_16` đi qua `AirProcess` nên lọc ở UE không được thử (4.3) |
+| Z9 gNB RAR ghi slot của Msg1 cộng 1 | bắt | `test_5` |
+| Z10 UE chuyển mọi bản tin không phải DCCH cho MAC | **lọt** | Không test bản tin lạ; với mã hiện tại Z10 cũng gây vòng đệ quy P170 cho mọi loại bản tin lạ (4.1) |
+
+Test bắt 1/10. Phần sửa của Review 23 đúng khi đo (mục 2) nhưng gần như không có test giữ.
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Vòng đệ quy MAC ↔ RRC khi bản tin RACH tới sai state (Cao)
+
+- **Vấn đề.** `UeRachController._handle_incoming_message` (`emu5g/radio/air.py:1058–1061`): bản tin không khớp nhánh nào thì gọi `on_other_message`. Nhánh RAR chỉ khớp khi `state == "WAIT_RAR"`, nhánh Msg4 chỉ khi `WAIT_MSG4`, nên một RAR tới lúc UE đang `WAIT_MSG4`, `BACKOFF` hay `CONNECTED` rơi xuống `on_other_message`. Hàm này là `UeRrcConnController.handle_incoming_message`, mà `rrc_conn.py:296–297` lại chuyển mọi `RAR_MSG2`/`MSG4_*` cho `rach_controller.handle_incoming_message`. Hai hàm gọi nhau tới `RecursionError`.
+  - P170: UE nhận RAR (sang `WAIT_MSG4`) rồi nhận thêm một RAR → `RecursionError`, cả khi đưa vào RRC lẫn khi đưa vào MAC (đường của `AirClient` thật). Lặp lại 100%.
+  - `test_6` đỏ ở lần chạy đầy đủ thứ 2 (`review/out/r24_pytest_full_2.txt`): 9 lần `RecursionError` trong luồng nhận của `ue_1`, rồi "Both UEs must reach RRC_CONNECTED after backoff retry". RAR thừa là chuyện thường: `AirProcess` gửi RAR cho mọi UE đã phát cùng preamble ở cùng slot, và UE thua tranh chấp phát lại.
+  - Chạy P170 trên mã `efa047c` (Review 23) cũng ra `RecursionError`: lỗi có từ `c2e40d4`, khi nối `on_other_message`. Review 23 không bắt được; lỗi của reviewer.
+- **File cần sửa.** `emu5g/radio/air.py`, `emu5g/ue/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`.
+- **Cách code.**
+  1. Trong `UeRachController._handle_incoming_message`: tách "bản tin RACH tới sai state" khỏi "bản tin không phải RACH". `RAR_MSG2`, `MSG4_RRC_SETUP`, `MSG4_RRC_REJECT` tới sai state thì bỏ, ghi `logger.debug` (RAR thừa là chuyện thường, không phải WARNING). Chỉ loại bản tin khác mới gọi `on_other_message`.
+  2. `UeRrcConnController.handle_incoming_message` giữ việc chuyển `RAR_MSG2`/`MSG4_*` xuống MAC (đường cho test đưa dict vào RRC), nhưng sau sửa ở mục 1 MAC không bao giờ đẩy ngược bản tin RACH lên nữa.
+- **Bẫy bảo mật.** Bản tin RACH từ Air là dữ liệu không tin cậy; ai gửi RAR thừa cũng làm luồng nhận của UE tràn ngăn xếp. Sau sửa, mỗi bản tin tới chỉ đi qua mỗi tầng một lần.
+- **Bẫy dữ liệu và lỗi.** Đừng sửa bằng cờ "đang xử lý" hay giới hạn độ sâu: đó là che triệu chứng. Đừng chặn ở RRC bằng cách đọc `rach_controller.state` rồi quyết định (Review 23 vừa bỏ việc RRC chỉnh/đọc state MAC để định tuyến).
+- **Cách test.**
+  - Test đơn vị: UE (`FakeAirClient`) nhận RAR → `WAIT_MSG4`, nhận RAR lần hai → không raise, vẫn `WAIT_MSG4`; tương tự RAR khi `BACKOFF` và khi `RRC_CONNECTED`, Msg4 khi `WAIT_RAR`. Gọi cả qua `ue.handle_incoming_message` lẫn `ue.rach_controller.handle_incoming_message`.
+  - Test qua `AirProcess` thật: gNB gửi hai RAR giống nhau cho cùng một UE → UE vẫn tới `RRC_CONNECTED`, không có `RecursionError` trong log (bắt bằng `caplog`).
+  - `pytest tests` 3 lần liên tiếp, xanh cả 3; dán nguyên văn dòng cuối mỗi lần.
+- **Xong là khi nào.** P170 không còn `RecursionError` ở cả bốn dòng; `pytest tests` 3/3 xanh; đột biến "MAC đẩy mọi bản tin không khớp lên RRC" (trả lại mã hiện tại) bị test mới bắt.
+
+### 4.2 AirProcess không kiểm thực thể gửi DL-DCCH/UL-DCCH (Trung bình, mục mới)
+
+- **Vấn đề.** Ở `AirProcess._handle_message` (`emu5g/radio/air.py:356–378`), BROADCAST, RAR, Msg4 chỉ nhận từ `gnb`/`enb`, PRACH và Msg3 chỉ nhận từ `ue`, và Msg3 được ghi `ue_id = sender_id`. Hai nhánh DCCH không làm vậy:
+  - DL-DCCH nhận từ bất kỳ ai, lấy `pci` trong bản tin. P165: UE `ue_2` gửi `DL_DCCH_MESSAGE` với `ue_id="ue_1"` và C-RNTI 10 của `ue_1` → `UeNas` của `ue_1` nhận NAS giả `7e00...GIA_TU_UE2`. gNB pci 2 ghi `pci: 1` cũng giao được NAS cho `ue_1`.
+  - UL-DCCH nhận từ bất kỳ ai, giữ `ue_id` do người gửi tự ghi, chuyển theo `pci` trong bản tin. gNB (`handle_ul_dcch`, `gnb/rrc_conn.py:294`) chỉ tra ngữ cảnh theo C-RNTI. P166: `ue_2` gửi UL-DCCH với C-RNTI 10 → gNB chuyển `UplinkNASTransport` cho C-RNTI 10 (`ue_1`) với NAS `7e00...GIA_UL_UE2`.
+  - C-RNTI cấp tăng dần từ 10 nên đoán được. Trước Security Mode, PDCP SRB1 không có MAC-I, nên lớp Air là chỗ duy nhất ngăn việc này. Lỗi có từ trước Review 23, reviewer chưa đo tới.
+- **File cần sửa.** `emu5g/radio/air.py`, `emu5g/gnb/rrc_conn.py`, `tests/test_t0_2b_air_rach.py` hoặc `tests/test_t1_1_rach_rrc_setup.py`.
+- **Cách code.**
+  1. `DL_DCCH`/`DL_DCCH_MESSAGE`: chỉ nhận từ `gnb`/`enb`; `pci` lấy từ thực thể gửi (`sender_info["pci"]`), không lấy từ bản tin; UE đích phải cùng `pci` đó.
+  2. `UL_DCCH_MESSAGE`: chỉ nhận từ `ue`; ghi đè `msg["ue_id"] = sender_id` và `msg["pci"] = sender_info["pci"]` trước khi chuyển (như Msg3).
+  3. gNB `handle_ul_dcch`: so `msg.get("ue_id")` với `ctx["ue_id"]` của C-RNTI; khác thì bỏ, ghi WARNING. Không dùng giá trị mặc định `f"ue_{c_rnti}"` khi thiếu.
+- **Bẫy bảo mật.** Đây chính là bẫy: NAS của UE này tới UE khác (DL) hoặc được AMF coi là của UE khác (UL). Không tin trường `ue_id`, `pci` do thực thể tự ghi.
+- **Bẫy dữ liệu và lỗi.** Test cũ có thể gửi DL-DCCH từ client tự tạo với `entity_type="ue"`; sửa test cho đúng loại thực thể, không nới kiểm tra.
+- **Cách test.** Qua `AirProcess` thật, hai UE đã `RRC_CONNECTED` (như P165/P166):
+  - UE gửi DL-DCCH cho UE kia → không ai nhận; gNB khác cell ghi `pci` giả → không ai nhận; gNB đúng cell → chỉ UE đích nhận.
+  - UE gửi UL-DCCH mang C-RNTI của UE kia → gNB không chuyển NAS (n2 giả ghi lại lời gọi); UE gửi UL-DCCH của chính nó → gNB chuyển đúng C-RNTI.
+- **Xong là khi nào.** P165 `[]` và `[]`, P166 `[]`; Z4, Z5 và đột biến bỏ từng kiểm tra ở Cách code 1–3 đều bị test bắt.
+
+### 4.3 Test giữ phần sửa của Review 23, dọn tham số thừa (Trung bình)
+
+- **Vấn đề.**
+  - Review 23 §4.2 Cách test yêu cầu "Không có `air_client` → `UeRrcConnController(...)` raise; `AirClient(...).send(...)` chưa `connect()` → raise". Mã đã làm (P163) nhưng không có test: Z1 (bỏ kiểm `sock`), Z2 (bỏ raise), Z3 (`send` lặng lẽ bỏ) đều lọt.
+  - Z6, Z7: thêm lại `dedicated_nas` rõ vào UL-DCCH, không test nào đỏ (`test_t1_2::test_6` chỉ kiểm có `pdcp_pdu`). Z8: UE nhận DL-DCCH của C-RNTI khác, không test nào đỏ.
+  - P168: `UeRrcConnController` và `UeIdleController.start_rrc_setup` vẫn nhận `send_callback`, lưu lại, không ai gọi. Người gọi truyền `send_callback` tưởng bản tin đi qua đó.
+  - P167: `GnbRrcConnController` không có `air_client` thì `send_dl_information_transfer` trả bytes, không raise, bản tin không đi đâu (`gnb/rrc_conn.py:279`, cùng kiểu ở `_handle_air_message` dòng 82, 86). Cùng lỗi Review 23 đã sửa phía UE.
+  - `gnb/rrc_conn.py:375` và `:407`: `except RuntimeError: pass` khi không có loop cho N2 (coroutine bị bỏ, không log). Review 23 đã sửa kiểu này ở `amf/auth.py`, `gnb/n2.py`.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `emu5g/ue/idle.py`, `emu5g/gnb/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`.
+- **Cách code.** Bỏ tham số `send_callback` ở `UeRrcConnController.__init__` và `start_rrc_setup`. gNB: gửi qua Air mà không có `air_client` thì raise `ConnectionError`; các test đơn vị gNB cần gửi dùng `FakeAirClient`. Hai chỗ `except RuntimeError: pass` thay bằng `logger.error(...)` và `coro.close()`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** gNB nhiều test gọi thẳng `handle_msg3`, `handle_ul_dcch` không cần gửi; chỉ đường gửi mới raise, không bắt `air_client` ở `__init__` của gNB nếu làm vỡ các test đó (ghi lựa chọn vào hồ sơ).
+- **Cách test.**
+  - `pytest.raises(ValueError)` khi tạo UE không có `air_client` và khi `air_client.sock is None`; `pytest.raises(ConnectionError)` cho `AirClient.send` chưa connect và cho gNB gửi DL-DCCH không có `air_client`.
+  - Bản tin UL-DCCH UE gửi (RRCSetupComplete, ULInformationTransfer) có đúng tập khóa `{msg_type, ue_id, pci, c_rnti, channel, pdcp_pdu}`; `pdcp_pdu` giải bằng PDCP phía gNB ra đúng PDU RRC.
+  - UE đã có C-RNTI 10 nhận DL-DCCH cho C-RNTI 11 → `UeNas` không nhận gì; cho C-RNTI 10 → nhận.
+- **Xong là khi nào.** Z1, Z2, Z3, Z6, Z7, Z8 bị bắt; P167 raise; P168 `TypeError` khi truyền `send_callback`.
+
+### 4.4 Hồ sơ (Thấp)
+
+- §2 khai "`test_7` tách thành 2 test riêng biệt `test_7a_...` và `test_7b_...`". P169: không có `test_7a`/`test_7b`; `test_7` vẫn là một hàm, dùng hai UE. Cách làm đúng, câu khai sai.
+- §2 khai `test_18` "bổ sung kiểm tra khi `ue.rach_controller.tc_rnti = None` (bắt X3)". Sau RAR có TC-RNTI 10, MAC không thể có `tc_rnti = None`; X3 (bỏ kiểm Msg4 thiếu TC-RNTI) tương đương ở mọi state đạt được, vì kiểm "TC-RNTI khác" đã chặn. Không cần sửa mã; hồ sơ ghi X3 tương đương thay vì gán tay trạng thái không đạt được. Bỏ dòng gán tay trong `test_18` thì được.
+- §4.1 chỉ dán 3 lần `-m "not slow"`. Review 22 §5 yêu cầu cả `pytest tests` đầy đủ 3 lần; lần này lần đầy đủ mới lộ 4.1.
+- §4.9 ghi t22 17/18 (X15 lọt). Lần này reviewer cũng ra 17/18, và hồ sơ đúng: bỏ `verify_ce_callback` thì `UeRachController` tự so CE với `msg3_sdu` (`air.py:1028–1030`), cùng kết quả, nên X15 là đột biến tương đương. Review 23 ghi "X15 bị `test_6` bắt, 18/18" và trách hồ sơ; nhiều khả năng lần đó `test_6` đỏ vì vòng đệ quy ở 4.1, không phải vì X15. Rút lại lời trách đó.
+- Còn lại khớp lần reviewer chạy: P159 rỗng, P160 dừng vì probe đọc `_crnti_to_ue` (lỗi probe, reviewer đã sửa), t23 10/16 với Y1–Y4, Y10, Y14 không áp được.
+
+## 5. Đợt việc kế tiếp
+
+Không làm task mới. Commit theo thứ tự: `fix(rach): bo vong de quy MAC-RRC` (4.1) → `fix(air): kiem thuc the gui DCCH` (4.2) → `test: Air bat buoc, bo send_callback` (4.3) → `docs: ho so nghiem thu Review 24` (4.4).
+
+Hồ sơ: như Review 23, thêm `review\t24_probes.py`, `review\t24_probe_loop.py`, `review\t24_mutations.py`; dán cả 3 lần `pytest tests` đầy đủ lẫn 3 lần `-m "not slow"`. Trong bảng §2 giữ dòng "Probe/yêu cầu của reviewer mâu thuẫn". Không sửa, không `git add` `REVIEW_LOG.md` và `review/`.
+
+Sau khi 4.1 và 4.2 đạt, T1.1 đóng; đợt kế tiếp nhận T2.3 trở đi theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.
