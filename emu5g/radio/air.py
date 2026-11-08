@@ -910,7 +910,19 @@ class UeRachController:
     def _handle_incoming_message(self, msg: dict) -> None:
         msg_type = msg.get("msg_type")
 
-        if msg_type == "RAR_MSG2" and self.state == "WAIT_RAR":
+        # Bản tin RACH tới sai state bị bỏ tại MAC, không đẩy lên RRC (RAR thừa là chuyện thường).
+        expected_state = {
+            "RAR_MSG2": "WAIT_RAR",
+            "MSG4_RRC_SETUP": "WAIT_MSG4",
+            "MSG4_RRC_REJECT": "WAIT_MSG4",
+        }.get(msg_type)
+        if expected_state is not None and self.state != expected_state:
+            logger.debug(
+                f"UE {self.ue_id}: {msg_type} ignored in state {self.state} (expected {expected_state})"
+            )
+            return
+
+        if msg_type == "RAR_MSG2":
             rx_pci = msg.get("pci")
             if rx_pci is not None and rx_pci != self.pci:
                 return

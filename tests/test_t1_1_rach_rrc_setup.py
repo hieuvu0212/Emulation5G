@@ -939,3 +939,200 @@ def test_21_ue_without_c_rnti_discards_dl_dcch():
 
     assert len(spy_nas.dl_nas_calls) == 0, "NAS must not receive DL-DCCH when UE has no C-RNTI"
 
+
+
+# ---------------------------------------------------------------------------
+# Review 24 §4.1: bản tin RACH tới sai state bị MAC bỏ, không đệ quy MAC <-> RRC
+# ---------------------------------------------------------------------------
+
+def _make_ue(uid="u24", seed=3):
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    fake_air = FakeAirClient(entity_id=uid)
+    ue = UeRrcConnController(ue_id=uid, clock=clock, pci=1, seed=seed, air_client=fake_air)
+    return ue, fake_air
+
+
+def _rar(tc_rnti=10, rapid=5):
+    return {"msg_type": "RAR_MSG2", "pci": 1, "rapid": rapid, "tc_rnti": tc_rnti, "slot": 0, "bi": 2}
+
+
+def _msg4_setup(ue, tc_rnti):
+    setup_bytes = encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)
+    ce_bytes = build_contention_resolution_ce(ue.msg3_bytes)
+    return {
+        "msg_type": "MSG4_RRC_SETUP",
+        "tc_rnti": tc_rnti,
+        "mac_pdu": build_mac_dl_sch_pdu(ce_bytes, setup_bytes).hex(),
+    }
+
+
+def _feed(ue, via):
+    return ue.handle_incoming_message if via == "rrc" else ue.rach_controller.handle_incoming_message
+
+
+STRAY_VIAS = ("rrc", "mac")
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+def test_22_second_rar_in_wait_msg4_is_dropped(via):
+    """Test 22 (§4.1): RAR lần hai khi UE đã WAIT_MSG4 bị bỏ; không đệ quy, không đổi TC-RNTI, không gửi Msg3 thứ hai."""
+    ue, air = _make_ue()
+    ue.start_connection(preamble_index=5)
+    feed = _feed(ue, via)
+    feed(_rar(tc_rnti=10))
+    assert ue.state == STATE_WAIT_MSG4
+    assert sum(1 for m in air.sent if m.get("msg_type") == "MSG3_RRC_SETUP_REQ") == 1
+
+    feed(_rar(tc_rnti=11))
+    assert ue.state == STATE_WAIT_MSG4
+    assert ue.rach_controller.state == "WAIT_MSG4"
+    assert ue.rach_controller.tc_rnti == 10
+    assert sum(1 for m in air.sent if m.get("msg_type") == "MSG3_RRC_SETUP_REQ") == 1
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+def test_23_rar_in_backoff_is_dropped(via):
+    """Test 23 (§4.1): RAR tới khi UE đang BACKOFF bị bỏ."""
+    ue, air = _make_ue()
+    ue.start_connection(preamble_index=5)
+    ue.handle_incoming_message(_rar(tc_rnti=10))
+    bad = _msg4_setup(ue, 10)
+    bad["mac_pdu"] = build_mac_dl_sch_pdu(b"\x00" * 6, encode_rrc_setup(tx_id=1, srb_id=1, cell_group_id=0)).hex()
+    ue.handle_incoming_message(bad)
+    assert ue.state == STATE_BACKOFF
+    sent_before = len(air.sent)
+
+    _feed(ue, via)(_rar(tc_rnti=12))
+    assert ue.state == STATE_BACKOFF
+    assert ue.rach_controller.state == "BACKOFF"
+    assert ue.rach_controller.tc_rnti == 10
+    assert len(air.sent) == sent_before
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+def test_24_rar_and_duplicate_msg4_when_rrc_connected_are_dropped(via):
+    """Test 24 (§4.1): RAR và Msg4 thừa tới khi UE đã RRC_CONNECTED bị bỏ; C-RNTI và SRB1 không đổi."""
+    ue, air = _make_ue()
+    ue.start_connection(preamble_index=5)
+    ue.handle_incoming_message(_rar(tc_rnti=10))
+    msg4 = _msg4_setup(ue, 10)
+    ue.handle_incoming_message(msg4)
+    assert ue.state == STATE_RRC_CONNECTED
+    srb1 = ue.srb1_pdcp
+    sent_before = len(air.sent)
+
+    feed = _feed(ue, via)
+    feed(_rar(tc_rnti=13))
+    feed(dict(msg4))
+    feed({"msg_type": "MSG4_RRC_REJECT", "tc_rnti": 10, "wait_time_s": 5})
+    assert ue.state == STATE_RRC_CONNECTED
+    assert ue.rach_controller.state == "CONNECTED"
+    assert ue.c_rnti == 10
+    assert ue.srb1_pdcp is srb1
+    assert ue.can_reconnect is True
+    assert len(air.sent) == sent_before
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+@pytest.mark.parametrize("kind", ("setup", "reject"))
+def test_25_msg4_in_wait_rar_is_dropped(via, kind):
+    """Test 25 (§4.1): Msg4 (RRCSetup hoặc RRCReject) tới khi MAC còn WAIT_RAR bị bỏ."""
+    ue, _air = _make_ue()
+    ue.start_connection(preamble_index=5)
+    assert ue.state == STATE_WAIT_RAR
+    if kind == "setup":
+        msg = _msg4_setup(ue, 10)
+    else:
+        msg = {"msg_type": "MSG4_RRC_REJECT", "tc_rnti": 10, "wait_time_s": 5}
+
+    _feed(ue, via)(msg)
+    assert ue.state == STATE_WAIT_RAR
+    assert ue.rach_controller.state == "WAIT_RAR"
+    assert ue.can_reconnect is True
+    assert ue.c_rnti is None
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+def test_26_stray_rach_message_not_sent_to_on_other_message(via):
+    """Test 26 (§4.1): bản tin RACH sai state không được đẩy lên on_other_message; loại khác thì có, đúng một lần."""
+    ue, _air = _make_ue()
+    other = []
+    ue.rach_controller.on_other_message = other.append
+    ue.start_connection(preamble_index=5)
+    feed = _feed(ue, via)
+    feed(_rar(tc_rnti=10))
+    feed(_rar(tc_rnti=11))
+    feed({"msg_type": "MSG4_RRC_REJECT", "tc_rnti": 99, "wait_time_s": 1})
+    assert other == []
+
+    ue.rach_controller.handle_incoming_message({"msg_type": "BROADCAST", "pci": 1})
+    assert other == [{"msg_type": "BROADCAST", "pci": 1}]
+
+
+@pytest.mark.parametrize("via", STRAY_VIAS)
+@pytest.mark.parametrize("msg_type", ("BROADCAST", "UNICAST", "NO_SUCH_MESSAGE"))
+def test_27_other_message_types_do_not_loop_between_mac_and_rrc(via, msg_type):
+    """Test 27 (§4.1): bản tin không phải RACH/DCCH đi qua mỗi tầng một lần, không RecursionError."""
+    ue, _air = _make_ue()
+    ue.start_connection(preamble_index=5)
+    state_before = (ue.state, ue.rach_controller.state)
+    _feed(ue, via)({"msg_type": msg_type, "pci": 1})
+    assert (ue.state, ue.rach_controller.state) == state_before
+
+
+def test_28_duplicate_rar_over_air_process_reaches_rrc_connected(caplog):
+    """Test 28 (§4.1): UE phát Msg1 hai lần cùng preamble, cùng slot -> nhận hai RAR qua AirProcess thật.
+    UE vẫn tới RRC_CONNECTED; luồng nhận của UE không có lỗi (RecursionError) trong log."""
+    import logging
+    clock = LocalClock(timeout_s=10.0)
+    clock.on_tick(0)
+    port = free_port()
+    ap = AirProcess(host="127.0.0.1", port=port, clock=clock)
+    ap.start()
+    clients = []
+    rar_seen = []
+    try:
+        ga = AirClient(entity_id="gnb1", entity_type="gnb", air_port=port, pci=1, local_clock=clock, position=(0.0, 0.0))
+        ga.connect(); clients.append(ga)
+        gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=ga)
+
+        ua = AirClient(entity_id="ue_1", entity_type="ue", air_port=port, pci=1, local_clock=clock, position=(50.0, 0.0))
+        ua.connect(); clients.append(ua)
+        ue = UeRrcConnController(ue_id="1", clock=clock, pci=1, seed=7, air_client=ua)
+
+        orig_cb = ua.on_message_callback
+
+        def spy(m):
+            if m.get("msg_type") == "RAR_MSG2":
+                rar_seen.append(m)
+            return orig_cb(m)
+
+        ua.on_message_callback = spy
+
+        orig_send = ua.send
+
+        def send_twice(m):
+            orig_send(m)
+            if m.get("msg_type") == "PRACH_MSG1":
+                orig_send(dict(m))
+
+        ua.send = send_twice
+
+        time.sleep(0.1)
+        with caplog.at_level(logging.DEBUG):
+            ue.start_connection(preamble_index=23, slot=0)
+            assert wait(lambda: len(rar_seen) >= 2, 3.0), f"UE must receive two RARs, got {len(rar_seen)}"
+            assert wait(lambda: ue.state == STATE_RRC_CONNECTED, 3.0)
+            time.sleep(0.2)
+        assert ue.state == STATE_RRC_CONNECTED
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == [], f"Receive thread must not fail: {[r.getMessage() for r in errors]}"
+        assert not any("recursion" in (r.getMessage() + str(r.exc_info)).lower() for r in caplog.records)
+    finally:
+        for c in clients:
+            try:
+                c.close()
+            except Exception:
+                pass
+        ap.stop()
