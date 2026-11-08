@@ -44,6 +44,8 @@ from emu5g.common.simclock import LocalClock
 from emu5g.gnb.n2 import GnbN2Client
 from emu5g.gnb.rrc_conn import GnbRrcConnController
 from emu5g.nas.fgmm import (
+    build_authentication_reject,
+    build_authentication_request,
     build_authentication_response,
     build_identity_request,
     build_registration_request,
@@ -68,6 +70,7 @@ from emu5g.nas.security import (
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
     SEC_HDR_INTEGRITY_NEW_CTX,
+    is_plain_nas_allowed,
 )
 from emu5g.radio.air import AirClient, AirProcess
 from emu5g.udm.ueau import UDM_DEFAULT_IP, UDM_DEFAULT_PORT, UdmServer
@@ -675,8 +678,26 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
         # Unprotected non-exempt DL NAS (e.g. Configuration Update Command 0x54) -> discarded
         ue_nas.handle_dl_nas(b"\x7e\x00\x54\x00")
         assert len(ue_nas.dl_nas_received) == n_rx_before + 1
-        # Unprotected non-exempt UL NAS (e.g. UL NAS Transport 0x67) -> discarded by AMF
+        # Unprotected previously-exempt DL NAS after SMC Complete (P176: Auth Reject, Auth Request, Identity Request) -> discarded!
+        assert is_plain_nas_allowed(0x58, NAS_DIR_DOWNLINK, security_active=False) is True
+        assert is_plain_nas_allowed(0x58, NAS_DIR_DOWNLINK, security_active=True) is False
+        assert is_plain_nas_allowed(0x5F, NAS_DIR_UPLINK, security_active=False) is True
+        assert is_plain_nas_allowed(0x5F, NAS_DIR_UPLINK, security_active=True) is False
+        ul_before = len(ul_sent)
+        ue_nas.state = "5GMM-REGISTERED-INITIATED"
+        assert ue_nas.handle_dl_nas(build_authentication_reject()) is None
+        assert usim.is_valid is True
+        assert ue_nas.state == "5GMM-REGISTERED-INITIATED"
+        assert ue_nas.handle_dl_nas(build_authentication_request(ngksi=0, rand=bytes(16), autn=bytes(16))) is None
+        assert ue_nas.handle_dl_nas(build_identity_request(id_type=1)) is None
+        assert len(ul_sent) == ul_before
+        assert len(ue_nas.dl_nas_received) == n_rx_before + 1
+        # Unprotected UL NAS after SMC Complete (P177: UL NAS Transport, Security Mode Reject, Auth Response) -> discarded by AMF!
         assert amf_auth.unprotect_ul_nas(ctx, b"\x7e\x00\x67\x00") is None
+        assert amf_auth.unprotect_ul_nas(ctx, build_security_mode_reject(cause=24)) is None
+        assert amf_auth.unprotect_ul_nas(ctx, build_authentication_response(bytes(16))) is None
+        assert (await amf_auth.handle_security_mode_reject(ctx, build_security_mode_reject(cause=24)))["status"] == "DISCARDED"
+        assert (await amf_auth.handle_authentication_response(ctx, build_authentication_response(bytes(16)))) is False
 
         # -------------------------------------------------------------------
         # 4c. SQN rollover 255 -> 0 increments 16-bit overflow on both sides

@@ -49,6 +49,7 @@ from emu5g.nas.security import (
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
     SEC_HDR_INTEGRITY_NEW_CTX,
+    is_plain_nas_allowed,
 )
 from emu5g.nas.suci import suci_to_nai
 
@@ -602,43 +603,12 @@ class AmfAuthController:
         )
         return True
 
-    async def handle_security_mode_reject(
+    def _apply_verified_security_mode_reject(
         self,
         ctx: AmfUeContext,
-        nas_pdu: bytes,
+        plain_pdu: bytes,
     ) -> Dict[str, Any]:
-        """Process incoming NAS Security Mode Reject (0x5F, TS 24.501 §5.4.2.5 / TS 33.501 §6.7.2).
-
-        - If an old NAS security context was active, verifies protection using the old context.
-        - If no prior NAS security context existed (initial registration), accepts plain Reject.
-        - Stops T3560, discards pending security context, and keeps old context (if any).
-        """
-        if not nas_pdu or len(nas_pdu) < 4 or nas_pdu[0] != 0x7E:
-            logger.warning("AMF: Malformed Security Mode Reject PDU; discarding")
-            return {"status": "DISCARDED", "cause": None}
-
-        sec_hdr = nas_pdu[1] & 0x0F
-        if sec_hdr in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
-            if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
-                logger.warning("AMF: Protected Security Mode Reject received without active old security context; discarding")
-                return {"status": "DISCARDED", "cause": None}
-            try:
-                plain_pdu, _, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(
-                    protected_pdu=nas_pdu,
-                    direction=NAS_DIR_UPLINK,
-                )
-            except NasSecurityError as e:
-                logger.warning(f"AMF: Security Mode Reject failed old-context MAC verification: {e}; discarding")
-                return {"status": "DISCARDED", "cause": None}
-        elif sec_hdr == 0:
-            if ctx.nas_security_active and ctx.nas_sec_ctx is not None:
-                logger.warning("AMF: Unprotected Security Mode Reject received when old security context is active; discarding")
-                return {"status": "DISCARDED", "cause": None}
-            plain_pdu = nas_pdu
-        else:
-            logger.warning(f"AMF: Unexpected security header {sec_hdr} on Security Mode Reject; discarding")
-            return {"status": "DISCARDED", "cause": None}
-
+        """Decode and apply an already-unprotected Security Mode Reject PDU."""
         try:
             decoded = decode_security_mode_reject(plain_pdu)
         except Exception as e:
@@ -658,6 +628,27 @@ class AmfAuthController:
 
         logger.warning(f"AMF: UE rejected NAS Security Mode Command with cause #{cause}")
         return {"status": "REJECTED", "cause": cause}
+
+    async def handle_security_mode_reject(
+        self,
+        ctx: AmfUeContext,
+        nas_pdu: bytes,
+    ) -> Dict[str, Any]:
+        """Process incoming NAS Security Mode Reject (0x5F, TS 24.501 §5.4.2.5 / TS 33.501 §6.7.2).
+
+        - If an old NAS security context was active, verifies protection using the old context.
+        - If no prior NAS security context existed (initial registration), accepts plain Reject.
+        - Stops T3560, discards pending security context, and keeps old context (if any).
+        """
+        if not nas_pdu or len(nas_pdu) < 4 or nas_pdu[0] != 0x7E:
+            logger.warning("AMF: Malformed Security Mode Reject PDU; discarding")
+            return {"status": "DISCARDED", "cause": None}
+
+        plain_pdu = self.unprotect_ul_nas(ctx, nas_pdu)
+        if plain_pdu is None:
+            return {"status": "DISCARDED", "cause": None}
+
+        return self._apply_verified_security_mode_reject(ctx, plain_pdu)
 
     def protect_dl_nas(
         self,
@@ -679,7 +670,7 @@ class AmfAuthController:
         ctx: AmfUeContext,
         nas_pdu: bytes,
     ) -> Optional[bytes]:
-        """Verify and decrypt an incoming UL NAS PDU after SMC activation.
+        """Verify and decrypt an incoming UL NAS PDU.
 
         Returns inner plain NAS bytes on success, or None (with WARNING) on MAC failure,
         replay, or disallowed plain NAS message.
@@ -691,13 +682,22 @@ class AmfAuthController:
         sec_hdr = nas_pdu[1] & 0x0F
         if sec_hdr == 0:
             msg_type = nas_pdu[2]
-            if ctx.nas_security_active and msg_type not in EXEMPT_UL_MSG_TYPES:
+            if not is_plain_nas_allowed(
+                msg_type=msg_type,
+                direction=NAS_DIR_UPLINK,
+                security_active=ctx.nas_security_active,
+            ):
                 logger.warning(
-                    "AMF: Discarding unprotected UL NAS message 0x%02x while NAS security is active",
+                    "AMF: Discarding unprotected UL NAS message 0x%02x (security_active=%s)",
                     msg_type,
+                    ctx.nas_security_active,
                 )
                 return None
             return nas_pdu
+
+        if sec_hdr not in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
+            logger.warning("AMF: Unexpected security header %d in unprotect_ul_nas; discarding", sec_hdr)
+            return None
 
         if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
             logger.warning("AMF: Discarding protected UL NAS message when NAS security is not active")

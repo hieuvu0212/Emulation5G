@@ -62,6 +62,29 @@ EXEMPT_DL_MSG_TYPES = {
 }
 
 
+def is_plain_nas_allowed(
+    msg_type: int,
+    direction: int,
+    security_active: bool,
+) -> bool:
+    """Return whether an unprotected (security header type 0) 5GMM message may be processed.
+
+    Per 3GPP TS 24.501 §4.4.4.2 (UE, downlink) and §4.4.4.3 (AMF, uplink):
+    - Once secure exchange of NAS messages has been established (security_active=True),
+      no unprotected 5GMM message shall be processed by the receiving NAS entity.
+    - Before secure exchange is established (security_active=False), only message types
+      in the exempt list for the given direction are accepted unprotected.
+    """
+    if security_active:
+        return False
+    if direction == NAS_DIR_UPLINK:
+        return msg_type in EXEMPT_UL_MSG_TYPES
+    if direction == NAS_DIR_DOWNLINK:
+        return msg_type in EXEMPT_DL_MSG_TYPES
+    return False
+
+
+
 class NasSecurityError(ValueError):
     """Exception raised when NAS security verification or unpacking fails."""
 

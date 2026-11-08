@@ -21,10 +21,11 @@ from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgmm import decode_registration_request
 from emu5g.nas.security import (
-    EXEMPT_UL_MSG_TYPES,
+    NAS_DIR_UPLINK,
     SEC_HDR_INTEGRITY,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+    is_plain_nas_allowed,
 )
 from emu5g.ngap.codec import (
     decode_ngap_pdu,
@@ -355,23 +356,14 @@ class AmfN2Server:
 
             # 2. Protected UL NAS message (header types 1 or 2)
             if sec_hdr in (SEC_HDR_INTEGRITY, SEC_HDR_INTEGRITY_CIPHERED):
-                # Check if this is a Security Mode Reject protected with an existing security context
-                if ctx.pending_nas_sec_ctx is not None and ctx.nas_security_active and self.auth:
-                    plain_pdu = self.auth.unprotect_ul_nas(ctx=ctx, nas_pdu=nas_pdu)
-                    if plain_pdu is None:
-                        return None, None, None
-                    ctx.nas_ul_count += 1
-                    ctx.nas_messages_received.append(plain_pdu)
-                    if len(plain_pdu) >= 3 and plain_pdu[2] == 0x5F:
-                        await self.auth.handle_security_mode_reject(ctx=ctx, nas_pdu=plain_pdu)
-                    return None, None, None
-
                 if self.auth:
                     plain_pdu = self.auth.unprotect_ul_nas(ctx=ctx, nas_pdu=nas_pdu)
                     if plain_pdu is None:
                         return None, None, None
                     ctx.nas_ul_count += 1
                     ctx.nas_messages_received.append(plain_pdu)
+                    if len(plain_pdu) >= 3 and plain_pdu[2] == 0x5F:
+                        self.auth._apply_verified_security_mode_reject(ctx, plain_pdu)
                 else:
                     ctx.nas_ul_count += 1
                     ctx.nas_messages_received.append(nas_pdu)
@@ -379,7 +371,10 @@ class AmfN2Server:
 
             # 3. Plain UL NAS message (header type 0)
             msg_type = nas_pdu[2]
-            if ctx.nas_security_active and msg_type not in EXEMPT_UL_MSG_TYPES:
+            if self.auth:
+                if self.auth.unprotect_ul_nas(ctx=ctx, nas_pdu=nas_pdu) is None:
+                    return None, None, None
+            elif not is_plain_nas_allowed(msg_type, NAS_DIR_UPLINK, ctx.nas_security_active):
                 logger.warning(
                     f"AMF: Discarding unprotected UL NAS message 0x{msg_type:02x} while NAS security is active"
                 )
@@ -407,9 +402,9 @@ class AmfN2Server:
                             mnc=self.supported_mnc,
                         )
                     )
-            elif msg_type == 0x5F:  # Security Mode Reject (plain, no prior security context)
+            elif msg_type == 0x5F:  # Security Mode Reject (plain, before security is active)
                 if self.auth:
-                    await self.auth.handle_security_mode_reject(ctx=ctx, nas_pdu=nas_pdu)
+                    self.auth._apply_verified_security_mode_reject(ctx, nas_pdu)
 
             return None, None, None
 

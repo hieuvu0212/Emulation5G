@@ -45,6 +45,7 @@ from emu5g.nas.security import (
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
     SEC_HDR_INTEGRITY_NEW_CTX,
+    is_plain_nas_allowed,
 )
 from emu5g.ue.usim import Usim
 
@@ -448,9 +449,13 @@ class UeNas:
             if msg_type_plain == 0x5D:
                 logger.warning(f"UE {self.ue_id}: Unprotected Security Mode Command rejected (#24)")
                 return self._send_security_mode_reject(cause=24, now_ms=now_ms)
-            if self.nas_security_active and msg_type_plain not in EXEMPT_DL_MSG_TYPES:
+            if not is_plain_nas_allowed(
+                msg_type=msg_type_plain,
+                direction=NAS_DIR_DOWNLINK,
+                security_active=self.nas_security_active,
+            ):
                 logger.warning(
-                    f"UE {self.ue_id}: Discarding unprotected DL NAS message 0x{msg_type_plain:02x} while security is active"
+                    f"UE {self.ue_id}: Discarding unprotected DL NAS message 0x{msg_type_plain:02x} (security_active={self.nas_security_active})"
                 )
                 return None
 
