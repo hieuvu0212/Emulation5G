@@ -95,12 +95,25 @@ class AmfN2Server:
         self._loop = asyncio.get_running_loop()
         if hasattr(self.auth, "_loop"):
             self.auth._loop = self._loop
-        self.server = await asyncio.start_server(self._handle_client, self.ip, self.port)
+        last_err: Optional[Exception] = None
+        for _ in range(10):
+            try:
+                self.server = await asyncio.start_server(self._handle_client, self.ip, self.port)
+                last_err = None
+                break
+            except OSError as exc:
+                last_err = exc
+                await asyncio.sleep(0.05)
+        if last_err is not None:
+            raise last_err
         logger.info(f"AMF N2 server listening on {self.ip}:{self.port}")
 
     async def stop(self) -> None:
         """Stop N2 server and close active connections."""
         self._running = False
+        for ctx in list(self.ue_contexts.values()):
+            if hasattr(self.auth, "_cancel_t3560"):
+                self.auth._cancel_t3560(ctx)
         if self.server:
             self.server.close()
             try:
