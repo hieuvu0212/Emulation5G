@@ -500,8 +500,6 @@ class UeIdleController:
             run_id=self.run_id,
         )
         self.rrc_conn = rrc
-        rrc.ra_response_window_ms = rrc.rach_controller.ra_response_window_ms
-        rrc.preamble_trans_max = rrc.rach_controller.preamble_trans_max
         rrc.start_connection(establishment_cause=establishment_cause)
         return rrc
 

@@ -182,7 +182,6 @@ class UeRrcConnController:
             self.state = STATE_BACKOFF
             self.contention_failed = getattr(self.rach_controller, "contention_failed", False)
             self.had_contention_failure = getattr(self.rach_controller, "had_contention_failure", False)
-            self.preamble_backoff_ms = getattr(self.rach_controller, "preamble_backoff_ms", 0)
         elif new_state == "WAIT_RAR":
             self.state = STATE_WAIT_RAR
         elif new_state == "WAIT_MSG4":

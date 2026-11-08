@@ -372,12 +372,6 @@ class AirProcess:
                 target_ue = ue_id
             elif c_rnti is not None:
                 target_ue = self._crnti_to_ue.get((pci, int(c_rnti)))
-                if not target_ue:
-                    cand = f"ue_{int(c_rnti) % 10}"
-                    if cand in self._entities:
-                        target_ue = cand
-                    elif f"ue_{c_rnti}" in self._entities:
-                        target_ue = f"ue_{c_rnti}"
             if target_ue and target_ue in self._entities:
                 self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
         elif msg_type == "UNICAST":

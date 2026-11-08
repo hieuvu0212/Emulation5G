@@ -73,13 +73,12 @@ class GnbRrcConnController:
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.nas_uplink_queue: list = []
-        self.handle_msg1 = self._handle_msg1
 
     def _handle_air_message(self, msg: dict) -> None:
         """Process messages received over AirClient from Air medium."""
         mtype = msg.get("msg_type")
         if mtype == "PRACH_MSG1":
-            rar = self.handle_msg1(msg) if hasattr(self, "handle_msg1") else self._handle_msg1(msg)
+            rar = self._handle_msg1(msg)
             if self.air_client:
                 self.air_client.send(rar)
         elif mtype == "MSG3_RRC_SETUP_REQ":
