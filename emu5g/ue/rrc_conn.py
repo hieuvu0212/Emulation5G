@@ -261,7 +261,7 @@ class UeRrcConnController:
         msg_type = msg.get("msg_type")
 
         # DL-DCCH (DLInformationTransfer) (Task T2.2 / TS 38.331 §5.3.7)
-        if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE") or msg.get("channel") == "nr-rrc.dl.dcch":
+        if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
             c_rnti = msg.get("c_rnti")
             if self.c_rnti is None or c_rnti is None or c_rnti != self.c_rnti:
                 return  # not for this UE

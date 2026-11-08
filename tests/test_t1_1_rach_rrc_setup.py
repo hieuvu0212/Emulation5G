@@ -1249,6 +1249,11 @@ def test_29_air_dl_dcch_only_from_base_station_of_target_cell():
 
         # UE khác giả DL-DCCH cho ue_1
         net.uas[1].send(_dl_msg("ue_1", 1, c1, b"\x7e\x00FROM_UE2", 20))
+        # UE khác gửi UNICAST mang channel nr-rrc.dl.dcch cho ue_1 (P171, Review 25 §4.1)
+        unicast_fake = dict(_dl_msg("ue_1", 1, c1, b"\x7e\x00FROM_UE2_UNICAST", 24))
+        unicast_fake["msg_type"] = "UNICAST"
+        unicast_fake["target_id"] = "ue_1"
+        net.uas[1].send(unicast_fake)
         # gNB khác cell ghi pci=1 trong bản tin
         net.gnb2_air.send(_dl_msg("ue_1", 1, c1, b"\x7e\x00FROM_GNB2_FAKE_PCI", 21))
         # gNB khác cell, ghi đúng pci của mình (2) nhưng ue_1 thuộc cell pci 1
@@ -1446,6 +1451,12 @@ def test_36_ue_discards_dl_dcch_for_other_c_rnti():
     assert spy.dl == []
     ue.handle_incoming_message(dl(10, b"\x7e\x00MINE"))
     assert spy.dl == [b"\x7e\x00MINE"]
+    # Bỏ bản tin UNICAST mang channel nr-rrc.dl.dcch (P171, Review 25 §4.1)
+    ue.handle_incoming_message({
+        "msg_type": "UNICAST", "channel": "nr-rrc.dl.dcch", "c_rnti": 10,
+        "pdcp_pdu": dl(10, b"\x7e\x00UNICAST")["pdcp_pdu"],
+    })
+    assert spy.dl == [b"\x7e\x00MINE"]
 
 
 def test_37_gnb_without_air_client_raises_on_send():
@@ -1513,3 +1524,34 @@ def test_38_gnb_n2_without_event_loop_logs_error_and_closes_coroutine(caplog):
     assert all(c.cr_frame is None for c in n2.coros), "coroutine phải được đóng"
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 2, [r.getMessage() for r in errors]
+
+
+# ---------------------------------------------------------------------------
+# Review 25 §4.1: UE chỉ nhận DL-DCCH theo msg_type, không theo channel
+# ---------------------------------------------------------------------------
+
+
+def test_39_air_ue_ignores_unicast_with_dl_dcch_channel():
+    """Test 39 (§4.1, P171): UE gửi UNICAST mang channel nr-rrc.dl.dcch cho UE kia -> UeNas không nhận; DL-DCCH thật từ gNB vẫn nhận."""
+    from emu5g.rrc.nr_rrc_dcch import encode_dl_information_transfer
+
+    with _two_connected_ues() as net:
+        ue1, ue2 = net.ues
+        spy1 = _SpyNas()
+        ue1.nas = spy1
+        c1 = ue1.c_rnti
+
+        # UE 2 gửi UNICAST mang channel nr-rrc.dl.dcch tới UE 1 qua AirProcess thật
+        net.uas[1].send({
+            "msg_type": "UNICAST",
+            "target_id": "ue_1",
+            "channel": "nr-rrc.dl.dcch",
+            "c_rnti": c1,
+            "pdcp_pdu": _pdcp_pdu("gnb", encode_dl_information_transfer(dedicated_nas_bytes=b"\x7e\x00GIA_UNICAST"), 30),
+        })
+        time.sleep(0.3)
+        assert spy1.dl == [], f"ue_1 nhận NAS giả qua UNICAST: {spy1.dl}"
+
+        # DL-DCCH thật từ gNB vẫn nhận
+        net.gnb.send_dl_information_transfer(c_rnti=c1, nas_pdu=b"\x7e\x00THAT_GNB")
+        assert wait(lambda: spy1.dl == [b"\x7e\x00THAT_GNB"], 2.0), spy1.dl
