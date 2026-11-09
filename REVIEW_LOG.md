@@ -5664,3 +5664,137 @@ T1.1 đóng. Các task T0.x, T1.x, T2.1, T2.2a/b/c đã đạt. Đợt kế ti�
 - Không viết mã chỉ để probe in "đúng"; probe mâu thuẫn thì ghi vào hồ sơ.
 - Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning`, nguyên văn.
 - Mỗi hành vi mới có test qua `AirProcess`/tiến trình thật khi hành vi đi qua Air hoặc mạng, không chỉ test đơn vị đưa dict vào.
+
+# Review 27 — T2.3 NAS Security Mode (commit 267ca77..1a1166f)
+
+Ngày 2026-11-08. Reviewer chạy lại mọi lệnh. Đợt này chưa có commit hồ sơ: `REVIEW_REQUEST.md` vẫn là hồ sơ Review 25.
+
+## 0. Quy tắc làm việc
+
+- 3 commit: `feat(nas)` → `feat(amf,ue)` → `test(nas)`. Không có commit `docs: ho so nghiem thu T2.3` mà prompt yêu cầu; `REVIEW_REQUEST.md` không đổi.
+- `git diff 267ca77 HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng. Không push. Working tree sạch.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT, thiếu hồ sơ** | Mục 0 |
+| Liêm chính | **ĐẠT** | Không thấy mã viết cho probe (đợt này chưa có probe T2.3 trước đó) |
+| T2.3, phần mật mã | **ĐẠT** | P175: K_AMF (A.7, SUPI chữ số ASCII, ABBA), K_NASint/K_NASenc (A.8, P0 0x02/0x01, 16 byte cuối), MAC 128-NIA2 trên `SQN ‖ bản tin` với COUNT 24 bit, BEARER 0, DIRECTION đúng, SMC hdr 3 không mã hóa, SMC Complete hdr 4 mã hóa NEA2, đều khớp cài đặt độc lập (HMAC-SHA256, CMAC, AES-CTR của `cryptography`) |
+| T2.3, thủ tục | **CHƯA ĐẠT (cao)** | Sau khi kích hoạt bảo mật vẫn nhận bản tin không bảo vệ: Authentication Reject trơn làm USIM mất hiệu lực (P176), AMF nhận Security Mode Reject và Authentication Response trơn (P177). SMC phát lại được UE chấp nhận, NAS COUNT UL về 0 với cùng K_NASenc (P178). Giá trị gõ cứng: SUPI mặc định khi thiếu (P179), Registration Request tự dựng trong container (P180) |
+| T1.1 (mở lại) | **CHƯA ĐẠT (trung bình)** | `test_6` đỏ 2/6 lần: hai UE cùng preamble, cùng slot nhận hai TC-RNTI khác nhau vì `AirProcess` xóa bản ghi PRACH ngay khi gửi RAR (xem 4.4) |
+| T1.2, T2.1, T2.2 | **ĐẠT** | Đột biến cũ như Review 26 |
+| Test ổn định | **CHƯA ĐẠT** | `pytest tests` 3 lần: **1 failed** (`test_6`, 77.45 s), 307 passed (83.89 s), 307 passed (78.73 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 304 passed (51.38 s), 304 passed (49.30 s), **1 failed** (`test_6`, 50.19 s) |
+| Hồ sơ | **CHƯA ĐẠT** | Không có |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t27_probes.py; ...các probe t19–t26 như Review 26
+foreach ($s in 't27','t26','t25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t27_probes.py` (P175–P181), `review/t27_mutations.py` (C1–C18). Output ở `review/out/r27_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **Mật mã (P175):** xem bảng Kết luận. Cài đặt độc lập trong probe tự viết từ TS 33.220 B.2 và TS 33.501 D.3.1, không gọi mã của dự án.
+- **SMC (TS 24.501 §8.2.25):** Selected NAS security algorithms, ngKSI, Replayed UE security capabilities, IMEISV request, Additional 5G security information (RINMR). UE kiểm capabilities (#23), thuật toán (#24, cấm 5G-IA0), MAC; Reject không bảo vệ khi chưa có ngữ cảnh cũ, bảo vệ bằng ngữ cảnh cũ khi có. T3560 cho SMC.
+- **SMC Complete (§8.2.26):** IMEISV (lấy từ `data/subscribers.yaml`), NAS message container chứa Registration Request khi RINMR = 1.
+- **NAS COUNT:** 24 bit, mỗi chiều riêng; SQN 255 → 0 tăng overflow ở cả hai phía; bản tin COUNT đã thấy bị bỏ; MAC so bằng `hmac.compare_digest` trước khi giải mã.
+- **Test:** `test_1` có cài đặt CMAC/AES-CTR độc lập trong test; `test_2` chạy UDM/AUSF/AMF/gNB/Air/UE thật và tshark giải SMC (0x5d).
+- **Probe cũ:** P146–P174 cho cùng kết quả đúng như Review 26 (khác ở UUID, thứ tự UE thắng tranh chấp, C-RNTI cấp).
+- **Đột biến cũ:** t26 2/3 (B3 mã chết), t25 15/16 (A2 tương đương), t24 10/10, t23 10/16 (6 không áp được), t22 17/18 (X15 tương đương), t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 11/12, t02f 13/14, t02g 12/12, t02i 32/34, t02j 16/16, r3 10/10: giống Review 26. Riêng t02h ra 7/7: K7 (tương đương) lần này "bị bắt" bởi 1 test đỏ trong 6, nhiều khả năng là race ở 4.4, không phải K7 hết tương đương.
+
+## 3. Đột biến mới `review/t27_mutations.py`
+
+Chạy trên bản sao với `tests/test_t2_3_nas_security.py` (thêm e2e T2.2 khi đột biến ở đường tích hợp).
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| C1 MAC không gồm SQN | bắt | `test_1` |
+| C2 BEARER = 1 | bắt | `test_1` |
+| C3 SMC Complete (hdr 4) không mã hóa | bắt | `test_1` |
+| C4 bỏ chống phát lại | bắt | `test_4` |
+| C5 bỏ kiểm MAC phía nhận | bắt | `test_3` |
+| C6 SQN 255 → 0 không tăng overflow (gửi) | bắt | `test_4` |
+| C7 bên nhận không ước lượng overflow | bắt | `test_4` |
+| C8 K_NASint P0 0x02 → 0x04 | bắt | `test_1` |
+| C9 K_AMF giữ tiền tố `imsi-` | bắt | `test_1` |
+| C10 UE bỏ kiểm replayed capabilities | bắt | `test_3` |
+| C11 UE chấp nhận 5G-IA0 ở bước kiểm thuật toán | lọt, **tương đương** | `derive_nas_keys` vẫn từ chối NIA0 nên UE vẫn gửi Reject #24 |
+| C12 Reject luôn không bảo vệ | bắt | `test_3` |
+| C13 UE chấp nhận SMC trơn | bắt | `test_3` |
+| C14 UE không gửi IMEISV khi được hỏi | bắt | `test_2` |
+| C15 AMF không chạy T3560 cho SMC | bắt | `test_4` |
+| C16 AMF `handle_security_mode_complete` nhận mọi header type | lọt, gần tương đương | `n2.py` chỉ chuyển header type 4 tới hàm này; gọi thẳng với header type 2 thì không test nào thử (thấp) |
+| C17 SMC (hdr 3) cũng bị mã hóa | bắt | `test_1` |
+| C18 DIRECTION đảo | bắt | `test_1` |
+
+Test bắt 16/18; hai con lọt tương đương hoặc gần tương đương. Bộ test T2.3 giữ tốt phần mật mã và các ca SMC sai; nó không có ca nào cho 4.1, 4.2 dưới đây.
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Bản tin không bảo vệ vẫn được xử lý sau khi bảo mật NAS đã lập (Cao)
+
+- **Vấn đề.** TS 24.501 §4.4.4.2 (UE) và §4.4.4.3 (AMF): khi secure exchange của NAS đã lập, bên nhận không xử lý bản tin 5GMM nào chưa qua kiểm tra toàn vẹn; bản tin không bảo vệ thì bỏ. Danh sách miễn trừ (Authentication request/reject, Identity request, Registration reject...; Registration request, Authentication response, Security mode reject...) chỉ áp dụng **trước** khi secure exchange được lập.
+  - UE (`emu5g/ue/nas.py` ~dòng 450): nhánh header type 0 vẫn cho qua mọi loại trong `EXEMPT_DL_MSG_TYPES` khi `nas_security_active`. P176: đã kích hoạt bảo mật, một Authentication Reject trơn (ai cũng dựng được) làm `usim.is_valid` từ True thành False và UE về `5GMM-DEREGISTERED`: kẻ tấn công trên Air làm UE mất SIM tới khi khởi động lại.
+  - AMF (`emu5g/amf/auth.py` `unprotect_ul_nas`, `emu5g/amf/n2.py` ~dòng 368): cùng kiểu với `EXEMPT_UL_MSG_TYPES`. P177: Security Mode Reject và Authentication Response trơn được nhận sau khi bảo mật đã lập. Authentication Response trơn đi vào `_handle_auth_response_and_smc` và có thể khởi động lại SMC.
+- **File cần sửa.** `emu5g/ue/nas.py`, `emu5g/amf/auth.py`, `emu5g/amf/n2.py`, `emu5g/nas/security.py`, `tests/test_t2_3_nas_security.py`.
+- **Cách code.**
+  1. Một hàm duy nhất quyết định "bản tin trơn này có được xử lý không" (ví dụ trong `security.py`), dùng ở cả UE và AMF: chưa lập secure exchange thì chỉ cho danh sách miễn trừ; đã lập thì không cho bản tin trơn nào. Bỏ kiểm tra lặp ở `n2.py` để chỉ còn một chỗ.
+  2. Ngoại lệ chuẩn cho phép (ví dụ Registration request trơn khi UE mất ngữ cảnh) chưa cần ở T2.3; nếu thêm, ghi rõ điều khoản trong bảng giả định.
+- **Bẫy bảo mật.** Chính là mục này: Authentication Reject trơn là đòn từ chối dịch vụ đã biết.
+- **Bẫy dữ liệu và lỗi.** "Secure exchange đã lập" phía UE là từ lúc UE gửi SMC Complete; phía AMF là từ lúc nhận SMC Complete hợp lệ. Trong khoảng SMC chờ Complete, AMF vẫn nhận Security Mode Reject trơn (đúng chuẩn).
+- **Cách test.** Sau SMC thành công: UE nhận Authentication Reject trơn → bỏ, USIM vẫn hợp lệ; nhận Authentication Request trơn → bỏ. AMF nhận Security Mode Reject trơn, Authentication Response trơn → bỏ, không SMC mới. Trước SMC: các bản tin này vẫn chạy như T2.2 (test cũ giữ).
+- **Xong là khi nào.** P176 USIM vẫn True, P177 "bỏ" cả hai; đột biến trả lại danh sách miễn trừ sau khi lập bảo mật bị test bắt.
+
+### 4.2 SMC phát lại làm NAS COUNT về 0 (Cao)
+
+- **Vấn đề.** UE dựng `NasSecurityContext` mới từ K_SEAF mỗi lần nhận SMC (`emu5g/ue/nas.py` `_handle_security_mode_command`), với bộ đếm và bảng chống phát lại trống. P178: UE đã gửi UL tới NAS COUNT 3; nhận lại đúng SMC cũ (kẻ tấn công ghi lại và phát lại) → UE chấp nhận, gửi SMC Complete mới với SQN 0, NAS COUNT UL về 1. Hệ quả:
+  - Cùng K_NASenc, cùng COUNT với bản tin trước → lặp keystream 128-NEA2 (CTR): XOR hai bản mã ra XOR hai bản rõ.
+  - AMF giữ ngữ cảnh cũ nên bỏ các UL tiếp theo của UE vì COUNT đã thấy: UE bị cắt.
+- **File cần sửa.** `emu5g/ue/nas.py`, `emu5g/amf/auth.py`, `tests/test_t2_3_nas_security.py`.
+- **Cách code.**
+  1. NAS COUNT chỉ về 0 khi có K_AMF mới (sau một lần xác thực mới). UE giữ một ngữ cảnh cho mỗi (ngKSI, K_AMF); SMC tiếp theo cho cùng K_AMF được kiểm bằng bộ đếm DL và bảng chống phát lại của ngữ cảnh đó, nên SMC phát lại (COUNT DL đã thấy) bị bỏ.
+  2. AMF: `initiate_smc` cho một K_AMF đã có ngữ cảnh thì dùng tiếp bộ đếm DL của ngữ cảnh đó, không dựng ngữ cảnh mới với COUNT 0.
+- **Bẫy bảo mật.** Lặp keystream là lỗi mật mã nặng nhất của mã dòng; không thể sửa bằng cách "bỏ SMC nếu đã active" mà vẫn dựng lại ngữ cảnh ở lần sau.
+- **Bẫy dữ liệu và lỗi.** SMC gửi lại do T3560 (AMF chưa nhận Complete) phải có COUNT DL mới, không phải đúng byte cũ, để UE không coi là phát lại; sửa `initiate_smc`/T3560 cho khớp và ghi vào bảng giả định.
+- **Cách test.** SMC thành công, UE gửi 2 UL; đưa lại đúng SMC cũ → UE không trả gì, UL COUNT không đổi. T3560 hết hạn → SMC gửi lại có SQN khác, UE chấp nhận lần đầu nhận được.
+- **Xong là khi nào.** P178: UE bỏ SMC phát lại, UL COUNT giữ 3.
+
+### 4.3 Giá trị gõ cứng thay cho lỗi (Trung bình)
+
+- **Vấn đề.**
+  - `emu5g/amf/auth.py` `initiate_smc`: `derive_k_amf(ctx.k_seaf, ctx.supi or "001010000000001", ...)`. P179: ngữ cảnh thiếu SUPI vẫn ra K_AMF, của một thuê bao cố định.
+  - `emu5g/ue/nas.py` `_handle_security_mode_command`: chưa ghi Registration Request đã gửi thì tự dựng một bản mới (`getattr(self.usim, "supi", "imsi-001010000000001")`, `msin` mặc định `"0000000001"`, `ngksi=7`) rồi gửi trong container. P180: container là bản tự dựng, không phải bản UE đã gửi. RINMR yêu cầu đúng bản Registration Request gốc (TS 24.501 §5.4.2.3).
+  - IMEISV mặc định `"1122334455667701"` ở `Usim` và `UeNas` khi config thiếu.
+- **File cần sửa.** `emu5g/amf/auth.py`, `emu5g/ue/nas.py`, `emu5g/ue/usim.py`.
+- **Cách code.** Thiếu SUPI → raise. Chưa có Registration Request đã gửi mà RINMR = 1 → ghi ERROR và gửi Security Mode Reject #24 (hoặc giải thích phương án khác trong bảng giả định). IMEISV thiếu trong config → raise khi nạp USIM, không mặc định.
+- **Bẫy bảo mật.** Khóa tính trên SUPI sai là khóa của thuê bao khác.
+- **Bẫy dữ liệu và lỗi.** Test đang dựa vào các mặc định này thì sửa test cho truyền giá trị thật.
+- **Cách test.** `initiate_smc` với `supi=None` → raise; UE không có Registration Request đã gửi, SMC RINMR = 1 → Reject #24; USIM thiếu IMEISV → raise.
+- **Xong là khi nào.** P179 raise; P180 không có container tự dựng; P181 không còn chuỗi gõ cứng.
+
+### 4.4 Hai UE cùng preamble, cùng slot nhận hai RAR khác nhau (Trung bình, T1.1)
+
+- **Vấn đề.** `AirProcess._handle_prach_msg1` chuyển ngay mỗi Msg1 cho gNB; `_handle_rar_msg2` gửi RAR cho các UE trong bản ghi `(pci, slot, preamble)` rồi xóa bản ghi. Msg1 thứ hai cùng khóa tới sau khi RAR đầu đã gửi thì tạo bản ghi mới, gNB cấp TC-RNTI mới. `test_6` đỏ 2/6 lần (`assert 10 == 11` ở dòng 314, `review/out/r27_pytest_full_1.txt`, `r27_pytest_fast_3.txt`). Trên vô tuyến thật, các preamble giống nhau trong cùng một RACH occasion là một lần phát hiện, một RAR, bất kể thứ tự tới. Lỗi có từ T0.2b; Review 25 và 26 xanh 6/6 là gặp may, reviewer chưa bắt.
+- **File cần sửa.** `emu5g/radio/air.py`, `tests/test_t0_2b_air_rach.py` hoặc `tests/test_t1_1_rach_rrc_setup.py`.
+- **Cách code.** Giữ bản ghi `(pci, slot, preamble)` tới hết ra-ResponseWindow theo giờ ảo (không xóa khi gửi RAR). Msg1 cùng khóa tới sau RAR: không chuyển cho gNB lần nữa, gửi lại đúng RAR đó cho UE mới. Xóa bản ghi bằng hạn giờ ảo để bảng không phình (giữ ý của T02b-6/P35).
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Không sửa bằng `sleep` trong test hay bằng việc gNB đoán "Msg1 trùng"; sửa ở chỗ mô phỏng RACH occasion.
+- **Cách test.** Qua `AirProcess` thật: UE 1 phát Msg1, chờ RAR tới UE 1, rồi UE 2 phát Msg1 cùng preamble, cùng slot → UE 2 nhận cùng TC-RNTI, gNB chỉ thấy 1 Msg1. `pytest tests` 3 lần xanh.
+- **Xong là khi nào.** Test mới xanh; `test_6` không còn phụ thuộc thứ tự tới.
+
+### 4.5 Hồ sơ (Trung bình)
+
+Viết `REVIEW_REQUEST.md` cho T2.3 như các đợt trước: bảng giả định (định dạng SUPI trong A.7, chọn thuật toán, IMEISV, RINMR...), output nguyên văn 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning`, probe t27 và đột biến t27.
+
+## 5. Đợt việc kế tiếp
+
+Commit theo thứ tự: `fix(nas): bo ban tin tron sau khi lap bao mat` (4.1) → `fix(nas): khong reset NAS COUNT khi SMC phat lai` (4.2) → `fix: bo gia tri go cung T2.3` (4.3) → `fix(air): mot RAR cho moi RACH occasion` (4.4) → `docs: ho so nghiem thu T2.3` (4.5). Không amend.
+
+Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe in "đúng"; probe mâu thuẫn thì ghi vào hồ sơ. Chưa nhận T2.4 khi T2.3 chưa đạt.
