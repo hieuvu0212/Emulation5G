@@ -523,6 +523,22 @@ class AirProcess:
             lambda k=key: self._expire_prach_record(k),
         )
 
+    def _extend_prach_record_expiry(self, key: Tuple[int, int, int]) -> None:
+        """Extend cleanup deadline of key to now + ra_response_window_ms."""
+        if self.clock is None or not hasattr(self.clock, "call_at") or not hasattr(self.clock, "now_ms"):
+            return
+        old_h = self._prach_expiry_handles.pop(key, None)
+        if old_h is not None and hasattr(self.clock, "cancel"):
+            try:
+                self.clock.cancel(old_h)
+            except Exception:
+                pass
+        deadline = int(self.clock.now_ms()) + self.ra_response_window_ms
+        self._prach_expiry_handles[key] = self.clock.call_at(
+            deadline,
+            lambda k=key: self._expire_prach_record(k),
+        )
+
     def _expire_prach_record(self, key: Tuple[int, int, int]) -> None:
         """Remove expired RACH occasion record after ra-ResponseWindow (T02b-6 / P35)."""
         with self._lock:
@@ -549,6 +565,7 @@ class AirProcess:
             if key not in self._prach_records:
                 self._prach_records[key] = []
             self._prach_records[key].append(ue_id)
+            self._schedule_prach_record_expiry(key)
 
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
@@ -588,6 +605,12 @@ class AirProcess:
         with self._lock:
             if key in self._rar_cache:
                 return
+            if key not in self._prach_records:
+                logger.warning(
+                    "AirProcess: Dropping RAR for expired or unknown RACH occasion (pci=%d, slot=%d, rapid=%d)",
+                    pci, slot, rapid,
+                )
+                return
             contending_ues = self._prach_records.get(key, [])
             if tc_rnti is not None:
                 self._tc_rnti_to_ues[(pci, int(tc_rnti))] = list(contending_ues)
@@ -599,7 +622,7 @@ class AirProcess:
 
             if self.clock is not None and hasattr(self.clock, "call_at"):
                 self._rar_cache[key] = dict(msg)
-                self._schedule_prach_record_expiry(key)
+                self._extend_prach_record_expiry(key)
             else:
                 expire_now = True
 

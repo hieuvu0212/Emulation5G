@@ -1378,3 +1378,133 @@ def test_air_one_rar_per_rach_occasion_when_second_msg1_arrives_after_rar():
         g.close()
         air.stop()
         clk.close()
+
+
+def test_air_gnb_duplicate_rar_for_same_occasion_delivered_only_once():
+    """Review 28 §4.3 / D10: If gNB sends two RARs for the same RACH occasion, UE receives only one."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port, clock=clk)
+    air.start()
+
+    grx: List[dict] = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = grx.append
+    g.connect()
+
+    rx: List[dict] = []
+    u = AirClient("ue1", "ue", air_port=port, pci=1, position=(50.0, 0.0))
+    u.on_message_callback = rx.append
+    u.connect()
+    time.sleep(0.05)
+
+    try:
+        # 1. UE sends Msg1 at slot 0, preamble 23
+        u.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 23, "slot": 0})
+        for _ in range(50):
+            if any(m.get("msg_type") == "PRACH_MSG1" for m in grx):
+                break
+            time.sleep(0.01)
+        assert sum(1 for m in grx if m.get("msg_type") == "PRACH_MSG1") == 1
+
+        # 2. gNB sends first RAR for (pci=1, slot=0, rapid=23)
+        g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 23, "tc_rnti": 77})
+        for _ in range(50):
+            if any(m.get("msg_type") == "RAR_MSG2" for m in rx):
+                break
+            time.sleep(0.01)
+        assert sum(1 for m in rx if m.get("msg_type") == "RAR_MSG2") == 1
+
+        # 3. gNB sends second RAR for the SAME occasion
+        g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 23, "tc_rnti": 77})
+        time.sleep(0.05)
+        # Verify UE only received one RAR (mutation D10 caught here)
+        rars = [m for m in rx if m.get("msg_type") == "RAR_MSG2"]
+        assert len(rars) == 1, f"Expected exactly 1 RAR delivered to UE, got {len(rars)}"
+    finally:
+        u.close()
+        g.close()
+        air.stop()
+        clk.close()
+
+
+def test_air_prach_records_expire_without_rar_across_multiple_slots():
+    """Review 28 §4.3: Real AirProcess with Msg1 across multiple slots, no gNB.
+    After ra-ResponseWindow in virtual time, _prach_records and _rar_cache are empty (P184 reaches 0).
+    """
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port, clock=clk)
+    air.start()
+
+    try:
+        u = AirClient("ue1", "ue", air_port=port, pci=1, local_clock=clk)
+        u.connect()
+        time.sleep(0.05)
+
+        # Send Msg1 across multiple slots (slots 0, 10, 20, 30, 40)
+        slots = [0, 10, 20, 30, 40]
+        for s in slots:
+            clk.on_tick(s)
+            u.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 5, "slot": s})
+            time.sleep(0.01)
+
+        time.sleep(0.05)
+        assert len(air._prach_records) > 0, "PRACH records should contain entries for recent slots"
+
+        # Advance virtual clock past ra-ResponseWindow beyond the last slot (40 + 20 + 10 = 70 ms)
+        clk.on_tick(40 + air.ra_response_window_ms + 10)
+        time.sleep(0.05)
+
+        assert len(air._prach_records) == 0, f"Expected empty _prach_records, got {air._prach_records}"
+        assert len(air._rar_cache) == 0, f"Expected empty _rar_cache, got {air._rar_cache}"
+        u.close()
+    finally:
+        air.stop()
+        clk.close()
+
+
+def test_air_rar_dropped_after_prach_record_expired():
+    """Review 28 §4.3: If RAR arrives after PRACH record expired, AirProcess drops it."""
+    clk = LocalClock(timeout_s=1000.0)
+    clk.on_tick(0)
+    port = get_free_port()
+    air = AirProcess(host="127.0.0.1", port=port, clock=clk)
+    air.start()
+
+    grx: List[dict] = []
+    g = AirClient("gnb1", "gnb", air_port=port, pci=1)
+    g.on_message_callback = grx.append
+    g.connect()
+
+    rx: List[dict] = []
+    u = AirClient("ue1", "ue", air_port=port, pci=1, position=(50.0, 0.0))
+    u.on_message_callback = rx.append
+    u.connect()
+    time.sleep(0.05)
+
+    try:
+        u.send({"msg_type": "PRACH_MSG1", "pci": 1, "preamble_index": 23, "slot": 0})
+        for _ in range(50):
+            if any(m.get("msg_type") == "PRACH_MSG1" for m in grx):
+                break
+            time.sleep(0.01)
+
+        # Advance virtual clock past ra-ResponseWindow -> record expires
+        clk.on_tick(air.ra_response_window_ms + 5)
+        assert (1, 0, 23) not in air._prach_records
+
+        # Now gNB sends late RAR
+        g.send({"msg_type": "RAR_MSG2", "pci": 1, "slot": 0, "rapid": 23, "tc_rnti": 77})
+        time.sleep(0.05)
+        # UE should NOT receive late RAR
+        assert not any(m.get("msg_type") == "RAR_MSG2" for m in rx)
+        assert (1, 0, 23) not in air._rar_cache
+    finally:
+        u.close()
+        g.close()
+        air.stop()
+        clk.close()
+
