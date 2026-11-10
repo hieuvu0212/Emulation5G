@@ -305,6 +305,17 @@ class AmfAuthController:
                 logger.warning(f"AMF: T3560 expired 5th time for UE {target.supi or target.amf_ue_ngap_id}; aborting")
                 target.smc_pending = False
                 target.last_smc_plain = None
+                if target.pending_nas_sec_ctx is not None:
+                    target.pending_nas_sec_ctx.unlink_shared_context()
+                target.pending_nas_sec_ctx = None
+                if not target.nas_security_active or target.nas_sec_ctx is None:
+                    target.k_nas_enc = None
+                    target.k_nas_int = None
+                else:
+                    target.k_nas_enc = target.nas_sec_ctx.k_nas_enc
+                    target.k_nas_int = target.nas_sec_ctx.k_nas_int
+                    target.selected_ciph_algo = target.nas_sec_ctx.ciph_algo
+                    target.selected_integ_algo = target.nas_sec_ctx.integ_algo
                 target.state = "5GMM-DEREGISTERED"
                 self._active_ue_auth.pop(target.amf_ue_ngap_id, None)
                 if self.trace_callback:
@@ -537,8 +548,9 @@ class AmfAuthController:
 
         ngksi = ctx.ngksi if 0 <= ctx.ngksi < 7 else 0
         ctx.ngksi = ngksi
-        ctx.selected_ciph_algo = sel_ciph
-        ctx.selected_integ_algo = sel_integ
+        if ctx.nas_sec_ctx is None:
+            ctx.selected_ciph_algo = sel_ciph
+            ctx.selected_integ_algo = sel_integ
 
         ctx_key = (ngksi & 0x07, ctx.k_amf)
         existing_ctx = ctx.sec_ctx_by_key.get(ctx_key)
@@ -547,12 +559,11 @@ class AmfAuthController:
                 existing_ctx = ctx.nas_sec_ctx
 
         if existing_ctx is not None:
-            existing_ctx.update_algorithms(
+            pending_ctx = existing_ctx.create_pending_context(
                 ciph_algo=sel_ciph,
                 integ_algo=sel_integ,
                 allow_nea0=self.allow_nea0,
             )
-            pending_ctx = existing_ctx
         else:
             pending_ctx = NasSecurityContext(
                 k_amf=ctx.k_amf,
@@ -564,8 +575,9 @@ class AmfAuthController:
             )
             ctx.sec_ctx_by_key[ctx_key] = pending_ctx
         ctx.pending_nas_sec_ctx = pending_ctx
-        ctx.k_nas_enc = pending_ctx.k_nas_enc
-        ctx.k_nas_int = pending_ctx.k_nas_int
+        if ctx.nas_sec_ctx is None:
+            ctx.k_nas_enc = pending_ctx.k_nas_enc
+            ctx.k_nas_int = pending_ctx.k_nas_int
 
         replayed_cap = (
             replayed_ue_sec_cap_override
@@ -638,11 +650,16 @@ class AmfAuthController:
         self._cancel_t3560(ctx)
         ctx.smc_pending = False
         ctx.last_smc_plain = None
+        if ctx.pending_nas_sec_ctx is not None:
+            ctx.pending_nas_sec_ctx.unlink_shared_context()
         ctx.nas_sec_ctx = sec_ctx
+        ctx.sec_ctx_by_key[(sec_ctx.ngksi & 0x07, sec_ctx.k_amf)] = sec_ctx
         ctx.pending_nas_sec_ctx = None
         ctx.nas_security_active = True
         ctx.k_nas_enc = sec_ctx.k_nas_enc
         ctx.k_nas_int = sec_ctx.k_nas_int
+        ctx.selected_ciph_algo = sec_ctx.ciph_algo
+        ctx.selected_integ_algo = sec_ctx.integ_algo
 
         if decoded.get("imeisv"):
             ctx.imeisv = decoded["imeisv"]
@@ -673,6 +690,8 @@ class AmfAuthController:
         ctx.last_smc_plain = None
         cause = decoded.get("cause", 24)
         ctx.smc_reject_cause = cause
+        if ctx.pending_nas_sec_ctx is not None:
+            ctx.pending_nas_sec_ctx.unlink_shared_context()
         ctx.pending_nas_sec_ctx = None
         if not ctx.nas_security_active or ctx.nas_sec_ctx is None:
             ctx.k_nas_enc = None
@@ -680,6 +699,8 @@ class AmfAuthController:
         else:
             ctx.k_nas_enc = ctx.nas_sec_ctx.k_nas_enc
             ctx.k_nas_int = ctx.nas_sec_ctx.k_nas_int
+            ctx.selected_ciph_algo = ctx.nas_sec_ctx.ciph_algo
+            ctx.selected_integ_algo = ctx.nas_sec_ctx.integ_algo
 
         logger.warning(f"AMF: UE rejected NAS Security Mode Command with cause #{cause}")
         return {"status": "REJECTED", "cause": cause}

@@ -635,6 +635,43 @@ def test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23()
         finally:
             os.remove(tf_path)
 
+        # -------------------------------------------------------------------
+        # 3f. Second SMC changing ciphering algorithm to 5G-EA0 rejected by UE
+        # (Review 28 §4.2 / P183): AMF must keep existing context (ciph=2),
+        # receive Reject without DISCARDED, and subsequent DL NAS is decrypted correctly.
+        # -------------------------------------------------------------------
+        ue_no_ea0 = UeNas(usim=usim, clock=clock, allow_nea0=False)
+        ue_no_ea0.k_seaf = k_seaf
+        ue_no_ea0.record_registration_request(ue_nas.last_reg_request_pdu)
+        ctx_rekey = AmfUeContext(
+            amf_ue_ngap_id=5,
+            ran_ue_ngap_id=105,
+            supi="imsi-001010000000001",
+            ngksi=0,
+            k_seaf=k_seaf,
+            security_capabilities=dict(ue_no_ea0.sent_ue_sec_cap),
+        )
+        smc1 = await amf_auth.initiate_smc(ctx_rekey, ciph_algo=NAS_ALG_128_NEA2, integ_algo=NAS_ALG_128_NIA2)
+        smcp1 = ue_no_ea0.handle_dl_nas(smc1)
+        assert await amf_auth.handle_security_mode_complete(ctx_rekey, smcp1) is True
+        assert (ctx_rekey.nas_sec_ctx.ciph_algo, ue_no_ea0.nas_sec_ctx.ciph_algo) == (2, 2)
+
+        # Second SMC for same (ngKSI, K_AMF) attempts to switch to 5G-EA0
+        smc2 = await amf_auth.initiate_smc(ctx_rekey, ciph_algo=NAS_ALG_NEA0)
+        rej2 = ue_no_ea0.handle_dl_nas(smc2)
+        assert rej2 is not None
+        res2 = await amf_auth.handle_security_mode_reject(ctx_rekey, rej2)
+        assert res2["status"] == "REJECTED"
+        assert res2["cause"] == 24
+        assert (ctx_rekey.nas_sec_ctx.ciph_algo, ue_no_ea0.nas_sec_ctx.ciph_algo) == (2, 2)
+
+        # Subsequent DL NAS message from AMF must be encrypted with NEA2 and decrypt properly
+        dl_pdu = b"\x7e\x00\x54\x00"
+        dl_wire = amf_auth.protect_dl_nas(ctx_rekey, dl_pdu)
+        assert (dl_wire[1] & 0x0F) == SEC_HDR_INTEGRITY_CIPHERED
+        ue_no_ea0.handle_dl_nas(dl_wire)
+        assert ue_no_ea0.dl_nas_received[-1] == dl_pdu
+
     asyncio.run(_run())
 
 

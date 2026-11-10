@@ -192,6 +192,7 @@ class NasSecurityContext:
             NAS_DIR_UPLINK: set(),
             NAS_DIR_DOWNLINK: set(),
         }
+        self._linked_ctx: Optional["NasSecurityContext"] = None
 
     @classmethod
     def from_k_seaf(
@@ -235,6 +236,42 @@ class NasSecurityContext:
         self.k_nas_enc = k_nas_enc
         self.k_nas_int = k_nas_int
 
+    def create_pending_context(
+        self,
+        ciph_algo: int,
+        integ_algo: int,
+        allow_nea0: Optional[bool] = None,
+    ) -> "NasSecurityContext":
+        """Create a pending security context sharing COUNT counters with this context."""
+        allow = self.allow_nea0 if allow_nea0 is None else allow_nea0
+        pending = NasSecurityContext(
+            k_amf=self.k_amf,
+            ciph_algo=ciph_algo,
+            integ_algo=integ_algo,
+            ngksi=self.ngksi,
+            abba=self.abba,
+            allow_nea0=allow,
+        )
+        pending.ul_overflow = self.ul_overflow
+        pending.ul_sqn = self.ul_sqn
+        pending.dl_overflow = self.dl_overflow
+        pending.dl_sqn = self.dl_sqn
+        pending._rx_overflow = self._rx_overflow
+        pending._rx_last_sqn = self._rx_last_sqn
+        pending._seen_counts = self._seen_counts
+
+        pending._linked_ctx = self
+        self._linked_ctx = pending
+        return pending
+
+    def unlink_shared_context(self) -> None:
+        """Unlink any shared context."""
+        if self._linked_ctx is not None:
+            other = self._linked_ctx
+            self._linked_ctx = None
+            if other._linked_ctx is self:
+                other._linked_ctx = None
+
     @property
     def ul_count(self) -> int:
         """Current 24-bit Uplink NAS COUNT: (ul_overflow << 8) | ul_sqn."""
@@ -246,6 +283,9 @@ class NasSecurityContext:
             raise ValueError(f"NAS COUNT must fit in 24 bits, got {value}")
         self.ul_overflow = (value >> 8) & 0xFFFF
         self.ul_sqn = value & 0xFF
+        if self._linked_ctx is not None:
+            self._linked_ctx.ul_overflow = self.ul_overflow
+            self._linked_ctx.ul_sqn = self.ul_sqn
 
     @property
     def dl_count(self) -> int:
@@ -258,6 +298,9 @@ class NasSecurityContext:
             raise ValueError(f"NAS COUNT must fit in 24 bits, got {value}")
         self.dl_overflow = (value >> 8) & 0xFFFF
         self.dl_sqn = value & 0xFF
+        if self._linked_ctx is not None:
+            self._linked_ctx.dl_overflow = self.dl_overflow
+            self._linked_ctx.dl_sqn = self.dl_sqn
 
     def get_rx_count(self, direction: int) -> int:
         """Return latest accepted 24-bit NAS COUNT for the given receive direction."""
@@ -278,6 +321,11 @@ class NasSecurityContext:
                 self.dl_overflow = (self.dl_overflow + 1) & 0xFFFF
         else:
             raise ValueError(f"Invalid direction: {direction}")
+        if self._linked_ctx is not None:
+            self._linked_ctx.ul_sqn = self.ul_sqn
+            self._linked_ctx.ul_overflow = self.ul_overflow
+            self._linked_ctx.dl_sqn = self.dl_sqn
+            self._linked_ctx.dl_overflow = self.dl_overflow
 
     def protect_nas_pdu(
         self,
