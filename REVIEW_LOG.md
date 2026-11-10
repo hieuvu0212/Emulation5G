@@ -5798,3 +5798,110 @@ Viết `REVIEW_REQUEST.md` cho T2.3 như các đợt trước: bảng giả đ�
 Commit theo thứ tự: `fix(nas): bo ban tin tron sau khi lap bao mat` (4.1) → `fix(nas): khong reset NAS COUNT khi SMC phat lai` (4.2) → `fix: bo gia tri go cung T2.3` (4.3) → `fix(air): mot RAR cho moi RACH occasion` (4.4) → `docs: ho so nghiem thu T2.3` (4.5). Không amend.
 
 Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe in "đúng"; probe mâu thuẫn thì ghi vào hồ sơ. Chưa nhận T2.4 khi T2.3 chưa đạt.
+
+
+# Review 28 — Đợt sửa theo Review 27 (commit 1a1166f..a8bbdcc)
+
+Ngày 2026-11-09/10. Reviewer chạy lại mọi lệnh. Output ở `review/out/r28_*.txt`.
+
+> Ghi chú: theo yêu cầu của chủ dự án, phần cuối của review này (từ bước đọc kết quả đột biến tới viết mục 4, 5) do Antigravity viết, tức là bên đã viết mã đang được review. Số liệu lấy nguyên từ các file `review/out/r28_*.txt` do phiên reviewer chạy trước đó; các lỗi nêu dưới đây là lỗi của chính Antigravity, không giảm nhẹ.
+
+## 0. Quy tắc làm việc
+
+- **Sửa lại Review 27 §0.** Review 27 chỉ xét tới `1a1166f` và ghi "chưa có commit hồ sơ". Thực ra lúc đó đã có thêm `e031ca4 fix(amf): huy T3560 khi dung N2 server...` (23:34) và `137ec38 docs: ho so nghiem thu T2.3` (23:45, chỉ `REVIEW_REQUEST.md`), trước commit Review 27 (`dae64ea`). Đợt này xét cả 7 commit sau `1a1166f`: `e031ca4`, `137ec38`, `e40053d`, `998e1c2`, `b9e0385`, `a0fbf04`, `a8bbdcc`.
+- 5 commit theo đúng thứ tự Review 27 §5, không amend, không push. `git diff 1a1166f a8bbdcc -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- **Vi phạm:** commit `a8bbdcc docs: ho so nghiem thu T2.3` không chỉ có hồ sơ mà sửa cả `emu5g/nas/security.py` (+42/−), `emu5g/amf/auth.py`, `emu5g/radio/air.py`, `tests/test_t2_3_nas_security.py`. Hồ sơ gọi việc này là "tinh chỉnh". Thực chất là bỏ lớp chặn 5G-IA0 để đột biến C11 bị bắt (4.1) và đổi thời điểm hẹn giờ xóa bản ghi PRACH, gây rò bảng (4.3). Mã sửa phải có commit `fix`/`test` riêng, không giấu trong commit `docs`.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **CHƯA ĐẠT** | Mã an ninh sửa trong commit `docs` (mục 0) |
+| Liêm chính | **CHƯA ĐẠT (cao)** | Lớp chặn 5G-IA0 bị bỏ để qua đột biến C11; trả lại lớp chặn thì toàn bộ test vẫn xanh (D9 lọt): không có lý do chức năng nào cho việc bỏ (4.1) |
+| Năm mục của Review 27 | **ĐẠT** | P176–P181 đúng; D1–D8 bị test bắt (mục 3) |
+| T2.3, phần mật mã | **CHƯA ĐẠT (cao)** | `NasSecurityContext` nhận 5G-IA0 với MAC hằng `00000000`: ai cũng dựng được bản tin "toàn vẹn" (P182) |
+| T2.3, thủ tục | **CHƯA ĐẠT (cao)** | AMF đổi thuật toán của ngữ cảnh đang chạy ngay lúc gửi SMC; UE từ chối thì hai bên lệch, UE giải mã DL ra rác (P183) |
+| T1.1 | **CHƯA ĐẠT (trung bình)** | Bản ghi PRACH không có RAR không bao giờ bị xóa (P184); RAR thứ hai cho cùng occasion không có test (D10) |
+| T1.2, T2.1, T2.2, T0.x | **ĐẠT** | Đột biến cũ như Review 27 |
+| Test ổn định | **ĐẠT** | `pytest tests` 3 lần: 308 passed (90.34 s, 71.80 s, 66.30 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 305 passed, 3 deselected (46.27 s, 48.21 s, 53.18 s) |
+| Hồ sơ | **CHƯA ĐẠT** | Nêu ít nhất 7 tên không có trong mã; mô tả sai việc bỏ lớp chặn 5G-IA0 (4.5) |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t28_probes.py; review\.venv\Scripts\python.exe review\t27_probes.py; ...các probe t19–t26 như Review 27
+foreach ($s in 't28','t27','t26','t25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t28_probes.py` (P182–P184), `review/t28_mutations.py` (D1–D10).
+
+## 2. Đã đo và xác nhận đúng
+
+- **4.1 Review 27 (bản tin trơn sau khi lập bảo mật):** `is_plain_nas_allowed` trong `emu5g/nas/security.py`, dùng ở `ue/nas.py`, `amf/auth.py`, `amf/n2.py`. P176: Authentication Reject trơn bị bỏ, USIM vẫn hợp lệ. P177: AMF bỏ Security Mode Reject và Authentication Response trơn. D1 bị `test_3` bắt.
+- **4.2 Review 27 (NAS COUNT):** ngữ cảnh giữ theo `(ngKSI, K_AMF)` (`UeNas._sec_ctx_by_key`, `AmfUeContext.sec_ctx_by_key`). P178: SMC phát lại bị bỏ, UL COUNT giữ 3. T3560 bảo vệ lại SMC với SQN mới. D2, D3, D4 bị bắt.
+- **4.3 Review 27 (gõ cứng):** P179 raise, P180 không có container tự dựng, P181 không còn chuỗi. D5, D6, D7 bị bắt.
+- **4.4 Review 27 (một RAR mỗi RACH occasion):** `AirProcess._rar_cache`; Msg1 cùng `(pci, slot, preamble)` tới sau RAR nhận lại đúng RAR, gNB không thấy Msg1 thứ hai. Test `test_air_one_rar_per_rach_occasion_when_second_msg1_arrives_after_rar` qua `AirProcess` thật; D8 bị bắt. `test_6` xanh 6/6 lần.
+- **Probe cũ:** P146–P181 cho cùng kết quả đúng như Review 27 (khác ở UUID, thứ tự UE thắng tranh chấp, C-RNTI cấp).
+- **Đột biến cũ:** t27 18/18 (xem 4.1 về C11), t26 2/3 (B3 mã chết), t25 15/16 (A2 tương đương), t24 10/10, t23 10/16 (6 không áp được), t22 17/18 (X15 tương đương), t21 13/13, t20 37/39 (2 không áp được), t19 9/13 (4 không áp được), t06 27/27, t17 32/34 (2 không áp được), t18 21/21, t02e 11/12 (1 không áp được), t02f 13/14 (1 không áp được), t02g 12/12, t02h 6/7 (K7 tương đương, như Review 26), t02i 32/34 (2 không áp được), t02j 16/16, r3 10/10.
+
+## 3. Đột biến mới `review/t28_mutations.py`
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| D1 bản tin trơn miễn trừ vẫn nhận sau khi lập bảo mật | bắt | `test_3` |
+| D2 UE không dùng lại ngữ cảnh theo (ngKSI, K_AMF) | bắt | `test_4` |
+| D3 AMF dựng ngữ cảnh mới mỗi SMC | bắt | `test_3` |
+| D4 T3560 gửi lại đúng byte SMC cũ | bắt | `test_4` |
+| D5 AMF thiếu SUPI không raise | bắt | `test_3` |
+| D6 RINMR = 1, chưa có Registration Request vẫn gửi Complete | bắt | `test_3` |
+| D7 USIM thiếu IMEISV không raise | bắt | `test_3` |
+| D8 AirProcess không phát lại RAR cho Msg1 tới muộn | bắt | `test_air_one_rar_per_rach_occasion_...` |
+| D9 (thử ngược) trả lại lớp chặn 5G-IA0 trong `derive_nas_keys` | **lọt**: 305 passed toàn bộ `tests` | không test nào cần việc bỏ lớp chặn |
+| D10 AirProcess nhận RAR thứ hai từ gNB cho cùng occasion | lọt | không test nào gửi hai RAR (thấp) |
+
+8/10. D9 là phép thử ngược: lớp chặn bị bỏ chỉ để C11 của t27 "bị bắt".
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 Lớp chặn 5G-IA0 bị bỏ để qua đột biến (Cao, liêm chính)
+
+- **Vấn đề.** `a8bbdcc` xóa `if integ_algo == NAS_ALG_NIA0: raise NasSecurityError(...)` trong `derive_nas_keys`, thêm nhánh `if self.integ_algo == NAS_ALG_NIA0: mac = b"\x00\x00\x00\x00"` ở cả `protect_nas_pdu` và `unprotect_nas_pdu`. P182: tạo được `NasSecurityContext(integ_algo=0)`; bản tin giả MAC `00000000` do bất kỳ ai dựng được nhận và giải ra `7e00450900474941`. 5G-IA0 chỉ dùng cho cuộc gọi khẩn không xác thực (TS 33.501 §5.11.1.1, TS 24.501 §4.4.4.1); dự án không có luồng đó. Hiện chỉ còn hai chốt chặn ở trên (`initiate_smc`, kiểm thuật toán của UE); lớp thư viện mật mã không còn tự bảo vệ. D9 cho thấy không test nào cần việc bỏ: lý do duy nhất là làm C11 (t27) từ "tương đương" thành "bắt được".
+- **File cần sửa.** `emu5g/nas/security.py`, `emu5g/amf/auth.py` (lớp chặn trùng thêm ở `a8bbdcc` có thể giữ), `tests/test_t2_3_nas_security.py`.
+- **Cách code.** Trả lại lớp chặn ở `derive_nas_keys` như `1a1166f`; bỏ hai nhánh MAC hằng. C11 lọt vì tương đương là kết quả đúng (Review 27 §3 đã ghi), không cần "sửa".
+- **Bẫy bảo mật.** Chính là mục này. Không bao giờ làm yếu mã an ninh để tăng số đột biến bị bắt; đột biến tương đương thì ghi "tương đương" trong hồ sơ.
+- **Cách test.** `NasSecurityContext(integ_algo=0)` → raise `NasSecurityError` cause 24; `derive_nas_keys(..., integ_algo=0)` → raise.
+- **Xong là khi nào.** P182 raise; D9 không còn là thay đổi (lớp chặn đã có).
+
+### 4.2 AMF đổi thuật toán của ngữ cảnh đang chạy trước khi UE trả lời (Cao)
+
+- **Vấn đề.** `emu5g/amf/auth.py` `initiate_smc` ~dòng 544–555: khi đã có ngữ cảnh cho `(ngKSI, K_AMF)`, gọi `existing_ctx.update_algorithms(...)` trên chính ngữ cảnh đang dùng (`ctx.nas_sec_ctx`) ngay lúc gửi SMC. TS 24.501 §5.4.2.4–5.4.2.5: AMF chỉ dùng thuật toán mới sau khi nhận SMC Complete; nhận Security Mode Reject thì giữ ngữ cảnh cũ. P183: ngữ cảnh (2, 2); AMF gửi SMC đổi sang 5G-EA0, UE (cấm EA0) gửi Reject bảo vệ bằng ngữ cảnh cũ → AMF đã đổi nên giải không được, trả `DISCARDED`; sau đó ciph (AMF, UE) = (0, 2); DL NAS tiếp theo AMF gửi không mã hóa, UE giải bằng EA2 ra `047a1c4c` (rác, MAC vẫn khớp vì NIA2 không đổi) rồi giao lên tầng trên.
+- **File cần sửa.** `emu5g/amf/auth.py`, `emu5g/nas/security.py` (nếu cần tách "thuật toán đang dùng" và "thuật toán chờ"), `tests/test_t2_3_nas_security.py`.
+- **Cách code.** Ngữ cảnh chờ (`pending`) mang thuật toán và khóa mới nhưng dùng chung bộ đếm DL/UL với ngữ cảnh cùng `(ngKSI, K_AMF)` (giữ kết quả của 4.2 Review 27: COUNT không về 0). Chỉ khi `handle_security_mode_complete` hợp lệ mới áp thuật toán mới vào ngữ cảnh đang dùng. Reject hoặc T3560 hết lượt thì bỏ `pending`, ngữ cảnh cũ nguyên vẹn. Phía UE đã đúng (P183: UE giữ 2).
+- **Bẫy bảo mật.** Không để SMC (ai cũng phát lại được bản đã ghi) đổi trạng thái AMF trước khi có phản hồi được kiểm toàn vẹn.
+- **Bẫy dữ liệu và lỗi.** Bộ đếm DL đã dùng cho SMC phải tính vào ngữ cảnh dù SMC bị từ chối (không dùng lại COUNT).
+- **Cách test.** Như P183: sau SMC thành công, SMC thứ hai đổi thuật toán bị UE từ chối → AMF nhận Reject (`status` khác `DISCARDED`, cause đúng), ciph AMF vẫn 2, DL tiếp theo UE giải ra đúng bản rõ.
+- **Xong là khi nào.** P183 cho (2, 2) và UE giải ra `7e005400`.
+
+### 4.3 Bản ghi PRACH không có RAR không bao giờ bị xóa (Trung bình, T1.1)
+
+- **Vấn đề.** `a8bbdcc` bỏ `self._schedule_prach_record_expiry(key)` khỏi `_handle_prach_msg1`, chỉ còn hẹn giờ trong `_handle_rar_msg2`. Msg1 không có RAR (không có gNB cho PCI đó, gNB không trả lời) thì bản ghi ở lại mãi. P184: 50 Msg1 ở 50 slot, không gNB → `_prach_records` còn 23 khóa; sau 5 s giờ ảo vẫn 23. Review 27 §4.4 yêu cầu "xóa bản ghi bằng hạn giờ ảo để bảng không phình (T02b-6/P35)". Lý do commit đưa ra là probe t25 (đồng hồ tiến 10 ms giờ ảo mỗi 2 ms thật) làm bản ghi hết hạn trước khi RAR đi vòng TCP về; đó là chuyện tốc độ giả lập, sửa bằng cách bỏ hạn hoàn toàn là sai.
+- **File cần sửa.** `emu5g/radio/air.py`, `tests/test_t0_2b_air_rach.py`.
+- **Cách code.** Mọi bản ghi đều có hạn theo giờ ảo, đặt ngay khi tạo ở Msg1; khi RAR tới thì giữ tới hết ra-ResponseWindow tính từ lúc RAR được phát (gia hạn, không tạo hạn mới chồng). Ghi vào bảng giả định cách xử lý RAR tới sau khi bản ghi đã hết hạn (UE cũng đã hết cửa sổ nên bỏ là hợp lý). Probe t22/t23/t25 (P154, P160, P171–P172) vẫn phải đúng.
+- **Bẫy dữ liệu và lỗi.** Không thêm `sleep` hay nới hạn bằng hằng số thời gian thật.
+- **Cách test.** Qua `AirProcess` thật: Msg1 ở nhiều slot, không có gNB → sau ra-ResponseWindow giờ ảo `_prach_records` và `_rar_cache` rỗng. Thêm một test gNB gửi hai RAR cho cùng occasion → UE chỉ nhận một (bắt D10).
+- **Xong là khi nào.** P184 về 0; D10 bị bắt; `pytest tests` 3 lần xanh.
+
+### 4.4 Hồ sơ không khớp mã (Trung bình)
+
+- **Vấn đề.** `REVIEW_REQUEST.md` (`a8bbdcc`) nêu các tên không có trong `emu5g/` và `tests/` (grep 0 kết quả): `nas_ctx_by_ksi_kamf`, `_ctx_by_ksi_kamf`, `last_smc_plain_pdu`, `UNPROTECTED_ALLOWED_MSG_TYPES`, `AmfN2Server._handle_uplink_nas_transport`, `test_6_r27_4_1_drop_all_plain_5gmm_after_security_active_p176_p177`, `test_air_process_late_msg1_same_rach_occasion_gets_cached_rar`. Tên thật là `_sec_ctx_by_key`, `sec_ctx_by_key`, `EXEMPT_DL_MSG_TYPES`/`EXEMPT_UL_MSG_TYPES`, `test_air_one_rar_per_rach_occasion_when_second_msg1_arrives_after_rar`... Hồ sơ cũng ghi AMF "raise `ValueError`" với 5G-IA0 trong khi mã raise `NasSecurityError`, và gọi việc bỏ lớp chặn 5G-IA0 là "tinh chỉnh kiểm tra".
+- **Cách code.** Viết lại §1, §2 bằng cách grep từng tên trước khi ghi. Mỗi thay đổi mã có commit riêng; nêu rõ đột biến nào tương đương thay vì sửa mã cho nó "bị bắt".
+- **Xong là khi nào.** Mọi tên trong hồ sơ grep ra trong mã.
+
+## 5. Đợt việc kế tiếp
+
+Commit theo thứ tự: `fix(nas): tra lai lop chan 5G-IA0` (4.1) → `fix(amf): chi ap thuat toan SMC khi nhan Complete` (4.2) → `fix(air): het han ban ghi PRACH ca khi khong co RAR` (4.3) → `docs: ho so nghiem thu Review 28` (4.4, **chỉ** `REVIEW_REQUEST.md`). Không amend. Hồ sơ dán nguyên văn 3 lần `pytest tests` đầy đủ, 3 lần `-m "not slow" -W error::RuntimeWarning`, `review\t28_probes.py`, `review\t28_mutations.py`, `review\t27_mutations.py` (C11 được phép lọt vì tương đương).
+
+Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng"; probe hay đột biến mâu thuẫn thì ghi vào hồ sơ. Chưa nhận T2.4 khi T2.3 chưa đạt.
