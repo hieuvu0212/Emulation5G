@@ -67,6 +67,7 @@ from emu5g.nas.security import (
     NAS_DIR_UPLINK,
     NasSecurityContext,
     NasSecurityError,
+    derive_nas_keys,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
     SEC_HDR_INTEGRITY_NEW_CTX,
@@ -513,6 +514,14 @@ def test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23()
         # -------------------------------------------------------------------
         # 3c. Forbidden NIA0, disallowed NEA0, or plain SMC -> Reject #24
         # -------------------------------------------------------------------
+        with pytest.raises(NasSecurityError) as exc_nia0_ctx:
+            NasSecurityContext(k_amf=bytes(32), ciph_algo=0, integ_algo=NAS_ALG_NIA0)
+        assert exc_nia0_ctx.value.cause == 24
+
+        with pytest.raises(NasSecurityError) as exc_nia0_derive:
+            derive_nas_keys(k_amf=bytes(32), ciph_algo=0, integ_algo=NAS_ALG_NIA0)
+        assert exc_nia0_derive.value.cause == 24
+
         with pytest.raises(NasSecurityError):
             await amf_auth.initiate_smc(ctx, integ_algo=NAS_ALG_NIA0)
 
