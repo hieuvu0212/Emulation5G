@@ -95,7 +95,9 @@ class PdcpEntity:
 
         # Security configuration
         self.integrity_enabled: bool = False
-        self.ciphering_enabled: bool = False
+        self._ciphering_enabled: bool = False
+        self.tx_ciphering_enabled: bool = False
+        self.rx_ciphering_enabled: bool = False
         self._key_int: Optional[bytes] = None
         self._key_enc: Optional[bytes] = None
 
@@ -107,12 +109,26 @@ class PdcpEntity:
         self.last_rx_count: int = -1
         self._received_counts: Set[int] = set()
 
+    @property
+    def ciphering_enabled(self) -> bool:
+        """General ciphering status."""
+        return self._ciphering_enabled
+
+    @ciphering_enabled.setter
+    def ciphering_enabled(self, val: bool) -> None:
+        b = bool(val and self._key_enc is not None)
+        self._ciphering_enabled = b
+        self.tx_ciphering_enabled = b
+        self.rx_ciphering_enabled = b
+
     def set_security(
         self,
         key_int: Optional[bytes] = None,
         key_enc: Optional[bytes] = None,
         enable_integrity: bool = True,
         enable_ciphering: bool = True,
+        enable_tx_ciphering: Optional[bool] = None,
+        enable_rx_ciphering: Optional[bool] = None,
     ) -> None:
         """Configure and activate AS security (128-NIA2 / 128-NEA2).
 
@@ -120,7 +136,9 @@ class PdcpEntity:
             key_int: 16-byte integrity key (K_RRCint or K_UPint).
             key_enc: 16-byte ciphering key (K_RRCenc or K_UPenc).
             enable_integrity: Whether to activate integrity protection.
-            enable_ciphering: Whether to activate ciphering.
+            enable_ciphering: Whether to activate ciphering (both directions).
+            enable_tx_ciphering: Optional explicit override for Tx ciphering.
+            enable_rx_ciphering: Optional explicit override for Rx ciphering.
         """
         if key_int is not None:
             if not isinstance(key_int, (bytes, bytearray)) or len(key_int) != 16:
@@ -132,7 +150,16 @@ class PdcpEntity:
             self._key_enc = bytes(key_enc)
 
         self.integrity_enabled = bool(enable_integrity and self._key_int is not None)
-        self.ciphering_enabled = bool(enable_ciphering and self._key_enc is not None)
+        self._ciphering_enabled = bool(enable_ciphering and self._key_enc is not None)
+        if enable_tx_ciphering is not None:
+            self.tx_ciphering_enabled = bool(enable_tx_ciphering and self._key_enc is not None)
+        else:
+            self.tx_ciphering_enabled = self._ciphering_enabled
+
+        if enable_rx_ciphering is not None:
+            self.rx_ciphering_enabled = bool(enable_rx_ciphering and self._key_enc is not None)
+        else:
+            self.rx_ciphering_enabled = self._ciphering_enabled
 
     @property
     def current_tx_count(self) -> int:
@@ -184,7 +211,7 @@ class PdcpEntity:
             # Ciphering (TS 38.323 §5.8):
             # Ciphering applies to Data + MAC-I (Header is NOT ciphered)
             payload_to_cipher = sdu_bytes + mac_i
-            if self.ciphering_enabled:
+            if self.tx_ciphering_enabled:
                 if self._key_enc is None:
                     raise RuntimeError("Ciphering enabled but no key_enc configured")
                 ciphered_payload = compute_nea2(
@@ -208,7 +235,7 @@ class PdcpEntity:
             header = struct.pack(">H", w)
 
             # DRBs: ciphering applies to SDU directly
-            if self.ciphering_enabled:
+            if self.tx_ciphering_enabled:
                 if self._key_enc is None:
                     raise RuntimeError("Ciphering enabled but no key_enc configured")
                 ciphered_sdu = compute_nea2(
@@ -268,7 +295,7 @@ class PdcpEntity:
 
             # Deciphering: Decipher Data + MAC-I (header is not ciphered)
             raw_payload = pdu_bytes[2:]
-            if self.ciphering_enabled:
+            if self.rx_ciphering_enabled:
                 if self._key_enc is None:
                     raise RuntimeError("Ciphering enabled but no key_enc configured")
                 deciphered = compute_nea2(
@@ -327,7 +354,7 @@ class PdcpEntity:
                 )
 
             raw_sdu = pdu_bytes[2:]
-            if self.ciphering_enabled:
+            if self.rx_ciphering_enabled:
                 if self._key_enc is None:
                     raise RuntimeError("Ciphering enabled but no key_enc configured")
                 sdu = compute_nea2(
