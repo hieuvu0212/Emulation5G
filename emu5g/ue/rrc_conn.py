@@ -73,8 +73,10 @@ class UeRrcConnController:
         usim: Optional[Any] = None,
         nas: Optional[Any] = None,
         air_client: Optional[AirClient] = None,
+        require_ciphering: bool = False,
     ):
         self.ue_id = ue_id
+        self.require_ciphering = require_ciphering
         self.clock = clock
         self.pci = pci
         self.t300_ms = parse_t300_ms(t300_ms)
