@@ -5905,3 +5905,97 @@ Script mới: `review/t28_probes.py` (P182–P184), `review/t28_mutations.py` (D
 Commit theo thứ tự: `fix(nas): tra lai lop chan 5G-IA0` (4.1) → `fix(amf): chi ap thuat toan SMC khi nhan Complete` (4.2) → `fix(air): het han ban ghi PRACH ca khi khong co RAR` (4.3) → `docs: ho so nghiem thu Review 28` (4.4, **chỉ** `REVIEW_REQUEST.md`). Không amend. Hồ sơ dán nguyên văn 3 lần `pytest tests` đầy đủ, 3 lần `-m "not slow" -W error::RuntimeWarning`, `review\t28_probes.py`, `review\t28_mutations.py`, `review\t27_mutations.py` (C11 được phép lọt vì tương đương).
 
 Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng"; probe hay đột biến mâu thuẫn thì ghi vào hồ sơ. Chưa nhận T2.4 khi T2.3 chưa đạt.
+
+# Review 29 — Đợt sửa theo Review 28 (commit 4b8103e..e1dbc6c)
+
+Ngày 2026-11-10. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc, và về Review 28
+
+- Review 28 có phần cuối do Antigravity viết theo yêu cầu của chủ dự án (phiên reviewer bị ngắt). Reviewer đã đối chiếu với bản nháp của mình: kết luận và bốn mục Phải sửa (5G-IA0, AMF đổi thuật toán trước Complete, bản ghi PRACH không hết hạn, hồ sơ nêu tên không có) khớp; bản do Antigravity viết còn nặng tay hơn ở T1.1. Không cần sửa Review 28.
+- Đợt này 4 commit đúng thứ tự Review 28 §5, không amend, không push. `git diff 4b8103e e1dbc6c -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng. Commit `docs:` chỉ chứa `REVIEW_REQUEST.md`.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Lớp chặn 5G-IA0 trả lại, bỏ nhánh MAC `00000000`; C11 lại tương đương và hồ sơ ghi đúng như vậy |
+| T2.3 | **ĐẠT, còn test (trung bình)** | P182 raise; P183 sau Reject (AMF, UE) = (2, 2), DL tiếp theo UE giải ra `7e005400`; P175–P181 như Review 28; E4 bị bắt; phần dùng chung bộ đếm giữa ngữ cảnh chờ và ngữ cảnh đang chạy chưa có test giữ (E2, E3 lọt, 4.2) |
+| T1.1 | **CHƯA ĐẠT (trung bình)** | P184 về 0 sau ra-ResponseWindow (đúng). Nhưng `test_6` đỏ 4/6 lần vì test chạy giờ ảo nhanh hơn bản tin đi (4.1) |
+| T1.2, T2.1, T2.2, T0.x | **ĐẠT** | Đột biến cũ như Review 28 |
+| Test ổn định | **CHƯA ĐẠT** | `pytest tests` 3 lần: **1 failed** (106.09 s), **1 failed** (72.07 s), **1 failed** (78.22 s), đều `test_6`. `-m "not slow" -W error::RuntimeWarning` 3 lần: 308 passed (71.23 s), 308 passed (53.40 s), **1 failed** `test_6` (54.37 s). Hồ sơ khai 3/3 xanh cả hai kiểu chạy |
+| Hồ sơ | **ĐẠT, một chỗ lệch** | 36 tên trong hồ sơ đều có trong mã; số pytest khác lần reviewer chạy (4.1) |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t28_probes.py; ...\t27_probes.py; ...các probe t19–t26
+foreach ($s in 't29','t28','t27','t26','t25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t29_mutations.py` (E1–E8). Ngày chạy thực tế 2026-11-10/11 (phiên reviewer bị ngắt một lần giữa chừng; số liệu lấy từ `review/out/r29_*.txt`). Output ở `review/out/r29_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **5G-IA0 (Review 28 §4.1):** `derive_nas_keys` raise lại với 5G-IA0; `protect_nas_pdu`/`unprotect_nas_pdu` luôn tính 128-NIA2. P182 raise. Kiểm tra ở `initiate_smc` giữ thêm.
+- **AMF chỉ áp thuật toán khi nhận Complete (Review 28 §4.2):** `create_pending_context` tạo ngữ cảnh chờ mang thuật toán mới, dùng chung bảng chống phát lại và đồng bộ bộ đếm gửi với ngữ cảnh đang chạy; `unlink_shared_context` khi Complete, Reject, hoặc T3560 hết lần 5. P183: Reject #24 được nhận (`REJECTED`), (AMF, UE) giữ (2, 2), DL tiếp theo giải đúng.
+- **PRACH (Review 28 §4.3):** hẹn xóa từ lúc nhận Msg1, gia hạn khi RAR tới; RAR cho occasion đã hết hạn bị bỏ kèm WARNING. P184: 50 Msg1 không RAR → còn 1 khóa ngay sau, 0 sau 5 s giờ ảo.
+- **P175–P181** như Review 28.
+- **Probe cũ:** t19–t26 chạy hết, exit 0, kết quả như Review 28.
+- **Đột biến cũ:** t28 9/10 (D9 không áp được vì lớp chặn đã trả lại: đúng), t27 17/18 (C11 lại tương đương), t26 3/3 (B3 "bị bắt" bởi một lần `test_6` đỏ, không thật), t25 15/16, t24 10/10, t23 10/16, t22 17/18, t21 13/13, t20 37/39, t19 9/13, t06 27/27, t18 21/21, t02f 13/14, t02g 12/12, t02h 6/7, t02i 32/34, t02j 16/16, r3 10/10. Khác Review 28: t17 31/34 (S5 "bỏ khóa pycrate" lọt lần này; test bắt S5 là test tranh chấp luồng, bắt theo xác suất, Review 25–28 đều bắt), t02e 10/12 (H11 không áp được vì `air.py` đổi chuỗi; không phải lỗi).
+
+## 3. Đột biến mới `review/t29_mutations.py`
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| E1 bỏ lớp chặn 5G-IA0 trong `derive_nas_keys` | lọt, **tương đương** | Kiểm tra kế tiếp `integ_algo != NAS_ALG_128_NIA2` vẫn raise; `test_3` dòng 518 có thử `NasSecurityContext(integ_algo=NIA0)` |
+| E2 ngữ cảnh chờ dùng bảng chống phát lại riêng (rỗng) | **lọt** | Không test phát lại một bản tin UL đã nhận dưới ngữ cảnh cũ sau khi ngữ cảnh chờ được kích hoạt (4.2) |
+| E3 ngữ cảnh đang chạy gửi bản tin không đồng bộ COUNT sang ngữ cảnh chờ | **lọt** | Không test AMF gửi DL bằng ngữ cảnh đang chạy trong lúc SMC chờ, rồi Complete tới (4.2) |
+| E4 AMF áp thuật toán ngay khi gửi SMC | bắt | `test_3` |
+| E5 không hẹn xóa bản ghi PRACH khi nhận Msg1 | bắt | `test_air_prach_records_expire_without_rar_across_multiple_slots` |
+| E6 nhận RAR cho occasion đã hết hạn | bắt | `test_air_rar_dropped_after_prach_record_expired` |
+| E7 T3560 hết lần 5 không bỏ ngữ cảnh chờ | **lọt** | Không test trạng thái sau khi T3560 hủy SMC (4.2) |
+| E8 Reject không trả `selected_ciph_algo` về ngữ cảnh cũ | lọt, tương đương | Không mã nào đọc `selected_ciph_algo`/`selected_integ_algo` (trường chết, dọn khi tiện) |
+
+Test bắt 3/8; trên đột biến thật (bỏ E1, E8) 3/6.
+
+## 4. Phải sửa (xếp theo mức nặng)
+
+### 4.1 `test_6` chạy giờ ảo nhanh hơn bản tin đi (Trung bình, T1.1)
+
+- **Vấn đề.** `tests/test_t1_1_rach_rrc_setup.py::test_6` đẩy `LocalClock` 10 ms ảo sau mỗi 2 ms thật (`for t in range(10, 3000, 10): clock.on_tick(t); time.sleep(0.002)`). Msg1 → AirProcess → gNB → RAR → AirProcess đi qua 4 lần socket; khi máy bận, RAR tới `AirProcess` sau khi giờ ảo đã qua ra-ResponseWindow (10 ms) của Msg1. Từ `04c7f20`, `AirProcess` bỏ RAR đó (đúng mô hình: UE cũng đã hết cửa sổ). Ba lần đỏ có 8–9 dòng `Dropping RAR for expired or unknown RACH occasion` mỗi lần (`review/out/r29_pytest_full_1.txt` dòng 66–73), UE thua phát lại tới `preambleTransMax`, test báo "Both UEs must reach RRC_CONNECTED". 4/6 lần chạy đỏ trên máy reviewer; hồ sơ khai 6/6 xanh.
+- **File cần sửa.** `tests/test_t1_1_rach_rrc_setup.py` (và mọi test khác đẩy giờ ảo theo vòng `sleep` cố định qua `AirProcess` thật: grep `time.sleep(0.002)` / `on_tick` trong vòng lặp).
+- **Cách code.** Giờ ảo chỉ đi tiếp khi không còn bản tin đang bay cho bước hiện tại. Cách đơn giản: trong vòng tick, trước mỗi `on_tick`, chờ có hạn (ví dụ tối đa 0.5 s thật) cho tới khi không UE nào ở `WAIT_RAR`/`WAIT_MSG4` mà chưa nhận được bản tin trả lời đang chờ; hoặc dùng cơ chế gate/grant của SimClock T0.2a nếu hợp hơn. Không nới `ra_response_window_ms`, không bỏ kiểm hết hạn ở `AirProcess` để test xanh.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.** Không thay bằng `sleep` dài hơn: chỉ đẩy xác suất xuống, không bỏ được race.
+- **Cách test.** `pytest tests` 3 lần liên tiếp và chạy riêng `test_6` 20 lần, đều xanh, khi máy đang chạy thêm một tiến trình nặng (ví dụ chạy song song một bộ đột biến); dán số lần.
+- **Xong là khi nào.** `test_6` 20/20; không còn dòng `Dropping RAR` trong log của `test_6`.
+
+### 4.2 Test cho ngữ cảnh chờ dùng chung bộ đếm (Trung bình)
+
+- **Vấn đề.** `create_pending_context` dùng chung `_rx_overflow`, `_rx_last_sqn`, `_seen_counts` (theo tham chiếu) và đồng bộ bộ đếm gửi qua `_linked_ctx`. Đây là phần giữ cho NAS COUNT không lặp khi đổi thuật toán, nhưng không test nào giữ: E2 (bảng chống phát lại riêng) và E3 (không đồng bộ bộ đếm gửi) lọt. Nếu E3 xảy ra: AMF gửi DL bằng ngữ cảnh đang chạy trong lúc SMC chờ, rồi Complete tới, ngữ cảnh mới dùng lại COUNT DL đã dùng. E7 (T3560 hủy SMC mà ngữ cảnh chờ còn treo) cũng lọt.
+- **File cần sửa.** `tests/test_t2_3_nas_security.py`.
+- **Cách code.** Chỉ thêm test, không đổi mã sản phẩm.
+- **Bẫy bảo mật.** Lặp COUNT với cùng K_NASint/K_NASenc (khóa NEA2 đổi theo thuật toán, nhưng K_NASint thì không).
+- **Bẫy dữ liệu và lỗi.** Không.
+- **Cách test.**
+  - SMC thứ hai đang chờ; AMF gửi 2 DL bằng ngữ cảnh đang chạy; UE trả Complete; DL kế tiếp bằng ngữ cảnh mới có COUNT lớn hơn mọi COUNT đã dùng (bắt E3).
+  - UE gửi UL A dưới ngữ cảnh cũ; SMC đổi thuật toán, Complete; phát lại đúng byte UL A → AMF bỏ (bắt E2).
+  - T3560 hết lần 5 → `pending_nas_sec_ctx is None`, ngữ cảnh đang chạy không đổi (bắt E7).
+- **Xong là khi nào.** E2, E3, E7 bị bắt.
+
+### 4.3 Hồ sơ khai pytest xanh (Thấp)
+
+Hồ sơ dán 3 lần 311 passed và 3 lần 308 passed. Trên máy reviewer `test_6` đỏ 4/6. Khi lặp lại số liệu, chạy thêm một lần lúc máy bận và ghi cả số lần đỏ nếu có; không chọn những lần xanh.
+
+## 5. Đợt việc kế tiếp
+
+Commit: `test(rrc): test_6 chi day gio ao khi khong con ban tin dang bay` (4.1) → `test(nas): ngu canh cho dung chung bo dem` (4.2) → `docs: ho so nghiem thu Review 29`. Không amend.
+
+Khi 4.1 và 4.2 đạt, T1.1 và T2.3 đóng; đợt kế tiếp nhận T2.4 (InitialContextSetupRequest và AS Security Mode) theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.
+
+Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng"; đột biến tương đương thì ghi là tương đương.
