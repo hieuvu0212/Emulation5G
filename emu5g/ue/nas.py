@@ -107,6 +107,7 @@ class UeNas:
         self.last_reg_request_pdu: Optional[bytes] = None
         self.last_rx_nas: Optional[bytes] = None
         self.last_smc_reject_cause: Optional[int] = None
+        self.last_tx_ul_count: int = 0
         self.dl_nas_received: List[bytes] = []
         if loop is None:
             try:
@@ -413,6 +414,7 @@ class UeNas:
             sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
             direction=NAS_DIR_UPLINK,
         )
+        self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
 
         if self.trace_callback:
             ev_cp = make_trace_event(

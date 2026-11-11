@@ -71,6 +71,7 @@ class GnbN2Client:
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
         self.dl_nas_callback = dl_nas_callback
+        self.initial_context_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
 
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
@@ -357,6 +358,21 @@ class GnbN2Client:
                     )
                     if self.dl_nas_callback and c_rnti:
                         self.dl_nas_callback(c_rnti, nas_pdu)
+
+                elif msg_name == "InitialContextSetupRequest":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    if ran_ue_id is not None and amf_ue_id is not None:
+                        self.ran_id_to_amf_id[ran_ue_id] = amf_ue_id
+                        self.amf_id_to_ran_id[amf_ue_id] = ran_ue_id
+
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    logger.info(
+                        f"gNB {self.gnb_id}: Received InitialContextSetupRequest for "
+                        f"RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x}), AMF-UE-NGAP-ID={amf_ue_id}"
+                    )
+                    if self.initial_context_setup_callback and c_rnti:
+                        self.initial_context_setup_callback(c_rnti, msg)
 
         except asyncio.CancelledError:
             pass

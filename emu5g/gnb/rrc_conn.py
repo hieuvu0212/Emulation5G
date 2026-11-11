@@ -26,10 +26,14 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_reject,
     encode_rrc_setup,
 )
+from emu5g.crypto.kdf import derive_k_rrc_enc, derive_k_rrc_int
 from emu5g.rrc.nr_rrc_dcch import (
+    decode_rrc_security_mode_complete,
+    decode_rrc_security_mode_failure,
     decode_rrc_setup_complete,
     decode_ul_information_transfer,
     encode_dl_information_transfer,
+    encode_rrc_security_mode_command,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,6 +55,7 @@ class GnbRrcConnController:
         send_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         air_client: Optional[Any] = None,
         bi: Optional[int] = None,
+        require_ciphering: bool = True,
     ):
         self.cell_id = cell_id
         self.clock = clock
@@ -63,12 +68,14 @@ class GnbRrcConnController:
         self.send_callback = send_callback
         self.air_client = air_client
         self.bi = bi
+        self.require_ciphering = require_ciphering
 
         if self.air_client is not None:
             self.air_client.on_message_callback = self._handle_air_message
 
         if self.n2_client is not None:
             self.n2_client.dl_nas_callback = self.send_dl_information_transfer
+            self.n2_client.initial_context_setup_callback = self.handle_initial_context_setup_request
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
@@ -288,6 +295,124 @@ class GnbRrcConnController:
 
         return pdcp_pdu
 
+    def handle_initial_context_setup_request(self, c_rnti: int, msg: Dict[str, Any]) -> None:
+        """Handle incoming NGAP InitialContextSetupRequest from AMF (TS 38.413 §8.3.1).
+
+        1. Extracts K_gNB, AllowedNSSAI, and UESecurityCapabilities.
+        2. Selects ciphering and integrity algorithms:
+           - Requires encryption if require_ciphering is True (no NEA0 allowed).
+           - Derives K_RRCint and K_RRCenc (TS 33.501 Annex A.8).
+        3. Configures SRB1 PDCP integrity protection (ciphering remains inactive for SMC).
+        4. Transmits RRC SecurityModeCommand over SRB1 (protected by integrity only, NOT ciphered).
+        5. Activates DL ciphering on SRB1 PDCP after transmission.
+        6. Retains optional NAS-PDU (not sent yet in T2.4; Registration Accept sent in T2.5b).
+        """
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            logger.warning(f"gNB {self.cell_id}: No UE context for C-RNTI=0x{c_rnti:04x}; cannot process InitialContextSetupRequest")
+            return
+
+        named_ies = msg.get("named_ies", {})
+        k_gnb = named_ies.get("security_key")
+        if not k_gnb or not isinstance(k_gnb, (bytes, bytearray)) or len(k_gnb) != 32:
+            logger.warning(f"gNB {self.cell_id}: Invalid or missing SecurityKey in InitialContextSetupRequest")
+            return
+
+        # Store optional NAS-PDU if present (gNB retains it; forwarded later in T2.5b)
+        if named_ies.get("nas_pdu"):
+            ctx["nas_pdu"] = named_ies["nas_pdu"]
+
+        # Algorithm selection
+        ue_sec_cap = named_ies.get("ue_security_capabilities", {})
+        nr_enc_tuple = ue_sec_cap.get("nRencryptionAlgorithms", (0xE000, 16))
+        nr_int_tuple = ue_sec_cap.get("nRintegrityProtectionAlgorithms", (0xE000, 16))
+        nr_enc_val = nr_enc_tuple[0] if isinstance(nr_enc_tuple, tuple) else nr_enc_tuple
+        nr_int_val = nr_int_tuple[0] if isinstance(nr_int_tuple, tuple) else nr_int_tuple
+
+        # Integrity algorithm selection
+        if nr_int_val & 0x2000:
+            selected_integ = "nia2"
+            alg_id_int = 2
+        elif nr_int_val & 0x4000:
+            selected_integ = "nia1"
+            alg_id_int = 1
+        else:
+            logger.warning(f"gNB {self.cell_id}: UE does not support NIA1 or NIA2; cannot activate AS security")
+            return
+
+        # Ciphering algorithm selection (no NEA0 allowed when ciphering is required)
+        if nr_enc_val & 0x2000:
+            selected_ciph = "nea2"
+            alg_id_enc = 2
+        elif nr_enc_val & 0x4000:
+            selected_ciph = "nea1"
+            alg_id_enc = 1
+        elif (nr_enc_val & 0x8000) and not self.require_ciphering:
+            selected_ciph = "nea0"
+            alg_id_enc = 0
+        else:
+            logger.warning(f"gNB {self.cell_id}: UE does not support required ciphering algorithm; rejecting AS security")
+            return
+
+        # Key derivation per TS 33.501 Annex A.8
+        k_rrc_int = derive_k_rrc_int(k_gnb, algorithm_id=alg_id_int)
+        k_rrc_enc = derive_k_rrc_enc(k_gnb, algorithm_id=alg_id_enc)
+
+        ctx["k_rrc_int"] = k_rrc_int
+        ctx["k_rrc_enc"] = k_rrc_enc
+        ctx["as_ciph_algo"] = selected_ciph
+        ctx["as_integ_algo"] = selected_integ
+
+        # Configure SRB1 PDCP with integrity protection (ciphering remains disabled for SMC)
+        srb1_pdcp: PdcpEntity = ctx["srb1_pdcp"]
+        srb1_pdcp.set_security(
+            key_int=k_rrc_int,
+            key_enc=k_rrc_enc,
+            enable_integrity=True,
+            enable_ciphering=False,
+            enable_tx_ciphering=False,
+            enable_rx_ciphering=False,
+        )
+
+        # Build and send RRC SecurityModeCommand
+        smc_rrc = encode_rrc_security_mode_command(
+            tx_id=1,
+            ciphering_algorithm=selected_ciph,
+            integrity_algorithm=selected_integ,
+        )
+        pdcp_pdu = srb1_pdcp.send(smc_rrc)
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "c_rnti": c_rnti,
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
+
+        # TS 38.331 §5.3.4.2: Enable DL ciphering on SRB1 after sending SecurityModeCommand
+        srb1_pdcp.tx_ciphering_enabled = True
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst=f"UE#{c_rnti}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.dl.dcch",
+                name="SecurityModeCommand",
+                kind="msg",
+                raw_hex=smc_rrc.hex(),
+                plain_hex=smc_rrc.hex(),
+            )
+            self.trace_callback(ev)
+
+        logger.info(
+            f"gNB {self.cell_id}: Sent SecurityModeCommand to C-RNTI=0x{c_rnti:04x} "
+            f"(ciph={selected_ciph}, integ={selected_integ}). DL ciphering activated."
+        )
+
     def handle_ul_dcch(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming UL-DCCH message (e.g. RRCSetupComplete) from UE over SRB1.
         
@@ -402,7 +527,35 @@ class GnbRrcConnController:
         except Exception:
             pass
 
-        # 2. Try decoding as ULInformationTransfer
+        # 2. Try decoding as SecurityModeComplete
+        try:
+            decoded_smc_comp = decode_rrc_security_mode_complete(rrc_bytes)
+            logger.info(f"gNB {self.cell_id}: Received SecurityModeComplete from C-RNTI=0x{c_rnti:04x}")
+            # TS 38.331 §5.3.4.3: Activate UL deciphering on SRB1 PDCP after verifying Complete
+            srb1_pdcp.rx_ciphering_enabled = True
+            ctx["as_security_active"] = True
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "message_type": "securityModeComplete",
+            }
+        except Exception:
+            pass
+
+        # 3. Try decoding as SecurityModeFailure
+        try:
+            decoded_smc_fail = decode_rrc_security_mode_failure(rrc_bytes)
+            logger.warning(f"gNB {self.cell_id}: Received SecurityModeFailure from C-RNTI=0x{c_rnti:04x}")
+            ctx["as_security_failed"] = True
+            return {
+                "status": "FAILURE",
+                "c_rnti": c_rnti,
+                "message_type": "securityModeFailure",
+            }
+        except Exception:
+            pass
+
+        # 4. Try decoding as ULInformationTransfer
         try:
             decoded_ul = decode_ul_information_transfer(rrc_bytes)
             dedicated_nas = decoded_ul.get("dedicated_nas_bytes", b"")
