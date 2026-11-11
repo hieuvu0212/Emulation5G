@@ -5999,3 +5999,72 @@ Commit: `test(rrc): test_6 chi day gio ao khi khong con ban tin dang bay` (4.1) 
 Khi 4.1 và 4.2 đạt, T1.1 và T2.3 đóng; đợt kế tiếp nhận T2.4 (InitialContextSetupRequest và AS Security Mode) theo `review/HUONG_DAN_TASK_TIEP_THEO.md`.
 
 Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng"; đột biến tương đương thì ghi là tương đương.
+
+# Review 30 — Đợt sửa theo Review 29 (commit 01efdc3..c076b3a)
+
+Ngày 2026-11-11. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 3 commit đúng thứ tự Review 29 §5, không amend, không push. Hai commit đầu chỉ sửa `tests/`, commit `docs:` chỉ sửa `REVIEW_REQUEST.md`. `git diff 01efdc3 HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Không đổi mã sản phẩm (`emu5g/`), đúng như Review 29 yêu cầu cho 4.2.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Không mã sản phẩm nào đổi; hồ sơ khai cả lần chạy đỏ trước khi nới hạn chờ (18/20) |
+| T1.1 | **ĐẠT — đóng task** | `test_6` chỉ đẩy giờ ảo khi không UE nào còn ở `WAIT_RAR`/`WAIT_MSG4`; pytest 6/6 xanh; chạy riêng 20 lần trong lúc `t29_mutations.py` chạy song song: 19/20 xanh, 0/20 có `Dropping RAR` |
+| T2.3 | **ĐẠT — đóng task** | Test mới giữ ngữ cảnh chờ: `t29_mutations.py` 6/8, E2, E3, E7 nay bị bắt; E1, E8 tương đương như Review 29 đã ghi |
+| T1.2, T2.1, T2.2, T0.x | **ĐẠT** | Đột biến cũ như Review 29 |
+| Test ổn định | **ĐẠT** | `pytest tests` 3 lần: 311 passed (82.09 s, 69.59 s, 79.38 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 308 passed (59.08 s, 67.14 s, 53.38 s) |
+| Hồ sơ | **ĐẠT** | Khớp lần reviewer chạy |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+# test_6 20 lần, chạy song song với review\t29_mutations.py để máy bận
+review\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_t1_1_rach_rrc_setup.py::test_6_contention_between_two_ues
+review\.venv\Scripts\python.exe review\t28_probes.py; ...các probe t19–t27
+foreach ($s in 't29','t28','t27','t26','t25','t24','t23','t22','t21','t20','t19','t06','t17','t18','t02e','t02f','t02g','t02h','t02i','t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Không có script mới. Output ở `review/out/r30_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **`test_6` (Review 29 §4.1):** `_in_flight()` coi UE ở `WAIT_RAR`/`WAIT_MSG4` (RRC hoặc MAC) là còn bản tin đang bay; trước và sau mỗi `on_tick` chờ tối đa 2 s thật cho tới khi hết. Hạn chờ RAR/Msg4 lần đầu nới 2 s → 5 s (hồ sơ ghi lý do: 18/20 khi máy bận 100% với 2 s). Không đổi `ra_response_window_ms`, không đổi `AirProcess`. Lần đỏ duy nhất (lượt 11, `review/out/r30_t6_11.txt`, 10.71 s): hết hạn 5 s thật ở bước chờ Msg4 đầu tiên (`failures == [False, False]`), lúc CPU bận vì bộ đột biến chạy song song. Bước này không đẩy giờ ảo nên không có race của mô hình; chỉ là hạn chờ thời gian thực (ghi chú ở mục 4).
+- **Ngữ cảnh chờ (Review 29 §4.2):** `test_3` mục 3g: (a) SMC thứ ba chờ, AMF gửi 2 DL bằng ngữ cảnh đang chạy, UE trả Complete, DL kế tiếp có COUNT lớn hơn và UE giải đúng; (b) UL gửi dưới ngữ cảnh cũ, phát lại sau khi đổi ngữ cảnh → AMF bỏ (`REPLAY`). `test_4`: T3560 hết lần 5 → `pending_nas_sec_ctx is None`, ngữ cảnh đang chạy giữ nguyên.
+- **Probe:** t19–t28 chạy hết, exit 0; P159–P184 cho cùng kết quả đúng như Review 29.
+- **Đột biến cũ:** t28 9/10 (D9 không áp được), t27 17/18 (C11 tương đương), t26 2/3 (B3 mã chết), t25 15/16, t24 10/10, t23 10/16, t22 17/18, t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34 (S5 bị bắt lại; test tranh chấp luồng bắt theo xác suất), t18 21/21, t02e 10/12, t02f 13/14, t02g 12/12, t02h 6/7, t02i 32/34, t02j 16/16, r3 10/10.
+
+## 3. Đột biến (`review/t29_mutations.py`, chạy lại)
+
+| Đột biến | Review 29 | Review 30 | Test bắt |
+|---|---|---|---|
+| E1 bỏ lớp chặn 5G-IA0 | lọt (tương đương) | lọt (tương đương) | kiểm tra `!= NIA2` kế tiếp vẫn raise |
+| E2 ngữ cảnh chờ dùng bảng chống phát lại riêng | lọt | **bắt** | `test_3` mục 3g(b) |
+| E3 không đồng bộ bộ đếm gửi sang ngữ cảnh chờ | lọt | **bắt** | `test_3` mục 3g(a) |
+| E4 AMF áp thuật toán ngay khi gửi SMC | bắt | bắt | `test_3` |
+| E5 không hẹn xóa bản ghi PRACH khi nhận Msg1 | bắt | bắt | `test_air_prach_records_expire_without_rar_across_multiple_slots` |
+| E6 nhận RAR cho occasion đã hết hạn | bắt | bắt | `test_air_rar_dropped_after_prach_record_expired` |
+| E7 T3560 hết lần 5 không bỏ ngữ cảnh chờ | lọt | **bắt** | `test_4` |
+| E8 Reject không trả `selected_ciph_algo` | lọt (tương đương) | lọt (tương đương) | trường không ai đọc |
+
+Test bắt 6/8; trên đột biến thật 6/6.
+
+## 4. Ghi chú (không chặn)
+
+- `test_6`: hai bước chờ đầu (RAR, Msg4) dùng hạn 5 s thật; khi CPU quá tải 1/20 lần vượt hạn. Không phải lỗi mô hình (giờ ảo đứng yên trong lúc chờ). Có thể nới lên 15 s hoặc dùng cùng `_in_flight()`; không bắt buộc.
+- `test_4` mục E7 dựng ngữ cảnh đang chạy bằng `NasSecurityContext(k_amf=bytes(32), ...)` và gán tay vào `AmfUeContext`, không đi qua SMC thật. Đủ để giữ việc dọn ngữ cảnh chờ; khi viết test T2.4 nên dựng ngữ cảnh bằng thủ tục thật.
+- Ghi chú để dành từ các review trước vẫn còn: `handle_broadcast_message` không kiểm `msg_type` (P174, khi nối Air cho idle); tên `DL_DCCH` không dùng (B3); `selected_ciph_algo`/`selected_integ_algo` của `AmfUeContext` không ai đọc (E8).
+
+## 5. Đợt việc kế tiếp
+
+T1.1 và T2.3 đóng. Mọi task từ T0.1 tới T2.3 đạt. Đợt kế tiếp nhận **T2.4 — InitialContextSetupRequest và AS Security Mode** theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (mục T2.4; đọc lại mục 0 và Phụ lục B).
+
+Quy tắc giữ nguyên: không sửa, không `git add` `REVIEW_LOG.md` và `review/`; không push; không amend; không viết mã chỉ để probe hay đột biến in "đúng", đột biến tương đương thì ghi là tương đương; hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ; hành vi đi qua Air hay mạng phải có test qua tiến trình thật, và test đẩy giờ ảo phải chờ bản tin như `test_6`.
