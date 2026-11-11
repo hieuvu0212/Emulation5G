@@ -672,6 +672,47 @@ def test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23()
         ue_no_ea0.handle_dl_nas(dl_wire)
         assert ue_no_ea0.dl_nas_received[-1] == dl_pdu
 
+        # -------------------------------------------------------------------
+        # 3g (Review 29 §4.2): Pending security context synchronization & anti-replay
+        # (a) SMC thứ hai đang chờ, AMF gửi 2 DL bằng ngữ cảnh đang chạy, UE trả Complete,
+        #     DL kế tiếp có COUNT lớn hơn mọi COUNT đã dùng (bắt E3).
+        # (b) UL đã nhận dưới ngữ cảnh cũ, sau SMC đổi thuật toán, phát lại đúng byte đó -> AMF bỏ (bắt E2).
+        # -------------------------------------------------------------------
+        # Step b1: UE transmits UL under existing context, AMF verifies and records COUNT
+        ul_pdu_a = b"\x7e\x00\x54\xaa"
+        ul_wire_a = ue_no_ea0.send_protected_ul_nas(ul_pdu_a)
+        assert amf_auth.unprotect_ul_nas(ctx_rekey, ul_wire_a) == ul_pdu_a
+
+        # Step a1: Initiate SMC 3 (creates pending context linked to existing running context)
+        smc3 = await amf_auth.initiate_smc(ctx_rekey, ciph_algo=NAS_ALG_128_NEA2, integ_algo=NAS_ALG_128_NIA2)
+        assert ctx_rekey.pending_nas_sec_ctx is not None
+
+        # Step a2: While SMC 3 is pending, AMF transmits 2 DL messages using running active context
+        dl_mid1 = amf_auth.protect_dl_nas(ctx_rekey, b"\x7e\x00\x54\x01")
+        dl_mid2 = amf_auth.protect_dl_nas(ctx_rekey, b"\x7e\x00\x54\x02")
+        count_dl_mid2 = ctx_rekey.nas_sec_ctx.dl_count - 1
+        assert dl_mid2[6] > dl_mid1[6]
+
+        # Step a3: UE processes SMC 3 and returns Complete
+        smcp3 = ue_no_ea0.handle_dl_nas(smc3)
+        assert smcp3 is not None
+        assert await amf_auth.handle_security_mode_complete(ctx_rekey, smcp3) is True
+        assert ctx_rekey.pending_nas_sec_ctx is None
+
+        # Step a4: Next DL NAS under promoted context must have COUNT strictly greater than dl_mid2 (catches E3)
+        dl_next = amf_auth.protect_dl_nas(ctx_rekey, b"\x7e\x00\x54\x03")
+        count_dl_next = ctx_rekey.nas_sec_ctx.dl_count - 1
+        assert count_dl_next > count_dl_mid2, f"Next DL COUNT {count_dl_next} must be > mid2 COUNT {count_dl_mid2}"
+        assert dl_next[6] > dl_mid2[6]
+        ue_no_ea0.handle_dl_nas(dl_next)
+        assert ue_no_ea0.dl_nas_received[-1] == b"\x7e\x00\x54\x03"
+
+        # Step b2: Replay exact byte ul_wire_a sent under old context -> AMF must discard as replay (catches E2)
+        assert amf_auth.unprotect_ul_nas(ctx_rekey, ul_wire_a) is None
+        with pytest.raises(NasSecurityError) as exc_replay:
+            ctx_rekey.nas_sec_ctx.unprotect_nas_pdu(ul_wire_a, direction=NAS_DIR_UPLINK)
+        assert exc_replay.value.reason in ("REPLAY", "anti_replay")
+
     asyncio.run(_run())
 
 
@@ -832,9 +873,22 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
             ngksi=0,
             k_seaf=k_seaf,
         )
+        # Establish an active running security context first (Review 29 §4.2c)
+        active_ctx = NasSecurityContext(
+            k_amf=bytes(32),
+            ciph_algo=NAS_ALG_128_NEA2,
+            integ_algo=NAS_ALG_128_NIA2,
+        )
+        ctx_t.nas_sec_ctx = active_ctx
+        ctx_t.nas_security_active = True
+        ctx_t.sec_ctx_by_key[(0, bytes(32))] = active_ctx
+        ctx_t.k_amf = bytes(32)
+
         smc_tx_log = []
         await amf_t.initiate_smc(ctx_t, send_nas_callback= lambda b: smc_tx_log.append((clock_t.now_ms(), b)))
         assert len(smc_tx_log) == 1 and smc_tx_log[0][0] == 0
+        assert ctx_t.pending_nas_sec_ctx is not None
+        assert ctx_t.nas_sec_ctx is active_ctx
 
         for t in range(10, 31000, 10):
             clock_t.on_tick(t)
@@ -843,5 +897,7 @@ def test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560():
         assert [b[6] for _, b in smc_tx_log] == [0, 1, 2, 3, 4]
         assert ctx_t.t3560_count == 5
         assert ctx_t.state == "5GMM-DEREGISTERED"
+        assert ctx_t.pending_nas_sec_ctx is None, "pending_nas_sec_ctx must be None after 5th T3560 expiry (catches E7)"
+        assert ctx_t.nas_sec_ctx is active_ctx, "Active security context must remain unchanged"
 
     asyncio.run(_run())
