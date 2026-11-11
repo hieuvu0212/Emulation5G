@@ -540,7 +540,8 @@ def test_4_subsequent_ul_dcch_integrity_and_ciphering(tmp_path):
             # ---------------------------------------------------------------
             sample_nas = b"\x7e\x02\xaa\xbb\xcc\xdd"  # arbitrary test NAS payload
             ul_count_before = ue_rrc.srb1_pdcp.current_tx_count
-            wire_pdcp_pdu = ue_rrc.send_ul_information_transfer(sample_nas)
+            ue_rrc.send_ul_information_transfer(sample_nas)
+            wire_pdcp_pdu = ue_rrc.last_sent_pdcp_pdu
 
             # 1. Wire PDU format inspection:
             # 2 bytes header + ciphered(SDU + MAC-I)
