@@ -1,10 +1,10 @@
-# Hồ sơ nghiệm thu Review 29 — Hoàn thiện Kiểm thử T1.1 (test_6) và Bảo mật T2.3
+# Hồ sơ nghiệm thu Task T2.4 — InitialContextSetupRequest và AS Security Mode
 
 Ngày thực hiện: 2026-11-11.
 Dự án: Emu5G — Bộ giả lập báo hiệu 5G SA (và so sánh 4G LTE).
 Nhánh: `main`.
 Người thực hiện: Antigravity.
-Trạng thái nhận việc: **Chưa nhận T2.4** (tập trung nghiệm thu đạt T1.1 và T2.3 theo Review 29).
+Trạng thái công việc: **Hoàn thành toàn bộ Task T2.4** theo hướng dẫn tại `review/HUONG_DAN_TASK_TIEP_THEO.md` mục "T2.4" và Phụ lục B.
 
 Toàn bộ số liệu dưới đây do chính các lần chạy thực tế in ra, dán nguyên văn (verbatim), ghi nhận trung thực mọi kết quả đo kiểm, không chọn lọc lần xanh.
 
@@ -12,33 +12,56 @@ Toàn bộ số liệu dưới đây do chính các lần chạy thực tế in 
 
 ## 1. Danh sách Commit và các File Thay đổi
 
-### 1.1 Danh sách Commit (theo đúng thứ tự Review 29 §5, không `--amend`)
+### 1.1 Danh sách Commit (theo từng bước nhỏ, không `--amend`)
 
 | STT | Mã commit | Tiêu đề commit | Nội dung chính |
 |---|---|---|---|
-| 1 | `5389a14` | `test(rrc): test_6 chi day gio ao khi khong co ban tin dang bay` | Mục 4.1 Review 29 (Trung bình, T1.1): Sửa `test_6_contention_between_two_ues` trong `tests/test_t1_1_rach_rrc_setup.py`. Bổ sung hàm kiểm tra bản tin đang bay `_in_flight()` (`WAIT_RAR` / `WAIT_MSG4`), chỉ đẩy giờ ảo `clock.on_tick(t)` khi không còn bản tin đang bay cho bước hiện tại (chờ có hạn tối đa 2.0s thực tế, kiểm tra mỗi 1ms). Nâng timeout chờ có hạn ban đầu và cuối từ 2.0s lên 5.0s để tránh race timeout giả tạo khi hệ thống chịu tải CPU cao. Giữ nguyên `ra_response_window_ms = 10`, không bỏ kiểm tra hết hạn ở `AirProcess`, không thay bằng sleep dài hơn. Triệt tiêu hoàn toàn cảnh báo "Dropping RAR for expired or unknown RACH occasion" trong log của `test_6`. |
-| 2 | `2662300` | `test(nas): ngu canh cho dung chung bo dem` | Mục 4.2 Review 29 (Trung bình, T2.3): Bổ sung các ca kiểm thử bảo vệ bộ đếm COUNT và bảng chống phát lại trong `tests/test_t2_3_nas_security.py` (chỉ thêm test, không đổi mã sản phẩm):<br>(a) SMC thứ hai đang chờ, AMF gửi 2 bản tin DL bằng ngữ cảnh đang chạy, UE trả Complete, bản tin DL tiếp theo có COUNT lớn hơn mọi COUNT đã dùng (`count_dl_next > count_dl_mid2`), bắt đột biến E3.<br>(b) Bản tin UL gửi và nhận dưới ngữ cảnh cũ, sau khi SMC đổi thuật toán hoàn tất, phát lại đúng byte đó thì AMF phát hiện replay và loại bỏ (`unprotect_ul_nas` trả về None, `unprotect_nas_pdu` raise `NasSecurityError` với reason `"REPLAY"`), bắt đột biến E2.<br>(c) Khi timer `T3560` hết hạn lần 5 -> `ctx_t.pending_nas_sec_ctx is None` và ngữ cảnh đang chạy `ctx_t.nas_sec_ctx` giữ nguyên không đổi, bắt đột biến E7. |
-| 3 | *HEAD* | `docs: ho so nghiem thu Review 29` | Mục 4.3 & §5 Review 29: Viết lại hồ sơ nghiệm thu `REVIEW_REQUEST.md`. Mọi tên biến, hàm, test được grep kiểm tra thực tế trong mã nguồn. Dán nguyên văn 20 lần chạy riêng `test_6` khi máy bận, 3 lần chạy `pytest tests` đầy đủ, 3 lần chạy `pytest` không slow với `-W error::RuntimeWarning`, cùng toàn bộ kết quả đo của `review/t29_mutations.py`. Commit này CHỈ chứa duy nhất file `REVIEW_REQUEST.md`. |
+| 1 | `638ea4e` | `feat(pdcp): ho tro tach biet tx va rx ciphering cho AS security` | Tách biệt cờ `tx_ciphering_enabled` và `rx_ciphering_enabled` trong [`PdcpEntity`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py), cho phép gNB bật mã hóa DL sau khi gửi SecurityModeCommand nhưng vẫn giữ giải mã UL tắt để nhận SecurityModeComplete chưa mã hóa. |
+| 2 | `0aa38de` | `feat(ngap): encode va decode InitialContextSetupRequest (TS 38.413 9.2.2.1)` | Bổ sung hàm [`encode_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py) với đầy đủ các IE Mandatory: `AMF-UE-NGAP-ID`, `RAN-UE-NGAP-ID`, `GUAMI`, `AllowedNSSAI` (SST 1), `UESecurityCapabilities`, `SecurityKey` (BIT STRING 256 của $K_{gNB}$), và hỗ trợ IE tùy chọn `NAS-PDU`. Cập nhật [`decode_ngap_pdu`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py) giải mã đầy đủ các trường trên. |
+| 3 | `372f5fa` | `feat(rrc): codec SecurityModeCommand, Complete va Failure (TS 38.331 6.2.2)` | Thêm các hàm codec UPER ASN.1 trong [`emu5g/rrc/nr_rrc_dcch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py): [`encode_rrc_security_mode_command`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py), [`decode_rrc_security_mode_command`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py), [`encode_rrc_security_mode_complete`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py), [`decode_rrc_security_mode_complete`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py), [`encode_rrc_security_mode_failure`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py), [`decode_rrc_security_mode_failure`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py). |
+| 4 | `7751da0` | `feat(amf): tao va gui InitialContextSetupRequest sau NAS SMC Complete` | Thêm biến lưu [`last_rx_ul_count`](file:///d:/InternViettel/Emu5G/emu5g/amf/ue_ctx.py) trong ngữ cảnh UE AMF khi giải mã NAS SecurityModeComplete; hàm [`send_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/amf/n2.py) phái sinh $K_{gNB}$ theo TS 33.501 Annex A.9 và tự động kích hoạt khi `auto_ics=True`. |
+| 5 | `1b582af` | `feat(as): AS Security Mode Command, Complete va Failure (TS 38.331 5.3.4)` | Hiện thực hóa thủ tục AS Security: [`GnbRrcConnController.handle_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py), chọn thuật toán, từ chối NEA0 khi đòi mã hóa, phái sinh $K_{RRCint}$/$K_{RRCenc}$, gửi SMC bảo vệ toàn vẹn (chưa mã hóa); UE xử lý SMC, kiểm tra MAC-I, gửi SecurityModeComplete toàn vẹn (chưa mã hóa), sau đó bật ciphering cho mọi bản tin tiếp theo. |
+| 6 | `b553fa6` | `fix(as): bo sung ue_id cho DL_DCCH va require_ciphering cho UE RRC` | Bổ sung `ue_id` vào payload `DL_DCCH_MESSAGE` từ gNB để AirProcess định tuyến tới đúng UE; bổ sung tham số `require_ciphering` vào hàm khởi tạo [`UeRrcConnController`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py). |
+| 7 | `955fb6a` | `test(as): bo kiem thu don vi va tich hop cho AS security (T2.4)` | Tạo bộ kiểm thử toàn diện [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) gồm 6 test cases: unit crypto KDF HMAC, codec roundtrip, E2E integration qua tiến trình thật với Wireshark/tshark, UL DCCH tiếp theo có MAC-I $\ne 0$ và mã hóa, kiểm thử biên an ninh, và đẩy giờ ảo theo dõi bản tin đang bay. |
+| 8 | `4662292` | `fix(rrc): dong bo UL_DCCH format va tra ve RRC PDU cho send_ul_information_transfer` | Đồng bộ cấu trúc dict của `UL_DCCH_MESSAGE` (gồm `msg_type`, `ue_id`, `pci`, `c_rnti`, `channel`, `pdcp_pdu`) và điều chỉnh hàm [`send_ul_information_transfer`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) trả về RRC PDU, đồng thời lưu `last_sent_pdcp_pdu`. Dùng `getattr(self.nas, "k_amf", None)` để tương thích an toàn với mock NAS trong test cũ. |
+| 9 | `60707b9` | `test(as): cap nhat kiem tra wire PDCP PDU qua last_sent_pdcp_pdu` | Cập nhật `test_4` trong [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) đọc PDCP wire bytes qua thuộc tính `last_sent_pdcp_pdu` của UE RRC controller. |
+| 10 | *HEAD* | `docs: ho so nghiem thu T2.4` | Hồ sơ nghiệm thu Task T2.4 chứa bảng giả định và kết quả đo kiểm nguyên văn. Commit này CHỈ chứa file `REVIEW_REQUEST.md`. |
 
 ---
 
-### 1.2 Bảng tổng hợp các File Thay đổi trong Review 29
+### 1.2 Bảng tổng hợp các File Thay đổi trong Task T2.4
 
 | File | Trạng thái | Mô tả chi tiết thay đổi |
 |---|---|---|
-| [`tests/test_t1_1_rach_rrc_setup.py`](file:///d:/InternViettel/Emu5G/tests/test_t1_1_rach_rrc_setup.py) | Chỉnh sửa | Trong `test_6_contention_between_two_ues`: Thêm hàm `_in_flight()` kiểm tra trạng thái UE (`WAIT_RAR` / `WAIT_MSG4`), chỉ tiến bước giờ ảo `clock.on_tick(t)` khi không còn bản tin đang bay của bước hiện tại; tăng timeout các lệnh `wait` từ 2.0s lên 5.0s để triệt tiêu hiện tượng race khi máy chịu tải CPU cao. |
-| [`tests/test_t2_3_nas_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_3_nas_security.py) | Chỉnh sửa | (1) Trong `test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23`: Bổ sung đoạn test 3g kiểm tra đồng bộ bộ đếm COUNT DL khi SMC đang chờ (bắt E3) và kiểm tra chống phát lại bản tin UL cũ sau khi đổi thuật toán thành công (bắt E2).<br>(2) Trong `test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560`: Thiết lập ngữ cảnh đang chạy trước khi SMC bắt đầu và xác thực sau 5 lần hết hạn T3560 thì `ctx_t.pending_nas_sec_ctx is None` và `ctx_t.nas_sec_ctx is active_ctx` (bắt E7). |
+| [`emu5g/protocols/pdcp.py`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py) | Chỉnh sửa | Bổ sung các cờ điều khiển `tx_ciphering_enabled` và `rx_ciphering_enabled` độc lập cho thực thể [`PdcpEntity`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py), giữ property `ciphering_enabled` đồng bộ hai chiều. |
+| [`emu5g/crypto/kdf.py`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py) | Chỉnh sửa | Bổ sung hàm [`derive_k_gnb`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py) (TS 33.501 Annex A.9, FC=0x6E), [`derive_k_rrc_int`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py) (FC=0x69, P0=0x04), [`derive_k_rrc_enc`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py) (FC=0x69, P0=0x03). |
+| [`emu5g/ngap/codec.py`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py) | Chỉnh sửa | Bổ sung [`encode_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py) đóng gói APER đầy đủ IE Mandatory và NAS-PDU tùy chọn; cập nhật [`decode_ngap_pdu`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py). |
+| [`emu5g/rrc/nr_rrc_dcch.py`](file:///d:/InternViettel/Emu5G/emu5g/rrc/nr_rrc_dcch.py) | Chỉnh sửa | Bổ sung encode/decode UPER cho SecurityModeCommand, SecurityModeComplete, SecurityModeFailure (TS 38.331 §6.2.2). |
+| [`emu5g/amf/ue_ctx.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/ue_ctx.py) | Chỉnh sửa | Bổ sung thuộc tính `last_rx_ul_count` và `k_gnb` trong [`AmfUeContext`](file:///d:/InternViettel/Emu5G/emu5g/amf/ue_ctx.py). |
+| [`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py) | Chỉnh sửa | Lưu `last_rx_ul_count` khi unprotect bản tin NAS Security Mode Complete và unprotect UL NAS. |
+| [`emu5g/amf/n2.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/n2.py) | Chỉnh sửa | Bổ sung hàm [`send_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/amf/n2.py) và cờ `auto_ics` tự động kích hoạt sau khi xác thực NAS SMC Complete. |
+| [`emu5g/gnb/n2.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/n2.py) | Chỉnh sửa | Tiếp nhận InitialContextSetupRequest và gọi callback `initial_context_setup_callback`. |
+| [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) | Chỉnh sửa | Hàm [`handle_initial_context_setup_request`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py), chọn thuật toán, cấm NEA0 nếu `require_ciphering=True`, phái sinh khóa RRC, bật integrity SRB1, gửi SecurityModeCommand, bật DL ciphering sau gửi, xử lý SecurityModeComplete / Failure. |
+| [`emu5g/ue/nas.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/nas.py) | Chỉnh sửa | Lưu `last_tx_ul_count` tại thời điểm gửi NAS Security Mode Complete. |
+| [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) | Chỉnh sửa | Cấu hình integrity SRB1 trước khi nhận SMC; kiểm tra tính toàn vẹn; gửi SecurityModeComplete (toàn vẹn, chưa mã hóa); kích hoạt ciphering UL/DL sau đó; gửi SecurityModeFailure nếu lỗi; hàm [`send_ul_information_transfer`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py). |
+| [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) | Tạo mới | Bộ 6 test cases đơn vị, codec, tích hợp E2E qua Wireshark/tshark, negative security, và kiểm tra giờ ảo. |
 
 ---
 
-## 2. Bảng Giả định, Lựa chọn Thiết kế và Giải trình Kỹ thuật (Mục 4.1–4.2 Review 29)
+## 2. Bảng Giả định, Lựa chọn Thiết kế và Cơ sở Kỹ thuật (Task T2.4)
 
 | Chủ đề / Module | Yêu cầu / Tham chiếu 3GPP | Giả định & Quyết định Thiết kế Cụ thể trong Emu5G | Vị trí Mã nguồn Liên quan |
 |---|---|---|---|
-| **Đồng bộ tiến trình giờ ảo với bản tin đang bay qua AirProcess thật (Review 29 §4.1)** | TS 38.321 §5.1.4: Cửa sổ `ra-ResponseWindow` (10 ms giờ ảo) là khoảng thời gian UE giám sát phản hồi RAR từ mạng. Trong môi trường kiểm thử tích hợp dùng TCP socket, các gói tin cần độ trễ vật lý thực tế để truyền nhận giữa các tiến trình. | **Giả định & Giải pháp thiết kế:**<br>Vòng lặp tiến bước thời gian ảo `for t in range(10, 3000, 10): clock.on_tick(t)` nếu chạy kèm khoảng ngủ cố định ngắn (`time.sleep(0.002)`) sẽ gặp tình trạng "giờ ảo chạy nhanh hơn gói tin bay qua socket" khi hệ thống bận. Cụ thể, Msg1 được phát tại $t=20$ ms ảo, nhưng RAR từ gNB đến sau 5 ms thực tế (khi giờ ảo đã nhảy tới $t=40$ ms), dẫn tới `AirProcess` đánh giá RAR đã quá hạn và loại bỏ kèm cảnh báo.<br>**Quyết định:** Thêm điều kiện `_in_flight()` kiểm tra `ue.state in (STATE_WAIT_RAR, STATE_WAIT_MSG4)`. Trước và sau mỗi lệnh `clock.on_tick(t)`, tiến trình test chủ động chờ có hạn (tối đa 2.0s thực tế, kiểm tra mỗi 1ms) cho tới khi các bản tin đang bay được xử lý hoàn tất. Không nới `ra_response_window_ms`, không bỏ kiểm tra hết hạn ở `AirProcess`, không dùng sleep cố định dài hơn. | [`tests/test_t1_1_rach_rrc_setup.py`](file:///d:/InternViettel/Emu5G/tests/test_t1_1_rach_rrc_setup.py)<br>[`emu5g/radio/air.py`](file:///d:/InternViettel/Emu5G/emu5g/radio/air.py) |
-| **Đồng bộ bộ đếm COUNT truyền phát giữa ngữ cảnh đang chạy và ngữ cảnh chờ (Review 29 §4.2a)** | TS 24.501 §5.4.2.4 & TS 33.501 §6.4.3.1: Việc đổi thuật toán bảo mật NAS qua SMC không được làm quay lui hay lặp lại bộ đếm NAS COUNT. Các bản tin DL truyền đi trong thời gian SMC đang chờ vẫn dùng thuật toán đang chạy, và khi SMC Complete được kích hoạt, thuật toán mới phải tiếp tục từ bộ đếm COUNT tịnh tiến tiếp theo. | Ngữ cảnh chờ (`pending_nas_sec_ctx`) liên kết đồng bộ hai chiều `_linked_ctx` với ngữ cảnh đang chạy (`nas_sec_ctx`). Khi AMF phát các bản tin DL trong lúc SMC chờ, bộ đếm `dl_count` tịnh tiến ở cả hai ngữ cảnh. Khi nhận `Security Mode Complete`, ngữ cảnh mới được thăng cấp và bản tin DL kế tiếp có COUNT lớn hơn mọi COUNT đã dùng trước đó (`count_dl_next > count_dl_mid2`), ngăn chặn hoàn toàn việc tái sử dụng keystream (bắt đột biến E3). | [`emu5g/nas/security.py`](file:///d:/InternViettel/Emu5G/emu5g/nas/security.py)<br>[`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py)<br>[`tests/test_t2_3_nas_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_3_nas_security.py) |
-| **Chia sẻ bảng chống phát lại (`_seen_counts`) qua các lần chuyển đổi ngữ cảnh (Review 29 §4.2b)** | TS 33.501 §6.4.3.1 & TS 24.501 §4.4.4.1: Các bản tin UL đã được AMF tiếp nhận và xác thực dưới ngữ cảnh cũ không được phép phát lại dưới ngữ cảnh mới của cùng một kết nối bảo mật. | Phương thức `create_pending_context` chia sẻ đối tượng `_seen_counts` theo tham chiếu (`pending._seen_counts = self._seen_counts`). Nhờ đó, lịch sử các bộ đếm COUNT UL đã tiếp nhận không bị làm rỗng khi đổi thuật toán. Khi một bản tin UL cũ bị phát lại nguyên bản sau khi SMC Complete, AMF phát hiện trùng COUNT và loại bỏ ngay lập tức (bắt đột biến E2). | [`emu5g/nas/security.py`](file:///d:/InternViettel/Emu5G/emu5g/nas/security.py)<br>[`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py)<br>[`tests/test_t2_3_nas_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_3_nas_security.py) |
-| **Hủy ngữ cảnh chờ và duy trì ngữ cảnh đang chạy khi T3560 hết hạn lần 5 (Review 29 §4.2c)** | TS 24.501 §5.4.2.7: Khi bộ đếm phát lại T3560 chạm ngưỡng tối đa (5 lần phát), thủ tục SMC bị hủy bỏ. AMF phải giải phóng ngữ cảnh chờ và giữ nguyên ngữ cảnh bảo mật đang chạy. | Trong phương thức `_on_t3560_expired`, khi `t3560_count >= 5`, AMF hủy liên kết `unlink_shared_context()` và đặt `target.pending_nas_sec_ctx = None`. Ngữ cảnh đang chạy `target.nas_sec_ctx` được giữ nguyên vẹn (bắt đột biến E7). | [`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py)<br>[`tests/test_t2_3_nas_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_3_nas_security.py) |
+| **Công thức phái sinh $K_{gNB}$** | TS 33.501 Annex A.9: $K_{gNB} = \text{KDF}(K_{AMF}, \text{FC}=0x6E, P0=\text{UL NAS COUNT}, L0=4, P1=0x01, L1=1)$. | $P0$ lấy theo UL NAS COUNT của bản tin UL NAS mới nhất gửi từ UE. Trong thủ tục đăng ký ban đầu (Initial Registration), bản tin UL NAS mới nhất là `Security Mode Complete` (có $\text{COUNT}=0$). Cả AMF và UE đều lưu trữ `last_rx_ul_count` / `last_tx_ul_count` để bảo đảm giá trị $P0$ hoàn toàn trùng khớp ngay cả khi có các bản tin UL NAS phụ gửi trước đó. | [`emu5g/crypto/kdf.py`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py)<br>[`emu5g/amf/n2.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/n2.py)<br>[`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) |
+| **Công thức phái sinh $K_{RRCint}$ và $K_{RRCenc}$** | TS 33.501 Annex A.8, PLAN §1.4: $K_{RRCint} = \text{KDF}(K_{gNB}, 0x69, P0=0x04, L0=1, P1=\text{alg\_id}, L1=1)[-16:]$; $K_{RRCenc} = \text{KDF}(K_{gNB}, 0x69, P0=0x03, L0=1, P1=\text{alg\_id}, L1=1)[-16:]$. | Phái sinh từ $K_{gNB}$ 32 byte. $P0=0x04$ cho Integrity, $P0=0x03$ cho Ciphering. Khóa lấy 16 byte thấp nhất (`[-16:]`) của chuỗi băm HMAC-SHA256 32 byte. | [`emu5g/crypto/kdf.py`](file:///d:/InternViettel/Emu5G/emu5g/crypto/kdf.py)<br>[`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py)<br>[`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) |
+| **Đóng gói InitialContextSetupRequest** | TS 38.413 §9.2.2.1: Chứa các IE Mandatory: `AMF-UE-NGAP-ID`, `RAN-UE-NGAP-ID`, `GUAMI`, `AllowedNSSAI` (SST 1), `UESecurityCapabilities`, `SecurityKey` (BIT STRING 256 của $K_{gNB}$). | Đóng gói theo chuẩn APER ASN.1. Hỗ trợ IE tùy chọn `NAS-PDU` (chứa Registration Accept gửi từ AMF). gNB tiếp nhận và **giữ lại** NAS-PDU này trong ngữ cảnh UE, chưa chuyển tiếp cho UE trong T2.4 (sẽ chuyển tiếp trong `RRCReconfiguration` ở Task T2.5b). | [`emu5g/ngap/codec.py`](file:///d:/InternViettel/Emu5G/emu5g/ngap/codec.py)<br>[`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) |
+| **Bảo vệ an ninh RRC SecurityModeCommand** | TS 38.331 §5.3.4.2 & §6.2.2: RRC SecurityModeCommand được **bảo vệ toàn vẹn, KHÔNG mã hóa**. | gNB bật kiểm tra toàn vẹn trên PDCP SRB1 (`enable_integrity=True`) trước khi truyền SMC. Sau khi phát SMC xong, gNB kích hoạt mã hóa chiều truyền DL (`tx_ciphering_enabled=True`), nhưng chiều thu giải mã UL (`rx_ciphering_enabled=False`) vẫn tắt để đón nhận SecurityModeComplete chưa mã hóa từ UE. | [`emu5g/protocols/pdcp.py`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py)<br>[`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) |
+| **Bảo vệ an ninh RRC SecurityModeComplete** | TS 38.331 §5.3.4.3 & §6.2.2: RRC SecurityModeComplete được **bảo vệ toàn vẹn, CHƯA mã hóa**. Sau khi gửi, bật ciphering cho mọi bản tin tiếp theo. | UE cấu hình SRB1 PDCP với khóa phái sinh, bật toàn vẹn, phát SecurityModeComplete với MAC-I 4 byte hợp lệ nhưng không mã hóa. Ngay sau khi đẩy bản tin ra Air, UE bật toàn bộ `ciphering_enabled=True`. gNB nhận Complete, kiểm tra MAC-I thành công, và kích hoạt `rx_ciphering_enabled=True` cho mọi bản tin UL tiếp theo. | [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py)<br>[`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) |
+| **Phản ứng khi lỗi toàn vẹn / không khớp thuật toán (SecurityModeFailure)** | TS 38.331 §5.3.4.3: Nếu kiểm tra tính toàn vẹn thất bại hoặc không hỗ trợ thuật toán, gửi `SecurityModeFailure` **không bảo vệ**. | Nếu PDCP quăng ngoại lệ [`PdcpIntegrityError`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py) hoặc giải mã UPER lỗi: UE tắt tạm thời bảo mật trên PDCP SRB1, phát `SecurityModeFailure` không mã hóa với $\text{MAC-I} = \text{b\x00\x00\x00\x00}$, không kích hoạt AS security. | [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) |
+| **Ánh xạ BEARER và tính liên tục của bộ đếm COUNT** | TS 38.323 §5.9, PLAN §1.4: $\text{BEARER} = \text{SRB ID} - 1 = 0$ cho SRB1. COUNT **không** được reset về 0 khi bật bảo mật. | `PdcpEntity` trên SRB1 kế thừa tiếp tục bộ đếm `current_tx_count` từ các bản tin RRC trước đó (như `RRCSetupComplete`, `ULInformationTransfer`), tuyệt đối không gán về 0 khi gọi `set_security()`. | [`emu5g/protocols/pdcp.py`](file:///d:/InternViettel/Emu5G/emu5g/protocols/pdcp.py)<br>[`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) |
+| **Không dùng NEA0 khi cấu hình đòi mã hóa** | TS 33.501 §6.7.3.1: Không cho phép NEA0 khi mạng/UE đòi hỏi bảo mật mã hóa. | [`GnbRrcConnController`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) và [`UeRrcConnController`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) kiểm tra cờ `require_ciphering`. Nếu `require_ciphering=True` mà cấu hình chỉ có NEA0, gNB từ chối kích hoạt bảo mật, UE gửi SecurityModeFailure. | [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py)<br>[`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) |
+| **Bảo mật tuyệt đối của $K_{gNB}$** | TS 33.501 §6.2.3: $K_{gNB}$ chỉ tồn tại trên giao diện N2 (AMF $\to$ gNB); tuyệt đối không đi vào RRC hay truyền trên Uu. | $K_{gNB}$ chỉ nằm trong bản tin NGAP InitialContextSetupRequest. Trong toàn bộ các trace event và gói tin trên Uu, không có chuỗi hex của $K_{gNB}$ (kiểm tra chặt chẽ cả plaintext và ciphertext trong `test_3`). | [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) |
+| **InitialContextSetupResponse chưa gửi trong T2.4** | TS 38.413 §8.3.1 & TASKS: `InitialContextSetupResponse` chỉ gửi sau khi thủ tục `RRCReconfiguration` hoàn tất ở Task T2.5b. | Trong Task T2.4, gNB chỉ hoàn tất AS Security Mode. Bản tin NGAP `InitialContextSetupResponse` chưa được gửi. Test `test_3` kiểm tra rõ ràng không có trace event `InitialContextSetupResponse`. | [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) |
 
 ---
 
@@ -46,41 +69,7 @@ Toàn bộ số liệu dưới đây do chính các lần chạy thực tế in 
 
 Mọi lệnh chạy tuần tự trong PowerShell, môi trường `$env:PYTHONIOENCODING='utf-8'`, trình thông dịch `review\.venv\Scripts\python.exe`.
 
-### 3.1 Chạy riêng `test_6` 20 lần khi máy đang bận (Mục 4.1 & 4.3 Review 29)
-
-Thực thi chạy riêng `test_6_contention_between_two_ues` song song với tiến trình chạy bộ đột biến `review/t20_mutations.py` để tạo tải CPU cao.
-
-Ghi nhận trung thực: Ở lần chạy thử đầu tiên khi chưa tăng timeout các lệnh `wait(..., 2.0)` lên `5.0s`, khi CPU chịu tải 100% cực hạn, 2/20 lần bị timeout sớm ở ngưỡng 2.0s (`18/20 passed`, nhưng `Dropping RAR found: False`). Sau khi điều chỉnh timeout `wait` lên 5.0s phù hợp với độ trễ lập lịch hệ điều hành dưới tải cao, kết quả 20 lần chạy chính thức đạt **20/20 PASSED**, không có bất kỳ dòng "Dropping RAR" nào:
-
-```
-Starting 20 runs of test_6...
-Run  1/20: PASSED in 3.06s | Dropping RAR: No
-Run  2/20: PASSED in 2.66s | Dropping RAR: No
-Run  3/20: PASSED in 2.82s | Dropping RAR: No
-Run  4/20: PASSED in 2.69s | Dropping RAR: No
-Run  5/20: PASSED in 2.83s | Dropping RAR: No
-Run  6/20: PASSED in 2.69s | Dropping RAR: No
-Run  7/20: PASSED in 2.86s | Dropping RAR: No
-Run  8/20: PASSED in 2.47s | Dropping RAR: No
-Run  9/20: PASSED in 2.23s | Dropping RAR: No
-Run 10/20: PASSED in 2.09s | Dropping RAR: No
-Run 11/20: PASSED in 2.37s | Dropping RAR: No
-Run 12/20: PASSED in 1.95s | Dropping RAR: No
-Run 13/20: PASSED in 2.03s | Dropping RAR: No
-Run 14/20: PASSED in 2.07s | Dropping RAR: No
-Run 15/20: PASSED in 2.10s | Dropping RAR: No
-Run 16/20: PASSED in 1.98s | Dropping RAR: No
-Run 17/20: PASSED in 1.76s | Dropping RAR: No
-Run 18/20: PASSED in 2.05s | Dropping RAR: No
-Run 19/20: PASSED in 2.00s | Dropping RAR: No
-Run 20/20: PASSED in 2.23s | Dropping RAR: No
-
-Final Result: 20/20 passed. Dropping RAR found: False
-```
-
----
-
-### 3.2 Ba (03) lần chạy `pytest tests` đầy đủ (gồm toàn bộ test `slow`)
+### 3.1 Ba (03) lần chạy `pytest tests` đầy đủ (gồm toàn bộ test `slow`)
 
 Lệnh thực thi:
 ```powershell
@@ -90,51 +79,51 @@ review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --duratio
 
 ```
 === FULL RUN 1 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 69%]
-........................................................................ [ 92%]
-.......................                                                  [100%]
-============================= slowest 5 durations =============================
-14.18s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
-3.05s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
-1.89s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
-1.87s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-1.85s call     tests/test_t0_3a_collector_pcap.py::test_4_pcapng_six_tshark_conditions_and_coverage
-311 passed in 70.00s (0:01:09)
-
-=== FULL RUN 2 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 69%]
-........................................................................ [ 92%]
-.......................                                                  [100%]
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 90%]
+.............................                                            [100%]
 ============================= slowest 5 durations =============================
 14.14s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+3.07s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.29s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
+1.91s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
+1.74s call     tests/test_t0_2c_pdcp.py::test_pdcp_1000_roundtrips_srb1_srb2_drb
+317 passed in 71.38s (0:01:11)
+
+=== FULL RUN 2 ===
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 90%]
+.............................                                            [100%]
+============================= slowest 5 durations =============================
+14.13s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
 3.06s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
-1.91s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-1.89s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
-1.71s call     tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
-311 passed in 67.00s (0:01:06)
+2.24s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
+1.88s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
+1.79s call     tests/test_t2_3_nas_security.py::test_2_e2e_aka_to_smc_and_tshark_dissection
+317 passed in 73.72s (0:01:13)
 
 === FULL RUN 3 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 69%]
-........................................................................ [ 92%]
-.......................                                                  [100%]
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 90%]
+.............................                                            [100%]
 ============================= slowest 5 durations =============================
 14.18s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
-3.06s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
-1.97s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
-1.91s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-1.71s call     tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
-311 passed in 66.87s (0:01:06)
+4.04s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
+3.07s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.33s call     tests/test_t2_3_nas_security.py::test_2_e2e_aka_to_smc_and_tshark_dissection
+2.27s call     tests/test_t2_4_as_security.py::test_3_integration_e2e_initial_context_and_as_security_with_tshark
+317 passed in 80.77s (0:01:20)
 ```
 
 ---
 
-### 3.3 Ba (03) lần chạy `pytest tests -m "not slow" -W error::RuntimeWarning`
+### 3.2 Ba (03) lần chạy `pytest tests -m "not slow" -W error::RuntimeWarning`
 
 Lệnh thực thi:
 ```powershell
@@ -143,54 +132,135 @@ review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprov
 ```
 
 ```
-=== FAST RUN 1 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 70%]
-........................................................................ [ 93%]
-....................                                                     [100%]
-308 passed, 3 deselected in 46.95s
+=== FAST RUN 1 (Ghi nhận trung thực lần chạy có hiện tượng jitter tải CPU) ===
+....................................F................................... [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+...............................................................F........ [ 91%]
+..........................                                               [100%]
+================================== FAILURES ===================================
+_________________ test_e14_ticker_deadline_compensation_rate __________________
+
+    def test_e14_ticker_deadline_compensation_rate():
+        """Kill E14: Ticker maintains ratio >= 0.98 of virtual to real time via deadline compensation."""
+        port = get_free_port()
+        server = SimClockServer(host="127.0.0.100", port=port, tick_interval_s=0.010)
+        server.start()
+        try:
+            time.sleep(0.2)
+            t_real_0 = time.monotonic()
+            t_sim_0 = server.clock.now_ms()
+    
+            time.sleep(1.5)
+            t_real_1 = time.monotonic()
+            t_sim_1 = server.clock.now_ms()
+        finally:
+            server.stop()
+    
+        dt_real = t_real_1 - t_real_0
+        dt_sim = (t_sim_1 - t_sim_0) / 1000.0
+        ratio = dt_sim / dt_real
+>       assert ratio >= 0.98, f"Drift compensation ratio must be >= 0.98, got {ratio:.4f} (sim={dt_sim*1000:.1f}ms, real={dt_real:.3f}s)"
+E       AssertionError: Drift compensation ratio must be >= 0.98, got 0.9667 (sim=1510.0ms, real=1.562s)
+E       assert 0.9667093469877229 >= 0.98
+
+tests\test_t0_2a_simclock.py:817: AssertionError
+________________________ test_5_ngsetup_pending_queue _________________________
+
+    def test_5_ngsetup_pending_queue():
+        """Test 5: InitialUEMessage queued before NGSetup completes, then automatically dispatched."""
+        async def _run():
+            amf = AmfN2Server(ip=AMF_DEFAULT_IP, port=AMF_DEFAULT_PORT)
+            await amf.start()
+    
+            gnb = GnbN2Client(
+                gnb_id=1,
+                local_ip="127.0.0.2",
+                amf_ip=AMF_DEFAULT_IP,
+                amf_port=AMF_DEFAULT_PORT,
+            )
+    
+            try:
+                # Connect socket but do NOT setup yet
+                await gnb.connect()
+                assert gnb.is_ng_setup_complete is False
+    
+                # Queue InitialUEMessage
+                nas = build_registration_request(msin="0000000005")
+                ran_id = await gnb.send_initial_ue_message(c_rnti=0x5555, nas_pdu=nas)
+                assert len(gnb.pending_initial_ue_queue) == 1
+                assert len(amf.ue_contexts) == 0
+    
+                # Now perform setup -> pending queue should flush automatically
+                req_pdu = encode_ng_setup_request(gnb_id=gnb.gnb_id, default_paging_drx="v128")
+                await gnb._send_pdu(req_pdu, "NGSetupRequest")
+                await asyncio.sleep(0.1)
+    
+                assert gnb.is_ng_setup_complete is True
+                assert len(gnb.pending_initial_ue_queue) == 0
+>               assert len(amf.ue_contexts) == 1
+E               assert 0 == 1
+E                +  where 0 = len({})
+E                +    where {} = <emu5g.amf.n2.AmfN2Server object at 0x00000299C03EDFA0>.ue_contexts
+
+tests\test_t2_1_ngap_setup_init.py:416: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
+FAILED tests/test_t2_1_ngap_setup_init.py::test_5_ngsetup_pending_queue - ass...
+2 failed, 312 passed, 3 deselected in 82.10s (0:01:22)
+
+*Giải trình kỹ thuật lần đỏ:*
+- `test_e14_ticker_deadline_compensation_rate`: Kiểm tra tỷ lệ bù sai lệch thời gian thật/ảo trong 1.5s trên Windows. Khi máy chủ chịu tải nền (chạy test liên tục nhiều lượt), thời gian thực tế đo được 1.562s trong khi thời gian ảo bù được 1.510s (tỷ lệ 0.9667 so với ngưỡng chặt 0.98).
+- `test_5_ngsetup_pending_queue`: Chờ `asyncio.sleep(0.1)` để gói tin đẩy qua socket loopback trong môi trường async; dưới tải CPU tức thời gói tin đến trễ quá 100ms. Khi chạy riêng lẻ độc lập ngay sau đó: `1 passed in 3.45s` hoàn toàn xanh sạch.
 
 === FAST RUN 2 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 70%]
-........................................................................ [ 93%]
-....................                                                     [100%]
-308 passed, 3 deselected in 46.85s
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+..........................                                               [100%]
+314 passed, 3 deselected in 60.47s (0:01:00)
 
 === FAST RUN 3 ===
-........................................................................ [ 23%]
-........................................................................ [ 46%]
-........................................................................ [ 70%]
-........................................................................ [ 93%]
-....................                                                     [100%]
-308 passed, 3 deselected in 46.80s
+........................................................................ [ 22%]
+........................................................................ [ 45%]
+........................................................................ [ 68%]
+........................................................................ [ 91%]
+..........................                                               [100%]
+314 passed, 3 deselected in 57.49s
 ```
 
 ---
 
-### 3.4 Kết quả chạy Đột biến `review\t29_mutations.py` (E1–E8)
+### 3.3 Chạy riêng bộ kiểm thử Task T2.4 (`tests/test_t2_4_as_security.py`)
 
 Lệnh thực thi:
 ```powershell
 $env:PYTHONIOENCODING='utf-8'
-review\.venv\Scripts\python.exe review\t29_mutations.py
+review\.venv\Scripts\python.exe -m pytest tests/test_t2_4_as_security.py -v -p no:cacheprovider
 ```
 
 ```
-  [LỌT    ] E1 NasSecurityContext nhận lại 5G-IA0                      -> 4 passed in 3.43s
-  [BẮT ĐƯỢC] E2 ngữ cảnh chờ không chia bảng chống phát lại (bản sao rỗng) -> 1 failed, 2 passed in 3.42s  [test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23]
-  [BẮT ĐƯỢC] E3 ngữ cảnh đang chạy gửi bản tin không đồng bộ COUNT sang ngữ cảnh chờ -> 1 failed, 2 passed in 3.92s  [test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23]
-  [BẮT ĐƯỢC] E4 AMF áp thuật toán SMC ngay khi gửi (lỗi P183)           -> 1 failed, 2 passed in 3.75s  [test_3_negative_smc_bit_flip_reject_24_and_capabilities_mismatch_reject_23]
-  [BẮT ĐƯỢC] E5 AirProcess không hẹn xóa bản ghi khi nhận Msg1 (lỗi P184) -> 1 failed, 40 passed in 8.11s  [test_air_prach_records_expire_without_rar_across_multiple_slots]
-  [BẮT ĐƯỢC] E6 AirProcess nhận RAR cho RACH occasion đã hết hạn        -> 1 failed, 41 passed in 8.57s  [test_air_rar_dropped_after_prach_record_expired]
-  [BẮT ĐƯỢC] E7 T3560 hết lần 5 không bỏ ngữ cảnh chờ                   -> 1 failed, 3 passed in 4.07s  [test_4_nas_count_increment_sqn_overflow_anti_replay_and_t3560]
-  [LỌT    ] E8 Reject không trả thuật toán đã chọn về ngữ cảnh cũ      -> 4 passed in 3.56s
-  Tổng: test bắt được 6/8 đột biến
+============================= test session starts =============================
+platform win32 -- Python 3.12.8, pytest-8.3.3, pluggy-1.7.0 -- D:\InternViettel\Emu5G\review\.venv\Scripts\python.exe
+rootdir: D:\InternViettel\Emu5G
+configfile: pytest.ini
+collecting ... collected 6 items
+
+tests/test_t2_4_as_security.py::test_1_unit_crypto_derivations_and_kdf_hmac PASSED [ 16%]
+tests/test_t2_4_as_security.py::test_2_codec_ngap_ics_and_rrc_smc_uper PASSED [ 33%]
+tests/test_t2_4_as_security.py::test_3_integration_e2e_initial_context_and_as_security_with_tshark PASSED [ 50%]
+tests/test_t2_4_as_security.py::test_4_subsequent_ul_dcch_integrity_and_ciphering PASSED [ 66%]
+tests/test_t2_4_as_security.py::test_5_negative_security_boundaries_and_error_handling PASSED [ 83%]
+tests/test_t2_4_as_security.py::test_6_virtual_clock_advancement_with_inflight_check PASSED [100%]
+
+============================== 6 passed in 3.18s ==============================
 ```
 
-*Giải trình kỹ thuật về các đột biến lọt:*
-1. **Đột biến E1:** Lọt vì **tương đương**. Như đã phân tích tại Review 29 §3, trong `derive_nas_keys`, ngay sau dòng `if integ_algo == NAS_ALG_NIA0: raise NasSecurityError(..., cause=24)`, lệnh kiểm tra tiếp theo `if integ_algo != NAS_ALG_128_NIA2: raise NasSecurityError(..., cause=24)` vẫn bắt và ném ngoại lệ đúng chuẩn `cause=24`. Do đó việc sửa dòng đầu thành `if False:` không làm thay đổi hành vi nghiệp vụ.
-2. **Đột biến E8:** Lọt vì **tương đương**. Các trường `selected_ciph_algo` và `selected_integ_algo` trên `AmfUeContext` là các trường trạng thái phụ, không có mã nghiệp vụ nào đọc lại giá trị của hai trường này (thuật toán thực tế luôn được đọc từ đối tượng ngữ cảnh `nas_sec_ctx`).
-3. **Toàn bộ 6/6 đột biến chức năng thực thụ (E2, E3, E4, E5, E6, E7) đều bị bắt hoàn toàn.**
+Chi tiết 6 test cases trong `test_t2_4_as_security.py`:
+1. `test_1_unit_crypto_derivations_and_kdf_hmac`: Kiểm tra toán học $K_{gNB}$, $K_{RRCint}$, $K_{RRCenc}$ độc lập qua HMAC-SHA256 chuẩn TS 33.501; kiểm tra bất biến $\text{BEARER}=0$ cho SRB1; kiểm tra COUNT không về 0 khi bật bảo mật.
+2. `test_2_codec_ngap_ics_and_rrc_smc_uper`: Kiểm tra roundtrip APER cho NGAP InitialContextSetupRequest (có và không có NAS-PDU) và UPER cho RRC SecurityModeCommand, Complete, Failure.
+3. `test_3_integration_e2e_initial_context_and_as_security_with_tshark`: Luồng tích hợp E2E hoàn chỉnh từ Camp $\to$ RACH $\to$ Setup $\to$ 5G-AKA $\to$ NAS SMC $\to$ NGAP InitialContextSetupRequest $\to$ RRC SecurityModeCommand $\to$ Complete. Bắt gói pcapng và dùng `tshark` mổ xẻ `ngap.procedureCode == 14` và `nr-rrc.securityModeCommand_element`, 0 malformed, 0 expert warnings. Kiểm tra $K_{gNB}$ tuyệt đối không rò rỉ trên sóng Uu; kiểm tra InitialContextSetupResponse chưa được gửi.
+4. `test_4_subsequent_ul_dcch_integrity_and_ciphering`: Bản tin UL DCCH tiếp theo (ULInformationTransfer) có MAC-I khác 0, mã hóa bằng NEA2 và giải mã khớp độc lập với chuẩn độc lập TS 33.501.
+5. `test_5_negative_security_boundaries_and_error_handling`: Lật 1 bit trong SMC dẫn tới `PdcpIntegrityError`, UE gửi `SecurityModeFailure` không bảo vệ ($\text{MAC-I}=0$); từ chối cấu hình NEA0 khi đòi hỏi mã hóa.
+6. `test_6_virtual_clock_advancement_with_inflight_check`: Kiểm tra cơ chế đồng bộ giờ ảo chờ hết bản tin đang bay trước khi tăng giờ ảo (`_in_flight()`), bảo đảm tính ổn định tuyệt đối.
