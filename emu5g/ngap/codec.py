@@ -486,6 +486,129 @@ def encode_uplink_nas_transport(
         return PDU_DESC.to_aper()
 
 
+def encode_initial_context_setup_request(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    k_gnb: bytes,
+    mcc: str = "001",
+    mnc: str = "01",
+    region_id: int = 1,
+    set_id: int = 1,
+    pointer: int = 0,
+    sst: int = 1,
+    nr_enc: int = 0xE000,
+    nr_int: int = 0xE000,
+    eutra_enc: int = 0x0000,
+    eutra_int: int = 0x0000,
+    nas_pdu: Optional[bytes] = None,
+    core_network_assistance_info: Optional[Dict[str, Any]] = None,
+) -> bytes:
+    """Encode InitialContextSetupRequest (TS 38.413 §9.2.2.1) to APER bytes.
+
+    Mandatory IEs:
+    - AMF-UE-NGAP-ID (0..2^40-1)
+    - RAN-UE-NGAP-ID (0..2^32-1)
+    - GUAMI (PLMN + AMF Region 8 bits, Set 10 bits, Pointer 6 bits)
+    - AllowedNSSAI (S-NSSAI with SST)
+    - UESecurityCapabilities (NR and E-UTRA enc/int bit strings)
+    - SecurityKey (256-bit K_gNB BIT STRING)
+
+    Optional IEs:
+    - NAS-PDU (e.g. Registration Accept in T2.5b; stored by gNB)
+    - CoreNetworkAssistanceInformationForInactive
+    """
+    if not (0 <= amf_ue_ngap_id < (1 << 40)):
+        raise ValueError(f"AMF-UE-NGAP-ID out of range: {amf_ue_ngap_id}")
+    if not (0 <= ran_ue_ngap_id < (1 << 32)):
+        raise ValueError(f"RAN-UE-NGAP-ID out of range: {ran_ue_ngap_id}")
+    if not isinstance(k_gnb, (bytes, bytearray)) or len(k_gnb) != 32:
+        raise ValueError(f"SecurityKey (K_gNB) must be exactly 32 bytes, got {len(k_gnb) if isinstance(k_gnb, (bytes, bytearray)) else type(k_gnb)}")
+
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_GUAMI.get_val(),
+            "criticality": "reject",
+            "value": (
+                "GUAMI",
+                {
+                    "pLMNIdentity": plmn_b,
+                    "aMFRegionID": (region_id, 8),
+                    "aMFSetID": (set_id, 10),
+                    "aMFPointer": (pointer, 6),
+                },
+            ),
+        },
+        {
+            "id": C.id_AllowedNSSAI.get_val(),
+            "criticality": "reject",
+            "value": (
+                "AllowedNSSAI",
+                [
+                    {
+                        "s-NSSAI": {"sST": bytes([sst & 0xFF])}
+                    }
+                ],
+            ),
+        },
+        {
+            "id": C.id_UESecurityCapabilities.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UESecurityCapabilities",
+                {
+                    "nRencryptionAlgorithms": (nr_enc, 16),
+                    "nRintegrityProtectionAlgorithms": (nr_int, 16),
+                    "eUTRAencryptionAlgorithms": (eutra_enc, 16),
+                    "eUTRAintegrityProtectionAlgorithms": (eutra_int, 16),
+                },
+            ),
+        },
+        {
+            "id": C.id_SecurityKey.get_val(),
+            "criticality": "reject",
+            "value": ("SecurityKey", (int.from_bytes(k_gnb, "big"), 256)),
+        },
+    ]
+
+    if nas_pdu is not None:
+        ies.append({
+            "id": C.id_NAS_PDU.get_val(),
+            "criticality": "ignore",
+            "value": ("NAS-PDU", bytes(nas_pdu)),
+        })
+
+    if core_network_assistance_info is not None:
+        ies.append({
+            "id": C.id_CoreNetworkAssistanceInformationForInactive.get_val(),
+            "criticality": "ignore",
+            "value": ("CoreNetworkAssistanceInformationForInactive", core_network_assistance_info),
+        })
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_InitialContextSetup.get_val(),
+            "criticality": "reject",
+            "value": ("InitialContextSetupRequest", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
 def encode_error_indication(
     cause: Tuple[str, str],
     amf_ue_ngap_id: Optional[int] = None,
@@ -597,6 +720,21 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
             named_ies["rrc_establishment_cause"] = v
         elif ie_id == C.id_FiveG_S_TMSI.get_val():
             named_ies["fiveg_s_tmsi"] = v
+        elif ie_id == C.id_GUAMI.get_val():
+            named_ies["guami"] = v
+        elif ie_id == C.id_AllowedNSSAI.get_val():
+            named_ies["allowed_nssai"] = v
+        elif ie_id == C.id_UESecurityCapabilities.get_val():
+            named_ies["ue_security_capabilities"] = v
+        elif ie_id == C.id_SecurityKey.get_val():
+            if isinstance(v, tuple):
+                named_ies["security_key"] = v[0].to_bytes((v[1] + 7) // 8, "big")
+            elif isinstance(v, (bytes, bytearray)):
+                named_ies["security_key"] = bytes(v)
+            else:
+                named_ies["security_key"] = v
+        elif ie_id == C.id_CoreNetworkAssistanceInformationForInactive.get_val():
+            named_ies["core_network_assistance_info"] = v
 
     return {
         "msg_type": msg_type,
