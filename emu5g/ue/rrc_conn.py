@@ -293,7 +293,7 @@ class UeRrcConnController:
                 return
 
             # If AS security is not yet active, derive candidate keys for SMC verification
-            if not self.as_security_active and self.nas and self.nas.k_amf:
+            if not self.as_security_active and self.nas and getattr(self.nas, "k_amf", None):
                 ul_count = getattr(self.nas, "last_tx_ul_count", 0)
                 k_gnb = derive_k_gnb(k_amf=self.nas.k_amf, count=ul_count, access_type=1)
                 self.k_gnb = k_gnb
@@ -663,7 +663,10 @@ class UeRrcConnController:
         if self.air_client:
             self.air_client.send({
                 "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
                 "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
 
@@ -717,7 +720,10 @@ class UeRrcConnController:
         if self.air_client:
             self.air_client.send({
                 "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
                 "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
 
@@ -746,11 +752,15 @@ class UeRrcConnController:
 
         rrc_pdu = encode_ul_information_transfer(dedicated_nas_bytes=dedicated_nas)
         pdcp_pdu = self.srb1_pdcp.send(rrc_pdu)
+        self.last_sent_pdcp_pdu = pdcp_pdu
 
         if self.air_client:
             self.air_client.send({
                 "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
                 "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
 
@@ -771,4 +781,4 @@ class UeRrcConnController:
             )
             self.trace_callback(ev)
 
-        return pdcp_pdu
+        return rrc_pdu
