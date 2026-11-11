@@ -49,3 +49,5 @@ class AmfUeContext:
     smc_pending: bool = False
     sec_ctx_by_key: Dict[Any, Any] = field(default_factory=dict)
     smc_reject_cause: Optional[int] = None
+    last_rx_ul_count: int = 0
+    k_gnb: Optional[bytes] = None

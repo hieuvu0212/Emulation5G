@@ -19,6 +19,7 @@ from emu5g.amf.ue_ctx import AmfUeContext
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
+from emu5g.crypto.kdf import derive_k_gnb
 from emu5g.nas.fgmm import decode_registration_request
 from emu5g.nas.security import (
     NAS_DIR_UPLINK,
@@ -31,6 +32,7 @@ from emu5g.ngap.codec import (
     decode_ngap_pdu,
     encode_downlink_nas_transport,
     encode_error_indication,
+    encode_initial_context_setup_request,
     encode_ng_setup_failure,
     encode_ng_setup_response,
     plmn_to_bytes,
@@ -61,6 +63,7 @@ class AmfN2Server:
         auth: Optional[Any] = None,
         ausf_url: str = "http://127.0.0.8:80",
         auto_smc: bool = True,
+        auto_ics: bool = True,
     ):
         self.ip = ip
         self.port = port
@@ -73,6 +76,7 @@ class AmfN2Server:
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
         self.auto_smc = auto_smc
+        self.auto_ics = auto_ics
         self.auth = auth or AmfAuthController(
             clock=clock,
             run_id=self.run_id,
@@ -352,6 +356,12 @@ class AmfN2Server:
                         return None, None, None
                 ctx.nas_ul_count += 1
                 ctx.nas_messages_received.append(nas_pdu)
+
+                # Trigger InitialContextSetupRequest (Task T2.4 per TS 38.413 §8.3.1)
+                if self.auto_ics:
+                    asyncio.create_task(
+                        self.send_initial_context_setup_request(amf_ue_ngap_id=ctx.amf_ue_ngap_id)
+                    )
                 return None, None, None
 
             # 2. Protected UL NAS message (header types 1 or 2)
@@ -458,6 +468,79 @@ class AmfN2Server:
         peername = writer.get_extra_info("peername")
         dst_ip = peername[0] if peername else "127.0.0.2"
         await self._send_pdu(writer, dl_pdu, dst_ip, "DownlinkNASTransport", gnb_id=gnb_id)
+
+    async def send_initial_context_setup_request(
+        self,
+        amf_ue_ngap_id: int,
+        nas_pdu: Optional[bytes] = None,
+        core_network_assistance_info: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Construct and send NGAP InitialContextSetupRequest to gNB (TS 38.413 §8.3.1).
+
+        Derives K_gNB per TS 33.501 Annex A.9:
+            K_gNB = KDF(K_AMF, 0x6E, UL NAS COUNT of latest UL NAS message, access_type=0x01)
+        """
+        ctx = self.ue_contexts.get(amf_ue_ngap_id)
+        if not ctx:
+            logger.warning(f"AMF: Cannot send InitialContextSetupRequest; unknown AMF-UE-NGAP-ID {amf_ue_ngap_id}")
+            return
+        if not ctx.k_amf:
+            logger.warning(f"AMF: Cannot send InitialContextSetupRequest; no K_AMF in UE context {amf_ue_ngap_id}")
+            return
+
+        ul_count = getattr(ctx, "last_rx_ul_count", 0)
+        k_gnb = derive_k_gnb(k_amf=ctx.k_amf, count=ul_count, access_type=1)
+        ctx.k_gnb = k_gnb
+
+        # Convert security capabilities from registration request to 16-bit bitstrings
+        sec_cap = getattr(ctx, "security_capabilities", {}) or {}
+        nr_enc = 0
+        if sec_cap.get("5G-EA0", True):
+            nr_enc |= 0x8000
+        if sec_cap.get("5G-EA1_128", False):
+            nr_enc |= 0x4000
+        if sec_cap.get("5G-EA2_128", True):
+            nr_enc |= 0x2000
+
+        nr_int = 0
+        if sec_cap.get("5G-IA0", False):
+            nr_int |= 0x8000
+        if sec_cap.get("5G-IA1_128", False):
+            nr_int |= 0x4000
+        if sec_cap.get("5G-IA2_128", True):
+            nr_int |= 0x2000
+
+        ics_pdu = encode_initial_context_setup_request(
+            amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+            ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+            k_gnb=k_gnb,
+            mcc=self.supported_mcc,
+            mnc=self.supported_mnc,
+            region_id=getattr(self, "region_id", 1),
+            set_id=getattr(self, "set_id", 1),
+            pointer=getattr(self, "pointer", 0),
+            sst=1,
+            nr_enc=nr_enc,
+            nr_int=nr_int,
+            nas_pdu=nas_pdu,
+            core_network_assistance_info=core_network_assistance_info,
+        )
+
+        real_gnb_id = ctx.gnb_id or 1
+        writer = self.gnb_sessions.get(real_gnb_id)
+        if not writer:
+            if not self.active_connections:
+                logger.warning("AMF: No active gNodeB connection to transmit InitialContextSetupRequest")
+                return
+            writer = self.active_connections[0]
+
+        peername = writer.get_extra_info("peername")
+        dst_ip = peername[0] if peername else "127.0.0.2"
+        await self._send_pdu(writer, ics_pdu, dst_ip, "InitialContextSetupRequest", gnb_id=real_gnb_id)
+        logger.info(
+            f"AMF: Sent InitialContextSetupRequest to gNB {real_gnb_id} for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}, "
+            f"RAN-UE-NGAP-ID={ctx.ran_ue_ngap_id}"
+        )
 
     async def _send_pdu(
         self,

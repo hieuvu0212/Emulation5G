@@ -637,7 +637,7 @@ class AmfAuthController:
             return False
 
         try:
-            plain_pdu, _, _ = sec_ctx.unprotect_nas_pdu(
+            plain_pdu, rx_count, _ = sec_ctx.unprotect_nas_pdu(
                 protected_pdu=nas_pdu,
                 direction=NAS_DIR_UPLINK,
                 expected_sec_hdr=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
@@ -647,6 +647,7 @@ class AmfAuthController:
             logger.warning(f"AMF: Failed to verify or decode Security Mode Complete: {e}; discarding")
             return False
 
+        ctx.last_rx_ul_count = rx_count
         self._cancel_t3560(ctx)
         ctx.smc_pending = False
         ctx.last_smc_plain = None
@@ -780,10 +781,11 @@ class AmfAuthController:
             return None
 
         try:
-            plain_pdu, _, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(
+            plain_pdu, rx_cnt, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(
                 protected_pdu=nas_pdu,
                 direction=NAS_DIR_UPLINK,
             )
+            ctx.last_rx_ul_count = rx_cnt
             return plain_pdu
         except NasSecurityError as e:
             logger.warning(f"AMF: Discarding UL NAS PDU due to security error ({e.reason}): {e}")
