@@ -263,3 +263,204 @@ def decode_ul_information_transfer(raw_bytes: bytes) -> Dict[str, Any]:
         "message_type": "ulInformationTransfer",
         "dedicated_nas_bytes": nas_bytes,
     }
+
+
+def encode_rrc_security_mode_command(
+    tx_id: int = 1,
+    ciphering_algorithm: str = "nea2",
+    integrity_algorithm: str = "nia2",
+) -> bytes:
+    """Encode SecurityModeCommand into DL-DCCH-Message UPER bytes (TS 38.331 §6.2.2).
+
+    Args:
+        tx_id: RRC transaction identifier (0..3).
+        ciphering_algorithm: 'nea0', 'nea1', 'nea2', or 'nea3'.
+        integrity_algorithm: 'nia0', 'nia1', 'nia2', or 'nia3'.
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+    valid_ciph = ("nea0", "nea1", "nea2", "nea3")
+    valid_integ = ("nia0", "nia1", "nia2", "nia3")
+    if ciphering_algorithm not in valid_ciph:
+        raise ValueError(f"Invalid ciphering_algorithm: {ciphering_algorithm}, must be one of {valid_ciph}")
+    if integrity_algorithm not in valid_integ:
+        raise ValueError(f"Invalid integrity_algorithm: {integrity_algorithm}, must be one of {valid_integ}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "securityModeCommand",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "securityModeCommand",
+                        {
+                            "securityConfigSMC": {
+                                "securityAlgorithmConfig": {
+                                    "cipheringAlgorithm": ciphering_algorithm,
+                                    "integrityProtAlgorithm": integrity_algorithm,
+                                }
+                            }
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(msg_dict)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_security_mode_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing SecurityModeCommand."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "securityModeCommand":
+        raise ValueError(f"Expected securityModeCommand, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+
+    ciph_algo = "nea0"
+    integ_algo = "nia2"
+    if crit and crit[0] == "securityModeCommand":
+        ies = crit[1]
+        sec_cfg = ies.get("securityConfigSMC", {})
+        alg_cfg = sec_cfg.get("securityAlgorithmConfig", {})
+        ciph_algo = alg_cfg.get("cipheringAlgorithm", "nea0")
+        integ_algo = alg_cfg.get("integrityProtAlgorithm", "nia2")
+
+    return {
+        "message_type": "securityModeCommand",
+        "tx_id": tx_id,
+        "ciphering_algorithm": ciph_algo,
+        "integrity_algorithm": integ_algo,
+    }
+
+
+def encode_rrc_security_mode_complete(
+    tx_id: int = 1,
+) -> bytes:
+    """Encode SecurityModeComplete into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "securityModeComplete",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "securityModeComplete",
+                        {},
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_security_mode_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing SecurityModeComplete."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "securityModeComplete":
+        raise ValueError(f"Expected securityModeComplete, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+
+    return {
+        "message_type": "securityModeComplete",
+        "tx_id": tx_id,
+    }
+
+
+def encode_rrc_security_mode_failure(
+    tx_id: int = 1,
+) -> bytes:
+    """Encode SecurityModeFailure into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "securityModeFailure",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "securityModeFailure",
+                        {},
+                    ),
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_security_mode_failure(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing SecurityModeFailure."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 9000:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit (9000 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "securityModeFailure":
+        raise ValueError(f"Expected securityModeFailure, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+
+    return {
+        "message_type": "securityModeFailure",
+        "tx_id": tx_id,
+    }
