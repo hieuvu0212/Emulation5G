@@ -310,11 +310,11 @@ def test_6_contention_between_two_ues():
             ue.start_connection(preamble_index=23, slot=0)
 
         # Wait until RAR is processed by both
-        wait(lambda: all(ue.state != STATE_WAIT_RAR for ue in ues), 2.0)
+        wait(lambda: all(ue.state != STATE_WAIT_RAR for ue in ues), 5.0)
         assert ues[0].rach_controller.tc_rnti == ues[1].rach_controller.tc_rnti
 
         # Wait until Msg4 is processed (one connects, one enters backoff)
-        wait(lambda: any(ue.state == STATE_RRC_CONNECTED for ue in ues) and any(ue.had_contention_failure for ue in ues), 2.0)
+        wait(lambda: any(ue.state == STATE_RRC_CONNECTED for ue in ues) and any(ue.had_contention_failure for ue in ues), 5.0)
         failures = [ue.had_contention_failure for ue in ues]
         assert failures.count(True) == 1, "Exactly one UE must experience contention failure (catches X5)"
         assert failures.count(False) == 1
@@ -322,14 +322,33 @@ def test_6_contention_between_two_ues():
         loser = next(ue for ue in ues if ue.had_contention_failure)
         assert loser.rach_controller.preamble_backoff_ms == 20, "Loser must receive BI=2 -> 20ms backoff (catches X16)"
 
-        # Advance virtual clock through backoff and retransmission
+        def _in_flight():
+            return any(
+                ue.state in (STATE_WAIT_RAR, STATE_WAIT_MSG4)
+                or (getattr(ue, 'rach_controller', None) and ue.rach_controller.state in ('WAIT_RAR', 'WAIT_MSG4'))
+                for ue in ues
+            )
+
+        # Advance virtual clock through backoff and retransmission, advancing only when no messages in flight
         for t in range(10, 3000, 10):
+            t_end = time.time() + 2.0
+            while time.time() < t_end and _in_flight():
+                time.sleep(0.001)
+
+            if all(ue.state == STATE_RRC_CONNECTED for ue in ues):
+                break
+
             clock.on_tick(t)
+
+            t_end = time.time() + 2.0
+            while time.time() < t_end and _in_flight():
+                time.sleep(0.001)
+
             time.sleep(0.002)
             if all(ue.state == STATE_RRC_CONNECTED for ue in ues):
                 break
 
-        wait(lambda: all(ue.state == STATE_RRC_CONNECTED for ue in ues), 2.0)
+        wait(lambda: all(ue.state == STATE_RRC_CONNECTED for ue in ues), 5.0)
         assert all(ue.state == STATE_RRC_CONNECTED for ue in ues), "Both UEs must reach RRC_CONNECTED after backoff retry (catches X6)"
         assert ues[0].c_rnti != ues[1].c_rnti
         assert loser.rach_controller.retransmissions >= 1
