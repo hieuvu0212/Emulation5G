@@ -744,6 +744,11 @@ class UeRrcConnController:
         # Unprotected transmission per specification: MAC-I = 0x00000000, unencrypted
         # Continue using configuration used prior to reception of SMC (integrity & ciphering disabled)
         if self.srb1_pdcp:
+            self.srb1_pdcp.integrity_enabled = False
+            self.srb1_pdcp.ciphering_enabled = False
+            self.srb1_pdcp.tx_ciphering_enabled = False
+            self.srb1_pdcp.rx_ciphering_enabled = False
+            pdcp_pdu = self.srb1_pdcp.send(fail_rrc)
             self.srb1_pdcp.set_security(
                 key_int=None,
                 key_enc=None,
@@ -752,11 +757,6 @@ class UeRrcConnController:
                 enable_tx_ciphering=False,
                 enable_rx_ciphering=False,
             )
-            self.srb1_pdcp.integrity_enabled = False
-            self.srb1_pdcp.ciphering_enabled = False
-            self.srb1_pdcp.tx_ciphering_enabled = False
-            self.srb1_pdcp.rx_ciphering_enabled = False
-            pdcp_pdu = self.srb1_pdcp.send(fail_rrc)
         else:
             pdcp_pdu = fail_rrc
 

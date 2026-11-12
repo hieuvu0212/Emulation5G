@@ -65,11 +65,13 @@ from emu5g.nas.fgmm import (
     build_registration_request,
     decode_registration_request,
 )
+from emu5g.nas.fgmm import build_security_mode_complete
 from emu5g.nas.security import (
     NAS_ALG_128_NEA2,
     NAS_ALG_128_NIA2,
     NAS_DIR_UPLINK,
     NasSecurityContext,
+    SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
 )
 from emu5g.ngap.codec import (
     decode_ngap_pdu,
@@ -90,6 +92,7 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_rrc_security_mode_complete,
     encode_rrc_security_mode_failure,
     encode_ul_information_transfer,
+    encode_dl_information_transfer,
 )
 from emu5g.udm.ueau import UDM_DEFAULT_IP, UDM_DEFAULT_PORT, UdmServer
 from emu5g.ue.nas import UeNas
@@ -100,6 +103,16 @@ from emu5g.ue.rrc_conn import (
 from emu5g.ue.usim import Usim
 
 TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
+
+
+class MockNas:
+    def __init__(self, k_amf=bytes(range(32)), last_tx_ul_count=0):
+        self.k_amf = k_amf
+        self.last_tx_ul_count = last_tx_ul_count
+        self.dl = []
+
+    def handle_dl_nas(self, b):
+        self.dl.append(b)
 
 
 # ---------------------------------------------------------------------------
@@ -486,6 +499,17 @@ def test_3_integration_e2e_initial_context_and_as_security_with_tshark(tmp_path)
             assert r_smc.stdout.strip(), "tshark did not find nr-rrc.securityModeCommand_element"
             assert "2" in r_smc.stdout, "tshark did not find cipheringAlgorithm == nea2 (2)"
 
+            # Dissect UESecurityCapabilities in InitialContextSetupRequest (procedureCode 14)
+            r_caps = subprocess.run(
+                [TSHARK, "-r", pcap_path, "-Y", "ngap.procedureCode == 14", "-V"],
+                capture_output=True,
+                text=True,
+            )
+            assert "128-NEA2: Supported" in r_caps.stdout, f"tshark did not find 128-NEA2: Supported in ICS:\n{r_caps.stdout}"
+            assert "128-NEA1: Not supported" in r_caps.stdout, f"tshark did not find 128-NEA1: Not supported in ICS:\n{r_caps.stdout}"
+            assert "128-NIA2: Supported" in r_caps.stdout, f"tshark did not find 128-NIA2: Supported in ICS:\n{r_caps.stdout}"
+            assert "128-NIA1: Not supported" in r_caps.stdout, f"tshark did not find 128-NIA1: Not supported in ICS:\n{r_caps.stdout}"
+
     asyncio.run(_run())
 
 
@@ -622,7 +646,28 @@ def test_5_negative_security_boundaries_and_error_handling():
     with pytest.raises(PdcpIntegrityError):
         rx_pdcp.receive(tampered_pdu)
 
-    # 2. SMC with 1-bit flip delivered to UE -> UE sends SecurityModeFailure unprotected
+    # 2. SMC with 1-bit flip in RRC payload delivered to UE -> UE sends SecurityModeFailure unprotected
+    k_amf = bytes(range(32))
+    k_gnb_test5 = derive_k_gnb(k_amf=k_amf, count=0, access_type=1)
+    k_rrc_int_test5 = derive_k_rrc_int(k_gnb_test5, algorithm_id=2)
+    k_rrc_enc_test5 = derive_k_rrc_enc(k_gnb_test5, algorithm_id=2)
+
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb_pdcp.set_security(
+        key_int=k_rrc_int_test5,
+        key_enc=k_rrc_enc_test5,
+        enable_integrity=True,
+        enable_ciphering=False,
+    )
+    smc_rrc = encode_rrc_security_mode_command(
+        tx_id=1,
+        ciphering_algorithm="nea2",
+        integrity_algorithm="nia2",
+    )
+    valid_smc_pdu = gnb_pdcp.send(smc_rrc)
+    # Tamper with 1 bit in MAC-I field (last byte) so ciphering/integrity algos are intact but MAC-I check fails
+    tampered_smc_pdu = valid_smc_pdu[:-1] + bytes([valid_smc_pdu[-1] ^ 0x01])
+
     fake_air = []
 
     class MockAir:
@@ -635,21 +680,19 @@ def test_5_negative_security_boundaries_and_error_handling():
     ue.c_rnti = 0x0042
     ue.state = STATE_RRC_CONNECTED
     ue.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
-
-    # Set mock NAS with active K_AMF
-    mock_nas = type("MockNas", (), {"k_amf": bytes(32), "last_tx_ul_count": 0})()
-    ue.nas = mock_nas
+    ue.nas = MockNas(k_amf=k_amf, last_tx_ul_count=0)
 
     # Deliver tampered SMC to UE
     ue.handle_incoming_message({
         "msg_type": "DL_DCCH_MESSAGE",
         "c_rnti": 0x0042,
-        "pdcp_pdu": tampered_pdu.hex(),
+        "pdcp_pdu": tampered_smc_pdu.hex(),
     })
 
     assert ue.as_security_failed is True
     assert ue.as_security_active is False
-    assert len(fake_air) == 1
+    assert ue.srb1_pdcp.integrity_enabled is False, "PDCP UE after Failure must have integrity_enabled=False"
+    assert len(fake_air) == 1, "UE must send SecurityModeFailure when SMC MAC-I check fails (catches F14)"
     sent_msg = fake_air[0]
     assert sent_msg["msg_type"] == "UL_DCCH_MESSAGE"
     fail_pdcp = unhexlify(sent_msg["pdcp_pdu"])
@@ -659,15 +702,37 @@ def test_5_negative_security_boundaries_and_error_handling():
     dec_fail = decode_rrc_security_mode_failure(fail_pdcp[2:-4])
     assert dec_fail["message_type"] == "securityModeFailure"
 
-    # 3. Disallow NEA0 when configuration requires encryption
-    # gNB configured with require_ciphering=True rejecting UE with only NEA0
+    # Verify _send_security_mode_failure explicitly resets integrity_enabled even if previously enabled (catches F7)
+    ue_f7 = UeRrcConnController(ue_id="ue_f7", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
+    ue_f7.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_f7.srb1_pdcp.set_security(key_int=k_rrc_int_test5, enable_integrity=True)
+    fake_air.clear()
+    ue_f7._send_security_mode_failure(tx_id=1)
+    fail_pdu_f7 = unhexlify(fake_air[0]["pdcp_pdu"])
+    assert fail_pdu_f7[-4:] == b"\x00\x00\x00\x00", "SecurityModeFailure must be sent unprotected (catches F7)"
+
+    # Verify gNB receives the Failure when smc_pending is True
+    gnb_fail = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, require_ciphering=True)
+    gnb_fail.ue_contexts[0x0042] = {
+        "c_rnti": 0x0042,
+        "ue_id": "ue_sec_fail",
+        "srb1_pdcp": gnb_pdcp,
+        "smc_pending": True,
+        "smc_tx_id": 1,
+    }
+    r_fail = gnb_fail.handle_ul_dcch({"c_rnti": 0x0042, "ue_id": "ue_sec_fail", "pdcp_pdu": sent_msg["pdcp_pdu"]})
+    assert r_fail is not None and r_fail["status"] == "FAILURE"
+    assert gnb_fail.ue_contexts[0x0042]["as_security_failed"] is True
+    assert gnb_fail.ue_contexts[0x0042]["smc_pending"] is False
+    assert gnb_pdcp.integrity_enabled is False
+
+    # 3. Disallow NEA0 when configuration requires encryption (TS 38.413 §9.3.1.86 bitmap)
     gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, require_ciphering=True)
     c_rnti = 0x0055
     gnb.ue_contexts[c_rnti] = {
         "c_rnti": c_rnti,
         "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
     }
-    # InitialContextSetupRequest offering ONLY NEA0 (all bits 0 per TS 38.413 §9.3.1.86)
     ics_nea0 = {
         "named_ies": {
             "security_key": bytes(32),
@@ -677,43 +742,160 @@ def test_5_negative_security_boundaries_and_error_handling():
             },
         }
     }
-    # gNB must reject or refuse to activate NEA0
     gnb.handle_initial_context_setup_request(c_rnti, ics_nea0)
     assert "as_ciph_algo" not in gnb.ue_contexts[c_rnti], "gNB must not accept NEA0 when ciphering is required"
 
+    # 4. UE receives SMC offering NEA0 when require_ciphering=True -> returns SecurityModeFailure (catches F9)
+    gnb_pdcp_nea0 = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb_pdcp_nea0.set_security(key_int=k_rrc_int_test5, key_enc=k_rrc_enc_test5, enable_integrity=True, enable_ciphering=False)
+    smc_nea0_rrc = encode_rrc_security_mode_command(tx_id=2, ciphering_algorithm="nea0", integrity_algorithm="nia2")
+    pdu_nea0 = gnb_pdcp_nea0.send(smc_nea0_rrc)
+    fake_air.clear()
+    ue_nea0 = UeRrcConnController(ue_id="ue_nea0", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
+    ue_nea0.c_rnti = 0x0043
+    ue_nea0.state = STATE_RRC_CONNECTED
+    ue_nea0.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_nea0.nas = MockNas(k_amf=k_amf, last_tx_ul_count=0)
+    ue_nea0.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0043, "pdcp_pdu": pdu_nea0.hex()})
+    assert ue_nea0.as_security_failed is True
+    assert len(fake_air) == 1, "UE must reject NEA0 when require_ciphering=True (catches F9)"
+
+    # 5. UE receives SMC offering NIA1 -> returns SecurityModeFailure (catches F10)
+    gnb_pdcp_nia1 = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    k_rrc_int_nia1 = derive_k_rrc_int(k_gnb_test5, algorithm_id=1)
+    gnb_pdcp_nia1.set_security(key_int=k_rrc_int_nia1, key_enc=k_rrc_enc_test5, enable_integrity=True, enable_ciphering=False)
+    smc_nia1_rrc = encode_rrc_security_mode_command(tx_id=3, ciphering_algorithm="nea2", integrity_algorithm="nia1")
+    pdu_nia1 = gnb_pdcp_nia1.send(smc_nia1_rrc)
+    fake_air.clear()
+    ue_nia1 = UeRrcConnController(ue_id="ue_nia1", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
+    ue_nia1.c_rnti = 0x0044
+    ue_nia1.state = STATE_RRC_CONNECTED
+    ue_nia1.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_nia1.nas = MockNas(k_amf=k_amf, last_tx_ul_count=0)
+    ue_nia1.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0044, "pdcp_pdu": pdu_nia1.hex()})
+    assert ue_nia1.as_security_failed is True
+    assert len(fake_air) == 1, "UE must reject non-NIA2 integrity algorithm (catches F10)"
+
 
 # ---------------------------------------------------------------------------
-# Test 6: Virtual clock advancement with in-flight message waiting
+# Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)
 # ---------------------------------------------------------------------------
-def test_6_virtual_clock_advancement_with_inflight_check():
-    """Test 6: Clock advancement loops wait for in-flight messages (_in_flight()) before ticking."""
+def test_6_as_security_post_smc_ciphering_ics_nas_pdu_and_nonzero_nas_count():
+    """Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)."""
     clock = LocalClock()
     clock.on_tick(0)
 
-    # Mock entity tracking in-flight state
-    in_flight_state = {"busy": True, "processed": 0}
+    # 1. Post-SMC DL DCCH is ciphered and successfully deciphered by UE (catches F1)
+    k_amf = bytes(range(32))
+    k_gnb = derive_k_gnb(k_amf=k_amf, count=0, access_type=1)
 
-    def _in_flight():
-        return in_flight_state["busy"]
+    sent_gnb_air = []
+    sent_ue_air = []
 
-    # Virtual clock advancement pattern identical to test_6
-    t_now = 0
-    for tick_step in range(10, 100, 10):
-        # Bounded wait for in-flight messages before on_tick
-        t_end = time.time() + 0.1
-        while time.time() < t_end and _in_flight():
-            in_flight_state["processed"] += 1
-            if in_flight_state["processed"] >= 3:
-                in_flight_state["busy"] = False
-            time.sleep(0.001)
+    class MockAirClient:
+        def __init__(self, target_list):
+            self.sock = object()
+            self.target_list = target_list
+        def send(self, m):
+            self.target_list.append(m)
 
-        clock.on_tick(tick_step)
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirClient(sent_gnb_air), require_ciphering=True)
+    c_rnti = 0x0077
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb.ue_contexts[c_rnti] = {
+        "c_rnti": c_rnti,
+        "ue_id": "ue_f1",
+        "srb1_pdcp": gnb_pdcp,
+        "state": "RRC_CONNECTED",
+    }
 
-        # Bounded wait for processing after on_tick
-        t_end = time.time() + 0.1
-        while time.time() < t_end and _in_flight():
-            time.sleep(0.001)
+    ue = UeRrcConnController(ue_id="ue_f1", clock=clock, pci=1, air_client=MockAirClient(sent_ue_air), require_ciphering=True)
+    ue.c_rnti = c_rnti
+    ue.state = STATE_RRC_CONNECTED
+    ue_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue.srb1_pdcp = ue_pdcp
+    mock_nas = MockNas(k_amf=k_amf)
+    ue.nas = mock_nas
 
-    assert clock.now_ms() == 90
-    assert in_flight_state["busy"] is False
-    assert in_flight_state["processed"] >= 3
+    # ICS triggers gNB to send SMC
+    test_ics_nas_pdu = b"\x7e\x00\x41\xaa\xbb\xcc"
+    ics_pdu = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1,
+        ran_ue_ngap_id=1,
+        k_gnb=k_gnb,
+        mcc="001",
+        mnc="01",
+        region_id=1,
+        set_id=1,
+        pointer=0,
+        sst=1,
+        nr_enc=0x4000,
+        nr_int=0x4000,
+        nas_pdu=test_ics_nas_pdu,
+    )
+    gnb.handle_initial_context_setup_request(c_rnti, decode_ngap_pdu(ics_pdu))
+
+    # Verify gNB retained NAS-PDU from InitialContextSetupRequest (catches F11)
+    assert gnb.ue_contexts[c_rnti].get("nas_pdu") == test_ics_nas_pdu, "gNB must retain nas_pdu from ICS (catches F11)"
+
+    # Deliver SMC to UE
+    assert len(sent_gnb_air) == 1
+    ue.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": c_rnti, "pdcp_pdu": sent_gnb_air[-1]["pdcp_pdu"]})
+    assert ue.as_security_active is True
+    assert ue.srb1_pdcp.ciphering_enabled is True, "UE must enable ciphering after Complete (catches F12)"
+
+    # Deliver SecurityModeComplete to gNB
+    assert len(sent_ue_air) == 1
+    gnb.handle_ul_dcch({"c_rnti": c_rnti, "ue_id": "ue_f1", "pdcp_pdu": sent_ue_air[-1]["pdcp_pdu"]})
+    assert gnb.ue_contexts[c_rnti].get("as_security_active") is True
+
+    # gNB sends post-SMC DLInformationTransfer (must be ciphered with tx_ciphering_enabled=True)
+    sent_gnb_air.clear()
+    test_nas_dl = b"\x7e\x00\x56\x00\x12\x34"
+    gnb.send_dl_information_transfer(c_rnti, test_nas_dl)
+    assert len(sent_gnb_air) == 1
+    dl_pdcp_wire = unhexlify(sent_gnb_air[-1]["pdcp_pdu"])
+    # If gNB did not cipher (F1 mutated tx_ciphering_enabled=True to pass), the plain NAS bytes would be visible on the wire
+    assert test_nas_dl not in dl_pdcp_wire, "DL DCCH post-SMC must be ciphered on wire (catches F1)"
+
+    # Deliver to UE: UE's rx_ciphering_enabled must decipher correctly
+    mock_nas.dl.clear()
+    ue.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": c_rnti, "pdcp_pdu": sent_gnb_air[-1]["pdcp_pdu"]})
+    assert len(mock_nas.dl) == 1, "UE must decipher post-SMC DL DCCH (catches F1)"
+    assert mock_nas.dl[0] == test_nas_dl
+
+    # 2. Non-zero UL COUNT in NAS SecurityModeComplete drives K_gNB derivation (catches F15)
+    async def _async_f15():
+        amf_auth = AmfAuthController(clock=clock)
+        ue_ctx = AmfUeContext(supi="imsi-001010000000001", amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+        ue_ctx.k_amf = k_amf
+        # Pending NAS security context with non-zero initial UL count (e.g. 5)
+        nas_sec = NasSecurityContext(
+            k_amf=k_amf,
+            ciph_algo=2,
+            integ_algo=2,
+            ngksi=1,
+        )
+        nas_sec.ul_sqn = 5
+        ue_ctx.pending_nas_sec_ctx = nas_sec
+        ue_ctx.security_capabilities = {"5G-EA2_128": True, "5G-IA2_128": True}
+
+        # Build and protect SecurityModeComplete using this context
+        smcp_plain = build_security_mode_complete(imeisv="1234567890123456")
+        smcp_wire = nas_sec.protect_nas_pdu(
+            plain_pdu=smcp_plain,
+            sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
+            direction=NAS_DIR_UPLINK,
+        )
+        assert await amf_auth.handle_security_mode_complete(ue_ctx, smcp_wire) is True
+        # Verify that AMF recorded the non-zero rx_count (5)
+        assert ue_ctx.last_rx_ul_count == 5, "AMF must store rx_count from SecurityModeComplete (catches F15)"
+
+        # AMF derives K_gNB using last_rx_ul_count
+        amf_server = AmfN2Server(ip="127.0.0.1", port=0)
+        amf_server.ue_contexts[1] = ue_ctx
+        await amf_server.send_initial_context_setup_request(1)
+        assert ue_ctx.k_gnb == derive_k_gnb(k_amf=k_amf, count=5, access_type=1), "AMF must derive K_gNB using last_rx_ul_count=5 (catches F15)"
+
+    asyncio.run(_async_f15())
+
