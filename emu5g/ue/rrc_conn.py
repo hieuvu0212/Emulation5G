@@ -625,9 +625,15 @@ class UeRrcConnController:
         ciph_algo = decoded_smc.get("ciphering_algorithm", "nea2")
         integ_algo = decoded_smc.get("integrity_algorithm", "nia2")
 
-        # Validate integrity algorithm
+        # Validate integrity algorithm (UE only supports NIA2)
         if integ_algo != "nia2":
             logger.warning(f"UE {self.ue_id}: Unsupported integrity algorithm '{integ_algo}'; sending SecurityModeFailure")
+            self._send_security_mode_failure(tx_id=tx_id)
+            return
+
+        # Validate ciphering algorithm (UE only supports EA0 and EA2 reported in capabilities)
+        if ciph_algo not in ("nea0", "nea2"):
+            logger.warning(f"UE {self.ue_id}: Unsupported ciphering algorithm '{ciph_algo}'; sending SecurityModeFailure")
             self._send_security_mode_failure(tx_id=tx_id)
             return
 

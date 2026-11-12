@@ -14,7 +14,7 @@ import asyncio
 from binascii import unhexlify
 import logging
 import struct
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 
 from emu5g.common.simclock import LocalClock
@@ -70,6 +70,8 @@ class GnbRrcConnController:
         self.air_client = air_client
         self.bi = bi
         self.require_ciphering = require_ciphering
+        self.configured_integ_algos: List[str] = ["nia2"]
+        self.configured_ciph_algos: List[str] = ["nea2", "nea0"]
 
         if self.air_client is not None:
             self.air_client.on_message_callback = self._handle_air_message
@@ -330,35 +332,47 @@ class GnbRrcConnController:
         nr_enc_val = nr_enc_tuple[0] if isinstance(nr_enc_tuple, tuple) else nr_enc_tuple
         nr_int_val = nr_int_tuple[0] if isinstance(nr_int_tuple, tuple) else nr_int_tuple
 
-        # Integrity algorithm selection (TS 38.413 §9.3.1.86: bit 1=0x8000 NIA1, bit 2=0x4000 NIA2, bit 3=0x2000 NIA3)
-        if nr_int_val & 0x4000:
-            selected_integ = "nia2"
-            alg_id_int = 2
-        elif nr_int_val & 0x8000:
-            selected_integ = "nia1"
-            alg_id_int = 1
-        elif nr_int_val & 0x2000:
-            selected_integ = "nia3"
-            alg_id_int = 3
-        else:
-            logger.warning(f"gNB {self.cell_id}: UE does not support NIA1, NIA2, or NIA3; cannot activate AS security")
+        # Integrity algorithm selection from configured list intersecting UE capabilities (TS 33.501 §6.7.3.0)
+        selected_integ = None
+        alg_id_int = None
+        for algo in self.configured_integ_algos:
+            if algo == "nia2" and (nr_int_val & 0x4000):
+                selected_integ, alg_id_int = "nia2", 2
+                break
+            elif algo == "nia1" and (nr_int_val & 0x8000):
+                selected_integ, alg_id_int = "nia1", 1
+                break
+            elif algo == "nia3" and (nr_int_val & 0x2000):
+                selected_integ, alg_id_int = "nia3", 3
+                break
+            elif algo == "nia0":
+                selected_integ, alg_id_int = "nia0", 0
+                break
+
+        if not selected_integ:
+            logger.warning(f"gNB {self.cell_id}: No supported integrity algorithm matched UE capabilities; cannot activate AS security")
             return
 
-        # Ciphering algorithm selection (TS 38.413 §9.3.1.86: bit 1=0x8000 NEA1, bit 2=0x4000 NEA2, bit 3=0x2000 NEA3)
-        if nr_enc_val & 0x4000:
-            selected_ciph = "nea2"
-            alg_id_enc = 2
-        elif nr_enc_val & 0x8000:
-            selected_ciph = "nea1"
-            alg_id_enc = 1
-        elif nr_enc_val & 0x2000:
-            selected_ciph = "nea3"
-            alg_id_enc = 3
-        elif not self.require_ciphering:
-            selected_ciph = "nea0"
-            alg_id_enc = 0
-        else:
-            logger.warning(f"gNB {self.cell_id}: UE does not support required ciphering algorithm; rejecting AS security")
+        # Ciphering algorithm selection from configured list intersecting UE capabilities
+        ciph_candidates = [a for a in self.configured_ciph_algos if not (self.require_ciphering and a == "nea0")]
+        selected_ciph = None
+        alg_id_enc = None
+        for algo in ciph_candidates:
+            if algo == "nea2" and (nr_enc_val & 0x4000):
+                selected_ciph, alg_id_enc = "nea2", 2
+                break
+            elif algo == "nea1" and (nr_enc_val & 0x8000):
+                selected_ciph, alg_id_enc = "nea1", 1
+                break
+            elif algo == "nea3" and (nr_enc_val & 0x2000):
+                selected_ciph, alg_id_enc = "nea3", 3
+                break
+            elif algo == "nea0" and not self.require_ciphering:
+                selected_ciph, alg_id_enc = "nea0", 0
+                break
+
+        if not selected_ciph:
+            logger.warning(f"gNB {self.cell_id}: No supported ciphering algorithm matched UE capabilities; cannot activate AS security")
             return
 
         # Key derivation per TS 33.501 Annex A.8
