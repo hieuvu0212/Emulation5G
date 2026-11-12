@@ -571,15 +571,23 @@ class GnbRrcConnController:
         # 2. Try decoding as SecurityModeComplete
         try:
             decoded_smc_comp = decode_rrc_security_mode_complete(rrc_bytes)
-            logger.info(f"gNB {self.cell_id}: Received SecurityModeComplete from C-RNTI=0x{c_rnti:04x}")
-            # TS 38.331 §5.3.4.3: Activate UL deciphering on SRB1 PDCP after verifying Complete
-            srb1_pdcp.rx_ciphering_enabled = True
-            ctx["as_security_active"] = True
-            return {
-                "status": "OK",
-                "c_rnti": c_rnti,
-                "message_type": "securityModeComplete",
-            }
+            if ctx.get("smc_pending") and decoded_smc_comp.get("tx_id") == ctx.get("smc_tx_id", 1):
+                logger.info(f"gNB {self.cell_id}: Received SecurityModeComplete from C-RNTI=0x{c_rnti:04x}")
+                ctx["smc_pending"] = False
+                ctx["as_security_active"] = True
+                # TS 38.331 §5.3.4.3: Activate UL deciphering on SRB1 PDCP after verifying Complete
+                srb1_pdcp.rx_ciphering_enabled = True
+                return {
+                    "status": "OK",
+                    "c_rnti": c_rnti,
+                    "message_type": "securityModeComplete",
+                }
+            else:
+                logger.warning(
+                    f"gNB {self.cell_id}: Received unexpected SecurityModeComplete "
+                    f"(smc_pending={ctx.get('smc_pending')}, tx_id={decoded_smc_comp.get('tx_id')}); discarding"
+                )
+                return None
         except Exception:
             pass
 
