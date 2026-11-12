@@ -6476,3 +6476,152 @@ Commit theo thứ tự, không amend:
 4. `docs: ho so nghiem thu Review 32`
 
 Hồ sơ liệt kê mọi file `emu5g/` đổi theo từng commit; không khai điều mã không làm. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng": neo không áp được thì để reviewer sửa script, đột biến tương đương thì ghi là tương đương. Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ.
+
+# Review 33 — Đợt sửa theo Review 32 (commit 2e63256..2171d23)
+
+Ngày 2026-11-12. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 4 commit đúng thứ tự Review 32 §6, không amend, không push.
+- `git diff 2e63256 2171d23 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Commit `fix(...)` chỉ đổi `emu5g/`. Commit `test(as)` chỉ đổi `tests/`. Commit `docs:` chỉ chứa `REVIEW_REQUEST.md`.
+- `grep "True and" emu5g/` rỗng.
+- Còn sót `scratch/fix_g3.py` (chưa track) ở gốc repo: script vá test G3, để lại sau khi dùng. Không ảnh hưởng kết quả; xóa đi (6).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Trả lại `elif not self.require_ciphering:` và `tx_id=tx_id`. Hồ sơ liệt kê file `emu5g/` theo từng commit. Đã đính chính câu `rx_ciphering_enabled`. Ghi F8, F14, G11, G12 là không áp được hoặc tương đương, đúng thực tế với neo cũ |
+| T2.4 | **CHƯA ĐẠT (thấp)** | Mã đúng: P192–P197 in đúng, t31 16/16, t32 11/12. Còn thiếu test: phần chọn thuật toán của 5.2 chưa có test nào (`t33` H1, H2, H3, H7 lọt); `test_8` không kiểm DL NAS tới NAS của UE (H9 lọt cả `tests/`); G11 lọt (5.1, 5.2). Danh sách cấu hình nhận cả thuật toán PDCP không cài (5.3) |
+| T0.1–T2.3 | **ĐẠT** | Đột biến cũ cho cùng số với Review 32 |
+| Test ổn định | **ĐẠT** | `pytest tests` 3 lần: 319 passed (78.40 s, 70.67 s, 69.32 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 316 passed (51.47 s, 48.99 s, 48.49 s) |
+| Hồ sơ | **ĐẠT (ghi chú)** | Số liệu khớp lần chạy của reviewer với neo cũ. Ghi chú: hồ sơ khai "hoàn thành 5.1–5.3", nhưng 5.2 mục Cách test (3 test) chưa viết |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t33_probes.py; review\.venv\Scripts\python.exe review\t32_probes.py; review\.venv\Scripts\python.exe review\t31_probes.py
+review\.venv\Scripts\python.exe review\t33_mutations.py; review\.venv\Scripts\python.exe review\t32_mutations.py; review\.venv\Scripts\python.exe review\t31_mutations.py
+foreach ($s in 't29','t28',...,'t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t33_probes.py` (P196–P199), `review/t33_mutations.py` (H1–H9, H8b). Output ở `review/out/r33_*.txt`.
+
+Reviewer đổi neo trong script cũ cho khớp mã tự nhiên (không đổi ý nghĩa đột biến):
+- `t31` F8: bỏ cả lọc `nea0` trong danh sách và điều kiện ở nhánh `nea0`. Chỉ bỏ một trong hai là đột biến tương đương (H5).
+- `t31` F14: neo vào lời gọi `tx_id=tx_id` ở nhánh MAC-I sai của SMC.
+- `t32` G11: nay là đột biến thật (trả `tx_id=1`), không còn là thử ngược.
+- `t32` G12: cùng nội dung F8 mới.
+
+## 2. Đã đo và xác nhận đúng
+
+- **5.1 Review 32:** P194 in tx_id=2. Mã gNB dùng `elif`/vòng chọn tự nhiên.
+- **5.2 Review 32:**
+  - P192: ICS chỉ NEA1 → gNB không gửi SMC.
+  - P193: chỉ NIA3 → không gửi SMC.
+  - P196: gNB bị cấu hình `["nea1"]` gửi SMC nea1 MAC-I hợp lệ → UE trả Failure tx_id=1 MAC-I 0; gNB nhận `FAILURE`.
+  - P197: `require_ciphering=False`, UE chỉ NEA0 → gNB chọn nea0, UE nhận.
+- **5.3 Review 32:** G1, G2, G3, G4, G7, G8 đều bị bắt. `test_7` (lật bit SMC qua AirProcess, UL không bảo vệ lên AMF) và `test_8` (auto_ics=False) chạy qua Air thật, xanh 6/6 lượt.
+- **Probe cũ:** P185–P191 in đúng. P185b (ICS `0xA000`) nay không kích hoạt: đúng, vì gNB chỉ cài NEA2/NIA2.
+- **Đột biến cũ:** t29 6/8, t28 9/10 (1 không áp được), t27 17/18, t26 2/3, t25 15/16, t24 10/10, t23 10/16, t22 17/18, t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 10/12, t02f 13/14, t02g 12/12, t02h 6/7, t02i 32/34, t02j 16/16, r3 10/10; giống Review 32. `t31` 16/16, `t32` 11/12 (sau khi đổi neo, mục 1).
+
+## 3. Probe mới `review/t33_probes.py`
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P196 gNB cấu hình `["nea1"]`, ICS `0x8000` | gNB gửi SMC nea1; UE trả Failure tx_id=1; gNB `FAILURE` | phía UE đúng. Phía gNB: không được gửi thuật toán PDCP không cài (5.3) |
+| P197 không đòi mã hóa, ICS NEA `0x0000` | SMC nea0/nia2; UE nhận, `as_ciph_algo=nea0` | đúng |
+| P198 gNB cấu hình `["nia0"]`, UE NIA `0x0000` | gNB chọn nia0 và gửi SMC | không chọn: NIA0 chỉ dùng cho phiên khẩn cấp chưa xác thực (TS 33.501), PDCP không cài NIA0 (5.3) |
+| P199 danh sách thuật toán có phải tham số `__init__` | không, gán cứng | ghi nhận (5.3) |
+
+## 4. Đột biến mới `review/t33_mutations.py`
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| H1 gNB bỏ danh sách mã hóa cấu hình, nhận mọi NEA UE báo | **lọt** | thiếu test (5.1) |
+| H2 gNB bỏ danh sách toàn vẹn cấu hình, nhận mọi NIA UE báo | **lọt** | thiếu test (5.1) |
+| H3 UE nhận NEA1/NEA3 trong SMC | **lọt** | thiếu test (5.1) |
+| H4 gNB chọn NEA0 khi đòi mã hóa (bỏ cả hai chặn) | bắt | `test_5` |
+| H5 gNB chỉ bỏ lọc `nea0` trong danh sách | lọt | tương đương: nhánh `nea0` còn kiểm `require_ciphering` |
+| H6 gNB không kiểm bit UE cho NEA2 | bắt | `test_5` |
+| H7 gNB không kiểm bit UE cho NIA2 | **lọt** | thiếu test (5.1) |
+| H8 UE bỏ mọi DL-DCCH thường trước AS SMC | bắt | `test_3`; H8b (chỉ `test_8`) cũng bắt, nhưng vì đăng ký hỏng từ đầu |
+| H9 UE bỏ DL NAS sau NAS SMC, trước AS SMC | **lọt** | lọt cả `tests/` (316 passed); `test_8` chỉ chờ trace phía gNB (5.2) |
+
+`t32` G11 (nay là đột biến thật: trả `tx_id=1`) **lọt** (5.1).
+
+Test bắt 3/8 trên H1–H8. Trên đột biến thật (bỏ H5, thêm H9): 3/8.
+
+## 5. Phải sửa (xếp theo mức nặng)
+
+### 5.1 Phần chọn thuật toán AS chưa có test (Trung bình)
+
+- **Vấn đề.**
+  - Review 32 §5.2 mục Cách test yêu cầu 3 test, và mục File cần sửa có `tests/test_t2_4_as_security.py`. Commit `ce6fc47` không có test nào trong 3 test đó: `grep "0x8000\|nea1\|0x2000" tests/test_t2_4_as_security.py` rỗng.
+  - Hậu quả: `t33` H1, H2, H3, H7 lọt. Trả gNB về kiểu "nhận mọi bit UE báo" (lỗi P192, P193 của Review 32), hoặc cho UE nhận nea1, thì toàn bộ test vẫn xanh.
+  - G11 lọt: đổi lại `tx_id=1` cố định (lỗi P194) cũng không test nào đỏ.
+- **File cần sửa.** `tests/test_t2_4_as_security.py`.
+- **Cách code.** Thêm test, không đổi mã sản phẩm. Mỗi ý là một khẳng định:
+  1. gNB `require_ciphering=True`, ICS `nr_enc=0x8000`, `nr_int=0x4000` → không có DL nào gửi đi, `as_ciph_algo` không có (bắt H1).
+  2. ICS `nr_enc=0x4000`, `nr_int=0x2000` → không gửi SMC (bắt H2).
+  3. ICS `nr_enc=0x4000`, `nr_int=0x8000` → không gửi SMC (bắt H7).
+  4. UE nhận SMC nea1/nia2 có MAC-I hợp lệ: dựng bằng `PdcpEntity` phía gNB với K_RRCint từ K_gNB đúng → UE gửi Failure MAC-I `00000000`, `as_security_active` False (bắt H3).
+  5. UE nhận SMC `tx_id=2` có MAC-I sai → Failure giải ra `tx_id=2` (bắt G11).
+- **Bẫy bảo mật.** Test 4 phải có MAC-I đúng. MAC-I sai thì UE trả Failure vì MAC-I, và test không chứng minh được gì về chặn thuật toán.
+- **Bẫy dữ liệu và lỗi.** Với test 1–3, đếm DL gửi qua `MockAir`, không chỉ đọc `ctx`.
+- **Cách test.** Chạy `review/t33_mutations.py` và `review/t32_mutations.py`.
+- **Xong là khi nào.** H1, H2, H3, H7, G11 bị bắt. H5 vẫn lọt; H5 là đột biến tương đương, ghi như vậy trong hồ sơ.
+
+### 5.2 `test_8` không kiểm DL NAS tới được NAS của UE (Trung bình)
+
+- **Vấn đề.**
+  - Review 31 §5.3 đòi chứng minh: sau NAS SMC, trước ICS, DL NAS tới được NAS của UE. Lúc đó integrity AS chưa bật.
+  - `test_8` chỉ chờ sự kiện trace `DLInformationTransfer`. Sự kiện này do gNB phát khi gửi (`emu5g/gnb/rrc_conn.py:282`), nên nó không nói gì về phía UE.
+  - Đo bằng H9: cho UE bỏ mọi DL NAS khi `nas_security_active` đã bật mà AS chưa bật. `test_8` vẫn xanh, cả `tests/` vẫn xanh (316 passed).
+- **File cần sửa.** `tests/test_t2_4_as_security.py` (`test_8`).
+- **Cách code.**
+  - Sau khi gửi `protected_dl_nas`, chờ tới khi `sample_dl_nas in ue_rrc.nas.dl_nas_received`, timeout 3 s.
+  - `dl_nas_received` là danh sách bản rõ `UeNas` đã giải thành công (`emu5g/ue/nas.py:484`).
+  - Giữ các khẳng định hiện có về `as_security_active` và `integrity_enabled`.
+- **Bẫy bảo mật.** Không.
+- **Bẫy dữ liệu và lỗi.**
+  - So bằng bản rõ, không so bằng bản đã bảo vệ.
+  - Identity Request (`0x5b`) có thể làm UE gửi lại Identity Response. Không khẳng định gì về UL đó.
+- **Cách test.** `review/t33_mutations.py H9`.
+- **Xong là khi nào.** H9 bị bắt bởi `test_8`.
+
+### 5.3 Danh sách thuật toán gNB nhận cả thuật toán PDCP không cài (Thấp)
+
+- **Vấn đề.**
+  - `configured_integ_algos` và `configured_ciph_algos` được gán cứng trong `__init__` (P199). Vòng chọn có nhánh cho nia1, nia3, nea1, nea3 và nia0.
+  - Nếu cấu hình có `nea1`, gNB gửi SMC nea1 nhưng PDCP vẫn chạy NEA2 (P196): lặp lại đúng lỗi Review 32 §5.2, chỉ là đi qua đường cấu hình.
+  - Nếu cấu hình có `nia0`, gNB chọn nia0 cho UE thường (P198). TS 33.501 chỉ cho NIA0 ở phiên khẩn cấp chưa xác thực, và PDCP không cài NIA0.
+- **File cần sửa.**
+  - `emu5g/gnb/rrc_conn.py`
+  - `tests/test_t2_4_as_security.py`
+- **Cách code.**
+  - Nhận `integ_algos` và `ciph_algos` qua tham số `__init__`, mặc định `("nia2",)` và `("nea2", "nea0")`.
+  - Kiểm tra ngay trong `__init__`: phần tử phải thuộc tập PDCP cài (`{"nia2"}` và `{"nea2", "nea0"}`); sai thì `ValueError`.
+  - Bỏ nhánh `nia0`, `nia1`, `nia3`, `nea1`, `nea3` khỏi vòng chọn, hoặc giữ một bảng bit duy nhất `{"nea2": 0x4000, ...}` để vòng chọn tra.
+- **Bẫy bảo mật.** Không có đường nào để gNB chọn NIA0 cho UE thường.
+- **Bẫy dữ liệu và lỗi.** Không đổi mặc định, để mọi test hiện có giữ nguyên kết quả.
+- **Cách test.** `GnbRrcConnController(..., ciph_algos=("nea1",))` raise `ValueError`; `integ_algos=("nia0",)` raise `ValueError`.
+- **Xong là khi nào.**
+  - Hai test `ValueError` xanh.
+  - Hồ sơ ghi neo nào của `t33` không còn áp được; reviewer sửa neo và đổi P196/P198 sang dùng tham số `__init__`.
+  - Không viết mã chỉ để neo cũ áp được.
+
+## 6. Đợt việc kế tiếp
+
+Commit theo thứ tự, không amend:
+1. `test(as): test chon thuat toan AS, tx_id cua Failure, DL NAS truoc ICS toi UE` (5.1, 5.2; chỉ đổi `tests/`)
+2. `fix(rrc): danh sach thuat toan gNB la tham so va chi nhan thuat toan PDCP cai` (5.3)
+3. `docs: ho so nghiem thu Review 33`
+
+Xóa `scratch/` (không commit). Hồ sơ liệt kê mọi file `emu5g/` đổi theo từng commit. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Neo đột biến không áp được thì ghi vào hồ sơ để reviewer sửa script. Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ.

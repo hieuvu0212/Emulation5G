@@ -30,10 +30,13 @@ MUTS = [
     S8 + "else:" + NL + S16 + "if self.nas and getattr(self.nas, 'k_amf', None) and self.srb1_pdcp:" + NL
     + S20 + "self.srb1_pdcp.set_security(key_int=derive_k_rrc_int(derive_k_gnb(self.nas.k_amf, 0, 1), 2), enable_integrity=True, enable_ciphering=False)" + NL
     + S16 + "try:" + NL + S20 + "rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes")]),
- ("G11 UE Failure mang tx_id của SMC (sửa P194, thử ngược)", T24,
-  [(UR, "SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure\")" + NL + S12 + "self._send_security_mode_failure(tx_id=1)",
-    "SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure\")" + NL + S12 + "self._send_security_mode_failure(tx_id=tx_id)")]),
- ("G12 gNB chọn NEA0 khi đòi mã hóa (neo mới)", T24, [(GR, "elif True and not self.require_ciphering:", "elif True:")]),
+ # Review 33: G11, G12 đổi neo theo mã đã sửa ở 50706fb, 05e088c
+ ("G11 UE Failure MAC-I sai mang tx_id cố định 1 (lỗi P194)", T24,
+  [(UR, "SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure\")" + NL + S12 + "self._send_security_mode_failure(tx_id=tx_id)",
+    "SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure\")" + NL + S12 + "self._send_security_mode_failure(tx_id=1)")]),
+ ("G12 gNB chọn NEA0 khi đòi mã hóa", T24,
+  [(GR, 'if not (self.require_ciphering and a == "nea0")]', "]"),
+   (GR, 'elif algo == "nea0" and not self.require_ciphering:', 'elif algo == "nea0":')]),
 ]
 
 if len(sys.argv) > 1:
