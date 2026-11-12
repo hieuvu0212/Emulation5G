@@ -324,30 +324,36 @@ class GnbRrcConnController:
 
         # Algorithm selection
         ue_sec_cap = named_ies.get("ue_security_capabilities", {})
-        nr_enc_tuple = ue_sec_cap.get("nRencryptionAlgorithms", (0xE000, 16))
-        nr_int_tuple = ue_sec_cap.get("nRintegrityProtectionAlgorithms", (0xE000, 16))
+        nr_enc_tuple = ue_sec_cap.get("nRencryptionAlgorithms", (0x0000, 16))
+        nr_int_tuple = ue_sec_cap.get("nRintegrityProtectionAlgorithms", (0x0000, 16))
         nr_enc_val = nr_enc_tuple[0] if isinstance(nr_enc_tuple, tuple) else nr_enc_tuple
         nr_int_val = nr_int_tuple[0] if isinstance(nr_int_tuple, tuple) else nr_int_tuple
 
-        # Integrity algorithm selection
-        if nr_int_val & 0x2000:
+        # Integrity algorithm selection (TS 38.413 §9.3.1.86: bit 1=0x8000 NIA1, bit 2=0x4000 NIA2, bit 3=0x2000 NIA3)
+        if nr_int_val & 0x4000:
             selected_integ = "nia2"
             alg_id_int = 2
-        elif nr_int_val & 0x4000:
+        elif nr_int_val & 0x8000:
             selected_integ = "nia1"
             alg_id_int = 1
+        elif nr_int_val & 0x2000:
+            selected_integ = "nia3"
+            alg_id_int = 3
         else:
-            logger.warning(f"gNB {self.cell_id}: UE does not support NIA1 or NIA2; cannot activate AS security")
+            logger.warning(f"gNB {self.cell_id}: UE does not support NIA1, NIA2, or NIA3; cannot activate AS security")
             return
 
-        # Ciphering algorithm selection (no NEA0 allowed when ciphering is required)
-        if nr_enc_val & 0x2000:
+        # Ciphering algorithm selection (TS 38.413 §9.3.1.86: bit 1=0x8000 NEA1, bit 2=0x4000 NEA2, bit 3=0x2000 NEA3)
+        if nr_enc_val & 0x4000:
             selected_ciph = "nea2"
             alg_id_enc = 2
-        elif nr_enc_val & 0x4000:
+        elif nr_enc_val & 0x8000:
             selected_ciph = "nea1"
             alg_id_enc = 1
-        elif (nr_enc_val & 0x8000) and not self.require_ciphering:
+        elif nr_enc_val & 0x2000:
+            selected_ciph = "nea3"
+            alg_id_enc = 3
+        elif not self.require_ciphering:
             selected_ciph = "nea0"
             alg_id_enc = 0
         else:

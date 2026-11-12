@@ -29,6 +29,7 @@ from emu5g.nas.security import (
     is_plain_nas_allowed,
 )
 from emu5g.ngap.codec import (
+    nas_security_capabilities_to_ngap,
     decode_ngap_pdu,
     encode_downlink_nas_transport,
     encode_error_indication,
@@ -492,23 +493,15 @@ class AmfN2Server:
         k_gnb = derive_k_gnb(k_amf=ctx.k_amf, count=ul_count, access_type=1)
         ctx.k_gnb = k_gnb
 
-        # Convert security capabilities from registration request to 16-bit bitstrings
-        sec_cap = getattr(ctx, "security_capabilities", {}) or {}
-        nr_enc = 0
-        if sec_cap.get("5G-EA0", True):
-            nr_enc |= 0x8000
-        if sec_cap.get("5G-EA1_128", False):
-            nr_enc |= 0x4000
-        if sec_cap.get("5G-EA2_128", True):
-            nr_enc |= 0x2000
-
-        nr_int = 0
-        if sec_cap.get("5G-IA0", False):
-            nr_int |= 0x8000
-        if sec_cap.get("5G-IA1_128", False):
-            nr_int |= 0x4000
-        if sec_cap.get("5G-IA2_128", True):
-            nr_int |= 0x2000
+        # Convert security capabilities from registration request to 16-bit bitstrings (TS 38.413 §9.3.1.86)
+        sec_cap = getattr(ctx, "security_capabilities", None)
+        ngap_caps = nas_security_capabilities_to_ngap(sec_cap)
+        if ngap_caps is None:
+            logger.warning(
+                f"AMF: Cannot send InitialContextSetupRequest; missing or empty UESecurityCapabilities in UE context {amf_ue_ngap_id}"
+            )
+            return
+        nr_enc, nr_int = ngap_caps
 
         ics_pdu = encode_initial_context_setup_request(
             amf_ue_ngap_id=ctx.amf_ue_ngap_id,

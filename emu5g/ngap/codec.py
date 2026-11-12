@@ -486,6 +486,39 @@ def encode_uplink_nas_transport(
         return PDU_DESC.to_aper()
 
 
+def nas_security_capabilities_to_ngap(sec_cap: Optional[Dict[str, Any]]) -> Optional[Tuple[int, int]]:
+    """Map NAS UESecurityCapabilities dict to NGAP nRencryption/integrityAlgorithms bitmaps (TS 38.413 §9.3.1.86).
+
+    Bitmap 16 bits (MSB-first):
+        bit 1 (0x8000): 128-NEA1 / 128-NIA1
+        bit 2 (0x4000): 128-NEA2 / 128-NIA2
+        bit 3 (0x2000): 128-NEA3 / 128-NIA3
+        NEA0 / NIA0 have no bit allocated (all bits equal to 0 indicates only NEA0).
+    Returns:
+        (nr_enc, nr_int) as 16-bit integers, or None if sec_cap is missing or empty.
+    """
+    if not sec_cap:
+        return None
+
+    nr_enc = 0
+    if sec_cap.get("5G-EA1_128"):
+        nr_enc |= 0x8000
+    if sec_cap.get("5G-EA2_128"):
+        nr_enc |= 0x4000
+    if sec_cap.get("5G-EA3_128"):
+        nr_enc |= 0x2000
+
+    nr_int = 0
+    if sec_cap.get("5G-IA1_128"):
+        nr_int |= 0x8000
+    if sec_cap.get("5G-IA2_128"):
+        nr_int |= 0x4000
+    if sec_cap.get("5G-IA3_128"):
+        nr_int |= 0x2000
+
+    return nr_enc, nr_int
+
+
 def encode_initial_context_setup_request(
     amf_ue_ngap_id: int,
     ran_ue_ngap_id: int,
@@ -496,8 +529,8 @@ def encode_initial_context_setup_request(
     set_id: int = 1,
     pointer: int = 0,
     sst: int = 1,
-    nr_enc: int = 0xE000,
-    nr_int: int = 0xE000,
+    nr_enc: int = 0x4000,
+    nr_int: int = 0x4000,
     eutra_enc: int = 0x0000,
     eutra_int: int = 0x0000,
     nas_pdu: Optional[bytes] = None,

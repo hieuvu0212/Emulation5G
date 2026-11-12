@@ -234,8 +234,8 @@ def test_2_codec_ngap_ics_and_rrc_smc_uper():
         set_id=1,
         pointer=0,
         sst=1,
-        nr_enc=0xE000,
-        nr_int=0xE000,
+        nr_enc=0x4000,
+        nr_int=0x4000,
         nas_pdu=None,
     )
     assert len(raw_ics_no_nas) > 50
@@ -667,13 +667,13 @@ def test_5_negative_security_boundaries_and_error_handling():
         "c_rnti": c_rnti,
         "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
     }
-    # InitialContextSetupRequest offering ONLY NEA0 (0x8000)
+    # InitialContextSetupRequest offering ONLY NEA0 (all bits 0 per TS 38.413 §9.3.1.86)
     ics_nea0 = {
         "named_ies": {
             "security_key": bytes(32),
             "ue_security_capabilities": {
-                "nRencryptionAlgorithms": (0x8000, 16),  # NEA0 only
-                "nRintegrityProtectionAlgorithms": (0x2000, 16),  # NIA2
+                "nRencryptionAlgorithms": (0x0000, 16),  # NEA0 only (all bits 0)
+                "nRintegrityProtectionAlgorithms": (0x4000, 16),  # NIA2
             },
         }
     }
