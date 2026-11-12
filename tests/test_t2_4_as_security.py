@@ -890,6 +890,160 @@ def test_5_negative_security_boundaries_and_error_handling():
     assert len(mock_nas_g7.dl) == 1, "Subsequent valid DL message must still reach NAS"
     assert mock_nas_g7.dl[0] == b"\x7e\x00\x55\xbb"
 
+    # 8. H1: ICS nr_enc=0x8000 with require_ciphering=True -> gNB sends no DL, as_ciph_algo is None (catches H1)
+    sent_h1 = []
+    class MockAirH1:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_h1.append(m)
+    gnb_h1 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirH1(), require_ciphering=True)
+    gnb_h1.ue_contexts[0x0095] = {
+        "c_rnti": 0x0095,
+        "ue_id": "ue_h1",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+    }
+    ics_h1 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x8000, nr_int=0x4000,
+    )
+    gnb_h1.handle_initial_context_setup_request(0x0095, decode_ngap_pdu(ics_h1))
+    assert len(sent_h1) == 0, "gNB must not send any DL when no common ciphering algorithm supported (catches H1)"
+    assert gnb_h1.ue_contexts[0x0095].get("as_ciph_algo") is None, "gNB must not select as_ciph_algo (catches H1)"
+    assert gnb_h1.ue_contexts[0x0095].get("smc_pending") is not True
+
+    # 9. H2: ICS nr_enc=0x4000, nr_int=0x2000 -> gNB sends no SMC, as_integ_algo is None (catches H2)
+    sent_h2 = []
+    class MockAirH2:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_h2.append(m)
+    gnb_h2 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirH2(), require_ciphering=True)
+    gnb_h2.ue_contexts[0x0096] = {
+        "c_rnti": 0x0096,
+        "ue_id": "ue_h2",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+    }
+    ics_h2 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x4000, nr_int=0x2000,
+    )
+    gnb_h2.handle_initial_context_setup_request(0x0096, decode_ngap_pdu(ics_h2))
+    assert len(sent_h2) == 0, "gNB must not send SMC when UE only supports NIA3 (catches H2)"
+    assert gnb_h2.ue_contexts[0x0096].get("as_integ_algo") is None, "gNB must not select as_integ_algo (catches H2)"
+    assert gnb_h2.ue_contexts[0x0096].get("smc_pending") is not True
+
+    # 10. H7: ICS nr_enc=0x4000, nr_int=0x8000 -> gNB sends no SMC, as_integ_algo is None (catches H7)
+    sent_h7 = []
+    class MockAirH7:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_h7.append(m)
+    gnb_h7 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirH7(), require_ciphering=True)
+    gnb_h7.ue_contexts[0x0097] = {
+        "c_rnti": 0x0097,
+        "ue_id": "ue_h7",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+    }
+    ics_h7 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x4000, nr_int=0x8000,
+    )
+    gnb_h7.handle_initial_context_setup_request(0x0097, decode_ngap_pdu(ics_h7))
+    assert len(sent_h7) == 0, "gNB must not send SMC when UE only supports NIA1 (catches H7)"
+    assert gnb_h7.ue_contexts[0x0097].get("as_integ_algo") is None, "gNB must not select as_integ_algo (catches H7)"
+    assert gnb_h7.ue_contexts[0x0097].get("smc_pending") is not True
+
+    # 11. H3: UE receives SMC nea1/nia2 with VALID MAC-I -> rejects nea1, sends Failure MAC-I 00000000, as_security_active False (catches H3)
+    gnb_pdcp_h3 = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb_pdcp_h3.set_security(
+        key_int=k_rrc_int_test5,
+        key_enc=k_rrc_enc_test5,
+        enable_integrity=True,
+        enable_ciphering=False,
+    )
+    smc_nea1_rrc = encode_rrc_security_mode_command(
+        tx_id=1,
+        ciphering_algorithm="nea1",
+        integrity_algorithm="nia2",
+    )
+    valid_nea1_smc_pdu = gnb_pdcp_h3.send(smc_nea1_rrc)
+
+    sent_h3 = []
+    class MockAirH3:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_h3.append(m)
+
+    ue_h3 = UeRrcConnController(ue_id="ue_h3", clock=clock, pci=1, air_client=MockAirH3(), require_ciphering=True)
+    ue_h3.c_rnti = 0x0098
+    ue_h3.state = STATE_RRC_CONNECTED
+    ue_h3.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_h3.nas = MockNas(k_amf=k_amf)
+
+    ue_h3.handle_incoming_message({
+        "msg_type": "DL_DCCH_MESSAGE",
+        "c_rnti": 0x0098,
+        "pdcp_pdu": valid_nea1_smc_pdu.hex(),
+    })
+
+    assert ue_h3.as_security_active is not True, "UE must not activate AS security for nea1 (catches H3)"
+    assert ue_h3.as_security_failed is True
+    assert len(sent_h3) == 1, "UE must send SecurityModeFailure for unsupported nea1 (catches H3)"
+    fail_h3_pdu = unhexlify(sent_h3[0]["pdcp_pdu"])
+    assert fail_h3_pdu[-4:] == b"\x00\x00\x00\x00", "SecurityModeFailure must be sent unprotected (MAC-I=0)"
+    dec_fail_h3 = decode_rrc_security_mode_failure(fail_h3_pdu[2:-4])
+    assert dec_fail_h3.get("message_type") == "securityModeFailure"
+    assert dec_fail_h3.get("tx_id") == 1
+
+    # 12. G11: SMC tx_id=2 with invalid MAC-I -> UE sends SecurityModeFailure with tx_id=2 (catches G11)
+    gnb_pdcp_g11 = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb_pdcp_g11.set_security(
+        key_int=k_rrc_int_test5,
+        enable_integrity=True,
+        enable_ciphering=False,
+    )
+    smc_tx2_rrc = encode_rrc_security_mode_command(
+        tx_id=2,
+        ciphering_algorithm="nea2",
+        integrity_algorithm="nia2",
+    )
+    smc_tx2_pdu = gnb_pdcp_g11.send(smc_tx2_rrc)
+    corrupt_smc_tx2_pdu = smc_tx2_pdu[:-1] + bytes([smc_tx2_pdu[-1] ^ 0x01])
+
+    sent_g11 = []
+    class MockAirG11:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_g11.append(m)
+
+    ue_g11 = UeRrcConnController(ue_id="ue_g11", clock=clock, pci=1, air_client=MockAirG11(), require_ciphering=True)
+    ue_g11.c_rnti = 0x0099
+    ue_g11.state = STATE_RRC_CONNECTED
+    ue_g11.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_g11.nas = MockNas(k_amf=k_amf)
+
+    ue_g11.handle_incoming_message({
+        "msg_type": "DL_DCCH_MESSAGE",
+        "c_rnti": 0x0099,
+        "pdcp_pdu": corrupt_smc_tx2_pdu.hex(),
+    })
+
+    assert ue_g11.as_security_failed is True
+    assert len(sent_g11) == 1, "UE must send SecurityModeFailure when MAC-I fails"
+    fail_g11_pdu = unhexlify(sent_g11[0]["pdcp_pdu"])
+    assert fail_g11_pdu[-4:] == b"\x00\x00\x00\x00"
+    dec_fail_g11 = decode_rrc_security_mode_failure(fail_g11_pdu[2:-4])
+    assert dec_fail_g11.get("message_type") == "securityModeFailure"
+    assert dec_fail_g11.get("tx_id") == 2, "Failure must carry tx_id=2 matching SMC (catches G11)"
+
 
 # ---------------------------------------------------------------------------
 # Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)
@@ -1283,12 +1437,11 @@ def test_8_integration_dl_nas_before_ics_auto_ics_false():
             )
             await amf.send_downlink_nas_transport(amf_ue_ngap_id=amf_ctx.amf_ue_ngap_id, nas_pdu=protected_dl_nas, gnb_id=1)
 
-            # 3. Wait for UE to receive DLInformationTransfer over AirProcess and deliver to NAS
+            # 3. Wait for UE to receive DLInformationTransfer over AirProcess and deliver plaintext to NAS (catches H9)
             async def _wait_dl_nas_received():
                 while True:
-                    for e in trace_events:
-                        if e.get("name") == "DLInformationTransfer":
-                            return True
+                    if ue_rrc.nas and sample_dl_nas in getattr(ue_rrc.nas, "dl_nas_received", []):
+                        return True
                     await asyncio.sleep(0.02)
 
             await asyncio.wait_for(_wait_dl_nas_received(), timeout=3.0)
