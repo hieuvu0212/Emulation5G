@@ -1104,6 +1104,29 @@ def test_5_negative_security_boundaries_and_error_handling():
     with pytest.raises(ValueError, match="integrity"):
         GnbRrcConnController(integ_algos=("nia2", "nia3"))
 
+    # 17. 5.2 Review 34: rejection of configurations that can never activate AS security
+    # (a) string passed instead of sequence -> TypeError
+    with pytest.raises(TypeError, match="integ_algos"):
+        GnbRrcConnController(integ_algos="nia2")
+    with pytest.raises(TypeError, match="ciph_algos"):
+        GnbRrcConnController(ciph_algos="nea2")
+
+    # (b) empty integ_algos -> ValueError
+    with pytest.raises(ValueError, match="integ_algos"):
+        GnbRrcConnController(integ_algos=())
+
+    # (c) empty ciph_algos -> ValueError
+    with pytest.raises(ValueError, match="ciph_algos"):
+        GnbRrcConnController(ciph_algos=())
+
+    # (d) require_ciphering=True with only nea0 -> ValueError
+    with pytest.raises(ValueError, match="require_ciphering"):
+        GnbRrcConnController(require_ciphering=True, ciph_algos=("nea0",))
+
+    # (e) Valid case: require_ciphering=False with ciph_algos=("nea0",) initializes successfully
+    gnb_valid_nea0 = GnbRrcConnController(require_ciphering=False, ciph_algos=("nea0",))
+    assert gnb_valid_nea0.configured_ciph_algos == ["nea0"]
+
 
 # ---------------------------------------------------------------------------
 # Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)

@@ -40,6 +40,11 @@ from emu5g.rrc.nr_rrc_dcch import (
 logger = logging.getLogger(__name__)
 
 
+class AlgorithmTypeError(TypeError, ValueError):
+    """Raised when an algorithm configuration argument has invalid type (e.g. str instead of tuple/list)."""
+    pass
+
+
 class GnbRrcConnController:
     """Manages gNodeB RRC setup, contention resolution, and UE context storage."""
 
@@ -60,6 +65,21 @@ class GnbRrcConnController:
         integ_algos: Tuple[str, ...] = ("nia2",),
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
     ):
+        if isinstance(integ_algos, str):
+            raise AlgorithmTypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
+        if isinstance(ciph_algos, str):
+            raise AlgorithmTypeError(f"ciph_algos must be a sequence of algorithm names, got str '{ciph_algos}'")
+
+        if not integ_algos:
+            raise ValueError("integ_algos cannot be empty")
+        if not ciph_algos:
+            raise ValueError("ciph_algos cannot be empty")
+
+        if require_ciphering:
+            ciph_non_zero = [a for a in ciph_algos if a != "nea0"]
+            if not ciph_non_zero:
+                raise ValueError("require_ciphering=True requires at least one ciphering algorithm other than 'nea0'")
+
         for a in integ_algos:
             if a not in {"nia2"}:
                 raise ValueError(f"gNB only supports integrity algorithm 'nia2', got '{a}'")
