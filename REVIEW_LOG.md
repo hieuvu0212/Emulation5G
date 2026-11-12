@@ -6625,3 +6625,134 @@ Commit theo thứ tự, không amend:
 3. `docs: ho so nghiem thu Review 33`
 
 Xóa `scratch/` (không commit). Hồ sơ liệt kê mọi file `emu5g/` đổi theo từng commit. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Neo đột biến không áp được thì ghi vào hồ sơ để reviewer sửa script. Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ.
+
+# Review 34 — Đợt sửa theo Review 33 (commit 1802bf8..dc99804)
+
+Ngày 2026-11-13. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 3 commit đúng thứ tự Review 33 §6, không amend, không push: `ae228f0` test(as), `d3dea6b` fix(rrc), `dc99804` docs.
+- `git diff 1802bf8 dc99804 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Commit `test(as)` chỉ đổi `tests/`. Commit `fix(rrc)` đổi `emu5g/gnb/rrc_conn.py` và thêm test `ValueError` (đúng mục File cần sửa của 5.3). Commit `docs:` chỉ chứa `REVIEW_REQUEST.md`.
+- `grep "True and" emu5g/` rỗng. Đã xóa `scratch/`.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Không có mã viết cho khớp neo. Hồ sơ ghi H1, H2 lọt kèm lý do, ghi H5 là tương đương, và dán cả lần đỏ ở Full Run 1 |
+| T2.4 | **ĐẠT (ghi chú)** | Đủ ba mục của Review 33 (mục 2). Tham số mới `ciph_algos` chưa có test hành vi: `t34` I5, I7, I8 lọt cả `tests/`. gNB nhận cấu hình không bao giờ kích hoạt được bảo mật (P204). Hai việc nhỏ ở mục 5, làm trước khi sang task kế |
+| T0.1–T2.3 | **ĐẠT** | Đột biến cũ cho cùng số với Review 33 |
+| Test ổn định | **ĐẠT** | `pytest tests` 3 lần: 319 passed (78.95 s, 70.54 s, 76.23 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 316 passed (53.39 s, 51.73 s, 59.92 s). Lần đỏ trong hồ sơ (Full Run 1, `test_simclock_two_real_processes_pause_resume`, cả lượt mất 220 s, riêng test pcapng 84.57 s) là do máy quá tải lúc đó; reviewer không tái hiện được |
+| Hồ sơ | **ĐẠT (ghi chú)** | Số liệu khớp lần chạy của reviewer: t33 7/10, t32 12/12, P196–P199 in giống hệt. Ghi chú: §2 tả sai H1 ("gán `configured_ciph_algos = ["nea1","nea2"]`"). Thật ra H1 thay nguồn của list comprehension bằng danh sách hằng. Kết luận "H1, H2 lọt vì đã bỏ nhánh nea1/nia1" vẫn đúng (mục 2) |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t34_probes.py; review\.venv\Scripts\python.exe review\t33_probes.py   # cùng t32, t31
+review\.venv\Scripts\python.exe review\t34_mutations.py; review\.venv\Scripts\python.exe review\t34_mutations.py I5 I7 I8 --all
+review\.venv\Scripts\python.exe review\t33_mutations.py; review\.venv\Scripts\python.exe review\t32_mutations.py; review\.venv\Scripts\python.exe review\t31_mutations.py
+foreach ($s in 't29','t28',...,'t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+# kiểm test 5.1 trên mã trước bản sửa 5.3:
+git archive ae228f0 | tar -x -C <snap>; copy review\t33_mutations.py, review\t32_mutations.py vào <snap>\review
+review\.venv\Scripts\python.exe <snap>\review\t33_mutations.py H1 H2 H3 H7; review\.venv\Scripts\python.exe <snap>\review\t32_mutations.py G11
+```
+
+Script mới: `review/t34_probes.py` (P200–P205) và `review/t34_mutations.py` (I1–I8, tùy chọn `--all`). Output nằm ở `review/out/r34_*.txt`.
+
+Việc reviewer đã hứa ở Review 33 §5.3: P196/P198 nay đo qua tham số `__init__` (P200) và qua gán thẳng thuộc tính (P201). Không sửa `t33_probes.py`, để giữ được số so sánh với Review 33.
+
+## 2. Đã đo và xác nhận đúng
+
+- **5.1 Review 33:**
+  - Test có ở `test_5`, mục 8–12.
+  - Trên snapshot `ae228f0` (đã có test mới, chưa có bản sửa 5.3), test bắt H1, H2, H3, H7 (4/4) và G11 (1/1).
+  - Test 11 (H3) dựng SMC nea1 có MAC-I hợp lệ. Bằng chứng: H3 bị bắt. Nếu MAC-I sai thì UE vẫn trả Failure vì MAC-I, và H3 sẽ lọt.
+  - Ở HEAD, H1 và H2 thành đột biến tương đương: vòng chọn không còn nhánh `nea1`/`nia1`, nên danh sách hằng của H1/H2 không đổi được kết quả.
+- **5.2 Review 33:** `test_8` chờ bản rõ trong `ue_rrc.nas.dl_nas_received`. H9 và H8b đều bị bắt.
+- **5.3 Review 33:**
+  - P200: mọi thuật toán ngoài `{nia2}` / `{nea2, nea0}` đều bị `ValueError`, kể cả khi đứng sau một thuật toán hợp lệ.
+  - P201: gán thẳng `configured_*_algos` cũng không còn làm gNB chọn nea1/nia0.
+  - P202: tham số `ciph_algos` được dùng, và thứ tự trong danh sách là thứ tự ưu tiên.
+  - P203: mặc định không đổi.
+  - `t34` I1–I4 bị bắt.
+- **Probe cũ:** `t31`, `t32` in giống hệt Review 33. `t33` P196 nay ra `SMC None`, P198 ra `integ=None`, P199 liệt kê `['integ_algos', 'ciph_algos']`.
+- **Đột biến cũ:**
+  - t29 6/8, t28 9/10 (1 không áp được), t27 17/18, t26 2/3, t25 15/16, t24 10/10, t23 10/16, t22 17/18, t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 10/12, t02f 13/14, t02g 12/12, t02h 6/7, t02i 32/34, t02j 16/16, r3 10/10. Tất cả giống Review 33.
+  - `t31` 16/16, `t32` 12/12, `t33` 7/10 (H1, H2 nay tương đương; H5 tương đương).
+
+## 3. Probe mới `review/t34_probes.py`
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P200 `ciph_algos` ∋ nea1/nea3, `integ_algos` ∋ nia0/nia1/nia3 (kể cả `("nea2","nea1")`) | `ValueError` | đúng |
+| P201 gán thẳng `configured_ciph_algos=['nea1']` / `configured_integ_algos=['nia0']` | không SMC | đúng |
+| P202 `ciph_algos=("nea2",)`, không đòi mã hóa, UE NEA `0x0000` | không SMC | đúng |
+| P202 `ciph_algos=("nea0","nea2")`, không đòi mã hóa, UE NEA `0x4000` | nea0/nia2 | đúng (theo thứ tự ưu tiên cấu hình) |
+| P203 mặc định, đòi hoặc không đòi mã hóa | nea2/nia2 | đúng |
+| P204 `integ_algos=()`, `ciph_algos=()`, hoặc `require_ciphering=True` với `ciph_algos=("nea0",)` | khởi tạo được; không UE nào kích hoạt được bảo mật | nên báo lỗi khi khởi tạo (5.2) |
+| P205 `ciph_algos="nea2"` (chuỗi) | `ValueError ... got 'n'` | nên báo kiểu sai rõ ràng (5.2) |
+
+## 4. Đột biến mới `review/t34_mutations.py`
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| I1 không kiểm `integ_algos` khi khởi tạo | bắt | `test_5` mục 13 |
+| I2 không kiểm `ciph_algos` khi khởi tạo | bắt | `test_5` mục 13 |
+| I3 tập hợp lệ của mã hóa có thêm nea1 | bắt | `test_5` mục 13 |
+| I4 tập hợp lệ của toàn vẹn có thêm nia0 | bắt | `test_5` mục 13 |
+| I5 bỏ qua tham số `ciph_algos` (gán cứng `["nea2","nea0"]`) | **lọt** | lọt cả `tests/` (316 passed); thiếu test hành vi (5.1) |
+| I6 bỏ qua tham số `integ_algos` | lọt | tương đương: chỉ `nia2` hợp lệ |
+| I7 mặc định ưu tiên nea0 trước nea2 | **lọt** | lọt cả `tests/`. Hậu quả: khi `require_ciphering=False`, UE có NEA2 vẫn bị chọn nea0 (không mã hóa). Thiếu test (5.1) |
+| I8 chỉ kiểm phần tử đầu của `ciph_algos` | **lọt** | lọt cả `tests/`; test chỉ dùng tuple một phần tử (5.1) |
+
+Test bắt 4/8. Trên đột biến thật (bỏ I6): 4/7.
+
+## 5. Nên sửa trước task kế (xếp theo mức nặng)
+
+### 5.1 Tham số `ciph_algos` và thứ tự mặc định chưa có test hành vi (Thấp)
+
+- **Vấn đề.**
+  - Test của 5.3 Review 33 chỉ kiểm `ValueError` với tuple một phần tử.
+  - Không test nào chứng minh gNB dùng tham số `ciph_algos` (I5), giữ thứ tự ưu tiên mặc định nea2 trước nea0 (I7), hay kiểm mọi phần tử của danh sách (I8).
+  - I7 là hạ cấp bảo mật thật: khi `require_ciphering=False`, UE có NEA2 sẽ chạy không mã hóa mà không test nào đỏ.
+- **File cần sửa.** `tests/test_t2_4_as_security.py`.
+- **Cách code.** Thêm vào `test_5`, không đổi mã sản phẩm:
+  1. gNB mặc định, `require_ciphering=False`, ICS `nr_enc=0x4000`, `nr_int=0x4000` → SMC giải ra `ciphering_algorithm == "nea2"` (bắt I7).
+  2. gNB `ciph_algos=("nea2",)`, `require_ciphering=False`, ICS `nr_enc=0x0000` → không có DL nào gửi qua `MockAir` (bắt I5).
+  3. `ciph_algos=("nea2", "nea1")` và `integ_algos=("nia2", "nia3")` → `ValueError` (bắt I8).
+- **Bẫy bảo mật.** Ý 1 phải khẳng định trên SMC giải ra từ PDU gửi đi, không chỉ đọc `ctx["as_ciph_algo"]`.
+- **Bẫy dữ liệu và lỗi.** Ý 2 dùng bitmap NEA `0x0000` để nea0 là lựa chọn duy nhất còn lại. Khi tham số bị bỏ qua, gNB phải chọn nea0 và gửi SMC.
+- **Cách test.** `review/t34_mutations.py I5 I7 I8`.
+- **Xong là khi nào.** I5, I7, I8 bị bắt. I6 vẫn lọt; ghi là tương đương.
+
+### 5.2 gNB nhận cấu hình không bao giờ kích hoạt được bảo mật (Thấp)
+
+- **Vấn đề.**
+  - P204: `integ_algos=()`, `ciph_algos=()`, hoặc `require_ciphering=True` với `ciph_algos=("nea0",)` đều khởi tạo được. Sau đó mọi UE chỉ để lại một dòng log cảnh báo và không bao giờ có SMC.
+  - P205: truyền chuỗi `"nea2"` cho ra `ValueError ... got 'n'`, thông báo gây hiểu nhầm.
+- **File cần sửa.**
+  - `emu5g/gnb/rrc_conn.py` (`GnbRrcConnController.__init__`)
+  - `tests/test_t2_4_as_security.py`
+- **Cách code.** Trong `__init__`, trước vòng kiểm từng phần tử:
+  - `integ_algos` hoặc `ciph_algos` là `str` → `TypeError`.
+  - `integ_algos` rỗng → `ValueError`.
+  - `ciph_algos` không còn phần tử nào sau khi bỏ `nea0` (khi `require_ciphering=True`), hoặc rỗng → `ValueError`.
+- **Bẫy bảo mật.** Không nới điều kiện chọn thuật toán ở `handle_initial_context_setup_request`. Chỉ chặn ở khởi tạo.
+- **Bẫy dữ liệu và lỗi.** `require_ciphering=False` với `ciph_algos=("nea0",)` vẫn hợp lệ (P197).
+- **Cách test.** `pytest.raises` cho 4 trường hợp trên. `GnbRrcConnController(require_ciphering=False, ciph_algos=("nea0",))` khởi tạo được.
+- **Xong là khi nào.** Test mới xanh. Reviewer viết đột biến cho các điều kiện này ở Review 35.
+
+## 6. Đợt việc kế tiếp
+
+Commit theo thứ tự, không amend:
+1. `test(as): test tham so ciph_algos, thu tu uu tien mac dinh, kiem moi phan tu` (5.1; chỉ đổi `tests/`)
+2. `fix(rrc): tu choi cau hinh thuat toan khong kich hoat duoc bao mat AS` (5.2)
+3. `docs: ho so nghiem thu Review 34`
+
+Hồ sơ liệt kê mọi file `emu5g/` đổi theo từng commit, và dán nguyên văn 3 lần `pytest tests` đầy đủ cùng 3 lần `-m "not slow" -W error::RuntimeWarning`, ghi cả lần đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Xong đợt này thì T2.4 khép lại; task kế lấy theo TASKS.md.
