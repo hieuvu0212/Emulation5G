@@ -1050,6 +1050,60 @@ def test_5_negative_security_boundaries_and_error_handling():
     with pytest.raises(ValueError, match="integrity"):
         GnbRrcConnController(integ_algos=("nia0",))
 
+    # 14. 5.1 Review 34: default priority chooses nea2 over nea0 when require_ciphering=False (catches I7)
+    sent_i7 = []
+    class MockAirI7:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_i7.append(m)
+    gnb_i7 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirI7(), require_ciphering=False)
+    c_rnti_i7 = 0x00A1
+    gnb_i7.ue_contexts[c_rnti_i7] = {
+        "c_rnti": c_rnti_i7,
+        "ue_id": "ue_i7",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        "state": "RRC_CONNECTED",
+    }
+    ics_i7 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x4000, nr_int=0x4000,
+    )
+    gnb_i7.handle_initial_context_setup_request(c_rnti_i7, decode_ngap_pdu(ics_i7))
+    assert len(sent_i7) == 1, "gNB must send SMC"
+    smc_i7_raw = unhexlify(sent_i7[0]["pdcp_pdu"])
+    dec_smc_i7 = decode_rrc_security_mode_command(smc_i7_raw[2:-4])
+    assert dec_smc_i7.get("ciphering_algorithm") == "nea2", "SMC PDU must select nea2 when require_ciphering=False and UE supports NEA2 (catches I7)"
+
+    # 15. 5.1 Review 34: ciph_algos parameter is respected; when ciph_algos=("nea2",), require_ciphering=False, and ICS nr_enc=0x0000, no DL is sent (catches I5)
+    sent_i5 = []
+    class MockAirI5:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_i5.append(m)
+    gnb_i5 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirI5(), require_ciphering=False, ciph_algos=("nea2",))
+    gnb_i5.ue_contexts[0x00A2] = {
+        "c_rnti": 0x00A2,
+        "ue_id": "ue_i5",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        "state": "RRC_CONNECTED",
+    }
+    ics_i5 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x0000, nr_int=0x4000,
+    )
+    gnb_i5.handle_initial_context_setup_request(0x00A2, decode_ngap_pdu(ics_i5))
+    assert len(sent_i5) == 0, "gNB must not send any DL over MockAir when ciph_algos=('nea2',) and UE only has NEA0 capability (catches I5)"
+
+    # 16. 5.1 Review 34: every element of ciph_algos and integ_algos is checked (catches I8)
+    with pytest.raises(ValueError, match="ciphering"):
+        GnbRrcConnController(ciph_algos=("nea2", "nea1"))
+    with pytest.raises(ValueError, match="integrity"):
+        GnbRrcConnController(integ_algos=("nia2", "nia3"))
+
 
 # ---------------------------------------------------------------------------
 # Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)
