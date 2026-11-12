@@ -69,8 +69,10 @@ from emu5g.nas.fgmm import build_security_mode_complete
 from emu5g.nas.security import (
     NAS_ALG_128_NEA2,
     NAS_ALG_128_NIA2,
+    NAS_DIR_DOWNLINK,
     NAS_DIR_UPLINK,
     NasSecurityContext,
+    SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX,
 )
 from emu5g.ngap.codec import (
@@ -711,15 +713,20 @@ def test_5_negative_security_boundaries_and_error_handling():
     fail_pdu_f7 = unhexlify(fake_air[0]["pdcp_pdu"])
     assert fail_pdu_f7[-4:] == b"\x00\x00\x00\x00", "SecurityModeFailure must be sent unprotected (catches F7)"
 
-    # Verify gNB receives the Failure when smc_pending is True
-    gnb_fail = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, require_ciphering=True)
+    # Verify gNB receives the Failure when smc_pending is True via real handle_initial_context_setup_request
+    gnb_fail = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
     gnb_fail.ue_contexts[0x0042] = {
         "c_rnti": 0x0042,
         "ue_id": "ue_sec_fail",
         "srb1_pdcp": gnb_pdcp,
-        "smc_pending": True,
-        "smc_tx_id": 1,
     }
+    ics_test5 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x4000, nr_int=0x4000,
+    )
+    gnb_fail.handle_initial_context_setup_request(0x0042, decode_ngap_pdu(ics_test5))
+    assert gnb_fail.ue_contexts[0x0042].get("smc_pending") is True
     r_fail = gnb_fail.handle_ul_dcch({"c_rnti": 0x0042, "ue_id": "ue_sec_fail", "pdcp_pdu": sent_msg["pdcp_pdu"]})
     assert r_fail is not None and r_fail["status"] == "FAILURE"
     assert gnb_fail.ue_contexts[0x0042]["as_security_failed"] is True
@@ -775,6 +782,113 @@ def test_5_negative_security_boundaries_and_error_handling():
     ue_nia1.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0044, "pdcp_pdu": pdu_nia1.hex()})
     assert ue_nia1.as_security_failed is True
     assert len(fake_air) == 1, "UE must reject non-NIA2 integrity algorithm (catches F10)"
+
+    # 6. Negative checks for gNB SMC Complete / Failure transitions (catches G1..G4)
+    # G1: Unprotected Failure arriving when gNB is NOT pending SMC -> discarded, no as_security_failed
+    gnb_g1 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, require_ciphering=True)
+    gnb_g1.ue_contexts[0x0081] = {
+        "c_rnti": 0x0081,
+        "ue_id": "ue_g1",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        "smc_pending": False,
+    }
+    unprot_fail_pdu = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue").send(encode_rrc_security_mode_failure(tx_id=1))
+    r_g1 = gnb_g1.handle_ul_dcch({"c_rnti": 0x0081, "ue_id": "ue_g1", "pdcp_pdu": unprot_fail_pdu.hex()})
+    assert r_g1 is None, "gNB must drop unprotected Failure when not pending SMC (catches G1)"
+    assert gnb_g1.ue_contexts[0x0081].get("as_security_failed") is not True, "gNB must not set as_security_failed when not pending SMC (catches G1)"
+
+    # G2: Failure with non-zero MAC-I arriving when gNB is pending SMC -> discarded
+    gnb_g2 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
+    gnb_g2.ue_contexts[0x0082] = {
+        "c_rnti": 0x0082,
+        "ue_id": "ue_g2",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+    }
+    ics_g2 = encode_initial_context_setup_request(
+        amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=k_gnb_test5,
+        mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+        nr_enc=0x4000, nr_int=0x4000,
+    )
+    gnb_g2.handle_initial_context_setup_request(0x0082, decode_ngap_pdu(ics_g2))
+    assert gnb_g2.ue_contexts[0x0082].get("smc_pending") is True
+    fail_bad_mac = unprot_fail_pdu[:-4] + b"\x00\x00\x00\x01"
+    r_g2 = gnb_g2.handle_ul_dcch({"c_rnti": 0x0082, "ue_id": "ue_g2", "pdcp_pdu": fail_bad_mac.hex()})
+    assert r_g2 is None, "gNB must drop Failure with non-zero MAC-I on unprotected path (catches G2)"
+    assert gnb_g2.ue_contexts[0x0082].get("as_security_failed") is not True, "gNB must not accept Failure with non-zero MAC-I (catches G2)"
+
+    # G3: Complete arriving before ICS (when gNB is NOT pending SMC) -> dropped, subsequent ULInformationTransfer forwarded to AMF
+    gnb_g3 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, require_ciphering=True)
+    gnb_g3.ue_contexts[0x0083] = {
+        "c_rnti": 0x0083,
+        "ue_id": "ue_g3",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        "smc_pending": False,
+    }
+    ue_pdcp_g3 = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    unexp_comp_pdu = ue_pdcp_g3.send(encode_rrc_security_mode_complete(tx_id=1))
+    r_g3 = gnb_g3.handle_ul_dcch({"c_rnti": 0x0083, "ue_id": "ue_g3", "pdcp_pdu": unexp_comp_pdu.hex()})
+    assert r_g3 is None, "gNB must drop Complete when not pending SMC (catches G3)"
+    assert gnb_g3.ue_contexts[0x0083].get("as_security_active") is not True, "gNB must not activate AS security on unexpected Complete (catches G3)"
+    # Subsequent ULInformationTransfer dispatched to AMF
+    ul_transfer_rrc = encode_ul_information_transfer(dedicated_nas_bytes=b"\x7e\x00\x43\x00")
+    ul_transfer_pdu = ue_pdcp_g3.send(ul_transfer_rrc)
+    r_ul = gnb_g3.handle_ul_dcch({"c_rnti": 0x0083, "ue_id": "ue_g3", "pdcp_pdu": ul_transfer_pdu.hex()})
+    assert r_ul is not None and r_ul.get("status") == "OK", "Subsequent ULInformationTransfer must be dispatched to AMF"
+    assert r_ul.get("dedicated_nas") == b"\x7e\x00\x43\x00"
+
+    # G4: Complete with mismatched tx_id arriving when gNB is pending SMC -> dropped
+    gnb_g4 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAir(), require_ciphering=True)
+    gnb_g4.ue_contexts[0x0084] = {
+        "c_rnti": 0x0084,
+        "ue_id": "ue_g4",
+        "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+    }
+    gnb_g4.handle_initial_context_setup_request(0x0084, decode_ngap_pdu(ics_g2))
+    assert gnb_g4.ue_contexts[0x0084].get("smc_tx_id") == 1
+    ue_pdcp_g4 = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_pdcp_g4.set_security(key_int=k_rrc_int_test5, enable_integrity=True, enable_ciphering=False)
+    comp_tx2_pdu = ue_pdcp_g4.send(encode_rrc_security_mode_complete(tx_id=2))
+    r_g4 = gnb_g4.handle_ul_dcch({"c_rnti": 0x0084, "ue_id": "ue_g4", "pdcp_pdu": comp_tx2_pdu.hex()})
+    assert r_g4 is None, "gNB must drop Complete with mismatched tx_id (catches G4)"
+    assert gnb_g4.ue_contexts[0x0084].get("as_security_active") is not True, "gNB must not activate AS security on mismatched tx_id (catches G4)"
+
+    # 7. DLInformationTransfer MAC-I failure outside SMC does NOT cause Failure (catches G7)
+    fake_air_g7 = []
+    class MockAirG7:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            fake_air_g7.append(m)
+
+    ue_g7 = UeRrcConnController(ue_id="ue_g7", clock=clock, pci=1, air_client=MockAirG7(), require_ciphering=True)
+    ue_g7.c_rnti = 0x0092
+    ue_g7.state = STATE_RRC_CONNECTED
+    ue_g7.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    ue_g7.srb1_pdcp.set_security(key_int=k_rrc_int_test5, key_enc=k_rrc_enc_test5, enable_integrity=True, enable_ciphering=True)
+    ue_g7.as_security_active = True
+    mock_nas_g7 = MockNas(k_amf=k_amf)
+    ue_g7.nas = mock_nas_g7
+
+    # gNB transmits DLInformationTransfer ciphered and integrity protected
+    gnb_pdcp_g7 = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    gnb_pdcp_g7.set_security(key_int=k_rrc_int_test5, key_enc=k_rrc_enc_test5, enable_integrity=True, enable_ciphering=True)
+    valid_dl_rrc = encode_dl_information_transfer(dedicated_nas_bytes=b"\x7e\x00\x55\xaa")
+    valid_dl_pdu = gnb_pdcp_g7.send(valid_dl_rrc)
+
+    # Tamper with 1 bit in ciphertext/MAC-I payload
+    bad_dl_pdu = valid_dl_pdu[:-1] + bytes([valid_dl_pdu[-1] ^ 0x01])
+    ue_g7.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0092, "pdcp_pdu": bad_dl_pdu.hex()})
+
+    # UE must drop silently, log WARNING, not send Failure, and retain as_security_active=True (catches G7)
+    assert len(fake_air_g7) == 0, "UE must not send SecurityModeFailure on DL MAC-I failure outside SMC (catches G7)"
+    assert ue_g7.as_security_active is True, "UE must retain as_security_active=True on DL MAC-I failure outside SMC"
+    assert len(mock_nas_g7.dl) == 0, "Corrupted DL message must not reach NAS"
+
+    # Subsequent valid DLInformationTransfer reaches NAS
+    valid_dl_pdu2 = gnb_pdcp_g7.send(encode_dl_information_transfer(dedicated_nas_bytes=b"\x7e\x00\x55\xbb"))
+    ue_g7.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0092, "pdcp_pdu": valid_dl_pdu2.hex()})
+    assert len(mock_nas_g7.dl) == 1, "Subsequent valid DL message must still reach NAS"
+    assert mock_nas_g7.dl[0] == b"\x7e\x00\x55\xbb"
 
 
 # ---------------------------------------------------------------------------
@@ -899,3 +1013,318 @@ def test_6_as_security_post_smc_ciphering_ics_nas_pdu_and_nonzero_nas_count():
 
     asyncio.run(_async_f15())
 
+    # 3. Real UeNas sending 2 protected UL messages after SMC Complete drives K_gNB matching (catches G8)
+    async def _async_g8():
+        usim = Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml")
+        sent_nas_pdus = []
+        ue_nas = UeNas(usim=usim, clock=clock, ue_id=1, pci=1, send_ul_nas=lambda p: sent_nas_pdus.append(p))
+        k_amf_g8 = bytes(range(32))
+        ue_nas.k_amf = k_amf_g8
+        ue_nas.nas_security_active = True
+        ue_nas.nas_sec_ctx = NasSecurityContext(k_amf=k_amf_g8, ciph_algo=2, integ_algo=2, ngksi=1)
+
+        # 1. NAS SMC Complete sent by UE
+        smcp = build_security_mode_complete(imeisv="1234567890123456")
+        ue_nas.send_protected_ul_nas(smcp, sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED_NEW_CTX)
+        assert ue_nas.last_tx_ul_count == 0
+
+        # AMF receives SMC Complete
+        amf_auth = AmfAuthController(clock=clock)
+        ue_ctx = AmfUeContext(supi="imsi-001010000000001", amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+        ue_ctx.k_amf = k_amf_g8
+        ue_ctx.pending_nas_sec_ctx = NasSecurityContext(k_amf=k_amf_g8, ciph_algo=2, integ_algo=2, ngksi=1)
+        ue_ctx.security_capabilities = {"5G-EA2_128": True, "5G-IA2_128": True}
+        assert await amf_auth.handle_security_mode_complete(ue_ctx, sent_nas_pdus[-1]) is True
+        assert ue_ctx.last_rx_ul_count == 0
+
+        # 2. UE sends 2 more protected UL NAS messages
+        msg1 = b"\x7e\x00\x61\x01\xaa"
+        ue_nas.send_protected_ul_nas(msg1)
+        amf_sec = ue_ctx.nas_sec_ctx
+        dec1, sec_hdr1, rx_c1 = amf_sec.unprotect_nas_pdu(sent_nas_pdus[-1], NAS_DIR_UPLINK)
+        ue_ctx.last_rx_ul_count = rx_c1
+
+        msg2 = b"\x7e\x00\x61\x02\xbb"
+        ue_nas.send_protected_ul_nas(msg2)
+        dec2, sec_hdr2, rx_c2 = amf_sec.unprotect_nas_pdu(sent_nas_pdus[-1], NAS_DIR_UPLINK)
+        ue_ctx.last_rx_ul_count = rx_c2
+
+        # Both sides now have non-zero UL COUNT = 2
+        assert ue_nas.last_tx_ul_count == 2, f"UE NAS last_tx_ul_count must be updated to 2 (catches G8)"
+        assert ue_ctx.last_rx_ul_count == 2
+
+        # 3. AMF generates InitialContextSetupRequest with K_gNB derived from COUNT=2
+        amf_srv = AmfN2Server(ip="127.0.0.1", port=0)
+        amf_srv.ue_contexts[1] = ue_ctx
+        await amf_srv.send_initial_context_setup_request(1)
+        expected_k_gnb = derive_k_gnb(k_amf=k_amf_g8, count=2, access_type=1)
+        assert ue_ctx.k_gnb == expected_k_gnb
+
+        # 4. gNB processes ICS and sends AS SMC to UE
+        sent_g8_gnb = []
+        sent_g8_ue = []
+        gnb_g8 = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, air_client=MockAirClient(sent_g8_gnb), require_ciphering=True)
+        gnb_g8.ue_contexts[0x0099] = {
+            "c_rnti": 0x0099,
+            "ue_id": "ue_g8",
+            "srb1_pdcp": PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb"),
+        }
+        ics_wire = encode_initial_context_setup_request(
+            amf_ue_ngap_id=1, ran_ue_ngap_id=1, k_gnb=ue_ctx.k_gnb,
+            mcc="001", mnc="01", region_id=1, set_id=1, pointer=0, sst=1,
+            nr_enc=0x4000, nr_int=0x4000,
+        )
+        gnb_g8.handle_initial_context_setup_request(0x0099, decode_ngap_pdu(ics_wire))
+        assert len(sent_g8_gnb) == 1
+
+        # 5. UE receives AS SMC
+        ue_rrc_g8 = UeRrcConnController(ue_id="ue_g8", clock=clock, pci=1, air_client=MockAirClient(sent_g8_ue), require_ciphering=True)
+        ue_rrc_g8.c_rnti = 0x0099
+        ue_rrc_g8.state = STATE_RRC_CONNECTED
+        ue_rrc_g8.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+        ue_rrc_g8.nas = ue_nas
+
+        ue_rrc_g8.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "c_rnti": 0x0099, "pdcp_pdu": sent_g8_gnb[-1]["pdcp_pdu"]})
+
+        assert ue_rrc_g8.as_security_active is True, "AS security must activate successfully (catches G8)"
+        assert ue_rrc_g8.k_gnb == ue_ctx.k_gnb == expected_k_gnb, "UE K_gNB must match AMF K_gNB (catches G8)"
+        assert len(sent_g8_ue) == 1
+        r_comp = gnb_g8.handle_ul_dcch({"c_rnti": 0x0099, "ue_id": "ue_g8", "pdcp_pdu": sent_g8_ue[-1]["pdcp_pdu"]})
+        assert r_comp is not None and r_comp.get("status") == "OK"
+        assert gnb_g8.ue_contexts[0x0099]["as_security_active"] is True
+
+    asyncio.run(_async_g8())
+
+
+
+# ---------------------------------------------------------------------------
+# Test 7: Integration over real AirProcess with SMC bit flip and unprotected UL NAS
+# ---------------------------------------------------------------------------
+def test_7_integration_smc_bit_flip_and_unprotected_ul_transfer():
+    """Test 7: 1-bit flip in SMC over real AirProcess -> Failure (unprotected) -> unprotected UL to AMF."""
+    async def _run():
+        trace_events = []
+        def on_trace(ev):
+            trace_events.append(ev)
+
+        clock = LocalClock()
+        clock.on_tick(0)
+
+        udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path="data/subscribers.yaml", trace_callback=on_trace)
+        await udm.start()
+
+        ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}", trace_callback=on_trace)
+        await ausf.start()
+
+        amf = AmfN2Server(ip=AMF_DEFAULT_IP, port=AMF_DEFAULT_PORT, clock=clock, ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}", trace_callback=on_trace, auto_smc=True, auto_ics=True)
+        await amf.start()
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            air_port = s.getsockname()[1]
+        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock)
+        air_proc.start()
+
+        gnb_n2 = GnbN2Client(gnb_id=1, local_ip="127.0.0.2", amf_ip=AMF_DEFAULT_IP, amf_port=AMF_DEFAULT_PORT, clock=clock, trace_callback=on_trace)
+        gnb_air = AirClient(entity_id="gnb1", entity_type="gnb", air_port=air_port, pci=1, local_clock=clock)
+        ue_air = AirClient(entity_id="ue_1", entity_type="ue", air_port=air_port, pci=1, local_clock=clock)
+
+        try:
+            assert await gnb_n2.setup() is True
+            gnb_air.connect()
+            gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=on_trace, n2_client=gnb_n2, air_client=gnb_air, require_ciphering=True)
+
+            # Hook gNB _send_over_air to tamper with SMC by flipping 1 bit in MAC-I field
+            orig_send = gnb_rrc._send_over_air
+            smc_tampered = [False]
+
+            def hooked_send(m):
+                if m.get("channel") == "nr-rrc.dl.dcch" and not smc_tampered[0]:
+                    raw = unhexlify(m["pdcp_pdu"])
+                    if len(raw) >= 6:
+                        try:
+                            dec = decode_rrc_security_mode_command(raw[2:-4])
+                            if dec.get("message_type") == "securityModeCommand":
+                                tampered = raw[:-1] + bytes([raw[-1] ^ 0x01])
+                                m = dict(m, pdcp_pdu=tampered.hex())
+                                smc_tampered[0] = True
+                        except Exception:
+                            pass
+                orig_send(m)
+
+            gnb_rrc._send_over_air = hooked_send
+
+            usim = Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml")
+            ue_air.connect()
+            ue_rrc = UeRrcConnController(ue_id="1", clock=clock, pci=1, usim=usim, air_client=ue_air, trace_callback=on_trace, require_ciphering=True)
+
+            ue_rrc.start_connection()
+
+            # Wait until UE experiences AS security failure and gNB detects Failure
+            async def _wait_failure():
+                while True:
+                    if (
+                        ue_rrc.as_security_failed
+                        and gnb_rrc.ue_contexts
+                    ):
+                        c_rnti = ue_rrc.c_rnti
+                        if c_rnti and c_rnti in gnb_rrc.ue_contexts:
+                            ctx = gnb_rrc.ue_contexts[c_rnti]
+                            if ctx.get("as_security_failed"):
+                                return ctx
+                    await asyncio.sleep(0.02)
+
+            gnb_ctx = await asyncio.wait_for(_wait_failure(), timeout=6.0)
+
+            assert smc_tampered[0] is True, "SMC must have been tampered"
+            assert ue_rrc.as_security_failed is True
+            assert ue_rrc.as_security_active is False
+            assert gnb_ctx.get("as_security_failed") is True
+            assert gnb_ctx["srb1_pdcp"].integrity_enabled is False, "gNB must revert SRB1 integrity to disabled"
+
+            # Now UE sends unprotected ULInformationTransfer over AirProcess
+            sample_nas_ul = b"\x7e\x00\x45\x11\x22\x33"
+            ue_rrc.send_ul_information_transfer(sample_nas_ul)
+
+            # Wait for gNB to receive and forward to AMF via UplinkNASTransport
+            async def _wait_amf_uplink():
+                while True:
+                    for e in trace_events:
+                        if e.get("proto") == "ngap" and "UplinkNASTransport" in e.get("name", ""):
+                            if sample_nas_ul.hex() in (e.get("plain_hex") or "") or sample_nas_ul.hex() in (e.get("raw_hex") or ""):
+                                return True
+                    await asyncio.sleep(0.02)
+
+            await asyncio.wait_for(_wait_amf_uplink(), timeout=3.0)
+
+        finally:
+            try:
+                ue_air.close()
+                gnb_air.close()
+                air_proc.stop()
+            except Exception:
+                pass
+            await gnb_n2.disconnect()
+            await amf.stop()
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Test 8: Integration over real AirProcess with auto_ics=False and DL NAS before ICS
+# ---------------------------------------------------------------------------
+def test_8_integration_dl_nas_before_ics_auto_ics_false():
+    """Test 8: AMF auto_ics=False transmits DL NAS before ICS over AirProcess -> NAS receives -> ICS activates AS."""
+    async def _run():
+        trace_events = []
+        def on_trace(ev):
+            trace_events.append(ev)
+
+        clock = LocalClock()
+        clock.on_tick(0)
+
+        udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path="data/subscribers.yaml", trace_callback=on_trace)
+        await udm.start()
+
+        ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}", trace_callback=on_trace)
+        await ausf.start()
+
+        # auto_ics=False: AMF completes NAS SMC but does NOT automatically send ICS
+        amf = AmfN2Server(ip=AMF_DEFAULT_IP, port=AMF_DEFAULT_PORT, clock=clock, ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}", trace_callback=on_trace, auto_smc=True, auto_ics=False)
+        await amf.start()
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            air_port = s.getsockname()[1]
+        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock)
+        air_proc.start()
+
+        gnb_n2 = GnbN2Client(gnb_id=1, local_ip="127.0.0.2", amf_ip=AMF_DEFAULT_IP, amf_port=AMF_DEFAULT_PORT, clock=clock, trace_callback=on_trace)
+        gnb_air = AirClient(entity_id="gnb1", entity_type="gnb", air_port=air_port, pci=1, local_clock=clock)
+        ue_air = AirClient(entity_id="ue_1", entity_type="ue", air_port=air_port, pci=1, local_clock=clock)
+
+        try:
+            assert await gnb_n2.setup() is True
+            gnb_air.connect()
+            gnb_rrc = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1, trace_callback=on_trace, n2_client=gnb_n2, air_client=gnb_air, require_ciphering=True)
+
+            usim = Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml")
+            ue_air.connect()
+            ue_rrc = UeRrcConnController(ue_id="1", clock=clock, pci=1, usim=usim, air_client=ue_air, trace_callback=on_trace, require_ciphering=True)
+
+            ue_rrc.start_connection()
+
+            # 1. Wait until NAS SMC Complete is processed at AMF (UE has K_AMF, but AS security not active)
+            async def _wait_nas_smc():
+                while True:
+                    if amf.ue_contexts:
+                        ctx = list(amf.ue_contexts.values())[0]
+                        if ctx.nas_sec_ctx is not None:
+                            return ctx
+                    await asyncio.sleep(0.02)
+
+            amf_ctx = await asyncio.wait_for(_wait_nas_smc(), timeout=5.0)
+
+            # Allow time for any pending messages to settle
+            await asyncio.sleep(0.1)
+
+            # Invariant: AS security is NOT active yet
+            assert ue_rrc.as_security_active is not True
+            assert ue_rrc.srb1_pdcp.integrity_enabled is False
+
+            # 2. AMF transmits DL NAS message before ICS (protected under NAS security context)
+            sample_dl_nas = b"\x7e\x00\x5b\x01"  # Identity Request
+            protected_dl_nas = amf_ctx.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=sample_dl_nas,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_DOWNLINK,
+            )
+            await amf.send_downlink_nas_transport(amf_ue_ngap_id=amf_ctx.amf_ue_ngap_id, nas_pdu=protected_dl_nas, gnb_id=1)
+
+            # 3. Wait for UE to receive DLInformationTransfer over AirProcess and deliver to NAS
+            async def _wait_dl_nas_received():
+                while True:
+                    for e in trace_events:
+                        if e.get("name") == "DLInformationTransfer":
+                            return True
+                    await asyncio.sleep(0.02)
+
+            await asyncio.wait_for(_wait_dl_nas_received(), timeout=3.0)
+
+            # AS security still NOT active and no failure triggered
+            assert ue_rrc.as_security_active is not True
+            assert ue_rrc.as_security_failed is False
+            assert ue_rrc.srb1_pdcp.integrity_enabled is False
+
+            # 4. Now AMF explicitly triggers InitialContextSetupRequest
+            await amf.send_initial_context_setup_request(amf_ctx.amf_ue_ngap_id)
+
+            # 5. Wait for AS security activation
+            async def _wait_as_sec():
+                while True:
+                    if ue_rrc.as_security_active and gnb_rrc.ue_contexts:
+                        c_rnti = ue_rrc.c_rnti
+                        if c_rnti and c_rnti in gnb_rrc.ue_contexts:
+                            if gnb_rrc.ue_contexts[c_rnti].get("as_security_active"):
+                                return True
+                    await asyncio.sleep(0.02)
+
+            await asyncio.wait_for(_wait_as_sec(), timeout=5.0)
+            assert ue_rrc.as_security_active is True
+            assert gnb_rrc.ue_contexts[ue_rrc.c_rnti]["as_security_active"] is True
+
+        finally:
+            try:
+                ue_air.close()
+                gnb_air.close()
+                air_proc.stop()
+            except Exception:
+                pass
+            await gnb_n2.disconnect()
+            await amf.stop()
+            await ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_run())
