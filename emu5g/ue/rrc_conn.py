@@ -664,7 +664,7 @@ class UeRrcConnController:
         )
         if not hmac.compare_digest(calc_mac_i, rx_mac_i):
             logger.warning(f"UE {self.ue_id}: SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure")
-            self._send_security_mode_failure(tx_id=1)
+            self._send_security_mode_failure(tx_id=tx_id)
             return
 
         self.k_gnb = k_gnb

@@ -354,7 +354,7 @@ class GnbRrcConnController:
         elif nr_enc_val & 0x2000:
             selected_ciph = "nea3"
             alg_id_enc = 3
-        elif True and not self.require_ciphering:
+        elif not self.require_ciphering:
             selected_ciph = "nea0"
             alg_id_enc = 0
         else:
