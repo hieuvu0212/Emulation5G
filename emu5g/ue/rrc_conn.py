@@ -701,18 +701,29 @@ class UeRrcConnController:
         """Transmit RRC SecurityModeFailure unprotected (TS 38.331 §5.3.4.3)."""
         self.as_security_failed = True
         self.as_security_active = False
+        self.k_rrc_int = None
+        self.k_rrc_enc = None
+        self.as_ciph_algo = None
+        self.as_integ_algo = None
 
         fail_rrc = encode_rrc_security_mode_failure(tx_id=tx_id)
 
         # Unprotected transmission per specification: MAC-I = 0x00000000, unencrypted
+        # Continue using configuration used prior to reception of SMC (integrity & ciphering disabled)
         if self.srb1_pdcp:
-            old_int = self.srb1_pdcp.integrity_enabled
-            old_ciph = self.srb1_pdcp.ciphering_enabled
+            self.srb1_pdcp.set_security(
+                key_int=None,
+                key_enc=None,
+                enable_integrity=False,
+                enable_ciphering=False,
+                enable_tx_ciphering=False,
+                enable_rx_ciphering=False,
+            )
             self.srb1_pdcp.integrity_enabled = False
             self.srb1_pdcp.ciphering_enabled = False
+            self.srb1_pdcp.tx_ciphering_enabled = False
+            self.srb1_pdcp.rx_ciphering_enabled = False
             pdcp_pdu = self.srb1_pdcp.send(fail_rrc)
-            self.srb1_pdcp.integrity_enabled = old_int
-            self.srb1_pdcp.ciphering_enabled = old_ciph
         else:
             pdcp_pdu = fail_rrc
 

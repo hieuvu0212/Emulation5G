@@ -13,12 +13,13 @@ Handles:
 import asyncio
 from binascii import unhexlify
 import logging
+import struct
 from typing import Any, Callable, Dict, Optional, Tuple
 import uuid
 
 from emu5g.common.simclock import LocalClock
 from emu5g.common.trace import make_trace_event
-from emu5g.protocols.pdcp import PdcpEntity
+from emu5g.protocols.pdcp import PdcpEntity, PdcpIntegrityError
 from emu5g.rrc.nr_rrc_ccch import (
     build_contention_resolution_ce,
     build_mac_dl_sch_pdu,
@@ -381,6 +382,8 @@ class GnbRrcConnController:
         )
 
         # Build and send RRC SecurityModeCommand
+        ctx["smc_pending"] = True
+        ctx["smc_tx_id"] = 1
         smc_rrc = encode_rrc_security_mode_command(
             tx_id=1,
             ciphering_algorithm=selected_ciph,
@@ -468,6 +471,35 @@ class GnbRrcConnController:
         if srb1_pdcp:
             try:
                 rrc_bytes = srb1_pdcp.receive(pdcp_bytes)
+            except PdcpIntegrityError as pie:
+                # TS 38.331 §5.3.4.3: SecurityModeFailure is transmitted unprotected (MAC-I = 0)
+                # Check if this PDU is an unprotected SecurityModeFailure during pending SMC
+                if ctx.get("smc_pending") and len(pdcp_bytes) >= 6:
+                    rx_mac_i = pdcp_bytes[-4:]
+                    candidate_payload = pdcp_bytes[2:-4]
+                    try:
+                        decoded_fail = decode_rrc_security_mode_failure(candidate_payload)
+                    except Exception:
+                        decoded_fail = None
+                    if (
+                        decoded_fail
+                        and decoded_fail.get("tx_id") == ctx.get("smc_tx_id", 1)
+                        and rx_mac_i == b"\x00\x00\x00\x00"
+                    ):
+                        header = pdcp_bytes[:2]
+                        sn = struct.unpack(">H", header)[0] & 0x0FFF
+                        rx_count = srb1_pdcp._compute_rx_count(sn)
+                        srb1_pdcp.last_rx_count = rx_count
+                        srb1_pdcp._received_counts.add(rx_count)
+                        if len(srb1_pdcp._received_counts) > 2048:
+                            srb1_pdcp._received_counts.clear()
+                        rrc_bytes = candidate_payload
+                    else:
+                        logger.warning(f"gNB {self.cell_id}: PDCP integrity error during SMC pending: {pie}; discarding")
+                        return None
+                else:
+                    logger.warning(f"gNB {self.cell_id}: PDCP integrity error: {pie}; discarding")
+                    return None
             except Exception as e:
                 logger.warning(f"gNB {self.cell_id}: PDCP receive error: {e}; discarding")
                 return None
@@ -554,13 +586,31 @@ class GnbRrcConnController:
         # 3. Try decoding as SecurityModeFailure
         try:
             decoded_smc_fail = decode_rrc_security_mode_failure(rrc_bytes)
-            logger.warning(f"gNB {self.cell_id}: Received SecurityModeFailure from C-RNTI=0x{c_rnti:04x}")
-            ctx["as_security_failed"] = True
-            return {
-                "status": "FAILURE",
-                "c_rnti": c_rnti,
-                "message_type": "securityModeFailure",
-            }
+            if ctx.get("smc_pending") and decoded_smc_fail.get("tx_id") == ctx.get("smc_tx_id", 1):
+                logger.warning(f"gNB {self.cell_id}: Received SecurityModeFailure from C-RNTI=0x{c_rnti:04x}")
+                ctx["as_security_failed"] = True
+                ctx["smc_pending"] = False
+                ctx["as_security_active"] = False
+                if srb1_pdcp:
+                    srb1_pdcp.set_security(
+                        key_int=None,
+                        key_enc=None,
+                        enable_integrity=False,
+                        enable_ciphering=False,
+                        enable_tx_ciphering=False,
+                        enable_rx_ciphering=False,
+                    )
+                return {
+                    "status": "FAILURE",
+                    "c_rnti": c_rnti,
+                    "message_type": "securityModeFailure",
+                }
+            else:
+                logger.warning(
+                    f"gNB {self.cell_id}: Received unexpected SecurityModeFailure "
+                    f"(smc_pending={ctx.get('smc_pending')}); discarding"
+                )
+                return None
         except Exception:
             pass
 
