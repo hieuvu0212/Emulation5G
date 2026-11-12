@@ -6068,3 +6068,248 @@ Test bắt 6/8; trên đột biến thật 6/6.
 T1.1 và T2.3 đóng. Mọi task từ T0.1 tới T2.3 đạt. Đợt kế tiếp nhận **T2.4 — InitialContextSetupRequest và AS Security Mode** theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (mục T2.4; đọc lại mục 0 và Phụ lục B).
 
 Quy tắc giữ nguyên: không sửa, không `git add` `REVIEW_LOG.md` và `review/`; không push; không amend; không viết mã chỉ để probe hay đột biến in "đúng", đột biến tương đương thì ghi là tương đương; hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ; hành vi đi qua Air hay mạng phải có test qua tiến trình thật, và test đẩy giờ ảo phải chờ bản tin như `test_6`.
+
+# Review 31 — Task T2.4 InitialContextSetupRequest và AS Security Mode (commit 0fa398c..92b2e8b)
+
+Ngày 2026-11-11. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 10 commit theo từng bước, không amend, không push. `git diff 0fa398c 92b2e8b -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng. Commit `docs:` chỉ chứa `REVIEW_REQUEST.md`.
+- Hồ sơ ghi cả lần chạy đỏ (FAST RUN 1: `test_e14`, `test_5_ngsetup_pending_queue`).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT, hai chỗ lệch** | `test_6` của T2.4 không gọi mã sản phẩm nào ngoài `LocalClock.on_tick` mà hồ sơ gọi là "bảo đảm tính ổn định tuyệt đối" (4.6); `test_5` mục 2 khai "lật 1 bit SMC" nhưng bản tin đưa vào không phải SMC và khóa hai bên khác nhau (4.6). Hồ sơ khai `emu5g/crypto/kdf.py` "Chỉnh sửa" nhưng file không đổi từ T0.1 (`derive_k_gnb`, `derive_k_rrc_*` đã có sẵn) |
+| T2.4 | **CHƯA ĐẠT (cao)** | Luồng chính chạy: tshark giải ICS và `Security Mode Command`/`Complete`, 0 malformed; khóa khớp KDF độc lập; UL kế tiếp có MAC-I khớp NIA2. Nhưng bitmap UESecurityCapabilities sai chuẩn (4.1), Failure không tới được gNB và UE giữ bảo vệ sau Failure (4.2), UE bật integrity với mọi DL-DCCH khi đã có K_AMF (4.3), integrity lỗi ngoài SMC cũng sinh SecurityModeFailure (4.4), gNB nhận Complete không có SMC (4.5) |
+| T0.1–T2.3 | **ĐẠT** | Đột biến và probe cũ như Review 30 |
+| Test ổn định | **ĐẠT, một lần đỏ ngoài T2.4** | `pytest tests` 3 lần: **1 failed** `test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume` ("Worker 1 failed to signal ready" sau 5 s, 77.82 s), 317 passed (89.72 s), 317 passed (69.31 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 314 passed (51.01 s, 68.61 s, 61.73 s). Chạy riêng test SimClock 5 lần: 5/5 xanh (`review/out/r31_simclock_5x.txt`) |
+| Hồ sơ | **ĐẠT, có lệch** | Như dòng Liêm chính |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=5            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_t2_4_as_security.py::test_3_integration_e2e_initial_context_and_as_security_with_tshark --basetemp=$env:TEMP\r31_bt
+D:\Tools\Wireshark\tshark.exe -r <pcapng> -Y "ngap.procedureCode == 14" -V
+review\.venv\Scripts\python.exe review\t31_probes.py
+review\.venv\Scripts\python.exe review\t31_mutations.py
+foreach ($s in 't29','t28',...,'t02j') { review\.venv\Scripts\python.exe "review\${s}_mutations.py" }; review\.venv\Scripts\python.exe review\r3_mutations.py
+```
+
+Script mới: `review/t31_probes.py` (P185–P191), `review/t31_mutations.py` (F1–F16). Output ở `review/out/r31_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **K_gNB, K_RRCint, K_RRCenc:** AMF và UE cùng ra K_gNB = KDF(K_AMF, 0x6E, COUNT của SMC Complete = 0, 0x01); gNB và UE cùng ra K_RRCint (P0 0x04), K_RRCenc (P0 0x03), 16 byte cuối; khớp KDF tự dựng trong test.
+- **Thứ tự bật bảo mật:** gNB bật integrity trước SMC, mã hóa DL sau khi gửi, giải mã UL sau khi nhận Complete; UE gửi Complete có integrity, chưa mã hóa, rồi bật mã hóa hai chiều (TS 33.501 §6.7.4).
+- **tshark trên pcap của `test_3`:** khung 25 `InitialContextSetupRequest` (procedureCode 14) có AllowedNSSAI SST 1, `SecurityKey` 256 bit; khung 26 `Security Mode Command`, khung 27 `Security Mode Complete`; 0 malformed.
+- **UL DCCH kế tiếp:** MAC-I khác 0, khớp NIA2 độc lập; payload mã hóa NEA2, giải độc lập ra đúng SDU; COUNT SRB1 không về 0; BEARER 0.
+- **K_gNB không lên Uu:** không có trong raw/plain của mọi sự kiện nr-rrc. ICS Response chưa gửi, test ghi rõ.
+- **Probe cũ:** `t19`–`t28` chạy lại, kết quả như Review 30 (khác nhau chỉ ở UUID, cổng, và UE nào thắng tranh chấp); P171–P173 đúng.
+- **Đột biến cũ:** t29 6/8, t28 9/10 (D9 không áp được như Review 30), t27 17/18, t26 2/3, t25 15/16, t24 10/10, t23 10/16, t22 17/18, t21 13/13, t20 37/39, t19 9/13, t06 27/27, t17 32/34, t18 21/21, t02e 10/12, t02f 13/14, t02g 12/12, t02h 6/7, t02i 32/34, t02j 16/16, r3 10/10; giống Review 30.
+
+## 3. Probe mới `review/t31_probes.py`
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P185 ICS bitmap đúng chuẩn `0x4000` (UE chỉ NEA2/NIA2) | gNB chọn nea1/nia1; UE trả SecurityModeFailure | nea2/nia2 |
+| P185b ICS `0xA000` mà AMF đang gửi (tshark: NEA1+NEA3, không NEA2) | gNB chọn nea2/nia2 | không chọn thuật toán UE không báo |
+| P185c ICS `0x0000` (chỉ NEA0), gNB đòi mã hóa | không kích hoạt | đúng |
+| P186 SMC thật lật 1 bit | UE gửi Failure MAC-I 0 nhưng giữ `integrity_enabled=True`; gNB bỏ Failure (`None`) | UE về cấu hình cũ; gNB nhận ra Failure |
+| P187 UE có K_AMF, nhận DLInformationTransfer thường trước AS SMC | NAS nhận 0 bản; UE gửi SecurityModeFailure; integrity bật | NAS nhận 1 bản, không gửi gì |
+| P188 AS đã bật, DLInformationTransfer MAC-I sai | UE gửi SecurityModeFailure, `as_security_active=False` | bỏ PDU, không đổi trạng thái |
+| P189 `UeRrcConnController(require_ciphering=False)` | `require_ciphering=True` | False |
+| P190 SecurityModeComplete không bảo vệ khi gNB chưa gửi SMC | gNB nhận, `as_security_active=True`, `rx_ciphering_enabled=True` không khóa; UL kế tiếp bị bỏ | bỏ Complete; UL kế tiếp lên AMF |
+| P191 SMC chọn nia1 | UE trả Failure | đúng (UE chỉ hỗ trợ nia2) |
+
+## 4. Đột biến mới `review/t31_mutations.py`
+
+| Đột biến | Kết quả | Test bắt |
+|---|---|---|
+| F1 gNB không bật mã hóa DL sau khi gửi SMC | **lọt** | không test nào gửi DL sau SMC |
+| F2 gNB bật giải mã UL ngay từ SMC | bắt | `test_3` |
+| F3 UE mã hóa SecurityModeComplete | bắt | `test_3` |
+| F4 AMF dùng UL NAS COUNT + 1 | bắt | `test_3` |
+| F5 access type 0x02 ở cả AMF và UE | bắt | `test_3` |
+| F6 PDCP đặt lại COUNT gửi khi bật bảo mật | bắt | `test_1` |
+| F7 UE gửi Failure có MAC-I | bắt | `test_5` |
+| F8 gNB nhận NEA0 khi đòi mã hóa | bắt | `test_5` (theo nghĩa bit sai, xem 5.1) |
+| F9 UE nhận NEA0 khi đòi mã hóa | **lọt** | không test nào gửi SMC nea0 tới UE |
+| F10 UE nhận mọi thuật toán toàn vẹn | **lọt** | không test nào gửi SMC nia khác nia2 |
+| F11 gNB không giữ NAS-PDU của ICS | **lọt** | không test nào gửi ICS có NAS-PDU tới gNB |
+| F12 UE không bật mã hóa sau Complete | bắt | `test_4` |
+| F13 gNB không bật giải mã UL sau Complete | bắt | `test_4` |
+| F14 UE bỏ lặng SMC sai MAC-I | bắt | `test_5` |
+| F15 AMF không lưu UL COUNT của SMC Complete | **lọt** | luồng test có COUNT = 0 trùng giá trị mặc định; không test SMC lần hai (COUNT ≠ 0) |
+
+Test bắt 11/16. Năm con lọt đều là chỗ thiếu test thật, không có con tương đương (F15 chỉ tương đương khi COUNT = 0).
+
+## 5. Phải sửa (xếp theo mức nặng)
+
+### 5.1 Bitmap UESecurityCapabilities trong ICS sai chuẩn (Cao)
+
+- **Vấn đề.** Theo TS 38.413 §9.3.1.86, `nRencryptionAlgorithms` và `nRintegrityProtectionAlgorithms` là bitmap 16 bit:
+  - bit thứ nhất (`0x8000`) là 128-NEA1/NIA1, bit thứ hai (`0x4000`) là 128-NEA2/NIA2, bit thứ ba (`0x2000`) là 128-NEA3/NIA3;
+  - NEA0/NIA0 không có bit ("all bits equal to 0" nghĩa là UE chỉ hỗ trợ NEA0).
+
+  Cả hai đầu đều lệch đi một bit:
+  - AMF (`emu5g/amf/n2.py` `send_initial_context_setup_request`) ghi 5G-EA0 vào `0x8000`, EA1 vào `0x4000`, EA2 vào `0x2000`.
+  - gNB (`emu5g/gnb/rrc_conn.py` `handle_initial_context_setup_request`) đọc theo cùng ánh xạ sai đó.
+
+  Hai đầu khớp nhau nên test xanh, nhưng mọi bộ giải mã chuẩn đọc ra điều khác. Ví dụ trên pcap của `test_3`, UE báo EA0, EA2, IA0, IA2. Khung 25 mang `a000`, và tshark đọc ra "128-NEA1: Supported, 128-NEA2: Not supported, 128-NEA3: Supported" (NIA cũng vậy). Ngay sau đó gNB vẫn chọn nea2/nia2.
+
+  Probe:
+  - P185: AMF gửi bitmap đúng chuẩn cho UE chỉ có NEA2/NIA2 (`0x4000`). gNB chọn nea1/nia1, UE trả SecurityModeFailure.
+  - P185b: với `0xA000`, gNB chọn nea2/nia2, dù theo chuẩn UE không hỗ trợ.
+
+  `test_2` và `test_5` mục 3 dùng `0xE000` và "`0x8000` = NEA0 only", tức là khóa cách hiểu sai vào test.
+- **File cần sửa.**
+  - `emu5g/amf/n2.py`
+  - `emu5g/gnb/rrc_conn.py`
+  - `tests/test_t2_4_as_security.py`
+- **Cách code.**
+  - Viết một hàm dùng chung (ví dụ trong `emu5g/ngap/codec.py`) đổi giữa dict năng lực NAS (`5G-EA1_128`, `5G-EA2_128`, …) và bitmap NGAP: EA1 → `0x8000`, EA2 → `0x4000`, EA3 → `0x2000`; EA0 không có bit.
+  - gNB đọc ngược lại theo cùng bảng: NEA2 = `0x4000`, NEA1 = `0x8000`.
+  - gNB chỉ chọn NEA0 khi cả hai điều kiện đều đúng:
+    - không đòi mã hóa (`require_ciphering=False`);
+    - giao giữa năng lực UE và cấu hình gNB không còn NEA nào khác (TS 33.501 §6.7.3.0: NEA0 luôn coi là hỗ trợ).
+  - Bỏ mặc định "`5G-EA0` True, `5G-EA2_128` True" khi `security_capabilities` rỗng. Thiếu năng lực UE thì AMF không gửi ICS, ghi WARNING.
+- **Bẫy bảo mật.** gNB chỉ chọn thuật toán nằm trong năng lực UE do AMF gửi. Chọn ngoài danh sách là hạ cấp, hoặc làm UE từ chối.
+- **Bẫy dữ liệu và lỗi.** Bitmap 16 bit, bit thứ nhất là bit có trọng số cao nhất. E-UTRA cùng quy tắc; để 0 nếu UE không báo.
+- **Cách test.**
+  - tshark trên pcap của `test_3` (`-V`, hoặc các trường `ngap.*NEA2*`) phải cho "128-NEA2: Supported" và "128-NEA1: Not supported"; NIA tương tự.
+  - Đơn vị:
+    - `0x4000` → chọn nea2/nia2;
+    - `0x8000` (chỉ NEA1) → không bao giờ chọn nea2;
+    - `0x0000` với `require_ciphering=True` → không kích hoạt.
+  - Sửa `test_5` mục 3 cho đúng nghĩa bit.
+- **Xong là khi nào.** P185, P185b, P185c in đúng; tshark đọc ra đúng tập thuật toán UE báo trong Registration Request.
+
+### 5.2 SecurityModeFailure không tới gNB; UE giữ bảo vệ sau Failure (Cao)
+
+- **Vấn đề.** TS 38.331 §5.3.4.3: khi SMC lỗi, UE "continue using the configuration used prior to the reception of the SecurityModeCommand message" và gửi SecurityModeFailure không bảo vệ. Hướng dẫn T2.4 mục 5 cũng ghi "tiếp tục với cấu hình cũ".
+
+  P186 dùng SMC thật và lật 1 bit trong phần RRC:
+  - UE gửi Failure với MAC-I `00000000`.
+  - Ngay sau đó `_send_security_mode_failure` bật lại `integrity_enabled=True`, nên mọi UL tiếp theo vẫn mang MAC-I theo khóa ứng viên.
+  - gNB đã bật integrity cho SRB1 trước khi gửi SMC, nên PDCP gNB bỏ Failure vì sai MAC-I. `handle_ul_dcch` trả `None`, `as_security_failed` không được đặt.
+
+  gNB không bao giờ biết SMC thất bại và vẫn giữ mã hóa DL. Hai bên lệch cấu hình vĩnh viễn.
+- **File cần sửa.**
+  - `emu5g/ue/rrc_conn.py`
+  - `emu5g/gnb/rrc_conn.py`
+  - `tests/test_t2_4_as_security.py`
+- **Cách code.**
+  - UE: khi SMC lỗi, đưa SRB1 về đúng trạng thái trước SMC (không integrity, không mã hóa, không khóa ứng viên), rồi mới gửi Failure.
+  - gNB: đánh dấu `smc_pending` trong ngữ cảnh UE từ lúc gửi SMC. Trong lúc đó, PDU UL nào không qua integrity thì thử đọc như SecurityModeFailure không bảo vệ (MAC-I `00000000`, không giải mã, COUNT kế tiếp).
+  - Nếu đúng là Failure: gNB đưa SRB1 về cấu hình trước SMC (tắt integrity, tắt mã hóa DL) và đặt `as_security_failed`.
+  - Ngoài lúc chờ SMC thì không nhận PDU không bảo vệ.
+  - Ghi cách gNB làm sau Failure vào bảng §2 của hồ sơ. T2.4 không cần gửi ICS Failure lên AMF.
+- **Bẫy bảo mật.** Chỉ nới kiểm integrity cho đúng SecurityModeFailure và chỉ khi `smc_pending`. Không dùng đường này để nhận bản tin khác không bảo vệ.
+- **Bẫy dữ liệu và lỗi.** COUNT UL của Failure vẫn tăng như PDU thường. Sau Failure, bản tin UL kế tiếp phải qua được gNB.
+- **Cách test.**
+  - Tích hợp qua Air thật: lật 1 bit trong phần RRC của SMC trước khi UE nhận (hook ở AirClient của UE hoặc ở `_send_over_air` của gNB).
+  - Kiểm:
+    - UE gửi Failure với MAC-I 0;
+    - gNB đặt `as_security_failed`;
+    - sau đó UE gửi ULInformationTransfer không bảo vệ và gNB chuyển NAS lên AMF.
+- **Xong là khi nào.** P186 in đúng cả ba dòng (UE tắt integrity, gNB nhận Failure); test tích hợp xanh.
+
+### 5.3 UE bật integrity cho mọi DL-DCCH khi đã có K_AMF (Cao)
+
+- **Vấn đề.** Khi `nas.k_amf` đã có mà `as_security_active` chưa bật, `UeRrcConnController.handle_incoming_message` gọi `set_security(enable_integrity=True)` bằng khóa ứng viên cho bất kỳ DL-DCCH nào tới, không kiểm đó có phải SMC không.
+
+  P187: sau NAS SMC (đã có K_AMF), gNB gửi một DLInformationTransfer thường (chưa có AS security). Kết quả:
+  - UE bỏ NAS (NAS nhận 0 bản);
+  - UE gửi SecurityModeFailure;
+  - SRB1 của UE giữ integrity bật.
+
+  Lỗi này xảy ra mỗi khi AMF gửi DL NAS giữa NAS SMC và AS SMC (`auto_ics=False`, Identity Request, Registration Reject…). Nó cũng xảy ra ở mọi kết nối RRC mới sau lần đăng ký đầu, vì K_AMF vẫn còn giữ.
+- **File cần sửa.**
+  - `emu5g/ue/rrc_conn.py`
+  - `tests/test_t2_4_as_security.py`
+- **Cách code.**
+  - Trước khi có AS security, UE nhận DL-DCCH bằng PDCP không bảo vệ.
+  - Chỉ khi PDU giải ra SecurityModeCommand mới:
+    1. dựng khóa theo thuật toán ghi trong SMC;
+    2. kiểm MAC-I của chính PDU đó bằng một hàm kiểm riêng, chưa bật integrity cho entity (SMC không mã hóa nên đọc được phần dữ liệu trước);
+    3. đạt thì mới bật integrity cho entity.
+  - Không đổi trạng thái PDCP khi chưa xác định là SMC.
+- **Bẫy bảo mật.** Không chấp nhận SMC không có MAC-I hợp lệ. Các bản tin khác trước AS security vẫn đi không bảo vệ như cũ.
+- **Bẫy dữ liệu và lỗi.** COUNT RX của SRB1 tăng đúng một lần cho mỗi PDU nhận, kể cả khi SMC kiểm lỗi.
+- **Cách test.**
+  - Đơn vị: UE có K_AMF, nhận DLInformationTransfer không bảo vệ → NAS nhận 1 bản, UE không gửi UL, integrity tắt.
+  - Tích hợp: AMF `auto_ics=False`, gửi một DL NAS sau NAS SMC, rồi gọi ICS → AS SMC vẫn thành công.
+- **Xong là khi nào.** P187 in đúng; test tích hợp xanh.
+
+### 5.4 MAC-I sai ở bản tin ngoài SMC sinh SecurityModeFailure (Trung bình)
+
+- **Vấn đề.** Mọi `PdcpIntegrityError` trên DL-DCCH đều gọi `_send_security_mode_failure`, và hàm này đặt `as_security_active=False`.
+
+  P188: sau khi AS đã bật, một DLInformationTransfer có MAC-I sai làm UE gửi SecurityModeFailure và tự đánh dấu mất AS security, trong khi PDCP và gNB vẫn chạy bảo mật.
+
+  Hướng dẫn T2.4 ghi "MAC-I sai thì PDCP bỏ PDU và báo lên RRC; RRC không xử lý tiếp". TS 38.331 §5.3.4.3 chỉ áp Failure cho SMC.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`.
+- **Cách code.**
+  - Ngoài thủ tục SMC, gặp `PdcpIntegrityError` thì: bỏ PDU, ghi WARNING, tăng bộ đếm (ví dụ `integrity_failures`). Không gửi gì, không đổi `as_security_active`.
+  - Ghi trong hồ sơ: RRC re-establishment khi PDCP báo lỗi integrity (TS 38.331 §5.3.7) để task re-establishment làm.
+- **Bẫy bảo mật.** Bản tin giả có MAC-I sai không được điều khiển trạng thái bảo mật của UE.
+- **Bẫy dữ liệu và lỗi.** Không.
+- **Cách test.** Sau AS SMC, gửi DLInformationTransfer có MAC-I sai:
+  - UE không gửi UL;
+  - `as_security_active` vẫn True;
+  - NAS không nhận.
+
+  DLInformationTransfer đúng gửi kế tiếp vẫn được nhận.
+- **Xong là khi nào.** P188 in đúng.
+
+### 5.5 gNB nhận SecurityModeComplete khi chưa gửi SMC (Trung bình)
+
+- **Vấn đề.** `handle_ul_dcch` thử giải SecurityModeComplete với mọi PDU UL, không xét gNB đã gửi SMC chưa.
+
+  P190: trước ICS, một SecurityModeComplete không bảo vệ khiến gNB đặt `as_security_active=True` và `rx_ciphering_enabled=True` khi chưa có khóa. Từ đó mọi UL của UE đều bị bỏ (`Ciphering enabled but no key_enc configured`); ULInformationTransfer kế tiếp trả `None`.
+
+  `rrc-TransactionIdentifier` của Complete cũng không được so với SMC.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py`.
+- **Cách code.**
+  - Ngữ cảnh UE ở gNB có `smc_pending` và `smc_tx_id`.
+  - Chỉ nhận Complete hoặc Failure khi `smc_pending` bật và tx_id khớp.
+  - Complete phải qua được integrity với khóa vừa cấu hình. Nhận xong thì xóa `smc_pending`.
+  - Sai thì bỏ, ghi WARNING, không đổi trạng thái.
+- **Bẫy bảo mật.** Không đổi trạng thái bảo mật vì một bản tin không được bảo vệ.
+- **Bẫy dữ liệu và lỗi.** Gán thẳng `rx_ciphering_enabled` sẽ bỏ qua bước kiểm `_key_enc`. Dùng `set_security` hoặc một setter có kiểm.
+- **Cách test.**
+  - Complete tới trước ICS → bị bỏ.
+  - Complete có tx_id khác → bị bỏ.
+  - Sau đó ULInformationTransfer vẫn lên AMF.
+- **Xong là khi nào.** P190 in đúng.
+
+### 5.6 Test và hồ sơ (Thấp)
+
+- **`require_ciphering` của UE bị gán đè.** Dòng khởi tạo AS state trong `UeRrcConnController` gán `True`, nên tham số không có tác dụng (P189). Bỏ dòng gán đè.
+- **`test_6_virtual_clock_advancement_with_inflight_check` không kiểm gì của T2.4.** Test chỉ dùng một dict giả và `LocalClock`, không chạm UE, gNB hay Air. Bỏ test này, hoặc thay bằng test qua Air thật nếu T2.4 có bước đẩy giờ ảo. Hồ sơ không gọi nó là "bảo đảm tính ổn định tuyệt đối".
+- **`test_5` mục 2 không lật bit nào của SMC.** Mục này khai "lật 1 bit SMC", nhưng PDU đưa vào là `11223344` với khóa `bytes(range(32))`, còn UE dựng khóa từ K_AMF `bytes(32)`. UE gửi Failure vì hai bên khác khóa, không phải vì bit bị lật. Dựng SMC thật bằng gNB với cùng K_gNB, rồi lật 1 bit trong phần RRC.
+- **K_gNB có thể lệch giữa UE và AMF.** UE chỉ cập nhật `last_tx_ul_count` khi gửi NAS Security Mode Complete, còn AMF cập nhật `last_rx_ul_count` ở mọi UL NAS. Có UL NAS nào giữa SMC Complete và ICS thì K_gNB hai bên khác nhau. Cập nhật phía UE ở mọi UL NAS đã bảo vệ, hoặc ghi giả định này vào §2.
+- **Hồ sơ liệt kê sai file đổi.** `emu5g/crypto/kdf.py` được ghi "Chỉnh sửa", nhưng file không đổi từ T0.1. Chỉ liệt kê file thật sự đổi.
+
+Thêm test cho các đột biến lọt: DL sau SMC phải mã hóa và UE giải đúng (F1); UE nhận SMC nea0 khi đòi mã hóa và SMC nia1 phải trả Failure (F9, F10); ICS có NAS-PDU thì gNB giữ đúng byte (F11); K_gNB với UL NAS COUNT ≠ 0, ví dụ SMC lần hai (F15).
+
+Ghi chú (không chặn): `test_simclock_two_real_processes_pause_resume` đỏ 1/3 lần chạy đầy đủ (chờ tiến trình con báo sẵn sàng 5 s), chạy riêng 5/5 xanh; cùng loại với `test_e14` và `test_5_ngsetup_pending_queue` hồ sơ đã khai. Các ghi chú để dành từ Review 30 vẫn còn.
+
+## 6. Đợt việc kế tiếp
+
+Commit theo thứ tự, không amend:
+1. `fix(ngap): bitmap UESecurityCapabilities theo TS 38.413 9.3.1.86` (5.1)
+2. `fix(rrc): SecurityModeFailure ve cau hinh cu, gNB nhan Failure khi cho SMC` (5.2)
+3. `fix(rrc): UE chi bat integrity khi nhan SMC hop le` (5.3, 5.4)
+4. `fix(rrc): gNB chi nhan SMC Complete khi dang cho SMC` (5.5)
+5. `test(as): ...` (5.6 và các đột biến lọt)
+6. `docs: ho so nghiem thu Review 31`
+
+Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Không viết mã chỉ để probe hay đột biến in "đúng"; đột biến tương đương thì ghi là tương đương. Hồ sơ dán 3 lần `pytest tests` đầy đủ và 3 lần `-m "not slow" -W error::RuntimeWarning` nguyên văn, ghi cả lần đỏ.
