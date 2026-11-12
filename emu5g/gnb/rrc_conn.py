@@ -57,7 +57,16 @@ class GnbRrcConnController:
         air_client: Optional[Any] = None,
         bi: Optional[int] = None,
         require_ciphering: bool = True,
+        integ_algos: Tuple[str, ...] = ("nia2",),
+        ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
     ):
+        for a in integ_algos:
+            if a not in {"nia2"}:
+                raise ValueError(f"gNB only supports integrity algorithm 'nia2', got '{a}'")
+        for a in ciph_algos:
+            if a not in {"nea2", "nea0"}:
+                raise ValueError(f"gNB only supports ciphering algorithms 'nea2', 'nea0', got '{a}'")
+
         self.cell_id = cell_id
         self.clock = clock
         self.pci = pci
@@ -70,8 +79,8 @@ class GnbRrcConnController:
         self.air_client = air_client
         self.bi = bi
         self.require_ciphering = require_ciphering
-        self.configured_integ_algos: List[str] = ["nia2"]
-        self.configured_ciph_algos: List[str] = ["nea2", "nea0"]
+        self.configured_integ_algos: List[str] = list(integ_algos)
+        self.configured_ciph_algos: List[str] = list(ciph_algos)
 
         if self.air_client is not None:
             self.air_client.on_message_callback = self._handle_air_message
@@ -339,15 +348,6 @@ class GnbRrcConnController:
             if algo == "nia2" and (nr_int_val & 0x4000):
                 selected_integ, alg_id_int = "nia2", 2
                 break
-            elif algo == "nia1" and (nr_int_val & 0x8000):
-                selected_integ, alg_id_int = "nia1", 1
-                break
-            elif algo == "nia3" and (nr_int_val & 0x2000):
-                selected_integ, alg_id_int = "nia3", 3
-                break
-            elif algo == "nia0":
-                selected_integ, alg_id_int = "nia0", 0
-                break
 
         if not selected_integ:
             logger.warning(f"gNB {self.cell_id}: No supported integrity algorithm matched UE capabilities; cannot activate AS security")
@@ -360,12 +360,6 @@ class GnbRrcConnController:
         for algo in ciph_candidates:
             if algo == "nea2" and (nr_enc_val & 0x4000):
                 selected_ciph, alg_id_enc = "nea2", 2
-                break
-            elif algo == "nea1" and (nr_enc_val & 0x8000):
-                selected_ciph, alg_id_enc = "nea1", 1
-                break
-            elif algo == "nea3" and (nr_enc_val & 0x2000):
-                selected_ciph, alg_id_enc = "nea3", 3
                 break
             elif algo == "nea0" and not self.require_ciphering:
                 selected_ciph, alg_id_enc = "nea0", 0

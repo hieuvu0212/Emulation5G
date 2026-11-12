@@ -1044,6 +1044,12 @@ def test_5_negative_security_boundaries_and_error_handling():
     assert dec_fail_g11.get("message_type") == "securityModeFailure"
     assert dec_fail_g11.get("tx_id") == 2, "Failure must carry tx_id=2 matching SMC (catches G11)"
 
+    # 13. 5.3: ValueError when configuring algorithms not implemented in PDCP
+    with pytest.raises(ValueError, match="ciphering"):
+        GnbRrcConnController(ciph_algos=("nea1",))
+    with pytest.raises(ValueError, match="integrity"):
+        GnbRrcConnController(integ_algos=("nia0",))
+
 
 # ---------------------------------------------------------------------------
 # Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)
