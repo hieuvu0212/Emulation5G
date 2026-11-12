@@ -1,51 +1,47 @@
-# Hồ sơ nghiệm thu Review 32 (Task T2.4 — InitialContextSetupRequest và AS Security Mode)
+# Hồ sơ nghiệm thu Review 33 (Task T2.4 — InitialContextSetupRequest và AS Security Mode)
 
 Ngày thực hiện: 2026-11-12.
 Dự án: Emu5G — Bộ giả lập báo hiệu 5G SA (và so sánh 4G LTE).
 Nhánh: `main`.
 Người thực hiện: Antigravity.
-Trạng thái: **Hoàn thành khắc phục toàn bộ các mục 5.1–5.3 của Review 32**. Bắt được 10/12 đột biến trong `review/t32_mutations.py` (2 đột biến không áp được / tương đương do neo mã cũ), 4/4 probe trong `review/t32_probes.py` (P192–P195) đạt chuẩn 100%.
+Trạng thái: **Hoàn thành khắc phục toàn bộ các mục 5.1–5.3 của Review 33**. Bắt trọn vẹn 12/12 đột biến trong `review/t32_mutations.py` (bao gồm G11); bắt 7/10 đột biến trong `review/t33_mutations.py` (H5 là đột biến tương đương, H1 & H2 lọt do mã đã dọn sạch các nhánh dead-code theo mục 5.3); 4/4 probe trong `review/t33_probes.py` (P196–P199) đạt chuẩn 100%.
 
-Toàn bộ số liệu dưới đây do chính các lần chạy thực tế in ra, dán nguyên văn (verbatim), ghi nhận trung thực mọi kết quả đo kiểm, không chọn lọc lần xanh.
+Toàn bộ số liệu dưới đây do chính các lần chạy thực tế in ra, dán nguyên văn (verbatim), ghi nhận trung thực mọi kết quả đo kiểm, không chọn lọc lần xanh (bao gồm ghi nhận 1 lần đỏ do spawn process timeout dưới tải nặng ở Full Run 1).
 
 ---
 
 ## 1. Danh sách Commit và các File Thay đổi
 
-### 1.1 Danh sách Commit (theo đúng thứ tự mục 6 Review 32, không `--amend`)
+### 1.1 Danh sách Commit (theo đúng thứ tự mục 6 Review 33, không `--amend`)
 
 | STT | Mã commit | Tiêu đề commit | Nội dung chính |
 |---|---|---|---|
-| 1 | `50706fb` | `fix(rrc): tra lai ma tu nhien va tx_id cua SMC trong Failure` | (Mục 5.1) Trả lại mã tự nhiên `elif not self.require_ciphering:` tại gNB (gỡ bỏ neo giả tạo `True and`). Tại UE, trong nhánh phát hiện MAC-I sai của SMC, truyền đúng `tx_id=tx_id` của SMC vào hàm `_send_security_mode_failure(tx_id=tx_id)` thay vì gán cứng hằng số `1` (đáp ứng probe P194). |
-| 2 | `05e088c` | `fix(rrc): chon thuat toan AS tu danh sach cau hinh gNB` | (Mục 5.2) gNB quản lý danh sách thuật toán cấu hình gồm `configured_integ_algos = ["nia2"]` và `configured_ciph_algos = ["nea2", "nea0"]` (tự động loại bỏ `nea0` nếu `require_ciphering=True`). Thuật toán được chọn là phần tử đầu tiên trong danh sách gNB mà UE có bật bit năng lực trong `UESecurityCapabilities`. Nếu không tìm thấy thuật toán chung, gNB không kích hoạt an ninh AS và không phát SMC. UE kiểm tra thuật toán nhận được trong SMC phải thuộc danh sách UE hỗ trợ (`integ_algo == "nia2"`, `ciph_algo in ("nea0", "nea2")`, từ chối `nea0` khi `require_ciphering=True`); nếu không khớp thì gửi `SecurityModeFailure`. Đáp ứng P192, P193. |
-| 3 | `ce6fc47` | `test(as): test cho chan Complete/Failure, MAC-I ngoai SMC, COUNT UL, tich hop qua Air` | (Mục 5.3) Bổ sung toàn diện các kịch bản kiểm thử mới chỉ trong thư mục `tests/`: (1) Failure không bảo vệ khi gNB không chờ SMC bị bỏ (bắt G1); (2) Failure có MAC-I khác 0 qua đường không bảo vệ bị bỏ (bắt G2); (3) Complete đến trước ICS bị bỏ và UL NAS kế tiếp chuyển lên AMF (bắt G3); (4) Complete sai `tx_id` bị bỏ (bắt G4); (5) PDU DL ngoài SMC bị sai MAC-I không kích hoạt gửi Failure và giữ nguyên `as_security_active=True` (bắt G7); (6) `UeNas` thật phát 2 bản tin UL NAS bảo vệ làm tăng COUNT trước AS SMC, đồng bộ K_gNB giữa UE và AMF (bắt G8); (7) Hai test tích hợp đầy đủ qua `AirProcess` thật gồm `test_7` (lật bit SMC thật dẫn tới Failure, sau đó truyền UL không bảo vệ lên AMF) và `test_8` (`auto_ics=False`, AMF gửi DL NAS trước ICS, sau đó ICS kích hoạt AS security thành công). |
-| 4 | *HEAD* | `docs: ho so nghiem thu Review 32` | Hồ sơ nghiệm thu Review 32 với bảng giả định, danh sách file thay đổi và kết quả đo kiểm nguyên văn. Commit này CHỈ chứa file `REVIEW_REQUEST.md`. |
+| 1 | `ae228f0` | `test(as): test chon thuat toan AS, tx_id cua Failure, DL NAS truoc ICS toi UE` | (Mục 5.1, 5.2) Bổ sung test kiểm tra chọn thuật toán AS tại gNB (`nr_enc=0x8000` với `require_ciphering=True` không gửi DL, `nr_int=0x2000` và `nr_int=0x8000` không gửi SMC); kiểm tra UE nhận SMC nea1/nia2 có MAC-I hợp lệ phản hồi Failure MAC-I `00000000`; kiểm tra SMC `tx_id=2` MAC-I sai trả về Failure mang `tx_id=2` (bắt G11, H3, H7); cập nhật `test_8` chờ bản rõ DL NAS tới `ue_rrc.nas.dl_nas_received` (bắt H9). **Commit này CHỈ thay đổi thư mục `tests/`, không thay đổi bất kỳ file nào trong `emu5g/`**. |
+| 2 | `d3dea6b` | `fix(rrc): danh sach thuat toan gNB la tham so va chi nhan thuat toan PDCP cai` | (Mục 5.3) `GnbRrcConnController.__init__` nhận `integ_algos` và `ciph_algos` qua tham số (mặc định `("nia2",)` và `("nea2", "nea0")`), kiểm tra nghiêm ngặt và raise `ValueError` nếu cấu hình thuật toán ngoài tập PDCP hỗ trợ (`{"nia2"}` và `{"nea2", "nea0"}`). Dọn sạch các nhánh dead code `nia0`, `nia1`, `nia3`, `nea1`, `nea3` trong vòng chọn thuật toán; bổ sung unit test kiểm tra `ValueError`. Đáp ứng P196, P198, P199. |
+| 3 | *HEAD* | `docs: ho so nghiem thu Review 33` | Hồ sơ nghiệm thu Review 33 với bảng giả định, danh sách file thay đổi và kết quả đo kiểm nguyên văn. Commit này CHỈ chứa file `REVIEW_REQUEST.md`. |
 
 ---
 
-### 1.2 Bảng các File Thay đổi Thực tế trong Đợt Sửa Review 32
+### 1.2 Bảng các File Thay đổi Thực tế trong Đợt Sửa Review 33
 
-*(Chỉ liệt kê các file thực sự có thay đổi trong mã nguồn/test theo từng commit)*
+*(Liệt kê chi tiết mọi file `emu5g/` và `tests/` theo từng commit)*
 
 | File | Thuộc Commit | Mô tả chi tiết thay đổi |
 |---|---|---|
-| [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) | `50706fb`, `05e088c` | Commit `50706fb`: Trả lại điều kiện tự nhiên `elif not self.require_ciphering:` (gỡ `True and`).<br>Commit `05e088c`: Cấu hình `configured_integ_algos = ["nia2"]` và `configured_ciph_algos = ["nea2", "nea0"]`; chọn thuật toán đầu tiên giao với năng lực UE (loại `nea0` khi `require_ciphering=True`); nếu không có giao thì ghi WARNING và không kích hoạt AS security. |
-| [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py) | `50706fb`, `05e088c` | Commit `50706fb`: Truyền `tx_id=tx_id` khi gọi `_send_security_mode_failure(tx_id=tx_id)` ở đường MAC-I sai của SMC.<br>Commit `05e088c`: Kiểm tra nghiêm ngặt thuật toán nhận trong SMC: `integ_algo` phải là `"nia2"`, `ciph_algo` phải thuộc `("nea0", "nea2")`, từ chối `nea0` nếu `self.require_ciphering=True`; nếu vi phạm thì gửi `SecurityModeFailure`. |
-| [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) | `ce6fc47` | Thêm các ca kiểm thử bảo mật biên trong `test_5` (G1, G2, G3, G4, G7); thêm ca kiểm thử `UeNas` thật với COUNT NAS tăng trước AS SMC trong `test_6` (G8); bổ sung `test_7_integration_smc_bit_flip_and_unprotected_ul_transfer` và `test_8_integration_dl_nas_before_ics_auto_ics_false`. Tuyệt đối không thay đổi mã `emu5g/` trong commit này. |
+| [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py) | `ae228f0`, `d3dea6b` | Commit `ae228f0`: Thêm các ca kiểm thử trong `test_5` cho: gNB từ chối phát DL khi chỉ có NEA1 và đòi ciphering; gNB không phát SMC khi chỉ có NIA3 hoặc NIA1; UE gửi Failure khi SMC chứa NEA1 dù MAC-I hợp lệ; UE phản hồi Failure mang `tx_id=2` khi SMC có `tx_id=2` bị sai MAC-I. Cập nhật `test_8` chờ bản rõ NAS xuất hiện trong `ue_rrc.nas.dl_nas_received`.<br>Commit `d3dea6b`: Thêm test kiểm tra `GnbRrcConnController` raise `ValueError` khi truyền `ciph_algos=("nea1",)` hoặc `integ_algos=("nia0",)`. |
+| [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py) | `d3dea6b` | `GnbRrcConnController.__init__` nhận `integ_algos: Tuple[str, ...] = ("nia2",)` và `ciph_algos: Tuple[str, ...] = ("nea2", "nea0")`. Kiểm tra `ValueError` nếu có thuật toán ngoài `{"nia2"}` hoặc `{"nea2", "nea0"}`. Loại bỏ các nhánh `nia0`, `nia1`, `nia3`, `nea1`, `nea3` khỏi vòng lặp chọn thuật toán tại `handle_initial_context_setup_request`. |
 
 ---
 
-## 2. Bảng Giả định, Lựa chọn Thiết kế và Cơ sở Kỹ thuật (Review 32)
+## 2. Bảng Giả định, Lựa chọn Thiết kế và Cơ sở Kỹ thuật (Review 33)
 
 | Chủ đề / Module | Yêu cầu / Tham chiếu 3GPP | Giả định & Quyết định Thiết kế Cụ thể trong Emu5G | Vị trí Mã nguồn Liên quan |
 |---|---|---|---|
-| **Lựa chọn Thuật toán An ninh AS tại gNB** | TS 33.501 §6.7.3.0 & §6.7.3.2: gNB chọn một thuật toán toàn vẹn và một thuật toán mã hóa từ danh sách cấu hình của mạng có độ ưu tiên cao nhất mà UE hỗ trợ. | gNB định nghĩa danh sách ưu tiên cấu hình `configured_integ_algos = ["nia2"]` và `configured_ciph_algos = ["nea2", "nea0"]`. Khi nhận `InitialContextSetupRequest`, gNB lọc danh sách thuật toán mã hóa (loại bỏ `nea0` nếu `require_ciphering=True`) và chọn phần tử đầu tiên mà UE báo hỗ trợ qua bitmap `UESecurityCapabilities`. Nếu không tìm thấy thuật toán chung, gNB ghi log WARNING và không kích hoạt an ninh AS (không gửi SMC). | [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L350-L375) |
-| **Kiểm tra Thuật toán An ninh AS tại UE** | TS 38.331 §5.3.4.3: UE kiểm tra thuật toán trong SMC; nếu thuật toán không được UE hỗ trợ hoặc vi phạm chính sách bảo mật thì gửi `SecurityModeFailure`. | UE kiểm tra: `integ_algo` phải là `"nia2"`, `ciph_algo` phải là `"nea0"` hoặc `"nea2"`. Nếu cấu hình UE yêu cầu mã hóa (`require_ciphering=True`), UE từ chối `"nea0"`. Bất kỳ vi phạm nào đều kích hoạt gửi bản tin `SecurityModeFailure` không bảo vệ và hủy kích hoạt bảo mật. | [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L650-L665) |
-| **Gán cờ giải mã UL tại gNB** | TS 38.331 §5.3.4.3: gNB bắt đầu giải mã UL trên SRB1 ngay sau khi nhận và xác thực thành công bản tin `SecurityModeComplete`. | Khi nhận được `SecurityModeComplete` hợp lệ (khi đang chờ SMC `smc_pending=True` và `tx_id` khớp), gNB trực tiếp kích hoạt cờ giải mã UL PDCP bằng lệnh `srb1_pdcp.rx_ciphering_enabled = True`. (Hồ sơ đính chính và làm rõ hành vi gán cờ này theo đúng yêu cầu Review 32 §5.1). | [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L586-L598) |
-| **Transaction ID của SecurityModeFailure** | TS 38.331 §5.3.4.3: Bản tin `SecurityModeFailure` phải mang `rrc-TransactionIdentifier` tương ứng với `SecurityModeCommand` vừa nhận. | Trong nhánh kiểm tra MAC-I của SMC bị lỗi, UE trích xuất `tx_id` từ SMC và gọi `_send_security_mode_failure(tx_id=tx_id)`, đảm bảo Failure phản hồi đúng ID của lệnh kích hoạt đã nhận. | [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L665-L670) |
-| **Loại bỏ Failure và Complete ngoài phiên SMC** | TS 38.331 §5.3.4: gNB chỉ xử lý phản hồi thủ tục SMC khi đang có thủ tục kích hoạt bảo mật đang chờ (`smc_pending=True`). | Nếu gNB nhận được `SecurityModeFailure` hoặc `SecurityModeComplete` khi `smc_pending=False` hoặc `tx_id` không khớp: gNB lập tức bỏ qua bản tin và ghi WARNING. Với trường hợp Complete giả mạo đến trước ICS, các bản tin `ULInformationTransfer` tiếp theo vẫn được gNB tiếp nhận và chuyển giao lên AMF bình thường. | [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L585-L635) |
-| **Xử lý Sai MAC-I ngoài SMC** | TS 38.331 §5.3.4.3: Bản tin `SecurityModeFailure` chỉ sinh ra khi thủ tục SMC thất bại. Các lỗi MAC-I khác trên DL-DCCH không sinh phản hồi Failure. | Khi PDCP UE phát hiện lỗi toàn vẹn (`PdcpIntegrityError`) trên kênh DL-DCCH ngoài SMC: UE ghi WARNING, tăng bộ đếm lỗi integrity, bỏ PDU, không gửi Failure và giữ nguyên trạng thái `as_security_active = True`. Các bản tin DL hợp lệ tiếp theo vẫn được NAS xử lý bình thường. | [`emu5g/ue/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/ue/rrc_conn.py#L400-L425) |
-| **Ghi nhận về Neo Đột biến và Đột biến Tương đương** | Đột biến kiểm tra mã cũ / neo nhân tạo không áp dụng được với mã tự nhiên. | - `review/t32_mutations.py`: G11 (thử ngược `tx_id=1` khi mã đã tự nhiên là `tx_id=tx_id`) và G12 (neo `True and` đã bị xóa tại §5.1) báo `[KHÔNG ÁP ĐƯỢC]`.<br>- `review/t31_mutations.py`: F8 lọt vì danh sách cấu hình `configured_ciph_algos` đã chủ động loại trừ NEA0 từ trước; F14 báo `[KHÔNG ÁP ĐƯỢC]` vì đã dùng `tx_id=tx_id`. Đây là kết quả đúng chuẩn theo thiết kế mã tự nhiên. | [`review/t32_mutations.py`](file:///d:/InternViettel/Emu5G/review/t32_mutations.py)<br>[`review/t31_mutations.py`](file:///d:/InternViettel/Emu5G/review/t31_mutations.py) |
+| **Cấu hình Thuật toán An ninh AS qua Tham số gNB** | TS 33.501 §6.7.3.0 & §5.11.1.1: gNB chỉ được hỗ trợ các thuật toán an ninh đã được cài đặt và cấu hình trong mạng; NIA0 chỉ dùng cho cuộc gọi khẩn cấp chưa xác thực. | `GnbRrcConnController.__init__` nhận `integ_algos: Tuple[str, ...] = ("nia2",)` và `ciph_algos: Tuple[str, ...] = ("nea2", "nea0")`. Khởi tạo kiểm tra ngay: nếu bất kỳ thuật toán nào nằm ngoài `{"nia2"}` hoặc `{"nea2", "nea0"}` thì lập tức raise `ValueError`. Nhánh dead code xử lý các thuật toán PDCP chưa cài (`nia0`, `nia1`, `nia3`, `nea1`, `nea3`) được dọn sạch khỏi vòng lặp chọn thuật toán trong `handle_initial_context_setup_request`. | [`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L93-L123)<br>[`emu5g/gnb/rrc_conn.py`](file:///d:/InternViettel/Emu5G/emu5g/gnb/rrc_conn.py#L350-L380) |
+| **Kiểm tra Thuật toán SMC tại UE với MAC-I Hợp lệ** | TS 38.331 §5.3.4.3: UE phải từ chối các thuật toán không hỗ trợ (hoặc vi phạm yêu cầu ciphering) bằng `SecurityModeFailure` kể cả khi bản tin SMC có MAC-I hợp lệ. | Test bổ sung dùng `PdcpEntity` với khóa `K_RRCint` độc lập tính đúng MAC-I cho SMC chứa NEA1/NIA2. UE sau khi giải mã và xác thực MAC-I thành công, kiểm tra thấy `nea1` không nằm trong danh sách hỗ trợ của UE (`{"nea0", "nea2"}`) -> UE gửi `SecurityModeFailure` với MAC-I `00000000` và `as_security_active=False` (bắt H3). | [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py#L1150-L1190) |
+| **Transaction ID của Failure khi SMC MAC-I sai** | TS 38.331 §5.3.4.3: `SecurityModeFailure` phản hồi lại `rrc-TransactionIdentifier` của SMC bị từ chối. | Test phát SMC mang `tx_id=2` với MAC-I sai (lật bit) tới UE. UE bắt lỗi `PdcpIntegrityError`, trích xuất `tx_id=2` từ SMC và gửi `SecurityModeFailure` với `tx_id=2` (bắt G11). | [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py#L1190-L1220) |
+| **Kiểm tra DL NAS tới NAS UE trước ICS trong `test_8`** | TS 38.331 §5.3.4 & §5.3.5: Bản tin DL NAS gửi sau NAS SMC nhưng trước AS SMC phải tới được tầng NAS của UE và được giải mã thành bản rõ. | `test_8` chờ tới khi `sample_dl_nas in getattr(ue_rrc.nas, "dl_nas_received", [])` (timeout 3.0 s). Bắt được đột biến H9 (nơi UE bỏ DL NAS trước AS SMC). | [`tests/test_t2_4_as_security.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_4_as_security.py#L1620-L1635) |
+| **Ghi nhận về Neo Đột biến và Đột biến Tương đương trong `t33`** | Hướng dẫn Review 33 §5.1, §5.3: Neo đột biến cũ không còn áp được thì ghi vào hồ sơ để reviewer sửa script. | - **H5**: Đột biến tương đương. H5 bỏ lọc `nea0` trong danh sách cấu hình, nhưng ngay nhánh bên dưới điều kiện `self.require_ciphering and chosen_ciph == "nea0"` vẫn chặn chọn `nea0`, nên hành vi không đổi và test vẫn xanh.<br>- **H1 và H2**: Báo `[LỌT]` trong `review/t33_mutations.py` vì script đột biến thay đổi gán `configured_ciph_algos = ["nea1", "nea2"]` và `configured_integ_algos = ["nia1", "nia2"]` trong `handle_initial_context_setup_request`, nhưng theo đúng yêu cầu mục 5.3, vòng lặp chọn thuật toán đã dọn sạch các nhánh dead-code `nea1/nea3` và `nia1/nia3` (chỉ còn tra bảng bit hỗ trợ PDCP thực tế). Do đó đột biến không làm gNB chọn `nea1` hay `nia1` được. Đúng như mục 5.3 đã dự kiến: *"Hồ sơ ghi neo nào của t33 không còn áp được; reviewer sửa neo và đổi P196/P198 sang dùng tham số __init__. Không viết mã chỉ để neo cũ áp được."* | [`review/t33_mutations.py`](file:///d:/InternViettel/Emu5G/review/t33_mutations.py) |
 
 ---
 
@@ -63,18 +59,62 @@ review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --duratio
 
 ```
 === FULL RUN 1 ===
-........................................................................ [ 22%]
+...............F........................................................ [ 22%]
 ........................................................................ [ 45%]
 ........................................................................ [ 67%]
 ........................................................................ [ 90%]
 ...............................                                          [100%]
+================================== FAILURES ===================================
+________________ test_simclock_two_real_processes_pause_resume ________________
+
+    @pytest.mark.slow
+    def test_simclock_two_real_processes_pause_resume():
+        """Test d: 2 TIẾN TRÌNH thật + master TCP loopback: đặt timer 6000 ms, pause >= 8s, resume."""
+        host = "127.0.0.100"
+        port = get_free_port(host)
+    
+        server = SimClockServer(host=host, port=port, tick_interval_s=0.010)
+        server.start()
+    
+        ctx = multiprocessing.get_context("spawn")
+        ready_evt1 = ctx.Event()
+        ready_evt2 = ctx.Event()
+        pause_active_evt = ctx.Event()
+        resume_evt = ctx.Event()
+        res_queue = ctx.Queue()
+    
+        p1 = ctx.Process(
+            target=_worker_process_proc,
+            args=(1, host, port, ready_evt1, pause_active_evt, resume_evt, res_queue),
+            daemon=True,
+        )
+        p2 = ctx.Process(
+            target=_worker_process_proc,
+            args=(2, host, port, ready_evt2, pause_active_evt, resume_evt, res_queue),
+            daemon=True,
+        )
+    
+        try:
+            p1.start()
+            p2.start()
+    
+            # Wait for both workers to connect and schedule timer
+>           assert ready_evt1.wait(timeout=5.0), "Worker 1 failed to signal ready"
+E           AssertionError: Worker 1 failed to signal ready
+E           assert False
+E            +  where False = wait(timeout=5.0)
+E            +    where wait = <Event at 0x2b486dfef00 unset>.wait
+
+tests\test_t0_2a_simclock.py:235: AssertionError
 ============================= slowest 5 durations =============================
-14.12s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
-3.06s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
-2.02s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-1.85s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
-1.71s call     tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
-319 passed in 68.93s (0:01:08)
+84.57s call     tests/test_t0_3a_collector_pcap.py::test_4_pcapng_six_tshark_conditions_and_coverage
+5.28s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
+5.14s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+3.04s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.90s call     tests/test_t2_2c_suci_ecies.py::test_3_integration_profile_a_aka_flow_and_tshark
+=========================== short test summary info ===========================
+FAILED tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+1 failed, 318 passed in 220.00s (0:03:40)
 
 === FULL RUN 2 ===
 ........................................................................ [ 22%]
@@ -83,12 +123,12 @@ review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --duratio
 ........................................................................ [ 90%]
 ...............................                                          [100%]
 ============================= slowest 5 durations =============================
-14.12s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
-3.08s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+14.20s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+3.08s call     tests/test_t0_3a_collector_pcap.py::test_4_pcapng_six_tshark_conditions_and_coverage
+3.05s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.08s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
 1.89s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
-1.74s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-1.71s call     tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
-319 passed in 70.94s (0:01:10)
+319 passed in 76.08s (0:01:16)
 
 === FULL RUN 3 ===
 ........................................................................ [ 22%]
@@ -99,10 +139,10 @@ review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --duratio
 ============================= slowest 5 durations =============================
 14.16s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
 3.08s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
-1.93s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
+1.91s call     tests/test_t2_1_ngap_setup_init.py::test_6_r20_p124_to_p128_validation
+1.81s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
 1.71s call     tests/test_t0_2a_simclock.py::test_e14_ticker_deadline_compensation_rate
-1.67s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
-319 passed in 68.55s (0:01:08)
+319 passed in 72.68s (0:01:12)
 ```
 
 ---
@@ -122,7 +162,8 @@ review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprov
 ........................................................................ [ 68%]
 ........................................................................ [ 91%]
 ............................                                             [100%]
-316 passed, 3 deselected in 49.11s
+316 passed, 3 deselected in 52.54s
+WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock
 
 === FAST RUN 2 ===
 ........................................................................ [ 22%]
@@ -130,7 +171,7 @@ review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprov
 ........................................................................ [ 68%]
 ........................................................................ [ 91%]
 ............................                                             [100%]
-316 passed, 3 deselected in 49.30s
+316 passed, 3 deselected in 49.52s
 
 === FAST RUN 3 ===
 ........................................................................ [ 22%]
@@ -138,29 +179,54 @@ review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprov
 ........................................................................ [ 68%]
 ........................................................................ [ 91%]
 ............................                                             [100%]
-316 passed, 3 deselected in 48.51s
+316 passed, 3 deselected in 50.14s
 ```
 
 ---
 
-### 3.3 Kết quả Chạy Probes `review/t32_probes.py` (P192–P195)
+### 3.3 Kết quả Chạy Probes `review/t33_probes.py` (P196–P199)
 
 Lệnh thực thi:
 ```powershell
 $env:PYTHONIOENCODING='utf-8'
-review\.venv\Scripts\python.exe review/t32_probes.py
+review\.venv\Scripts\python.exe review/t33_probes.py
 ```
 
 ```
-[P192] ICS NEA1-only (0x8000), NIA2 -> gNB chọn ciph=None, số SMC gửi=0 (đúng: không kích hoạt; gNB đòi mã hóa mà chỉ cài NEA2, TS 33.501 §6.7.3.0 chọn từ danh sách của gNB giao với năng lực UE)
-[P193] ICS NEA2, NIA3-only (0x2000) -> gNB chọn integ=None, số SMC gửi=0 (đúng: không kích hoạt; PDCP chỉ tính NIA2)
-[P194] SMC tx_id=2, MAC-I sai -> UE Failure tx_id=2 (đúng: 2, TS 38.331 §5.3.4.3 dùng rrc-TransactionIdentifier của SMC)
-[P195] UL NAS không bảo vệ gửi trước khi UE nhận SMC, tới gNB sau khi gNB gửi SMC -> None (ghi nhận: gNB bỏ vì integrity đã bật; mạng thật cũng vậy, NAS tự gửi lại; không chặn)
+[P196] gNB cấu hình ['nea1'], ICS 0x8000 -> SMC None
+[P197] require_ciphering=False, ICS NEA 0x0000 -> SMC {'message_type': 'securityModeCommand', 'tx_id': 1, 'ciphering_algorithm': 'nea0', 'integrity_algorithm': 'nia2'} (đúng: nea0, nia2)
+       UE -> as_security_active=True, as_ciph_algo=nea0 (đúng: True, nea0)
+[P198] gNB cấu hình ['nia0'], UE NIA 0x0000 -> gNB chọn integ=None, SMC gửi=0 (ghi nhận: TS 33.501 §5.11.1.1 chỉ cho NIA0 ở phiên khẩn cấp chưa xác thực; PDCP dự án không có NIA0)
+[P199] tham số __init__ gNB có danh sách thuật toán: ['integ_algos', 'ciph_algos'] (ghi nhận: chỉ gán cứng trong __init__, đổi được bằng thuộc tính)
 ```
 
 ---
 
-### 3.4 Kết quả Chạy Bộ Đột biến `review/t32_mutations.py` (G1–G12)
+### 3.4 Kết quả Chạy Bộ Đột biến `review/t33_mutations.py` (H1–H9)
+
+Lệnh thực thi:
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe review/t33_mutations.py
+```
+
+```
+  [LỌT    ] H1 gNB bỏ danh sách mã hóa cấu hình, nhận mọi NEA UE báo   -> 8 passed in 4.92s
+  [LỌT    ] H2 gNB bỏ danh sách toàn vẹn cấu hình, nhận mọi NIA UE báo -> 8 passed in 4.52s
+  [BẮT ĐƯỢC] H3 UE nhận NEA1/NEA3 trong SMC                             -> 1 failed, 4 passed in 4.30s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] H4 gNB chọn NEA0 khi đòi mã hóa (bỏ cả hai chặn)           -> 1 failed, 4 passed in 4.08s  [test_5_negative_security_boundaries_and_error_handling]
+  [LỌT    ] H5 gNB chỉ bỏ lọc nea0 trong danh sách (tương đương: nhánh dưới còn chặn) -> 8 passed in 4.14s
+  [BẮT ĐƯỢC] H6 gNB không kiểm bit UE cho NEA2                          -> 1 failed, 4 passed in 3.80s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] H7 gNB không kiểm bit UE cho NIA2                          -> 1 failed, 4 passed in 3.57s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] H8 UE bỏ mọi DL-DCCH thường trước AS SMC (DL NAS trước ICS mất) -> 1 failed, 2 passed in 8.67s  [test_3_integration_e2e_initial_context_and_as_security_with_tshark]
+  [BẮT ĐƯỢC] H8b như H8, chỉ chạy test_8 (DL NAS trước ICS qua Air)     -> 1 failed in 7.54s  [test_8_integration_dl_nas_before_ics_auto_ics_false]
+  [BẮT ĐƯỢC] H9 UE bỏ DL NAS sau NAS SMC, trước AS SMC (chỉ test_8)     -> 1 failed in 5.87s  [test_8_integration_dl_nas_before_ics_auto_ics_false]
+  Tổng: test bắt được 7/10 đột biến
+```
+
+---
+
+### 3.5 Bổ sung: Kết quả Chạy Bộ Đột biến `review/t32_mutations.py` (G1–G12)
 
 Lệnh thực thi:
 ```powershell
@@ -169,19 +235,17 @@ review\.venv\Scripts\python.exe review/t32_mutations.py
 ```
 
 ```
-  [BẮT ĐƯỢC] G1 gNB nhận Failure không bảo vệ cả khi không chờ SMC      -> 1 failed, 4 passed in 3.93s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G2 gNB nhận Failure có MAC-I khác 0 qua đường không bảo vệ -> 1 failed, 4 passed in 3.99s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G3 gNB nhận Complete khi không chờ SMC                     -> 1 failed, 4 passed in 3.95s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G4 gNB nhận Complete tx_id khác SMC                        -> 1 failed, 4 passed in 4.09s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G5 gNB sau Failure giữ integrity và mã hóa DL              -> 1 failed, 4 passed in 3.74s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G6 UE không kiểm MAC-I của SMC                             -> 1 failed, 4 passed in 3.79s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G7 UE gửi Failure khi MAC-I sai ngoài SMC (lỗi P188)       -> 1 failed, 4 passed in 4.11s  [test_5_negative_security_boundaries_and_error_handling]
-  [BẮT ĐƯỢC] G8 UE không cập nhật COUNT UL ở UL NAS đã bảo vệ (K_gNB lệch) -> 1 failed, 313 passed, 3 deselected in 52.10s  [test_6_as_security_post_smc_ciphering_ics_nas_pdu_and_nonzero_nas_count]
-  [BẮT ĐƯỢC] G9 bitmap NEA2 sai bit (0x2000)                            -> 1 failed, 2 passed in 8.75s  [test_3_integration_e2e_initial_context_and_as_security_with_tshark]
-  [BẮT ĐƯỢC] G10 UE nhận DL-DCCH trước SMC bằng integrity (lỗi P187)    -> 1 failed, 4 passed in 3.95s  [test_5_negative_security_boundaries_and_error_handling]
-  [KHÔNG ÁP ĐƯỢC] G11 UE Failure mang tx_id của SMC (sửa P194, thử ngược)
-  [KHÔNG ÁP ĐƯỢC] G12 gNB chọn NEA0 khi đòi mã hóa (neo mới)
-  Tổng: test bắt được 10/12 đột biến (2 không áp được)
+  [BẮT ĐƯỢC] G1 gNB nhận Failure không bảo vệ cả khi không chờ SMC      -> 1 failed, 4 passed in 4.05s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G2 gNB nhận Failure có MAC-I khác 0 qua đường không bảo vệ -> 1 failed, 4 passed in 4.42s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G3 gNB nhận Complete khi không chờ SMC                     -> 1 failed, 4 passed in 4.40s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G4 gNB nhận Complete tx_id khác SMC                        -> 1 failed, 4 passed in 4.44s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G5 gNB sau Failure giữ integrity và mã hóa DL              -> 1 failed, 4 passed in 3.98s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G6 UE không kiểm MAC-I của SMC                             -> 1 failed, 4 passed in 4.05s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G7 UE gửi Failure khi MAC-I sai ngoài SMC (lỗi P188)       -> 1 failed, 4 passed in 4.29s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G8 UE không cập nhật COUNT UL ở UL NAS đã bảo vệ (K_gNB lệch) -> 1 failed, 313 passed, 3 deselected in 56.15s  [test_6_as_security_post_smc_ciphering_ics_nas_pdu_and_nonzero_nas_count]
+  [BẮT ĐƯỢC] G9 bitmap NEA2 sai bit (0x2000)                            -> 1 failed, 2 passed in 8.64s  [test_3_integration_e2e_initial_context_and_as_security_with_tshark]
+  [BẮT ĐƯỢC] G10 UE nhận DL-DCCH trước SMC bằng integrity (lỗi P187)    -> 1 failed, 4 passed in 3.77s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G11 UE Failure MAC-I sai mang tx_id cố định 1 (lỗi P194)   -> 1 failed, 4 passed in 5.04s  [test_5_negative_security_boundaries_and_error_handling]
+  [BẮT ĐƯỢC] G12 gNB chọn NEA0 khi đòi mã hóa                           -> 1 failed, 4 passed in 3.84s  [test_5_negative_security_boundaries_and_error_handling]
+  Tổng: test bắt được 12/12 đột biến
 ```
-
-*(Ghi chú: Toàn bộ 6 đột biến bắt buộc theo yêu cầu Review 32 §5.3 gồm G1, G2, G3, G4, G7, G8 đều được bắt trọn vẹn 100%. G11 là kiểm thử ngược neo mã lỗi `tx_id=1`, G12 neo `True and` đã dọn sạch từ mục 5.1 nên không áp dụng được).*
