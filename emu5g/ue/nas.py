@@ -201,6 +201,7 @@ class UeNas:
             sec_hdr_type=sec_hdr_type,
             direction=NAS_DIR_UPLINK,
         )
+        self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
         self._dispatch_ul_nas(wire_pdu)
         return wire_pdu
 
@@ -220,6 +221,7 @@ class UeNas:
                 sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
                 direction=NAS_DIR_UPLINK,
             )
+            self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
         else:
             rej_wire = rej_plain
 

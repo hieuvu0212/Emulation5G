@@ -32,6 +32,8 @@ from emu5g.rrc.nr_rrc_ccch import (
     parse_t300_ms,
     verify_contention_resolution_ce,
 )
+import hmac
+from emu5g.crypto.nia2 import compute_nia2
 from emu5g.crypto.kdf import derive_k_gnb, derive_k_rrc_enc, derive_k_rrc_int
 from emu5g.protocols.pdcp import PdcpIntegrityError
 from emu5g.rrc.nr_rrc_dcch import (
@@ -128,7 +130,6 @@ class UeRrcConnController:
         self.fiveg_guti: Optional[Dict[str, Any]] = None
 
         # AS Security State (Task T2.4 per TS 38.331 §5.3.4)
-        self.require_ciphering: bool = True
         self.as_security_active: bool = False
         self.k_gnb: Optional[bytes] = None
         self.k_rrc_int: Optional[bytes] = None
@@ -292,57 +293,57 @@ class UeRrcConnController:
                 logger.warning(f"UE {self.ue_id}: Malformed DL-DCCH PDCP hex: {e}; discarding")
                 return
 
-            # If AS security is not yet active, derive candidate keys for SMC verification
-            if not self.as_security_active and self.nas and getattr(self.nas, "k_amf", None):
-                ul_count = getattr(self.nas, "last_tx_ul_count", 0)
-                k_gnb = derive_k_gnb(k_amf=self.nas.k_amf, count=ul_count, access_type=1)
-                self.k_gnb = k_gnb
-                k_rrc_int = derive_k_rrc_int(k_gnb, algorithm_id=2)
-                k_rrc_enc = derive_k_rrc_enc(k_gnb, algorithm_id=2)
-                self.k_rrc_int = k_rrc_int
-                self.k_rrc_enc = k_rrc_enc
+            if self.as_security_active:
+                try:
+                    rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes
+                except PdcpIntegrityError as pie:
+                    logger.warning(f"UE {self.ue_id}: PDCP integrity check failed outside SMC: {pie}; discarding")
+                    self.integrity_failures = getattr(self, "integrity_failures", 0) + 1
+                    return
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to receive PDCP PDU: {e}; discarding")
+                    return
 
-                if self.srb1_pdcp and not self.srb1_pdcp.integrity_enabled:
-                    self.srb1_pdcp.set_security(
-                        key_int=k_rrc_int,
-                        key_enc=k_rrc_enc,
-                        enable_integrity=True,
-                        enable_ciphering=False,
-                        enable_tx_ciphering=False,
-                        enable_rx_ciphering=False,
-                    )
+                if not rrc_bytes:
+                    return
 
-            try:
-                rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes
-            except PdcpIntegrityError as pie:
-                logger.warning(f"UE {self.ue_id}: PDCP integrity check failed: {pie}; sending SecurityModeFailure")
-                self._send_security_mode_failure(tx_id=1)
-                return
-            except Exception as e:
-                logger.warning(f"UE {self.ue_id}: Failed to receive PDCP PDU: {e}; discarding")
-                return
+                try:
+                    decoded = decode_dl_information_transfer(rrc_bytes)
+                    nas_bytes = decoded.get("dedicated_nas_bytes", b"")
+                    if self.nas and nas_bytes:
+                        self.nas.handle_dl_nas(nas_bytes)
+                    return
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to decode DL-DCCH PDU: {e}; discarding")
+                    return
+            else:
+                try:
+                    rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to receive PDCP PDU: {e}; discarding")
+                    return
 
-            if not rrc_bytes:
-                return
+                if not rrc_bytes:
+                    return
 
-            # 1. Try decoding as SecurityModeCommand
-            try:
-                decoded_smc = decode_rrc_security_mode_command(rrc_bytes)
-                self._handle_security_mode_command(decoded_smc)
-                return
-            except Exception:
-                pass
+                try:
+                    decoded_smc = decode_rrc_security_mode_command(rrc_bytes)
+                except Exception:
+                    decoded_smc = None
 
-            # 2. Try decoding as DLInformationTransfer
-            try:
-                decoded = decode_dl_information_transfer(rrc_bytes)
-                nas_bytes = decoded.get("dedicated_nas_bytes", b"")
-                if self.nas and nas_bytes:
-                    self.nas.handle_dl_nas(nas_bytes)
-                return
-            except Exception as e:
-                logger.warning(f"UE {self.ue_id}: Failed to decode DL-DCCH PDU: {e}; discarding")
-                return
+                if decoded_smc is not None:
+                    self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)
+                    return
+
+                try:
+                    decoded = decode_dl_information_transfer(rrc_bytes)
+                    nas_bytes = decoded.get("dedicated_nas_bytes", b"")
+                    if self.nas and nas_bytes:
+                        self.nas.handle_dl_nas(nas_bytes)
+                    return
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to decode DL-DCCH PDU: {e}; discarding")
+                    return
 
         # Forward RACH messages to rach_controller
         if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_REJECT"):
@@ -607,14 +608,18 @@ class UeRrcConnController:
 
         return rrc_pdu
 
-    def _handle_security_mode_command(self, decoded_smc: Dict[str, Any]) -> None:
+    def _handle_security_mode_command(
+        self, decoded_smc: Dict[str, Any], pdcp_bytes: bytes, rrc_bytes: bytes
+    ) -> None:
         """Handle incoming RRC SecurityModeCommand (TS 38.331 §5.3.4.3).
 
         1. Verifies indicated algorithms against UE security configuration.
         2. If invalid or ciphering is required but NEA0 is requested: sends SecurityModeFailure (unprotected).
-        3. Re-derives keys if algorithm differs from default NIA2/NEA2.
-        4. Transmits SecurityModeComplete (integrity protected, NOT ciphered).
-        5. Activates UL and DL ciphering on SRB1 PDCP after transmitting Complete.
+        3. Derives candidate keys (K_gNB, K_RRCint, K_RRCenc).
+        4. Verifies MAC-I of SecurityModeCommand PDU using candidate K_RRCint before enabling integrity on PDCP.
+        5. If MAC-I fails: sends SecurityModeFailure (unprotected).
+        6. Transmits SecurityModeComplete (integrity protected, NOT ciphered).
+        7. Activates UL and DL ciphering on SRB1 PDCP after transmitting Complete.
         """
         tx_id = decoded_smc.get("tx_id", 1)
         ciph_algo = decoded_smc.get("ciphering_algorithm", "nea2")
@@ -632,13 +637,39 @@ class UeRrcConnController:
             self._send_security_mode_failure(tx_id=tx_id)
             return
 
-        alg_id_enc = 2 if ciph_algo == "nea2" else (1 if ciph_algo == "nea1" else 0)
-        alg_id_int = 2 if integ_algo == "nia2" else 1
+        if not self.nas or not getattr(self.nas, "k_amf", None):
+            logger.warning(f"UE {self.ue_id}: Missing K_AMF; cannot derive AS keys; sending SecurityModeFailure")
+            self._send_security_mode_failure(tx_id=tx_id)
+            return
 
-        if self.k_gnb:
-            self.k_rrc_int = derive_k_rrc_int(self.k_gnb, algorithm_id=alg_id_int)
-            self.k_rrc_enc = derive_k_rrc_enc(self.k_gnb, algorithm_id=alg_id_enc)
+        # Derive candidate keys
+        ul_count = getattr(self.nas, "last_tx_ul_count", 0)
+        k_gnb = derive_k_gnb(k_amf=self.nas.k_amf, count=ul_count, access_type=1)
+        alg_id_enc = 2 if ciph_algo == "nea2" else (1 if ciph_algo == "nea1" else (3 if ciph_algo == "nea3" else 0))
+        alg_id_int = 2 if integ_algo == "nia2" else (1 if integ_algo == "nia1" else (3 if integ_algo == "nia3" else 0))
+        k_rrc_int = derive_k_rrc_int(k_gnb, algorithm_id=alg_id_int)
+        k_rrc_enc = derive_k_rrc_enc(k_gnb, algorithm_id=alg_id_enc)
 
+        # Verify MAC-I of SecurityModeCommand PDU before enabling integrity on PDCP entity
+        rx_mac_i = pdcp_bytes[-4:]
+        rx_count = self.srb1_pdcp.last_rx_count if self.srb1_pdcp else 0
+        bearer = self.srb1_pdcp.bearer if self.srb1_pdcp else 0
+        rx_dir = self.srb1_pdcp.rx_direction if self.srb1_pdcp else 1
+        calc_mac_i = compute_nia2(
+            k_rrc_int,
+            count=rx_count,
+            bearer=bearer,
+            direction=rx_dir,
+            message=pdcp_bytes[:2] + rrc_bytes,
+        )
+        if not hmac.compare_digest(calc_mac_i, rx_mac_i):
+            logger.warning(f"UE {self.ue_id}: SecurityModeCommand MAC-I mismatch; sending SecurityModeFailure")
+            self._send_security_mode_failure(tx_id=1)
+            return
+
+        self.k_gnb = k_gnb
+        self.k_rrc_int = k_rrc_int
+        self.k_rrc_enc = k_rrc_enc
         self.as_ciph_algo = ciph_algo
         self.as_integ_algo = integ_algo
 
@@ -686,12 +717,14 @@ class UeRrcConnController:
             )
             self.trace_callback(ev)
 
-        # TS 38.331 §5.3.4.3: Immediately after transmitting SecurityModeComplete,
-        # activate ciphering for all subsequent messages in both directions
+        # TS 38.331 §5.3.4.3: Activate ciphering (both TX and RX) after transmitting Complete
         if self.srb1_pdcp:
             self.srb1_pdcp.ciphering_enabled = True
+            self.srb1_pdcp.tx_ciphering_enabled = True
+            self.srb1_pdcp.rx_ciphering_enabled = True
 
         self.as_security_active = True
+        self.as_security_failed = False
         logger.info(
             f"UE {self.ue_id}: Sent SecurityModeComplete (tx_id={tx_id}). "
             f"AS Security activated (ciph={ciph_algo}, integ={integ_algo})."
