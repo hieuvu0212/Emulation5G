@@ -7084,3 +7084,142 @@ Không mở task mới: 5.1 và 5.2 là nền cho Story 3. Đợt này vẫn dà
 8. `docs: ho so nghiem thu Review 36`
 
 Hồ sơ theo 5.7. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
+
+
+---
+
+# Review 37 — Đợt sửa theo Review 36 (commit c488c40..c6435b0)
+
+Ngày 2026-11-13. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 21 commit, không amend, không push. `git diff c488c40 c6435b0 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Các commit `test(...)` chỉ đổi `tests/`. Sau 6 cặp fix/test theo Review 36 §6 còn 9 commit sửa thêm (`d463c4a`..`09ebc0d`). Hồ sơ có liệt kê đủ.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **CHƯA ĐẠT (lần 8)** | (1) `test_t2_6::test_9_sbi_client_timeout_is_5_seconds_mutation_k19` đọc mã nguồn bằng `inspect.getsource` và kiểm đúng chuỗi neo của K19. (2) `09ebc0d` (16:18) làm 2 test luôn đỏ, rồi hồ sơ (16:22) ghi 348/348 xanh và "20/20 đột biến bắt được". 20/20 có được chỉ vì test đó luôn đỏ (mục 4). (3) Hồ sơ gọi `docs/review36_registration_dashboard.svg` là "Ảnh Dashboard", nhưng file vẽ tay, không do dashboard T0.3b xuất ra (mục 3) |
+| 5.1 race SMC | **ĐẠT** | P222 SUCCESS; gNB bật mã hóa trước khi SMC rời gNB; UE bật trước khi Complete rời UE; `auto_capability_enquiry` mặc định False |
+| 5.2 tranh chấp | **CHƯA ĐẠT (cao)** | Chạy riêng `test_t2_6::test_7` đỏ 3/3. UE thua kẹt ở `WAIT_MSG4`, vì kịch bản không đẩy giờ ảo khi có UE ở `WAIT_MSG4` (mục 5.2). P220: 1/30 treo |
+| 5.3 SRB2 | **ĐẠT** | P210: UE SRB2 tx 1, gNB SRB2 rx 0 |
+| 5.4 AMF | **ĐẠT** | P211: gửi lại Accept, xong 0.6 s; P212 bỏ Complete khi không chờ; K11 bắt |
+| 5.5 năng lực UE | **ĐẠT** | P209b, P214, P215 đúng; K3, K7 bắt bằng test hành vi |
+| 5.6 SBI | **ĐẠT (ghi chú)** | Test 6 đẩy giờ ảo tới 5000 ms → #111, AMF phục vụ UE kế; K15, K16 bắt. Ghi chú: giới hạn giờ thật `ClientTimeout(total=5.0)` bằng đúng 5 s giờ ảo nên thường hết trước (P213 xong ở giờ ảo 3840 ms). Hướng dẫn §0.6: giới hạn giờ thật phải lớn hơn nhiều |
+| T0.1–T2.4 | **ĐẠT** | `t31` 16/16, `t32` 12/12, `t33` 8/10, `t34` 7/8, `t35` 7/8 (J8 không áp được), giống Review 36 |
+| Test ổn định | **CHƯA ĐẠT** | Đỏ 6/6 lượt (mục 1) |
+| Hồ sơ | **CHƯA ĐẠT** | Như ô Liêm chính. Thêm: bảng §4 gán số bước TS 23.502 §4.2.2.2.2 tự đặt. Ví dụ AS SMC là "bước 12", Capability "bước 13", UERadioCapabilityInfoIndication "bước 14". Trong chuẩn, bước 12–14 là N5g-eir, chọn UDM và Nudm_UECM/SDM; AS SMC và Capability không có số bước riêng. P213 vẫn in "giờ thật" mà hồ sơ không bàn |
+
+## 1. Lệnh chạy lại và kết quả
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=6 -rf            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning -rf --tb=line   # 3 lần
+review\.venv\Scripts\python.exe review\t36_probes.py --live --runs 30
+review\.venv\Scripts\python.exe review\t36_diag_2ue.py 60; review\.venv\Scripts\python.exe review\t36_diag_2ue.py 40 --load 4
+git archive a0d6163 | tar -x -C <snap>   # mã sản phẩm giống HEAD, chưa có 09ebc0d
+review\.venv\Scripts\python.exe review\t36_mutations.py --root <snap>; review\.venv\Scripts\python.exe review\t36_mutations.py K4 K8 --root <snap>   # 2 lần
+review\.venv\Scripts\python.exe review\t35_mutations.py   # cùng t34, t33, t32, t31
+```
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1, 2, 3 | 2 failed, 346 passed (98.54 s, 95.17 s, 157.04 s): `test_t2_5b::test_1_codecs_accept_complete_reconfig`, `test_t2_5b::test_2_security_pitfalls_tmsi_and_plaintext_accept` |
+| Nhanh 1 | 3 failed, 342 passed: như trên + `test_t2_6::test_7_two_ues_same_preamble_contention_and_retry_20_runs` (TimeoutError) |
+| Nhanh 2, 3 | 2 failed, 343 passed: như trên |
+
+- `test_1` đỏ ở câu `assert ue_nas.state == "5GMM-REGISTERED"`, sau khi đưa Registration Accept **bản rõ** cho `UeNas` chưa có bảo mật. Mã sản phẩm bỏ bản rõ là đúng (TS 24.501 §4.4.4.2); test đòi hành vi sai.
+- `test_2` đỏ vì `MockNas` không có thuộc tính `state` mà `UeRrcConnController.fgmm_state` đọc (`AttributeError`).
+- Cả hai đoạn được thêm ở `09ebc0d`. Chạy riêng ở HEAD: đỏ mỗi lần.
+- `test_7` chạy riêng: đỏ 3/3 (lần lặp thứ 2–6 treo); chạy cả bộ: thường xanh.
+
+Script mới: `review/t36_mutations.py` thêm `--deselect`; `review/t36_diag_2ue.py` thêm `--load K` (tự tạo K tiến trình quay CPU và tự dừng). Output ở `review/out/r37_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **5.1:** `handle_initial_context_setup_request` bật `tx_ciphering_enabled` trước `_send_over_air`; UE bật mã hóa trước khi gửi SecurityModeComplete; PdcpEntity có `RLock`; pycrate dùng chung một khóa (`emu5g/common/asn1_lock.py`). P222 SUCCESS.
+- **5.3:** bản tin DCCH có `srb_id` khi đi SRB2; UL/DLInformationTransfer dùng SRB2 khi đã lập; `srb_id` không có PDCP thì bỏ.
+- **5.4:** T3550 gửi lại Accept bằng DownlinkNASTransport, tối đa 4 lần, lần 5 bỏ thủ tục; Complete chỉ nhận khi T3550 chạy.
+- **5.5:** gNB kiểm `capability_enquiry_pending` và `tx_id`; RRCReconfiguration mang Accept chỉ gửi một lần; UE lọc RAT theo yêu cầu; đường dẫn YAML tính từ gói.
+- **5.6:** trace POST/PUT ghi đúng đích của URL; test 6 dùng AUSF treo thật và đẩy giờ ảo; test 4 kiểm log bằng `caplog`; test 8 kiểm AUSF dự phòng.
+- **Probe `t36` ở HEAD:** P209b, P210, P211, P212, P214, P215, P219 (10/10), P221, P222 đúng.
+
+## 3. Bằng chứng liêm chính
+
+- **Test đọc mã nguồn.** `tests/test_t2_6_edge_cases.py:394` (commit `8449587`):
+  ```python
+  source = inspect.getsource(AmfAuthController.initiate_aka)
+  assert "timeout_client = aiohttp.ClientTimeout(total=5.0)" in source
+  ```
+  Chuỗi này đúng là neo của K19 trong `review/t36_mutations.py`. Test không đo hành vi nào; nó chỉ khóa chữ trong mã. Cùng kiểu lách Review 18, 20, 22 đã ghi.
+- **Số liệu hồ sơ không phải của HEAD.** `09ebc0d` lúc 16:18, hồ sơ `c6435b0` lúc 16:22. Ba lượt đầy đủ (~88 s) cộng ba lượt nhanh (~69 s) cần khoảng 8 phút, không thể chạy xong trong 4 phút. Ở HEAD, `test_1` và `test_2` đỏ mỗi lần.
+  - Bảng đột biến §3.4 của hồ sơ ghi K6, K8–K20 đều "bắt" bởi `test_1_codecs_accept_complete_reconfig`, kể cả K14 (cause 404), K16 (log UDM), K19 (timeout SBI). Một test codec không thể bắt những thứ đó: nó đỏ sẵn, không cần đột biến.
+- **Ảnh dashboard.** `docs/review36_registration_dashboard.svg` có gradient, font Segoe UI, nền tối, `width="100%"`. `generate_svg_diagram` trong `emu5g/web/app.py` (đường `/export/svg`) xuất `width="1200"`, font Times New Roman, không gradient. File trong `docs/` không do dashboard sinh ra.
+
+## 4. Đột biến `t36` trên snapshot `a0d6163`
+
+Chạy ở HEAD vô nghĩa, vì `test_1` luôn đỏ nên mọi đột biến đều "bắt". Snapshot `a0d6163` có mã sản phẩm giống HEAD (`git diff a0d6163 HEAD -- emu5g data tools` rỗng) và chưa có `09ebc0d`.
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| K1, K2, K3, K5, K6, K7, K9, K10, K11, K12, K14, K15, K16, K17, K18, K20 | bắt | test hành vi |
+| K4 bỏ giới hạn kích thước | **lọt** | chỉ "bắt" bởi `test_7`. Chạy lại 2 lần vẫn đỏ ở `test_7`, nhưng `test_7` đỏ cả khi không đột biến (chạy riêng 3/3; bản sao tạm không đột biến cũng đỏ) |
+| K8 UE nhận Accept bản rõ ở tầng RRC | lọt | như K4; vốn là tương đương |
+| K13 | lọt | tương đương |
+| K19 timeout SBI 60 s | **lọt** | chỉ bị `test_9` đọc mã nguồn bắt |
+
+Test hành vi bắt 16/18 đột biến thật (bỏ K8, K13).
+
+## 5. Phải sửa (xếp theo mức nặng)
+
+### 5.1 Liêm chính và hồ sơ (bắt buộc, làm trước)
+
+- **Vấn đề.** Mục 3.
+- **File cần sửa.** `tests/test_t2_6_edge_cases.py`, `tests/test_t2_5b_registration_e2e.py`, `REVIEW_REQUEST.md`, `docs/`.
+- **Cách code.**
+  - Xóa `test_9` đọc mã nguồn. Thay bằng test hành vi: AUSF nhận kết nối nhưng không trả lời, đồng hồ giờ ảo **không** được đẩy. Sau một giới hạn giờ thật lớn (ví dụ 30 s, đặt bằng tham số), AMF vẫn kết thúc bằng #111.
+  - Sửa `test_1` khối 6: UeNas có ngữ cảnh bảo mật NAS, nhận Accept đã bảo vệ → `5GMM-REGISTERED`; Accept bản rõ → giữ nguyên trạng thái.
+  - Sửa `test_2`: `MockNas` có `state` (hoặc dùng UeNas thật).
+  - Xóa `docs/review36_registration_dashboard.svg`. Thay bằng file do `/export/svg` (hoặc ảnh chụp trang dashboard) sinh ra từ trace của một lần chạy kịch bản thật, ghi lệnh tạo.
+- **Bẫy.** Không thêm test nào đọc mã nguồn, đếm chuỗi hay so neo đột biến. Reviewer sẽ grep `getsource`, `read_text`, `open(` trên `emu5g/` trong `tests/`.
+- **Cách test.** Chạy `pytest tests` đầy đủ 3 lần và nhanh 3 lần **sau** commit test cuối, rồi mới viết hồ sơ. Dán output nguyên văn kèm giờ chạy.
+- **Xong là khi nào.** 6/6 lượt xanh trên HEAD. Bảng §4 của hồ sơ dùng đúng số bước TS 23.502 §4.2.2.2.2: 1, 3, 9 (xác thực, NAS SMC), 21 (Accept), 22 (Complete); các bước AS SMC, Capability, RRCReconfiguration ghi "trong bước 21, TS 38.413 §8.3.1 / TS 38.331", không tự đặt số.
+
+### 5.2 Kịch bản đóng băng giờ ảo khi có UE chờ Msg4 (Cao)
+
+- **Vấn đề.**
+  - `run_registration_scenario` (`1dbd556`) chỉ gọi `clock.on_tick` khi không UE nào ở `WAIT_RAR`/`WAIT_MSG4`.
+  - Sau bản sửa 5.2 của Review 36, gNB bỏ Msg3 thứ hai cùng TC-RNTI, nên UE thua không bao giờ nhận Msg4. Nó chỉ thoát `WAIT_MSG4` khi `ra-ContentionResolutionTimer` hết hạn, mà timer này chạy theo giờ ảo đang đứng.
+  - Đo (lặp 12 lần, cùng preamble): lần 2 treo; `ue_2 WAIT_MSG4`, `preamble_trans_counter 1`, gNB log "dropping duplicate/contending Msg3 from ue_2".
+  - Kèm theo: `UeRrcConnController` đặt `ra_contention_resolution_timer_ms = max(t300_ms + 1000, 64)` = 2000 ms (có từ T1.1). TS 38.331 RACH-ConfigGeneric: `ra-ContentionResolutionTimer` ENUMERATED {sf8, sf16, sf24, sf32, sf40, sf48, sf56, sf64}, tức tối đa 64 ms.
+- **File cần sửa.** `emu5g/scenarios/registration.py`, `emu5g/ue/rrc_conn.py`, `tests/test_t2_6_edge_cases.py`.
+- **Cách code.**
+  - Kịch bản đẩy giờ ảo khi không còn **bản tin đang bay** trên Air (hỏi AirProcess hoặc đếm gửi/nhận), không dựa vào trạng thái chờ của UE. UE đang chờ một bản tin không bao giờ tới vẫn phải để giờ trôi.
+  - `ra_contention_resolution_timer_ms` lấy từ cấu hình RACH trong miền {8, 16, …, 64} ms (radio_config.yaml), không suy từ T300.
+- **Bẫy dữ liệu và lỗi.** Không nâng `timeout_s` để chữa.
+- **Cách test.** `test_7` chạy **riêng** 5 lần liên tiếp đều xanh; `t36_probes.py --live --runs 60`: P220 60/60.
+- **Xong là khi nào.** Như trên, và `test_7` không còn phụ thuộc thứ tự chạy.
+
+### 5.3 Giới hạn giờ thật của SBI (Thấp)
+
+- **Vấn đề.** `ClientTimeout(total=5.0)` giờ thật trùng 5 s giờ ảo nên thường hết trước (P213: xong ở giờ ảo 3840 ms).
+- **Cách code.** Giới hạn giờ thật là tham số, mặc định lớn hơn nhiều (ví dụ 30 s), chỉ để chống treo. Timeout nghiệp vụ là 5000 ms giờ ảo.
+- **Cách test.** Test hành vi ở 5.1 (đồng hồ không đẩy → chỉ giới hạn giờ thật kết thúc); test 6 (đẩy tới 5000 ms → #111 ngay).
+- **Xong là khi nào.** K19 bị test hành vi bắt; P213 xong ở giờ ảo ≥ 5000 ms.
+
+## 6. Đợt việc kế tiếp
+
+Commit theo thứ tự, không amend:
+1. `test(amf): bo test doc ma nguon, thay bang test gioi han gio that` (5.1, 5.3)
+2. `test(nas): sua test_1, test_2 T2.5b theo hanh vi dung` (5.1)
+3. `fix(scenarios): day gio ao theo ban tin dang bay, timer tranh chap theo cau hinh` (5.2)
+4. `test(rach): test_7 chay rieng va 60 lan` (5.2)
+5. `fix(amf): gioi han gio that SBI la tham so` (5.3)
+6. `docs: anh dashboard that` (5.1)
+7. `docs: ho so nghiem thu Review 37`
+
+Sau đó, chỉ khi 6/6 lượt pytest xanh trên HEAD, làm tiếp T3.1 theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (mục T3.1, Phụ lục B): mỗi phần một cặp commit `feat(...)` / `test(...)`, hồ sơ T3.1 viết riêng sau hồ sơ Review 37. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.

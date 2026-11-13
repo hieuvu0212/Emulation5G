@@ -1,5 +1,6 @@
 """Review 36 - chẩn đoán test_2 T2.6 treo: chạy kịch bản 2 UE nhiều lần, lần treo in trạng thái và trace theo UE.
-Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t36_diag_2ue.py [số lần, mặc định 40]
+Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t36_diag_2ue.py [số lần, mặc định 40] [--load K]
+--load K: chạy K tiến trình con quay CPU suốt lúc đo (giả lập máy bận khi chạy cả bộ test); tự dừng khi xong.
 Bind cổng 38412/80: không chạy song song với pytest.
 """
 import asyncio, os, sys, time, logging, collections
@@ -10,7 +11,13 @@ from emu5g.scenarios.registration import run_registration_scenario
 import emu5g.ue.rrc_conn as UER
 import emu5g.amf.n2 as AN2
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+N = int(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith('--') else 40
+LOAD = int(sys.argv[sys.argv.index('--load') + 1]) if '--load' in sys.argv else 0
+
+
+def _spin():
+    while True:
+        pass
 TWO = [{"ue_id": "1", "entity_id": "ue_1", "supi": "imsi-001010000000001"},
        {"ue_id": "2", "entity_id": "ue_2", "supi": "imsi-001010000000002"}]
 
@@ -57,4 +64,15 @@ async def main():
     durs.sort()
     print(f"Tổng: {N} lần, treo {hangs}, trung vị {durs[len(durs) // 2]:.2f} s, max {durs[-1]:.2f} s")
 
-asyncio.run(main())
+if __name__ == '__main__':
+    import multiprocessing as mp
+    procs = [mp.Process(target=_spin, daemon=True) for _ in range(LOAD)]
+    for pr in procs:
+        pr.start()
+    try:
+        asyncio.run(main())
+    finally:
+        for pr in procs:
+            pr.terminate()
+        for pr in procs:
+            pr.join()

@@ -2,6 +2,7 @@
 Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t36_mutations.py [tiền tố, ví dụ K3] [--all] [--root THƯ_MỤC]
 --all: chạy cả tests/ (-m "not slow") thay cho test T2.5a, T2.5b, T2.6.
 --root: chạy trên bản sao khác (ví dụ snapshot git archive của một commit).
+--deselect NODEID: bỏ một test (Review 37: test luôn đỏ làm mọi đột biến "bị bắt").
 Không chạy song song với pytest khác: test T2.x bind 127.0.0.5:38412, 127.0.0.8:80, 127.0.0.9:80.
 """
 import os, shutil, subprocess, sys, tempfile
@@ -36,7 +37,8 @@ MUTS = [
  ("K20 UE không lập SRB2", [(UR, 'if 2 in srb_ids and getattr(self, "srb2_pdcp", None) is None:', 'if False:')]),
 ]
 
-args = [a for a in sys.argv[1:] if not a.startswith('--') and os.path.abspath(a) != ROOT]
+DESEL = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--deselect']
+args = [a for a in sys.argv[1:] if not a.startswith('--') and os.path.abspath(a) != ROOT and a not in DESEL]
 tests = ('tests',) if '--all' in sys.argv else T24
 if args:
     MUTS = [m for m in MUTS if m[0].split()[0] in args]
@@ -59,7 +61,7 @@ for name, pairs in MUTS:
         print(f"  [KHÔNG ÁP ĐƯỢC] {name}", flush=True)
         shutil.rmtree(d, ignore_errors=True); continue
     try:
-        r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-x', '-rf', '-p', 'no:cacheprovider', '-m', 'not slow', *tests],
+        r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-x', '-rf', '-p', 'no:cacheprovider', '-m', 'not slow', *tests, *[x for d in DESEL for x in ('--deselect', d)]],
                            cwd=d, capture_output=True, text=True, encoding='utf8', env=dict(os.environ, PYTHONIOENCODING='utf-8'), timeout=400)
         last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:]
         failed = [l.split(' ')[1].split('::')[-1] for l in r.stdout.splitlines() if l.startswith('FAILED ')]
