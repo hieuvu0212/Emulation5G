@@ -52,6 +52,8 @@ def test_1_two_ues_concurrent_registration_single_run(tmp_path):
         for u in ue_rrcs:
             assert u.state == STATE_RRC_CONNECTED
             assert u.fgmm_state == "5GMM-REGISTERED"
+            if getattr(u, "nas", None):
+                assert u.nas.state == "5GMM-REGISTERED", "UE NAS layer must transition to 5GMM-REGISTERED"
 
         amf_ctxs = res["amf_ue_contexts"]
         assert len(amf_ctxs) == 2
@@ -309,6 +311,14 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
         assert len(nas1) == 1
         dec_rej = decode_registration_reject(nas1[0])
         assert dec_rej["cause"] == 111, f"Expected reject cause #111, got {dec_rej['cause']}"
+
+        # Feed reject PDU to UeNas to verify UE records the correct reject cause (catches K18)
+        from emu5g.ue.nas import UeNas
+        ue_nas = UeNas(supi="imsi-001010000000001")
+        ue_nas.handle_dl_nas(nas1[0])
+        assert ue_nas.last_registration_reject_cause == 111, (
+            f"UeNas must record reject cause #111, got {ue_nas.last_registration_reject_cause}"
+        )
 
         # Clean up hanging server
         acc_task.cancel()
