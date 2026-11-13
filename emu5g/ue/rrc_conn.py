@@ -232,6 +232,10 @@ class UeRrcConnController:
             )
             self.trace_callback(ev_req)
 
+    @property
+    def last_registration_reject_cause(self) -> Optional[int]:
+        return self.nas.last_registration_reject_cause if self.nas else None
+
     def _cancel_t300(self) -> None:
         if self._t300_timer_handle is not None:
             try:

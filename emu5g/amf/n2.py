@@ -64,6 +64,7 @@ class AmfN2Server:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         auth: Optional[Any] = None,
         ausf_url: str = "http://127.0.0.8:80",
+        secondary_ausf_url: Optional[str] = None,
         auto_smc: bool = True,
         auto_ics: bool = True,
         auto_accept: bool = False,
@@ -86,6 +87,7 @@ class AmfN2Server:
             clock=clock,
             run_id=self.run_id,
             ausf_url=ausf_url,
+            secondary_ausf_url=secondary_ausf_url,
             trace_callback=trace_callback,
         )
 

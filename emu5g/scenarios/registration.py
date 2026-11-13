@@ -1,4 +1,4 @@
-"""End-to-End 5GS Registration Scenario Runner (Task T2.5b per TS 23.502 §4.2.2.2.2).
+"""End-to-End 5GS Registration Scenario Runner (Task T2.5b per TS 23.502 §4.2.2.2.2, T2.6 edge cases).
 
 Executes full registration procedure from cell camping through:
 - RACH Msg1 -> Msg2 -> Msg3 -> Msg4 (RRCSetup)
@@ -14,6 +14,7 @@ Executes full registration procedure from cell camping through:
 - NGAP InitialContextSetupResponse
 - ULInformationTransfer with Registration Complete -> UplinkNASTransport
 - Both UE and AMF transition to 5GMM-REGISTERED, RRC_CONNECTED.
+- Supports multi-UE concurrent runs, unknown subscriber 404 rejection, NF failure/kill fallback.
 """
 
 import asyncio
@@ -44,8 +45,14 @@ async def run_registration_scenario(
     supi: str = "imsi-001010000000001",
     subscribers_path: str = "data/subscribers.yaml",
     timeout_s: float = 6.0,
+    ue_configs: Optional[List[Dict[str, Any]]] = None,
+    ausf_url: Optional[str] = None,
+    secondary_ausf_url: Optional[str] = None,
+    start_udm: bool = True,
+    start_ausf: bool = True,
+    hook_after_initial_ue: Optional[Callable[[], Any]] = None,
 ) -> Dict[str, Any]:
-    """Execute full 5GS registration scenario end-to-end."""
+    """Execute full 5GS registration scenario end-to-end with single or multiple UEs."""
     if clock is None:
         clock = LocalClock()
 
@@ -64,17 +71,23 @@ async def run_registration_scenario(
             trace_callback(event)
 
     # 1. Start core NFs
-    udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path=subscribers_path)
-    await udm.start()
+    udm: Optional[UdmServer] = None
+    if start_udm:
+        udm = UdmServer(host=UDM_DEFAULT_IP, port=UDM_DEFAULT_PORT, subscribers_path=subscribers_path)
+        await udm.start()
 
-    ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}")
-    await ausf.start()
+    ausf: Optional[AusfServer] = None
+    if start_ausf:
+        ausf = AusfServer(host=AUSF_DEFAULT_IP, port=AUSF_DEFAULT_PORT, udm_url=f"http://{UDM_DEFAULT_IP}:{UDM_DEFAULT_PORT}")
+        await ausf.start()
 
+    target_ausf_url = ausf_url or f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}"
     amf = AmfN2Server(
         ip=AMF_DEFAULT_IP,
         port=AMF_DEFAULT_PORT,
         clock=clock,
-        ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}",
+        ausf_url=target_ausf_url,
+        secondary_ausf_url=secondary_ausf_url,
         trace_callback=_on_trace,
         auto_smc=True,
         auto_ics=True,
@@ -99,7 +112,13 @@ async def run_registration_scenario(
         trace_callback=_on_trace,
     )
     gnb_air = AirClient(entity_id="gnb1", entity_type="gnb", air_port=air_port, pci=1, local_clock=clock)
-    ue_air = AirClient(entity_id="ue_1", entity_type="ue", air_port=air_port, pci=1, local_clock=clock)
+
+    # Prepare UE configs
+    if ue_configs is None:
+        ue_configs = [{"ue_id": "1", "entity_id": "ue_1", "supi": supi}]
+
+    ue_airs: List[AirClient] = []
+    ue_rrcs: List[UeRrcConnController] = []
 
     start_real_time = time.perf_counter()
 
@@ -117,61 +136,125 @@ async def run_registration_scenario(
             auto_capability_enquiry=True,
         )
 
-        # 4. Connect UE and trigger connection
-        usim = Usim(supi=supi, subscribers_path=subscribers_path)
-        ue_air.connect()
-        ue_rrc = UeRrcConnController(
-            ue_id="1",
-            clock=clock,
-            pci=1,
-            usim=usim,
-            air_client=ue_air,
-            trace_callback=_on_trace,
-            require_ciphering=True,
-        )
+        # 4. Connect UEs and trigger connection
+        for cfg in ue_configs:
+            u_id = str(cfg.get("ue_id", "1"))
+            e_id = cfg.get("entity_id", f"ue_{u_id}")
+            u_supi = cfg.get("supi", supi)
+            u_air = AirClient(entity_id=e_id, entity_type="ue", air_port=air_port, pci=1, local_clock=clock)
+            u_usim = Usim(supi=u_supi, subscribers_path=subscribers_path)
+            u_air.connect()
+            u_rrc = UeRrcConnController(
+                ue_id=e_id,
+                clock=clock,
+                pci=1,
+                usim=u_usim,
+                air_client=u_air,
+                trace_callback=_on_trace,
+                require_ciphering=True,
+            )
+            ue_airs.append(u_air)
+            ue_rrcs.append(u_rrc)
 
-        ue_rrc.start_connection()
+        # Trigger hook if provided when initial message arrives
+        if hook_after_initial_ue is not None:
+            orig_send_init = gnb_n2.send_initial_ue_message
 
-        # 5. Wait for full Registration Complete and 5GMM-REGISTERED state
-        async def _wait_registered():
+            async def _hooked_send_init(*args, **kwargs):
+                res = await orig_send_init(*args, **kwargs)
+                try:
+                    hk = hook_after_initial_ue()
+                    if asyncio.iscoroutine(hk):
+                        await hk
+                except Exception as e:
+                    logger.warning(f"hook_after_initial_ue error: {e}")
+                return res
+
+            gnb_n2.send_initial_ue_message = _hooked_send_init
+
+        # Start all UE connections
+        for u_rrc in ue_rrcs:
+            u_rrc.start_connection()
+
+        # 5. Wait for full Registration Complete or Rejection
+        async def _wait_outcome():
             while True:
-                amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
-                if (
-                    ue_rrc.state == STATE_RRC_CONNECTED
-                    and ue_rrc.fgmm_state == "5GMM-REGISTERED"
-                    and amf_ctx
-                    and amf_ctx.state == "5GMM-REGISTERED"
-                    and amf_ctx.ics_response_received
-                ):
-                    return amf_ctx
+                # Check for reject condition on any UE
+                for u in ue_rrcs:
+                    if u.last_registration_reject_cause is not None:
+                        return {
+                            "status": "REJECTED",
+                            "reject_cause": u.last_registration_reject_cause,
+                            "rejected_ue": u,
+                        }
+
+                # Check for success condition on all UEs
+                all_success = True
+                for u in ue_rrcs:
+                    amf_matched = None
+                    for c in amf.ue_contexts.values():
+                        if c.supi == u.usim.supi and c.state == "5GMM-REGISTERED" and c.ics_response_received:
+                            amf_matched = c
+                            break
+                    if not (
+                        u.state == STATE_RRC_CONNECTED
+                        and u.fgmm_state == "5GMM-REGISTERED"
+                        and amf_matched is not None
+                    ):
+                        all_success = False
+                        break
+
+                if all_success:
+                    return {"status": "SUCCESS"}
+
                 await asyncio.sleep(0.02)
 
-        amf_ctx = await asyncio.wait_for(_wait_registered(), timeout=timeout_s)
+        outcome = await asyncio.wait_for(_wait_outcome(), timeout=timeout_s)
         duration_s = time.perf_counter() - start_real_time
 
-        c_rnti = ue_rrc.c_rnti
-        gnb_ctx = gnb_rrc.ue_contexts.get(c_rnti, {})
+        # Collect context mappings
+        primary_ue = ue_rrcs[0]
+        c_rnti_primary = primary_ue.c_rnti
+        primary_gnb_ctx = gnb_rrc.ue_contexts.get(c_rnti_primary, {})
+        primary_amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
 
-        return {
-            "status": "SUCCESS",
+        result: Dict[str, Any] = {
+            "status": outcome["status"],
             "duration_s": duration_s,
             "trace_events": trace_events,
-            "amf_ue_context": amf_ctx,
-            "gnb_ue_context": gnb_ctx,
-            "ue_rrc": ue_rrc,
+            "amf_ue_context": primary_amf_ctx,
+            "gnb_ue_context": primary_gnb_ctx,
+            "ue_rrc": primary_ue,
+            "ue_rrcs": ue_rrcs,
+            "amf_ue_contexts": list(amf.ue_contexts.values()),
+            "gnb_ue_contexts": list(gnb_rrc.ue_contexts.values()),
+            "amf_server": amf,
+            "ausf_server": ausf,
+            "udm_server": udm,
             "pcapng_path": pcapng_output_path,
         }
+        if "reject_cause" in outcome:
+            result["reject_cause"] = outcome["reject_cause"]
+            result["rejected_ue"] = outcome.get("rejected_ue")
+
+        return result
 
     finally:
+        for u_air in ue_airs:
+            try:
+                u_air.close()
+            except Exception:
+                pass
         try:
-            ue_air.close()
             gnb_air.close()
             air_proc.stop()
         except Exception:
             pass
         await gnb_n2.disconnect()
         await amf.stop()
-        await ausf.stop()
-        await udm.stop()
+        if ausf is not None:
+            await ausf.stop()
+        if udm is not None:
+            await udm.stop()
         if writer:
             writer.close()

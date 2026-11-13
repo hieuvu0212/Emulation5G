@@ -35,6 +35,15 @@ UDM_DEFAULT_PORT = 80
 SUPI_OR_SUCI_REGEX = re.compile(r"^(suci-.*|imsi-\d{5,15}|[0-9a-fA-F]{16,})$")
 
 
+def mask_supi(supi: Optional[str]) -> str:
+    """Mask last 6 characters of SUPI to prevent leaking IMSI/SUPI in logs and errors."""
+    if not supi:
+        return "******"
+    if len(supi) <= 6:
+        return "******"
+    return supi[:-6] + "******"
+
+
 class UdmServer(SbiServer):
     """UDM microservice providing Nudm_UEAU API."""
 
@@ -113,7 +122,9 @@ class UdmServer(SbiServer):
             supi = supi_or_suci
 
         if not supi or supi not in self.subscribers:
-            prob = make_problem_details(404, "USER_NOT_FOUND", f"Subscriber {supi} not found in UDM")
+            masked = mask_supi(supi)
+            logger.info(f"UDM: Subscriber {masked} not found")
+            prob = make_problem_details(404, "USER_NOT_FOUND", f"Subscriber {masked} not found in UDM")
             self.trace_http_response(request, None, 404, "Not Found", prob)
             return web.json_response(prob, status=404)
 
@@ -149,7 +160,7 @@ class UdmServer(SbiServer):
 
                 # Resynchronization success: update SQN to SQN_MS
                 sub["sqn"] = sqn_ms.hex()
-                logger.info(f"UDM: Resynchronized SQN for {supi} to {sub['sqn']}")
+                logger.info(f"UDM: Resynchronized SQN for {mask_supi(supi)} to {sub['sqn']}")
             except Exception as e:
                 prob = make_problem_details(403, "SYNCH_FAILURE_REJECT", str(e))
                 self.trace_http_response(request, None, 403, "Forbidden", prob)

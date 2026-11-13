@@ -31,6 +31,7 @@ from emu5g.nas.fgmm import (
     build_authentication_request,
     build_authentication_response,
     build_identity_request,
+    build_registration_reject,
     build_security_mode_command,
     decode_authentication_failure,
     decode_authentication_response,
@@ -77,6 +78,7 @@ class AmfAuthController:
         clock: Optional[LocalClock] = None,
         run_id: Optional[str] = None,
         ausf_url: str = AUSF_BASE_URL,
+        secondary_ausf_url: Optional[str] = None,
         t3560_ms: int = 6000,  # 6 s virtual time per TS 24.501 §10.2
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         ciph_algo: int = NAS_ALG_128_NEA2,
@@ -86,6 +88,7 @@ class AmfAuthController:
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
         self.ausf_url = ausf_url
+        self.secondary_ausf_url = secondary_ausf_url
         self.t3560_ms = t3560_ms
         self.trace_callback = trace_callback
         self.ciph_algo = ciph_algo
@@ -154,22 +157,94 @@ class AmfAuthController:
             req_body["resynchronizationInfo"] = resync_info
 
         body_bytes = json.dumps(req_body).encode("utf-8")
-        conn = TracedConnector(
-            local_addr=("127.0.0.5", 0),
-            on_connect=lambda ep: self._emit_trace(
-                wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes),
-                name="POST ue-authentications",
-                src_ep=ep,
-                dst_ep=("127.0.0.8", 80),
-            ) if self.trace_callback else None
-        )
+        candidate_urls = [self.ausf_url]
+        if getattr(self, "secondary_ausf_url", None):
+            candidate_urls.append(self.secondary_ausf_url)
 
-        async with aiohttp.ClientSession(connector=conn) as session:
-            async with session.post(f"{self.ausf_url}/nausf-auth/v1/ue-authentications", json=req_body) as resp:
-                if resp.status != 201:
-                    logger.error(f"AMF: AUSF returned status {resp.status} on ue-authentications")
-                    return False
-                auth_data = await resp.json()
+        auth_data = None
+        user_not_found = False
+
+        for url in candidate_urls:
+            conn = TracedConnector(
+                local_addr=("127.0.0.5", 0),
+                on_connect=lambda ep: self._emit_trace(
+                    wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes),
+                    name="POST ue-authentications",
+                    src_ep=ep,
+                    dst_ep=("127.0.0.8", 80),
+                ) if self.trace_callback else None
+            )
+
+            try:
+                timeout_client = aiohttp.ClientTimeout(total=5.0)
+                async with aiohttp.ClientSession(connector=conn) as session:
+                    async with session.post(
+                        f"{url}/nausf-auth/v1/ue-authentications",
+                        json=req_body,
+                        timeout=timeout_client,
+                    ) as resp:
+                        if resp.status == 201:
+                            auth_data = await resp.json()
+                            break
+                        elif resp.status == 404:
+                            user_not_found = True
+                            logger.warning("AMF: AUSF/UDM returned 404 USER_NOT_FOUND for subscriber")
+                            break
+                        else:
+                            logger.error(f"AMF: AUSF at {url} returned status {resp.status} on ue-authentications")
+                            continue
+            except Exception as e:
+                logger.warning(f"AMF: Failed to contact AUSF at {url}: {e}")
+                continue
+
+        if user_not_found:
+            # TS 24.501 §5.5.1.2.5: Unknown subscriber -> Registration Reject cause #3 (Illegal UE)
+            # Sent as plaintext NAS within <= 5s virtual time without leaking SUPI
+            ctx.state = "5GMM-DEREGISTERED"
+            rej_nas = build_registration_reject(cause=3)
+            if self.trace_callback:
+                ev_rej = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                    src="AMF",
+                    dst=f"UE#{ctx.amf_ue_ngap_id}",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="Registration reject",
+                    kind="msg",
+                    raw_hex=rej_nas.hex(),
+                    plain_hex=rej_nas.hex(),
+                )
+                self.trace_callback(ev_rej)
+            res = send_nas_callback(rej_nas)
+            if asyncio.iscoroutine(res):
+                await res
+            return False
+
+        if auth_data is None:
+            # TS 24.501 §9.11.3.2 / Review 35 §5.2: NF failure / timeout -> Registration Reject cause #111
+            # "Protocol error, unspecified"
+            logger.error("AMF: All AUSF instances unreachable or timed out; rejecting with cause #111")
+            ctx.state = "5GMM-DEREGISTERED"
+            rej_nas = build_registration_reject(cause=111)
+            if self.trace_callback:
+                ev_rej = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                    src="AMF",
+                    dst=f"UE#{ctx.amf_ue_ngap_id}",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="Registration reject",
+                    kind="msg",
+                    raw_hex=rej_nas.hex(),
+                    plain_hex=rej_nas.hex(),
+                )
+                self.trace_callback(ev_rej)
+            res = send_nas_callback(rej_nas)
+            if asyncio.iscoroutine(res):
+                await res
+            return False
 
         v5g = auth_data.get("5gAuthData", {})
         rand_hex = v5g.get("rand")

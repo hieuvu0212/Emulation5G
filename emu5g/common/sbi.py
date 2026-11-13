@@ -182,7 +182,17 @@ class SbiServer:
         logger.info(f"{self.name} SBI listening on http://{self.host}:{self.port}")
 
     async def stop(self) -> None:
-        """Stop server."""
+        """Stop server and release listening sockets."""
+        if self.site:
+            try:
+                await self.site.stop()
+            except Exception:
+                pass
+            self.site = None
         if self.runner:
-            await self.runner.cleanup()
+            try:
+                await self.runner.cleanup()
+            except Exception:
+                pass
+            self.runner = None
         logger.info(f"{self.name} SBI stopped")
