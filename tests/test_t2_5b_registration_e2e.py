@@ -135,6 +135,14 @@ def test_1_codecs_accept_complete_reconfig():
     assert dec_ics_resp["named_ies"]["amf_ue_ngap_id"] == 1
     assert dec_ics_resp["named_ies"]["ran_ue_ngap_id"] == 2
 
+    # 6. UeNas state transition on Registration Accept (catches K13)
+    from emu5g.ue.nas import UeNas
+    from emu5g.ue.usim import Usim
+    ue_nas = UeNas(usim=Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml"))
+    assert ue_nas.state != "5GMM-REGISTERED"
+    ue_nas.handle_dl_nas(accept_bytes)
+    assert ue_nas.state == "5GMM-REGISTERED", "UeNas must transition to 5GMM-REGISTERED upon Registration Accept (catches K13)"
+
 
 # ---------------------------------------------------------------------------
 # Test 2: Security Pitfalls (TMSI Randomization & Plaintext Accept Discard)
@@ -168,6 +176,12 @@ def test_2_security_pitfalls_tmsi_and_plaintext_accept():
     ue.as_security_active = True
     ue.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
 
+    nas_received = []
+    class MockNas:
+        def handle_dl_nas(self, p):
+            nas_received.append(p)
+    ue.nas = MockNas()
+
     # Send plain Registration Accept (security header type 0)
     plain_accept = build_registration_accept()
     ue._handle_rrc_reconfiguration({
@@ -180,6 +194,7 @@ def test_2_security_pitfalls_tmsi_and_plaintext_accept():
     assert ue.srb2_pdcp is not None
     assert ue.srb2_pdcp.bearer == 1, "SRB2 BEARER must be 1 (TS 38.323 §5.9)"
     assert ue.fgmm_state != "5GMM-REGISTERED", "UE must discard unprotected Registration Accept"
+    assert len(nas_received) == 0, "Plaintext Registration Accept must be discarded and never delivered to NAS (catches K8)"
     assert not any("Registration complete" in str(m) for m in sent_ul)
 
 

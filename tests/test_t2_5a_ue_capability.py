@@ -246,7 +246,7 @@ def test_4_guard_enquiry_order_and_rejection():
 # ---------------------------------------------------------------------------
 # Test 5: Defensive checks on oversized capability payloads (> 64 KiB)
 # ---------------------------------------------------------------------------
-def test_5_security_pitfall_oversized_capability_dropped():
+def test_5_security_pitfall_oversized_capability_dropped(caplog):
     """Verify gNB defensively drops capability PDUs exceeding 64 KiB (TS 38.331 security pitfall)."""
     clock = LocalClock()
     gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, require_ciphering=True)
@@ -264,14 +264,16 @@ def test_5_security_pitfall_oversized_capability_dropped():
         decode_rrc_ue_capability_information(oversized_bytes)
 
     # 2. gNB controller guard: dropped before decoding
-    res = gnb.handle_ul_dcch({
-        "msg_type": "UL_DCCH_MESSAGE",
-        "c_rnti": c_rnti,
-        "ue_id": "ue1",
-        "pdcp_pdu": (b"\x00" * 65601).hex(),
-    })
+    with caplog.at_level(logging.WARNING):
+        res = gnb.handle_ul_dcch({
+            "msg_type": "UL_DCCH_MESSAGE",
+            "c_rnti": c_rnti,
+            "ue_id": "ue1",
+            "pdcp_pdu": (b"\x00" * 65601).hex(),
+        })
     assert res is None, "gNB must discard oversized UL-DCCH PDUs"
     assert "capability_completed" not in gnb.ue_contexts[c_rnti]
+    assert "exceeds 65600 bytes" in caplog.text, "gNB must log warning for PDCP PDU exceeding 65600 bytes (catches K4)"
 
 
 # ---------------------------------------------------------------------------
