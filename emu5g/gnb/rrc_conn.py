@@ -38,6 +38,8 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_dl_information_transfer,
     encode_rrc_security_mode_command,
     encode_rrc_ue_capability_enquiry,
+    encode_rrc_reconfiguration,
+    decode_rrc_reconfiguration_complete,
 )
 
 logger = logging.getLogger(__name__)
@@ -539,6 +541,88 @@ class GnbRrcConnController:
         )
         return enquiry_rrc
 
+    def send_rrc_reconfiguration(
+        self,
+        c_rnti: int,
+        tx_id: int = 1,
+        srb_id: int = 2,
+        dedicated_nas_list: Optional[List[bytes]] = None,
+    ) -> bytes:
+        """Transmit RRCReconfiguration over SRB1 (DL-DCCH) (TS 38.331 §5.3.5).
+        
+        Configures SRB2 (BEARER = 1, COUNT = 0) and delivers dedicated NAS messages (e.g. Registration Accept).
+        """
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            raise KeyError(f"gNB {self.cell_id}: No UE context for C-RNTI=0x{c_rnti:04x}")
+
+        if not ctx.get("as_security_active"):
+            logger.error(
+                f"gNB {self.cell_id}: Cannot send RRCReconfiguration before AS security activation for C-RNTI 0x{c_rnti:04x}"
+            )
+            raise RuntimeError("Cannot send RRCReconfiguration before AS security activation")
+
+        srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
+        if not srb1_pdcp:
+            raise RuntimeError(f"gNB {self.cell_id}: Missing SRB1 PDCP entity for C-RNTI 0x{c_rnti:04x}")
+
+        # Setup SRB2 PDCP entity on gNB
+        if srb_id == 2 and "srb2_pdcp" not in ctx:
+            srb2_pdcp = PdcpEntity(rb_id=2, is_srb=True, entity_side="gnb")
+            # BEARER = SRB ID - 1 = 1 per TS 38.323 §5.9
+            # Initial COUNT = 0
+            srb2_pdcp.set_security(
+                key_int=ctx.get("k_rrc_int"),
+                key_enc=ctx.get("k_rrc_enc"),
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            ctx["srb2_pdcp"] = srb2_pdcp
+
+        reconf_rrc = encode_rrc_reconfiguration(
+            tx_id=tx_id,
+            srb_id=srb_id,
+            dedicated_nas_list=dedicated_nas_list,
+        )
+        pdcp_pdu = srb1_pdcp.send(reconf_rrc)
+
+        ctx["reconfiguration_pending"] = True
+        ctx["reconfiguration_tx_id"] = tx_id
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst=f"UE#{c_rnti}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.dl.dcch",
+                name="RRCReconfiguration",
+                kind="msg",
+                raw_hex=reconf_rrc.hex(),
+                plain_hex=reconf_rrc.hex(),
+            )
+            self.trace_callback(ev)
+
+        logger.info(
+            f"gNB {self.cell_id}: Sent RRCReconfiguration to C-RNTI=0x{c_rnti:04x} "
+            f"(tx_id={tx_id}, srb_id={srb_id}, dedicated_nas={len(dedicated_nas_list) if dedicated_nas_list else 0})"
+        )
+        return reconf_rrc
+
     def handle_ul_dcch(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming UL-DCCH message (e.g. RRCSetupComplete) from UE over SRB1.
         
@@ -778,6 +862,14 @@ class GnbRrcConnController:
                         )
                         coro.close()
 
+            if ctx.get("nas_pdu"):
+                self.send_rrc_reconfiguration(
+                    c_rnti=c_rnti,
+                    tx_id=1,
+                    srb_id=2,
+                    dedicated_nas_list=[ctx["nas_pdu"]],
+                )
+
             return {
                 "status": "OK",
                 "c_rnti": c_rnti,
@@ -787,7 +879,44 @@ class GnbRrcConnController:
         except Exception:
             pass
 
-        # 5. Try decoding as ULInformationTransfer
+        # 5. Try decoding as RRCReconfigurationComplete
+        try:
+            decoded_reconf_comp = decode_rrc_reconfiguration_complete(rrc_bytes)
+            if ctx.get("reconfiguration_pending") and decoded_reconf_comp.get("tx_id") == ctx.get("reconfiguration_tx_id", 1):
+                logger.info(f"gNB {self.cell_id}: Received RRCReconfigurationComplete from C-RNTI=0x{c_rnti:04x}")
+                ctx["reconfiguration_pending"] = False
+                ctx["reconfiguration_completed"] = True
+
+                # TS 38.413 §8.3.1.2: Transmit InitialContextSetupResponse to AMF
+                if self.n2_client:
+                    loop = getattr(self.n2_client, "_loop", None)
+                    coro = self.n2_client.send_initial_context_setup_response(c_rnti)
+                    if loop and loop.is_running():
+                        asyncio.run_coroutine_threadsafe(coro, loop)
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(coro)
+                        except RuntimeError:
+                            logger.error(
+                                f"gNB {self.cell_id}: no running event loop for N2 InitialContextSetupResponse"
+                            )
+                            coro.close()
+
+                return {
+                    "status": "OK",
+                    "c_rnti": c_rnti,
+                    "message_type": "rrcReconfigurationComplete",
+                }
+            else:
+                logger.warning(
+                    f"gNB {self.cell_id}: Received unexpected RRCReconfigurationComplete "
+                    f"(pending={ctx.get('reconfiguration_pending')}, tx_id={decoded_reconf_comp.get('tx_id')}); discarding"
+                )
+                return None
+        except Exception:
+            pass
+
+        # 6. Try decoding as ULInformationTransfer
         try:
             decoded_ul = decode_ul_information_transfer(rrc_bytes)
             dedicated_nas = decoded_ul.get("dedicated_nas_bytes", b"")

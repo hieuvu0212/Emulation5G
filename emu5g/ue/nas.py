@@ -25,8 +25,11 @@ from emu5g.nas.fgmm import (
     build_authentication_failure,
     build_authentication_response,
     build_registration_request,
+    build_registration_complete,
     build_security_mode_complete,
     build_security_mode_reject,
+    decode_registration_accept,
+    decode_registration_reject,
     decode_authentication_request,
     decode_registration_request,
     decode_security_mode_command,
@@ -109,6 +112,12 @@ class UeNas:
         self.last_smc_reject_cause: Optional[int] = None
         self.last_tx_ul_count: int = 0
         self.dl_nas_received: List[bytes] = []
+        self.on_registered_callback: Optional[Callable[[], None]] = None
+        self.fiveg_guti: Optional[Dict[str, Any]] = None
+        self.tai_list: Optional[List[Dict[str, Any]]] = None
+        self.allowed_nssai: Optional[List[Dict[str, Any]]] = None
+        self.t3512_minutes: Optional[int] = None
+        self.last_registration_reject_cause: Optional[int] = None
         if loop is None:
             try:
                 loop = asyncio.get_running_loop()
@@ -598,6 +607,77 @@ class UeNas:
             self.state = "5GMM-DEREGISTERED"
             # TS 24.501 §5.4.1.3.5: UICC/USIM is considered invalid until UE restart
             self.usim.is_valid = False
+            return None
+
+        # -------------------------------------------------------------
+        # 3. Registration Accept (0x42)
+        # -------------------------------------------------------------
+        elif msg_type == 0x42:
+            try:
+                decoded = decode_registration_accept(raw_bytes)
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode Registration Accept: {e}; discarding")
+                return None
+
+            logger.info(
+                f"UE {self.ue_id}: Received Registration Accept! "
+                f"Result={decoded.get('registration_result')}, T3512={decoded.get('t3512_minutes')} min"
+            )
+            self._cancel_t3520()
+            self.fiveg_guti = decoded.get("fiveg_guti")
+            self.tai_list = decoded.get("tai_list")
+            self.allowed_nssai = decoded.get("allowed_nssai")
+            self.t3512_minutes = decoded.get("t3512_minutes")
+            self.state = "5GMM-REGISTERED"
+
+            if self.on_registered_callback:
+                try:
+                    self.on_registered_callback()
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: on_registered_callback error: {e}")
+
+            # TS 24.501 §8.2.8: Build and send Registration Complete protected with active NAS security context
+            comp_plain = build_registration_complete()
+            comp_wire = self.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=comp_plain,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_UPLINK,
+            )
+            self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
+
+            if self.trace_callback:
+                ev_comp = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst="AMF",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="Registration complete",
+                    kind="msg",
+                    raw_hex=comp_wire.hex(),
+                    plain_hex=comp_plain.hex(),
+                )
+                self.trace_callback(ev_comp)
+
+            self._dispatch_ul_nas(comp_wire)
+            return comp_wire
+
+        # -------------------------------------------------------------
+        # 4. Registration Reject (0x44)
+        # -------------------------------------------------------------
+        elif msg_type == 0x44:
+            try:
+                decoded = decode_registration_reject(raw_bytes)
+                cause = decoded.get("cause", 3)
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode Registration Reject: {e}")
+                cause = 3
+
+            logger.warning(f"UE {self.ue_id}: Received Registration Reject (cause={cause})! Setting state=5GMM-DEREGISTERED")
+            self._cancel_t3520()
+            self.state = "5GMM-DEREGISTERED"
+            self.last_registration_reject_cause = cause
             return None
 
         else:

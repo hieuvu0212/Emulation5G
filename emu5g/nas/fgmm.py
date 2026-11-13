@@ -12,6 +12,7 @@ from pycrate_mobile import TS24501_FGMM as FGMM
 from pycrate_mobile import TS24501_IE as IE
 
 from emu5g.nas.suci import build_suci, build_suci_null, build_suci_profile_a, parse_suci
+from emu5g.ngap.codec import plmn_to_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -597,3 +598,198 @@ def decode_security_mode_reject(raw_bytes: bytes) -> Dict[str, Any]:
         "cause": cause,
     }
 
+
+
+def build_registration_accept(
+    mcc: str = "001",
+    mnc: str = "01",
+    region_id: int = 1,
+    set_id: int = 1,
+    pointer: int = 0,
+    fiveg_tmsi: int = 0x12345678,
+    tac: Union[bytes, int] = b"\x00\x00\x01",
+    sst: int = 1,
+    t3512_value: int = 5,
+) -> bytes:
+    """Build raw plain NAS 5GMM Registration Accept message (0x42, TS 24.501 §8.2.7).
+
+    Mandatory and included IEs:
+    - 5GS registration result: 3GPP access (1)
+    - 5G-GUTI: PLMN, AMFRegionID, AMFSetID, AMFPtr, 5G-TMSI
+    - 5GS tracking area identity list: Type 00 (list of TACs belonging to one PLMN)
+    - Allowed NSSAI: S-NSSAI with SST (default SST=1 eMBB)
+    - T3512 value: GPRS Timer 3 (Unit 0 = 10 min, Value 5 -> 50 min)
+    """
+    acc = FGMM.FGMMRegistrationAccept()
+    acc["5GMMHeader"]["SecHdr"].set_val(0)
+    acc["5GSRegResult"]["V"].set_val(b"\x01")  # 1 = 3GPP access
+
+    # GUTI (IEI 0x77)
+    guti = IE.FGSIDGUTI()
+    guti["PLMN"].set_val(plmn_to_bytes(mcc, mnc))
+    guti["AMFRegionID"].set_val(region_id)
+    guti["AMFSetID"].set_val(set_id)
+    guti["AMFPtr"].set_val(pointer)
+    guti["5GTMSI"].set_val(fiveg_tmsi)
+    acc["GUTI"].set_trans(False)
+    acc["GUTI"]["V"].set_val(guti.to_bytes())
+
+    # TAI list (IEI 0x54)
+    ptai = IE.FGSPTAIList()
+    ptai["Type"].set_val(0)
+    tac_int = int.from_bytes(tac, "big") if isinstance(tac, (bytes, bytearray)) else int(tac)
+    ptai["PTAI"].set_val([0, plmn_to_bytes(mcc, mnc), [tac_int]])
+    acc["5GSTAIList"].set_trans(False)
+    acc["5GSTAIList"]["V"].set_val(ptai.to_bytes())
+
+    # Allowed NSSAI (IEI 0x15)
+    acc["AllowedNSSAI"].set_trans(False)
+    acc["AllowedNSSAI"]["V"].set_val(bytes([0x01, sst & 0xFF]))
+
+    # T3512 (IEI 0x5E)
+    t3512 = IE.GPRSTimer3()
+    t3512["Unit"].set_val(0)  # 10 min unit
+    t3512["Value"].set_val(t3512_value)  # default 5 -> 50 min
+    acc["T3512"].set_trans(False)
+    acc["T3512"]["V"].set_val(t3512.to_bytes())
+
+    return acc.to_bytes()
+
+
+def decode_registration_accept(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode raw plain NAS 5GMM Registration Accept bytes (0x42, TS 24.501 §8.2.7)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Registration Accept too short: {len(raw_bytes)} bytes")
+
+    acc = FGMM.FGMMRegistrationAccept()
+    acc.from_bytes(raw_bytes)
+
+    sec_hdr = acc["5GMMHeader"]["SecHdr"].get_val()
+    msg_type = acc["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x42:
+        raise ValueError(f"Expected Registration Accept (0x42), got 0x{msg_type:02x}")
+
+    reg_res = 1
+    if "5GSRegResult" in acc["5GSRegResult"]._by_name:
+        reg_res = acc["5GSRegResult"]["5GSRegResult"]["Value"].get_val()
+    elif "V" in acc["5GSRegResult"]._by_name:
+        v = acc["5GSRegResult"]["V"].get_val()
+        reg_res = v[0] & 0x07 if isinstance(v, (bytes, bytearray)) else 1
+
+    # 5G-GUTI
+    guti_info = None
+    if not acc["GUTI"].get_trans():
+        guti_elt = acc["GUTI"]
+        guti_obj = guti_elt["5GSID"] if "5GSID" in guti_elt._by_name else None
+        if guti_obj:
+            guti_info = {
+                "plmn": guti_obj["PLMN"].to_bytes().hex(),
+                "region_id": guti_obj["AMFRegionID"].get_val(),
+                "set_id": guti_obj["AMFSetID"].get_val(),
+                "pointer": guti_obj["AMFPtr"].get_val(),
+                "fiveg_tmsi": guti_obj["5GTMSI"].get_val(),
+            }
+
+    # TAI List
+    tai_list = []
+    if not acc["5GSTAIList"].get_trans():
+        tai_elt = acc["5GSTAIList"]
+        if "5GSTAIList" in tai_elt._by_name:
+            for ptai in tai_elt["5GSTAIList"]:
+                val = ptai["PTAI"].get_val()
+                plmn_val = val[1].hex() if isinstance(val[1], (bytes, bytearray)) else str(val[1])
+                tacs = val[2]
+                tai_list.append({"plmn": plmn_val, "tacs": tacs})
+
+    # Allowed NSSAI
+    allowed_nssai = []
+    if not acc["AllowedNSSAI"].get_trans():
+        nssai_elt = acc["AllowedNSSAI"]
+        if "NSSAI" in nssai_elt._by_name:
+            for snssai in nssai_elt["NSSAI"]:
+                allowed_nssai.append({"sst": snssai["SNSSAI"]["SST"].get_val()})
+
+    # T3512
+    t3512_minutes = None
+    t3512_val = None
+    if not acc["T3512"].get_trans():
+        t_elt = acc["T3512"]
+        if "GPRSTimer3" in t_elt._by_name:
+            unit = t_elt["GPRSTimer3"]["Unit"].get_val()
+            val = t_elt["GPRSTimer3"]["Value"].get_val()
+            t3512_val = val
+            if unit == 0:
+                t3512_minutes = val * 10
+            elif unit == 1:
+                t3512_minutes = val * 60
+            elif unit == 2:
+                t3512_minutes = val * 600
+
+    return {
+        "sec_hdr": sec_hdr,
+        "msg_type": msg_type,
+        "registration_result": reg_res,
+        "fiveg_guti": guti_info,
+        "tai_list": tai_list,
+        "allowed_nssai": allowed_nssai,
+        "t3512_minutes": t3512_minutes,
+        "t3512_value": t3512_val,
+    }
+
+
+def build_registration_complete() -> bytes:
+    """Build raw plain NAS 5GMM Registration Complete message (0x43, TS 24.501 §8.2.8)."""
+    comp = FGMM.FGMMRegistrationComplete()
+    comp["5GMMHeader"]["SecHdr"].set_val(0)
+    return comp.to_bytes()
+
+
+def decode_registration_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode raw plain NAS 5GMM Registration Complete (0x43, TS 24.501 §8.2.8)."""
+    if len(raw_bytes) < 3:
+        raise ValueError(f"Registration Complete too short: {len(raw_bytes)} bytes")
+    comp = FGMM.FGMMRegistrationComplete()
+    comp.from_bytes(raw_bytes)
+    msg_type = comp["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x43:
+        raise ValueError(f"Expected Registration Complete (0x43), got 0x{msg_type:02x}")
+    return {
+        "epd": comp["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": comp["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+    }
+
+
+def build_registration_reject(cause: int = 3) -> bytes:
+    """Build raw plain NAS 5GMM Registration Reject message (0x44, TS 24.501 §8.2.9).
+
+    Causes per TS 24.501 §9.11.3.2:
+    - #3 Illegal UE
+    - #111 Protocol error, unspecified
+    """
+    rej = FGMM.FGMMRegistrationReject()
+    rej["5GMMHeader"]["SecHdr"].set_val(0)
+    rej["5GMMCause"]["V"].set_val(bytes([cause & 0xFF]))
+    return rej.to_bytes()
+
+
+def decode_registration_reject(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode raw plain NAS 5GMM Registration Reject (0x44, TS 24.501 §8.2.9)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Registration Reject too short: {len(raw_bytes)} bytes")
+    rej = FGMM.FGMMRegistrationReject()
+    rej.from_bytes(raw_bytes)
+    msg_type = rej["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x44:
+        raise ValueError(f"Expected Registration Reject (0x44), got 0x{msg_type:02x}")
+    if "5GMMCause" in rej["5GMMCause"]._by_name:
+        cause = int(rej["5GMMCause"]["5GMMCause"].get_val())
+    else:
+        cval = rej["5GMMCause"].get_val()
+        cause = int(cval[0]) if isinstance(cval, (list, tuple)) and len(cval) > 0 else cause
+    return {
+        "epd": rej["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": rej["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+        "cause": cause,
+    }

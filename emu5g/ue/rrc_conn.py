@@ -38,8 +38,10 @@ from emu5g.crypto.kdf import derive_k_gnb, derive_k_rrc_enc, derive_k_rrc_int
 from emu5g.protocols.pdcp import PdcpIntegrityError
 from emu5g.rrc.nr_rrc_dcch import (
     decode_dl_information_transfer,
+    decode_rrc_reconfiguration,
     decode_rrc_security_mode_command,
     decode_rrc_ue_capability_enquiry,
+    encode_rrc_reconfiguration_complete,
     encode_rrc_security_mode_complete,
     encode_rrc_security_mode_failure,
     encode_rrc_setup_complete,
@@ -99,6 +101,7 @@ class UeRrcConnController:
         self.tc_rnti: Optional[int] = None
         self.c_rnti: Optional[int] = None
         self.srb1_pdcp: Optional[PdcpEntity] = None
+        self.srb2_pdcp: Optional[PdcpEntity] = None
 
         self._t300_timer_handle: Optional[Any] = None
         self._wait_timer_handle: Optional[Any] = None
@@ -180,8 +183,9 @@ class UeRrcConnController:
                 send_ul_nas=self.send_ul_information_transfer,
                 trace_callback=self.trace_callback,
             )
-        elif self.nas is not None:
+        if self.nas is not None:
             self.nas.send_ul_nas = self.send_ul_information_transfer
+            self.nas.on_registered_callback = self._on_registered
 
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
@@ -319,6 +323,15 @@ class UeRrcConnController:
 
                 if decoded_enquiry is not None:
                     self._handle_ue_capability_enquiry(decoded_enquiry)
+                    return
+
+                try:
+                    decoded_reconf = decode_rrc_reconfiguration(rrc_bytes)
+                except Exception:
+                    decoded_reconf = None
+
+                if decoded_reconf is not None:
+                    self._handle_rrc_reconfiguration(decoded_reconf)
                     return
 
                 try:
@@ -760,6 +773,91 @@ class UeRrcConnController:
             f"UE {self.ue_id}: Sent SecurityModeComplete (tx_id={tx_id}). "
             f"AS Security activated (ciph={ciph_algo}, integ={integ_algo})."
         )
+
+    def _on_registered(self) -> None:
+        self.fgmm_state = "5GMM-REGISTERED"
+        if self._t3510_timer_handle is not None:
+            if self.clock:
+                try:
+                    self.clock.cancel(self._t3510_timer_handle)
+                except Exception:
+                    pass
+            self._t3510_timer_handle = None
+        if self.nas and getattr(self.nas, "fiveg_guti", None):
+            self.fiveg_guti = self.nas.fiveg_guti
+
+    def _handle_rrc_reconfiguration(self, decoded: Dict[str, Any]) -> None:
+        """Handle incoming RRCReconfiguration (TS 38.331 §5.3.5).
+
+        1. Configures SRB2 (BEARER = 1, COUNT = 0) with current AS keys.
+        2. Transmits RRCReconfigurationComplete over SRB1.
+        3. Forwards dedicated NAS messages (Registration Accept) to NAS layer.
+        """
+        tx_id = decoded.get("tx_id", 1)
+        srb_ids = decoded.get("srb_ids", [])
+        dedicated_nas = decoded.get("dedicated_nas_list", [])
+        logger.info(f"UE {self.ue_id}: Handling RRCReconfiguration (tx_id={tx_id}, srbs={srb_ids})")
+
+        # 1. Setup SRB2 if requested
+        if 2 in srb_ids and getattr(self, "srb2_pdcp", None) is None:
+            self.srb2_pdcp = PdcpEntity(rb_id=2, is_srb=True, entity_side="ue")
+            # TS 38.323 §5.9: BEARER = SRB ID - 1 = 1
+            # Initial COUNT = 0
+            self.srb2_pdcp.set_security(
+                key_int=self.k_rrc_int,
+                key_enc=self.k_rrc_enc,
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            logger.info(f"UE {self.ue_id}: Initialized SRB2 PDCP entity (bearer=1, count=0)")
+
+        # 2. Transmit RRCReconfigurationComplete over SRB1 (TS 38.331 §5.3.5.3)
+        comp_rrc = encode_rrc_reconfiguration_complete(tx_id=tx_id)
+        pdcp_pdu = self.srb1_pdcp.send(comp_rrc) if self.srb1_pdcp else comp_rrc
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="RRCReconfigurationComplete",
+                kind="msg",
+                raw_hex=comp_rrc.hex(),
+                plain_hex=comp_rrc.hex(),
+            )
+            self.trace_callback(ev)
+        logger.info(f"UE {self.ue_id}: Sent RRCReconfigurationComplete (tx_id={tx_id})")
+
+        # 3. Process dedicated NAS messages (Registration Accept)
+        for nas_item in dedicated_nas:
+            if not nas_item or len(nas_item) < 2:
+                continue
+            sec_hdr = nas_item[1] & 0x0F
+            # Bẫy bảo mật: UE không nhận Accept bản rõ (bỏ, WARNING)
+            if sec_hdr == 0:
+                logger.warning(
+                    f"UE {self.ue_id}: Discarding unprotected Registration Accept NAS message per TS 24.501 §4.4.4.2"
+                )
+                continue
+            if self.nas:
+                self.nas.handle_dl_nas(nas_item)
 
     def _handle_ue_capability_enquiry(self, decoded_enquiry: Dict[str, Any]) -> None:
         """Handle incoming UECapabilityEnquiry and respond with UECapabilityInformation (TS 38.331 §5.6.1)."""

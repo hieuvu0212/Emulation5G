@@ -843,3 +843,38 @@ def encode_ue_radio_capability_info_indication(
     with _ASN1_LOCK:
         PDU_DESC.set_val(pdu_dict)
         return PDU_DESC.to_aper()
+
+
+def encode_initial_context_setup_response(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+) -> bytes:
+    """Encode NGAP InitialContextSetupResponse APER bytes (TS 38.413 §8.3.1, §9.2.2.2)."""
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+    ]
+
+    pdu_dict = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_InitialContextSetup.get_val(),
+            "criticality": "reject",
+            "value": (
+                "InitialContextSetupResponse",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()

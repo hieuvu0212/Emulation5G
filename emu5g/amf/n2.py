@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import uuid
 
 from emu5g.amf.auth import AmfAuthController
+from emu5g.amf.registration import AmfRegistrationController
 from emu5g.amf.ue_ctx import AmfUeContext
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
@@ -65,6 +66,7 @@ class AmfN2Server:
         ausf_url: str = "http://127.0.0.8:80",
         auto_smc: bool = True,
         auto_ics: bool = True,
+        auto_accept: bool = False,
     ):
         self.ip = ip
         self.port = port
@@ -78,6 +80,8 @@ class AmfN2Server:
         self.trace_callback = trace_callback
         self.auto_smc = auto_smc
         self.auto_ics = auto_ics
+        self.auto_accept = auto_accept
+        self.registration_controller = AmfRegistrationController(clock=clock, trace_callback=trace_callback)
         self.auth = auth or AmfAuthController(
             clock=clock,
             run_id=self.run_id,
@@ -375,6 +379,9 @@ class AmfN2Server:
                     ctx.nas_messages_received.append(plain_pdu)
                     if len(plain_pdu) >= 3 and plain_pdu[2] == 0x5F:
                         self.auth._apply_verified_security_mode_reject(ctx, plain_pdu)
+                    elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x43:
+                        logger.info(f"AMF: Received Registration Complete for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}")
+                        self.registration_controller.handle_registration_complete(ctx)
                 else:
                     ctx.nas_ul_count += 1
                     ctx.nas_messages_received.append(nas_pdu)
@@ -417,6 +424,17 @@ class AmfN2Server:
                 if self.auth:
                     self.auth._apply_verified_security_mode_reject(ctx, nas_pdu)
 
+            return None, None, None
+
+        elif msg_name == "InitialContextSetupResponse":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(
+                f"AMF: Received InitialContextSetupResponse for AMF-UE-NGAP-ID={amf_ue_id}, RAN-UE-NGAP-ID={ran_ue_id}"
+            )
+            if amf_ue_id in self.ue_contexts:
+                ctx = self.ue_contexts[amf_ue_id]
+                ctx.ics_response_received = True
             return None, None, None
 
         elif msg_name == "UERadioCapabilityInfoIndication":
@@ -519,6 +537,17 @@ class AmfN2Server:
             )
             return
         nr_enc, nr_int = ngap_caps
+
+        if nas_pdu is None and getattr(self, "auto_accept", False) and self.auth:
+            nas_pdu = self.registration_controller.build_protected_registration_accept(
+                ctx=ctx,
+                auth_controller=self.auth,
+                mcc=self.supported_mcc,
+                mnc=self.supported_mnc,
+                tac=self.supported_tac,
+                sst=1,
+                run_id=self.run_id,
+            )
 
         ics_pdu = encode_initial_context_setup_request(
             amf_ue_ngap_id=ctx.amf_ue_ngap_id,

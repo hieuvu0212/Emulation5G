@@ -52,3 +52,5 @@ class AmfUeContext:
     last_rx_ul_count: int = 0
     k_gnb: Optional[bytes] = None
     ue_radio_capability: Optional[bytes] = None
+    t3550_handle: Optional[Any] = None
+    ics_response_received: bool = False

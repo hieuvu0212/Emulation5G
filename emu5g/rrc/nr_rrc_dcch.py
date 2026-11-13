@@ -607,3 +607,146 @@ def decode_rrc_ue_capability_information(raw_bytes: bytes) -> Dict[str, Any]:
         "tx_id": tx_id,
         "containers": container_list,
     }
+
+
+def encode_rrc_reconfiguration(
+    tx_id: int = 1,
+    srb_id: int = 2,
+    dedicated_nas_list: Optional[List[bytes]] = None,
+) -> bytes:
+    """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
+    
+    Args:
+        tx_id: RRC transaction identifier (0..3).
+        srb_id: SRB identity to add/modify (default 2 for SRB2).
+        dedicated_nas_list: List of dedicated NAS messages (e.g. Registration Accept).
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+    if dedicated_nas_list is None:
+        dedicated_nas_list = []
+
+    rrc_ies: Dict[str, Any] = {}
+    if srb_id:
+        rrc_ies["radioBearerConfig"] = {
+            "srb-ToAddModList": [{"srb-Identity": srb_id}]
+        }
+    if dedicated_nas_list:
+        rrc_ies["nonCriticalExtension"] = {
+            "dedicatedNAS-MessageList": dedicated_nas_list
+        }
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcReconfiguration",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcReconfiguration",
+                        rrc_ies,
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing RRCReconfiguration."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcReconfiguration":
+        raise ValueError(f"Expected rrcReconfiguration, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+
+    srbs = []
+    nas_list = []
+    if crit and crit[0] == "rrcReconfiguration":
+        crit_dict = crit[1]
+        if "radioBearerConfig" in crit_dict:
+            rbc = crit_dict["radioBearerConfig"]
+            for item in rbc.get("srb-ToAddModList", []):
+                srbs.append(item.get("srb-Identity"))
+        if "nonCriticalExtension" in crit_dict:
+            nce = crit_dict["nonCriticalExtension"]
+            nas_list = nce.get("dedicatedNAS-MessageList", [])
+
+    return {
+        "message_type": "rrcReconfiguration",
+        "tx_id": tx_id,
+        "srb_ids": srbs,
+        "dedicated_nas_list": nas_list,
+    }
+
+
+def encode_rrc_reconfiguration_complete(tx_id: int = 1) -> bytes:
+    """Encode RRCReconfigurationComplete into UL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcReconfigurationComplete",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcReconfigurationComplete",
+                        {},
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(val)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_reconfiguration_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing RRCReconfigurationComplete."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcReconfigurationComplete":
+        raise ValueError(f"Expected rrcReconfigurationComplete, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+
+    return {
+        "message_type": "rrcReconfigurationComplete",
+        "tx_id": tx_id,
+    }
