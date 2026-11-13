@@ -362,3 +362,41 @@ def test_4_delayed_smc_ciphering_race_condition(tmp_path):
         GRC.encode_rrc_security_mode_command = o_enc
         GRC.GnbRrcConnController._send_over_air = o_send
 
+
+def test_5_registration_complete_sent_on_srb2():
+    """Review 36 §5.3 / Probe P210: Verify Registration Complete uses SRB2 after establishment.
+    - UE SRB2 tx COUNT >= 1
+    - gNB SRB2 rx last_rx_count >= 0
+    - UE SRB1 tx COUNT does not increment for Registration Complete (stays 6)
+    """
+    import emu5g.ue.rrc_conn as UER
+
+    holder = {}
+    orig_init = UER.UeRrcConnController.__init__
+
+    def grab(self, *a, **k):
+        orig_init(self, *a, **k)
+        holder['ue'] = self
+
+    UER.UeRrcConnController.__init__ = grab
+
+    async def _test():
+        try:
+            r = await run_registration_scenario(timeout_s=6.0)
+            assert r["status"] == "SUCCESS"
+        finally:
+            UER.UeRrcConnController.__init__ = orig_init
+
+        ue = holder["ue"]
+        gnb_ctx = r.get("gnb_ue_context", {})
+        ue_srb2 = getattr(ue, "srb2_pdcp", None)
+        gnb_srb2 = gnb_ctx.get("srb2_pdcp")
+
+        assert ue_srb2 is not None, "UE must establish SRB2 PDCP entity"
+        assert gnb_srb2 is not None, "gNB context must contain SRB2 PDCP entity"
+        assert ue_srb2.current_tx_count >= 1, f"UE SRB2 tx COUNT must be >= 1, got {ue_srb2.current_tx_count}"
+        assert gnb_srb2.last_rx_count >= 0, f"gNB SRB2 rx last_rx_count must be >= 0, got {gnb_srb2.last_rx_count}"
+        assert ue.srb1_pdcp.current_tx_count == 6, f"UE SRB1 tx COUNT must be 6, got {ue.srb1_pdcp.current_tx_count}"
+
+    asyncio.run(_test())
+
