@@ -223,10 +223,16 @@ async def run_registration_scenario(
                     return {"status": "SUCCESS"}
 
                 await asyncio.sleep(0.02)
-                if hasattr(clock, "on_tick"):
-                    clock.on_tick(clock.now_ms() + 20)
-                elif hasattr(clock, "advance_by"):
-                    clock.advance_by(20)
+                # Virtual clock advances only when no RACH messages are in flight (Review 29 §4.1)
+                in_flight = any(
+                    getattr(u, "state", None) in ("WAIT_RAR", "WAIT_MSG4")
+                    for u in ue_rrcs
+                )
+                if not in_flight:
+                    if hasattr(clock, "on_tick"):
+                        clock.on_tick(clock.now_ms() + 20)
+                    elif hasattr(clock, "advance_by"):
+                        clock.advance_by(20)
 
         outcome = await asyncio.wait_for(_wait_outcome(), timeout=timeout_s)
         duration_s = time.perf_counter() - start_real_time
@@ -275,5 +281,10 @@ async def run_registration_scenario(
             await ausf.stop()
         if udm is not None:
             await udm.stop()
+        if clock is not None and hasattr(clock, "close"):
+            try:
+                clock.close()
+            except Exception:
+                pass
         if writer:
             writer.close()
