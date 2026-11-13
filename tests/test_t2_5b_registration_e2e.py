@@ -400,3 +400,108 @@ def test_5_registration_complete_sent_on_srb2():
 
     asyncio.run(_test())
 
+
+def test_6_t3550_retransmits_accept_four_times_then_aborts():
+    """Review 36 §5.4 / TS 24.501 §5.5.1.2.8 item a:
+    On expiry of T3550, AMF retransmits REGISTRATION ACCEPT and restarts T3550.
+    Repeated up to 4 times (total 5 transmissions).
+    On 5th expiry, procedure is aborted and state transitions to 5GMM-DEREGISTERED.
+    """
+    from emu5g.common.simclock import LocalClock
+    from emu5g.amf.registration import AmfRegistrationController
+    from emu5g.amf.ue_ctx import AmfUeContext
+    from emu5g.amf.auth import AmfAuthController
+    from emu5g.nas.security import NasSecurityContext
+
+    clock = LocalClock()
+    clock.on_tick(0)
+
+    reg = AmfRegistrationController(clock=clock)
+    reg.t3550_ms = 300
+
+    retransmitted_accepts = []
+    reg.retransmit_callback = lambda ctx, pdu: retransmitted_accepts.append(pdu)
+
+    auth = AmfAuthController(clock=clock)
+    ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+    ctx.nas_sec_ctx = NasSecurityContext(k_amf=b"\x01" * 32)
+    ctx.nas_security_active = True
+
+    # Initial transmission
+    initial_pdu = reg.build_protected_registration_accept(ctx=ctx, auth_controller=auth)
+    assert ctx.t3550_handle is not None
+
+    # Advance clock through 4 retransmissions
+    for attempt in range(1, 5):
+        clock.on_tick(attempt * 300)
+        assert len(retransmitted_accepts) == attempt
+        assert ctx.t3550_retransmission_count == attempt
+        assert ctx.t3550_handle is not None
+
+    # 5th expiry -> abort
+    clock.on_tick(5 * 300)
+    assert len(retransmitted_accepts) == 4  # No 5th retransmission
+    assert ctx.state == "5GMM-DEREGISTERED"
+    assert ctx.t3550_handle is None
+
+
+def test_7_unsolicited_registration_complete_ignored_when_t3550_not_running():
+    """Review 36 §5.4 / Probe P212:
+    AMF ignores Registration Complete when T3550 is not running.
+    State must remain unchanged.
+    """
+    from emu5g.common.simclock import LocalClock
+    from emu5g.amf.registration import AmfRegistrationController
+    from emu5g.amf.ue_ctx import AmfUeContext
+
+    clock = LocalClock()
+    reg = AmfRegistrationController(clock=clock)
+
+    ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+    ctx.state = "5GMM-COMMON-PROCEDURE-INITIATED"
+    ctx.t3550_handle = None
+
+    reg.handle_registration_complete(ctx)
+    assert ctx.state == "5GMM-COMMON-PROCEDURE-INITIATED"
+
+
+def test_8_t3550_cancelled_on_complete_mutation_k11():
+    """Review 36 §5.4 / Mutation K11:
+    Assert that when Registration Complete is received, T3550 timer is actively cancelled
+    in the clock so subsequent time advancement does NOT trigger retransmission.
+    """
+    from emu5g.common.simclock import LocalClock
+    from emu5g.amf.registration import AmfRegistrationController
+    from emu5g.amf.ue_ctx import AmfUeContext
+    from emu5g.amf.auth import AmfAuthController
+    from emu5g.nas.security import NasSecurityContext
+
+    clock = LocalClock()
+    clock.on_tick(0)
+
+    reg = AmfRegistrationController(clock=clock)
+    reg.t3550_ms = 300
+
+    retransmitted_accepts = []
+    reg.retransmit_callback = lambda ctx, pdu: retransmitted_accepts.append(pdu)
+
+    auth = AmfAuthController(clock=clock)
+    ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+    ctx.nas_sec_ctx = NasSecurityContext(k_amf=b"\x01" * 32)
+    ctx.nas_security_active = True
+
+    reg.build_protected_registration_accept(ctx=ctx, auth_controller=auth)
+    assert ctx.t3550_handle is not None
+    orig_handle = ctx.t3550_handle
+
+    # Receive Complete before timer expiry
+    reg.handle_registration_complete(ctx)
+    assert ctx.state == "5GMM-REGISTERED"
+    assert ctx.t3550_handle is None
+    assert orig_handle.cancelled is True
+
+    # Advance clock past original expiry
+    clock.on_tick(600)
+    assert len(retransmitted_accepts) == 0
+    assert getattr(ctx, "t3550_retransmission_count", 0) == 0
+
