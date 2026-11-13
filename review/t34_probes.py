@@ -47,8 +47,8 @@ def ctor(**kw):
     try:
         gnb_with(**kw)
         return "nhận"
-    except ValueError as e:
-        return f"ValueError({e})"
+    except (TypeError, ValueError) as e:  # Review 35: P205 đòi TypeError, trước đây chỉ bắt ValueError
+        return f"{type(e).__name__}({e})"
 
 
 # P200: mọi thuật toán PDCP không cài đều bị từ chối khi khởi tạo (thay P196/P198 cũ)

@@ -6756,3 +6756,114 @@ Commit theo thứ tự, không amend:
 3. `docs: ho so nghiem thu Review 34`
 
 Hồ sơ liệt kê mọi file `emu5g/` đổi theo từng commit, và dán nguyên văn 3 lần `pytest tests` đầy đủ cùng 3 lần `-m "not slow" -W error::RuntimeWarning`, ghi cả lần đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push. Xong đợt này thì T2.4 khép lại; task kế lấy theo TASKS.md.
+
+
+---
+
+# Review 35 — Đợt sửa theo Review 34 (commit e2bdb6e..7f3c3af)
+
+Ngày 2026-11-13. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 3 commit đúng thứ tự Review 34 §6, không amend, không push: `52b8bb8` test(as), `c6cb564` fix(rrc), `7f3c3af` docs.
+- `git diff e2bdb6e 7f3c3af -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Commit `test(as)` chỉ đổi `tests/test_t2_4_as_security.py`. Commit `fix(rrc)` đổi `emu5g/gnb/rrc_conn.py` và thêm test của 5.2. Commit `docs:` chỉ chứa `REVIEW_REQUEST.md`.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | Mục 0 |
+| Liêm chính | **ĐẠT** | Mã tự nhiên; hồ sơ ghi đúng I6 là tương đương. Ghi chú: `AlgorithmTypeError(TypeError, ValueError)` được hồ sơ giải thích là để "tương thích với probe `ctor` bắt `ValueError`". Hồ sơ nói thẳng, không giấu, và đây là lỗi của probe reviewer (chỉ bắt `ValueError`), nên không tính là vi phạm. Reviewer đã sửa `ctor` trong `t34_probes.py` bắt cả `TypeError`; lớp lai này nên bỏ (mục 5.1) |
+| T2.4 | **ĐÓNG** | Đủ hai việc của Review 34 (mục 2). Còn một lỗ nhỏ khi đối số là generator (P206), làm cùng đợt kế, không chặn |
+| T0.1–T2.3 | **ĐẠT** | Đột biến cũ t31–t34 bằng hoặc hơn Review 34 |
+| Test ổn định | **ĐẠT** | `pytest tests` 3 lần: 319 passed (97.32 s, 103.30 s, 115.09 s). `-m "not slow" -W error::RuntimeWarning` 3 lần: 316 passed (62.35 s, 58.56 s, 73.12 s). Thời gian dài hơn hồ sơ vì reviewer chạy probe song song lúc đó |
+| Hồ sơ | **ĐẠT** | Số liệu khớp lần chạy của reviewer: t34 7/8, P200–P205 in giống hệt (trừ tên lớp ngoại lệ ở P205 sau khi reviewer sửa `ctor`) |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần
+review\.venv\Scripts\python.exe review\t35_probes.py; review\.venv\Scripts\python.exe review\t34_probes.py   # cùng t33, t32, t31
+review\.venv\Scripts\python.exe review\t35_mutations.py; review\.venv\Scripts\python.exe review\t35_mutations.py --all J1 J2 J5 J6 J7
+review\.venv\Scripts\python.exe review\t34_mutations.py; review\.venv\Scripts\python.exe review\t33_mutations.py   # cùng t32, t31
+# kiểm test 5.1 trên commit test(as), trước bản sửa 5.2:
+git archive 52b8bb8 | tar -x -C <snap>
+review\.venv\Scripts\python.exe <snap>\review\t34_mutations.py I5 I7 I8
+```
+
+Script mới: `review/t35_probes.py` (P206–P208, chỉ gọi hàm khởi tạo, không mở cổng) và `review/t35_mutations.py` (J1–J8, tùy chọn `--all`, `--root` để chạy trên snapshot). Output nằm ở `review/out/r35_*.txt`.
+
+Reviewer sửa `review/t34_probes.py`: hàm `ctor` bắt cả `TypeError` và in tên lớp ngoại lệ.
+
+## 2. Đã đo và xác nhận đúng
+
+- **5.1 Review 34:**
+  - Test ở `test_5`, mục 14–16. Mục 14 giải SMC từ PDU gửi đi qua `MockAir` (đúng bẫy bảo mật).
+  - Trên snapshot `52b8bb8` (chỉ có test, chưa có bản sửa 5.2), test bắt I5, I7, I8 (3/3).
+  - Ở HEAD, `t34` 7/8; I6 tương đương (chỉ `nia2` hợp lệ).
+  - Phụ phẩm: `t33` H1 nay bị bắt (8/10, Review 34 là 7/10), nhờ mục 15 dùng `ciph_algos=("nea2",)` với UE chỉ có NEA0.
+- **5.2 Review 34:**
+  - P204: cả 3 cấu hình chết đều `ValueError` khi khởi tạo. P205: chuỗi cho `TypeError` với thông báo đúng tên tham số.
+  - `require_ciphering=False` với `("nea0",)` vẫn khởi tạo được (P197 không đổi).
+  - Vòng chọn thuật toán trong `handle_initial_context_setup_request` không đổi.
+  - `t35` J1–J8 bị bắt 8/8 (J1, J2, J5, J6, J7 bị bắt cả khi chạy `tests/`).
+- **Probe cũ:** `t31`, `t32`, `t33` in giống hệt Review 34. `t34` chỉ khác ở P204, P205 (nay báo lỗi khi khởi tạo).
+- **Đột biến cũ:** `t31` 16/16, `t32` 12/12, `t33` 8/10 (H2 tương đương sau Review 33; H5 tương đương), `t34` 7/8.
+
+## 3. Probe mới `review/t35_probes.py`
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P206 `ciph_algos=iter(("nea2","nea0"))` | khởi tạo được, `configured_ciph_algos == []` | `["nea2","nea0"]`, hoặc `TypeError`. Bước kiểm `require_ciphering` tiêu hết iterator, `list()` sau đó rỗng: cấu hình chết lọt qua đúng chỗ 5.2 vừa chặn |
+| P206 `integ_algos=(a for a in ("nia2",))` | khởi tạo được, `configured_integ_algos == []` | như trên |
+| P207 `ciph_algos={"nea2","nea0"}` | nhận, thứ tự `['nea0','nea2']` | ghi nhận: thứ tự là độ ưu tiên, set không có thứ tự; nên `TypeError` |
+| P208 `ciph_algos=b"nea2"` | `ValueError ... got '110'` | ghi nhận: nên `TypeError` (phần tử không phải `str`) |
+| P208 `ciph_algos=("nea2", None)` | `ValueError ... got 'None'` | chấp nhận được; gộp vào kiểm kiểu phần tử |
+
+## 4. Đột biến mới `review/t35_mutations.py`
+
+| Đột biến | Kết quả |
+|---|---|
+| J1 bỏ kiểm `str` của `integ_algos` | bắt |
+| J2 bỏ kiểm `str` của `ciph_algos` | bắt |
+| J3 bỏ kiểm `integ_algos` rỗng | bắt |
+| J4 bỏ kiểm `ciph_algos` rỗng | bắt |
+| J5 bỏ kiểm `require_ciphering` chỉ có nea0 | bắt |
+| J6 coi nea0 là thuật toán mã hóa thật | bắt |
+| J7 kiểm nea0 cả khi không đòi mã hóa | bắt (mục 17e) |
+| J8 lớp lỗi chỉ là `ValueError` | bắt |
+
+Test bắt 8/8.
+
+## 5. Đợt việc kế tiếp (theo yêu cầu người dùng: giao đợt dài)
+
+### 5.1 Chuẩn hóa danh sách thuật toán khi khởi tạo gNB (Thấp)
+
+- **Vấn đề.** P206: generator bị bước kiểm tiêu hết, gNB nhận cấu hình rỗng không báo lỗi. P207: set làm thứ tự ưu tiên tùy hash. P208: phần tử không phải `str` cho thông báo khó hiểu. `AlgorithmTypeError(TypeError, ValueError)` tồn tại chỉ vì probe cũ của reviewer.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py` (`GnbRrcConnController.__init__`), `tests/test_t2_4_as_security.py`.
+- **Cách code.** Sau kiểm `str`: `set`/`frozenset` → `TypeError`; đổi mỗi danh sách thành `tuple` một lần, mọi bước sau dùng tuple đó; phần tử không phải `str` → `TypeError`. Bỏ `AlgorithmTypeError`, dùng `TypeError`.
+- **Bẫy bảo mật.** Không đổi vòng chọn thuật toán.
+- **Bẫy dữ liệu và lỗi.** Generator hợp lệ phải cho đúng danh sách theo thứ tự, không rỗng.
+- **Cách test.** `pytest.raises(TypeError)` cho set, `b"nea2"`, `("nea2", None)`; generator `("nea2","nea0")` cho `configured_ciph_algos == ["nea2","nea0"]`. `review/t35_probes.py`.
+- **Xong là khi nào.** P206 đúng, P207/P208 ra `TypeError`, `t35` vẫn 8/8 (J8 sẽ không áp được sau khi bỏ lớp lai; reviewer đổi neo).
+
+### 5.2 Ba task khép Story 2: T2.5a, T2.5b, T2.6
+
+Làm theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (§0, các mục T2.5a, T2.5b, T2.6, Phụ lục A, Phụ lục B). Điểm reviewer sẽ đo trước tiên:
+
+- **T2.5a:** UECapabilityEnquiry chỉ sau AS SMC (gửi trước là lỗi, có test); RAT `nr`, `eutra-nr`, `eutra`; băng LTE nằm trong `UE-EUTRA-Capability`, không trong `UE-NR-Capability`; nội dung từ `data/ue_capability.yaml`; giới hạn kích thước trước khi giải; NGAP `UERadioCapability` là `UERadioAccessCapabilityInformation` (§9.3.1.74).
+- **T2.5b:** Accept trong NAS-PDU của ICS, gNB chuyển bằng RRCReconfiguration (SRB2 + `dedicatedNAS-MessageList`) sau AS SMC và Capability; ICS Response sau RRCReconfigurationComplete; 5G-TMSI bằng `secrets`; T3512 = 50 phút (GPRS timer 3, đơn vị 10 phút × 5); T3550 giờ ảo; UE bỏ Accept bản rõ; chuỗi tên bản tin theo `seq` khớp §4.2.2.2.2; pcapng toàn trình sạch; ảnh dashboard.
+- **T2.6:** 2 UE × 20 lần, ID rời nhau; UDM 404 `USER_NOT_FOUND` → Reject #3 bản rõ ≤ 5 s giờ ảo, không lộ SUPI; chạy lại 5/5 không 10048, không Synch failure, không ghi đè `subscribers.yaml`; kill AUSF → timeout SBI 5 s giờ ảo → NF dự phòng hoặc Reject #111, AMF vẫn sống.
+
+## 6. Commit
+
+Theo thứ tự, không amend:
+1. `fix(rrc): chuan hoa danh sach thuat toan khi khoi tao gNB` (5.1, kèm test)
+2. Mỗi task T2.5a, T2.5b, T2.6: `feat(...)` cho mã và dữ liệu, rồi `test(...)` chỉ đổi `tests/`
+3. `docs: ho so nghiem thu Review 35`
+
+Sau mỗi task chạy `pytest tests` đầy đủ; đỏ thì sửa trước khi sang task kế. Hồ sơ chia theo task: file `emu5g/` theo từng commit, bảng mâu thuẫn và giả định (ghi chỗ dùng Phụ lục A), output nguyên văn 3 lần `pytest tests` và 3 lần `-m "not slow" -W error::RuntimeWarning`, output tshark từng task, ghi cả lần đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không sửa SPEC/PLAN/TASKS (cần thì đề xuất trong hồ sơ). Không push.
