@@ -372,7 +372,7 @@ class LocalClock:
                 if not self._running:
                     break
                 if not self._fallback_mode:
-                    if time.monotonic() - self._last_tick_mono > self._timeout_s:
+                    if self._synced and time.monotonic() - self._last_tick_mono > self._timeout_s:
                         self._trigger_fallback()
                     elif not self._synced:
                         continue

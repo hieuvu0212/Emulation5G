@@ -1008,16 +1008,18 @@ class UeRrcConnController:
         pdcp_pdu = active_pdcp.send(rrc_pdu)
         self.last_sent_pdcp_pdu = pdcp_pdu
 
+        air_msg = {
+            "msg_type": "UL_DCCH_MESSAGE",
+            "ue_id": self.ue_id,
+            "pci": self.pci,
+            "c_rnti": self.c_rnti,
+            "channel": "nr-rrc.ul.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        }
+        if srb_id != 1:
+            air_msg["srb_id"] = srb_id
         if self.air_client:
-            self.air_client.send({
-                "msg_type": "UL_DCCH_MESSAGE",
-                "ue_id": self.ue_id,
-                "pci": self.pci,
-                "c_rnti": self.c_rnti,
-                "srb_id": srb_id,
-                "channel": "nr-rrc.ul.dcch",
-                "pdcp_pdu": pdcp_pdu.hex(),
-            })
+            self.air_client.send(air_msg)
 
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:

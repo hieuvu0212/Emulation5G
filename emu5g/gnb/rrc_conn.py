@@ -363,11 +363,12 @@ class GnbRrcConnController:
             "msg_type": "DL_DCCH_MESSAGE",
             "ue_id": ctx.get("ue_id"),
             "c_rnti": c_rnti,
-            "srb_id": srb_id,
             "pci": self.pci,
             "channel": "nr-rrc.dl.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
         }
+        if srb_id != 1:
+            msg["srb_id"] = srb_id
         self._send_over_air(msg)
 
         return pdcp_pdu
