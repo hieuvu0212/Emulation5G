@@ -271,3 +271,51 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111(tmp_path):
         assert amf._running is True or amf.server is not None
 
     asyncio.run(_test())
+
+
+def test_7_two_ues_same_preamble_contention_and_retry_20_runs(tmp_path):
+    """Review 36 §5.2 / Probe P219: 2 UEs forced to same preamble 20 contend on PRACH.
+    One UE wins contention resolution; losing UE enters BACKOFF, retransmits Msg1,
+    and successfully registers. Verifies 20/20 runs succeed with completely disjoint IDs.
+    """
+    import emu5g.ue.rrc_conn as UER
+
+    async def _test():
+        ue_configs = [
+            {"ue_id": "1", "entity_id": "ue_1", "supi": "imsi-001010000000001", "preamble_index": 20},
+            {"ue_id": "2", "entity_id": "ue_2", "supi": "imsi-001010000000002", "preamble_index": 20},
+        ]
+
+        total_runs = 20
+        successful_runs = 0
+
+        for run_idx in range(total_runs):
+            subs_copy = str(tmp_path / f"subs_same_pre_{run_idx}.yaml")
+            shutil.copy("data/subscribers.yaml", subs_copy)
+
+            res = await run_registration_scenario(
+                ue_configs=ue_configs,
+                subscribers_path=subs_copy,
+                timeout_s=6.0,
+            )
+            assert res["status"] == "SUCCESS", f"Run {run_idx + 1} failed: {res.get('reject_cause')}"
+
+            ue_rrcs = res["ue_rrcs"]
+            amf_ctxs = res["amf_ue_contexts"]
+
+            assert len(ue_rrcs) == 2
+            assert len(amf_ctxs) == 2
+
+            # Disjoint assertions
+            assert ue_rrcs[0].c_rnti != ue_rrcs[1].c_rnti
+            assert amf_ctxs[0].amf_ue_ngap_id != amf_ctxs[1].amf_ue_ngap_id
+            assert amf_ctxs[0].ran_ue_ngap_id != amf_ctxs[1].ran_ue_ngap_id
+            assert amf_ctxs[0].fiveg_guti["5g_tmsi"] != amf_ctxs[1].fiveg_guti["5g_tmsi"]
+            assert amf_ctxs[0].fiveg_guti != amf_ctxs[1].fiveg_guti
+
+            successful_runs += 1
+
+        assert successful_runs == total_runs == 20
+
+    asyncio.run(_test())
+
