@@ -852,14 +852,18 @@ def test_air_reconnect_cleanup_does_not_remove_new_socket():
 
     u1 = AirClient("ue1", "ue", air_port=port, pci=1)
     u1.connect()
-    time.sleep(0.05)
+    t0 = time.time()
+    while time.time() - t0 < 1.0 and air._entities.get("ue1", {}).get("sock") is None:
+        time.sleep(0.01)
     server_sock1 = air._entities.get("ue1", {}).get("sock")
     assert server_sock1 is not None
 
     # Connect u2 with same entity_id
     u2 = AirClient("ue1", "ue", air_port=port, pci=1)
     u2.connect()
-    time.sleep(0.05)
+    t0 = time.time()
+    while time.time() - t0 < 1.0 and (air._entities.get("ue1", {}).get("sock") is None or air._entities.get("ue1", {}).get("sock") is server_sock1):
+        time.sleep(0.01)
     server_sock2 = air._entities.get("ue1", {}).get("sock")
     assert server_sock2 is not None and server_sock2 is not server_sock1
 
