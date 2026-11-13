@@ -866,6 +866,12 @@ class GnbRrcConnController:
                     f"gNB {self.cell_id}: Received UECapabilityInformation before AS security active; discarding"
                 )
                 return None
+            if not ctx.get("capability_enquiry_pending") or decoded_cap.get("tx_id") != ctx.get("capability_enquiry_tx_id"):
+                logger.warning(
+                    f"gNB {self.cell_id}: Received unexpected UECapabilityInformation "
+                    f"(pending={ctx.get('capability_enquiry_pending')}, tx_id={decoded_cap.get('tx_id')}); discarding"
+                )
+                return None
             containers = decoded_cap.get("containers", [])
             logger.info(
                 f"gNB {self.cell_id}: Received UECapabilityInformation from C-RNTI=0x{c_rnti:04x} with {len(containers)} containers"
@@ -893,7 +899,8 @@ class GnbRrcConnController:
                         )
                         coro.close()
 
-            if ctx.get("nas_pdu"):
+            if ctx.get("nas_pdu") and not ctx.get("reconfiguration_sent"):
+                ctx["reconfiguration_sent"] = True
                 self.send_rrc_reconfiguration(
                     c_rnti=c_rnti,
                     tx_id=1,

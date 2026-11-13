@@ -891,40 +891,44 @@ class UeRrcConnController:
     def _handle_ue_capability_enquiry(self, decoded_enquiry: Dict[str, Any]) -> None:
         """Handle incoming UECapabilityEnquiry and respond with UECapabilityInformation (TS 38.331 §5.6.1)."""
         tx_id = decoded_enquiry.get("tx_id", 1)
-        logger.info(f"UE {self.ue_id}: Handling UECapabilityEnquiry (tx_id={tx_id})")
+        rat_types = decoded_enquiry.get("rat_types", ["nr", "eutra-nr", "eutra"])
+        logger.info(f"UE {self.ue_id}: Handling UECapabilityEnquiry (tx_id={tx_id}, rat_types={rat_types})")
         config_path = getattr(self, "capability_config_path", "data/ue_capability.yaml")
-        containers = build_ue_capability_containers(config_path=config_path)
-        rrc_pdu = encode_rrc_ue_capability_information(tx_id=tx_id, containers=containers)
+        try:
+            containers = build_ue_capability_containers(config_path=config_path, rat_types=rat_types)
+            rrc_pdu = encode_rrc_ue_capability_information(tx_id=tx_id, containers=containers)
 
-        pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
+            pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
 
-        if self.air_client:
-            self.air_client.send({
-                "msg_type": "UL_DCCH_MESSAGE",
-                "ue_id": self.ue_id,
-                "pci": self.pci,
-                "c_rnti": self.c_rnti,
-                "channel": "nr-rrc.ul.dcch",
-                "pdcp_pdu": pdcp_pdu.hex(),
-            })
+            if self.air_client:
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "c_rnti": self.c_rnti,
+                    "channel": "nr-rrc.ul.dcch",
+                    "pdcp_pdu": pdcp_pdu.hex(),
+                })
 
-        now_ms = self.clock.now_ms() if self.clock else 0
-        if self.trace_callback:
-            ev = make_trace_event(
-                run_id=self.run_id,
-                ts_sim_ms=now_ms,
-                src=f"UE#{self.ue_id}",
-                dst=f"gNB#{self.pci}",
-                iface="Uu",
-                proto="nr-rrc",
-                channel="nr-rrc.ul.dcch",
-                name="UECapabilityInformation",
-                kind="msg",
-                raw_hex=rrc_pdu.hex(),
-                plain_hex=rrc_pdu.hex(),
-            )
-            self.trace_callback(ev)
-        logger.info(f"UE {self.ue_id}: Sent UECapabilityInformation (tx_id={tx_id}, {len(containers)} containers)")
+            now_ms = self.clock.now_ms() if self.clock else 0
+            if self.trace_callback:
+                ev = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    proto="nr-rrc",
+                    channel="nr-rrc.ul.dcch",
+                    name="UECapabilityInformation",
+                    kind="msg",
+                    raw_hex=rrc_pdu.hex(),
+                    plain_hex=rrc_pdu.hex(),
+                )
+                self.trace_callback(ev)
+            logger.info(f"UE {self.ue_id}: Sent UECapabilityInformation (tx_id={tx_id}, {len(containers)} containers)")
+        except Exception as e:
+            logger.error(f"UE {self.ue_id}: Error processing UECapabilityEnquiry: {e}")
 
     def _send_security_mode_failure(self, tx_id: int = 1) -> None:
         """Transmit RRC SecurityModeFailure unprotected (TS 38.331 §5.3.4.3)."""
