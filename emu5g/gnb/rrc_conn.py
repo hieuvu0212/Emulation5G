@@ -469,15 +469,6 @@ class GnbRrcConnController:
         # (must activate before transmitting over air to prevent race with subsequent DL PDUs per Review 36 §5.1)
         srb1_pdcp.tx_ciphering_enabled = True
 
-        self._send_over_air({
-            "msg_type": "DL_DCCH_MESSAGE",
-            "ue_id": ctx.get("ue_id"),
-            "c_rnti": c_rnti,
-            "pci": self.pci,
-            "channel": "nr-rrc.dl.dcch",
-            "pdcp_pdu": pdcp_pdu.hex(),
-        })
-
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
             ev = make_trace_event(
@@ -494,6 +485,15 @@ class GnbRrcConnController:
                 plain_hex=smc_rrc.hex(),
             )
             self.trace_callback(ev)
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
 
         logger.info(
             f"gNB {self.cell_id}: Sent SecurityModeCommand to C-RNTI=0x{c_rnti:04x} "
