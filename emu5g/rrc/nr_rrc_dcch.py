@@ -16,7 +16,7 @@ from pycrate_asn1dir import RRCNR
 logger = logging.getLogger(__name__)
 
 NR = RRCNR.NR_RRC_Definitions
-_ASN1_LOCK = threading.Lock()
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK as _ASN1_LOCK
 
 
 def encode_rrc_setup_complete(
