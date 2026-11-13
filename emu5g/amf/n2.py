@@ -83,6 +83,7 @@ class AmfN2Server:
         self.auto_ics = auto_ics
         self.auto_accept = auto_accept
         self.registration_controller = AmfRegistrationController(clock=clock, trace_callback=trace_callback)
+        self.registration_controller.retransmit_callback = self._on_retransmit_registration_accept
         self.auth = auth or AmfAuthController(
             clock=clock,
             run_id=self.run_id,
@@ -506,6 +507,30 @@ class AmfN2Server:
         peername = writer.get_extra_info("peername")
         dst_ip = peername[0] if peername else "127.0.0.2"
         await self._send_pdu(writer, dl_pdu, dst_ip, "DownlinkNASTransport", gnb_id=gnb_id)
+
+    def _on_retransmit_registration_accept(self, ctx: AmfUeContext, nas_pdu: bytes) -> None:
+        """Retransmit Registration Accept via DownlinkNASTransport per TS 24.501 §5.5.1.2.8 a."""
+        coro = self.send_downlink_nas_transport(
+            amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+            nas_pdu=nas_pdu,
+            gnb_id=getattr(ctx, "gnb_id", 1) or 1,
+        )
+        loop = getattr(self, "_loop", None)
+        if loop and loop.is_running():
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        else:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(coro)
+            except RuntimeError:
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        asyncio.run_coroutine_threadsafe(coro, loop)
+                    else:
+                        loop.run_until_complete(coro)
+                except Exception as e:
+                    logger.warning(f"AMF: Could not dispatch DownlinkNASTransport retransmission: {e}")
 
     async def send_initial_context_setup_request(
         self,

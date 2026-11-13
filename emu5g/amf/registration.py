@@ -93,6 +93,11 @@ class AmfRegistrationController:
             sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
         )
 
+        # Store for retransmission (TS 24.501 §5.5.1.2.8 a)
+        ctx.last_registration_accept = protected_accept
+        ctx.last_plain_accept = plain_accept
+        ctx.t3550_retransmission_count = 0
+
         # Start T3550 timer (TS 24.501 §10.2: 6 seconds)
         now_ms = self.clock.now_ms() if self.clock else 0
         if ctx.t3550_handle is not None and self.clock:
@@ -134,6 +139,14 @@ class AmfRegistrationController:
         run_id: Optional[str] = None,
     ) -> None:
         """Process verified Registration Complete (TS 24.501 §8.2.8)."""
+        # Review 36 §5.4 / P212: Only accept Registration Complete when waiting for it (T3550 is active)
+        if ctx.t3550_handle is None:
+            logger.warning(
+                f"AMF: Received unexpected Registration Complete for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id} "
+                f"(T3550 not running); discarding"
+            )
+            return
+
         now_ms = self.clock.now_ms() if self.clock else 0
 
         # Stop T3550 timer
@@ -165,8 +178,45 @@ class AmfRegistrationController:
             self.trace_callback(ev)
 
     def _on_t3550_expired(self, ctx: AmfUeContext) -> None:
-        """Callback when T3550 timer expires without receiving Registration Complete."""
-        logger.warning(
-            f"AMF: T3550 timer expired for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id} without Registration Complete"
-        )
+        """Callback when T3550 timer expires without receiving Registration Complete (TS 24.501 §5.5.1.2.8 a)."""
+        count = getattr(ctx, "t3550_retransmission_count", 0) + 1
+        ctx.t3550_retransmission_count = count
         ctx.t3550_handle = None
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+
+        if count <= 4:
+            logger.warning(
+                f"AMF: T3550 expired for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id} (attempt {count}/4). "
+                f"Retransmitting Registration Accept and restarting T3550."
+            )
+            if self.clock:
+                ctx.t3550_handle = self.clock.call_at(
+                    now_ms + self.t3550_ms,
+                    lambda: self._on_t3550_expired(ctx),
+                )
+
+            # Emit trace event for retransmitted Registration accept
+            if self.trace_callback and getattr(ctx, "last_registration_accept", None):
+                ev = make_trace_event(
+                    run_id="registration",
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst=f"gNB#{getattr(ctx, 'gnb_id', 1)}",
+                    iface="N2",
+                    proto="nas-5gs",
+                    name="Registration accept",
+                    kind="msg",
+                    raw_hex=ctx.last_registration_accept.hex(),
+                    plain_hex=getattr(ctx, "last_plain_accept", b"").hex(),
+                )
+                self.trace_callback(ev)
+
+            # Retransmit protected Registration Accept via N2 DownlinkNASTransport
+            if getattr(self, "retransmit_callback", None) and getattr(ctx, "last_registration_accept", None):
+                self.retransmit_callback(ctx, ctx.last_registration_accept)
+        else:
+            logger.warning(
+                f"AMF: T3550 expired 5 times for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}; aborting registration procedure"
+            )
+            ctx.state = "5GMM-DEREGISTERED"
