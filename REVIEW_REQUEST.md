@@ -48,7 +48,7 @@ Trạng thái: **Hoàn thành toàn diện Story 2 theo đúng yêu cầu Review
 | [`emu5g/udm/ueau.py`](file:///d:/InternViettel/Emu5G/emu5g/udm/ueau.py) | `88a72c2` | Helper `mask_supi` che 6 chữ số cuối của SUPI trong log/lỗi; trả 404 ProblemDetails `USER_NOT_FOUND`. |
 | [`emu5g/common/sbi.py`](file:///d:/InternViettel/Emu5G/emu5g/common/sbi.py) | `88a72c2` | Dọn dẹp listening site và runner khi stop SBI server để giải phóng port. |
 | [`emu5g/amf/auth.py`](file:///d:/InternViettel/Emu5G/emu5g/amf/auth.py) | `88a72c2` | Xử lý 404 USER_NOT_FOUND gửi Reject #3; hỗ trợ secondary AUSF; xử lý timeout SBI $\le 5$s gửi Reject #111. |
-| [`tests/test_t2_6_edge_cases.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_6_edge_cases.py) | `85b57a8` | 6 bài test ca biên cho T2.6. |
+| [`tests/test_t2_6_edge_cases.py`](file:///d:/InternViettel/Emu5G/tests/test_t2_6_edge_cases.py) | `85b57a8`, `e4aea2b` | 6 bài test ca biên cho T2.6. |
 
 ---
 
