@@ -222,6 +222,16 @@ class GnbRrcConnController:
 
         ue_id = msg.get("ue_id", f"ue_{tc_rnti}")
 
+        # TS 38.321 §5.1.5: With each TC-RNTI, gNB accepts only the first decodable Msg3,
+        # binds it as Contention Resolution Identity, and drops subsequent Msg3 on same TC-RNTI
+        if tc_rnti is not None and tc_rnti in self.ue_contexts:
+            existing_ue = self.ue_contexts[tc_rnti].get("ue_id")
+            logger.warning(
+                f"gNB {self.cell_id}: TC-RNTI 0x{tc_rnti:04x} already allocated to {existing_ue}; "
+                f"dropping duplicate/contending Msg3 from {ue_id}"
+            )
+            return None
+
         # If gNB is in reject mode, respond with RRCReject
         if self.reject_mode:
             rej_bytes = encode_rrc_reject(wait_time_s=self.reject_wait_time_s)

@@ -357,6 +357,12 @@ class LocalClock:
             self._fallback_start_mono = time.monotonic()
             self._fallback_base_sim_ms = self._now_ms
             logger.warning(self.FALLBACK_WARNING_MSG)
+            if self._pending_pre_sync_call_later:
+                for delay_ms, handle in self._pending_pre_sync_call_later:
+                    handle.expiry_sim_ms = self._now_ms + delay_ms
+                    self._timers.append(handle)
+                self._timers.sort(key=lambda t: (t.expiry_sim_ms, t.seq))
+                self._pending_pre_sync_call_later.clear()
 
     def _watchdog_loop(self) -> None:
         """Background thread monitoring collector heartbeat and firing fallback timers."""
@@ -365,11 +371,11 @@ class LocalClock:
             with self._fire_lock, self._lock:
                 if not self._running:
                     break
-                if not self._synced:
-                    continue
                 if not self._fallback_mode:
                     if time.monotonic() - self._last_tick_mono > self._timeout_s:
                         self._trigger_fallback()
+                    elif not self._synced:
+                        continue
                 else:
                     curr_now = self.now_ms()
                     while True:

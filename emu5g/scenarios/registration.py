@@ -20,6 +20,7 @@ Executes full registration procedure from cell camping through:
 import asyncio
 import logging
 import os
+import secrets
 import socket
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -51,6 +52,7 @@ async def run_registration_scenario(
     start_udm: bool = True,
     start_ausf: bool = True,
     hook_after_initial_ue: Optional[Callable[[], Any]] = None,
+    seed: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute full 5GS registration scenario end-to-end with single or multiple UEs."""
     if clock is None:
@@ -178,9 +180,16 @@ async def run_registration_scenario(
 
             gnb_n2.send_initial_ue_message = _hooked_send_init
 
-        # Start all UE connections with distinct preambles
+        # Start all UE connections (random preamble selection per TS 38.321 §5.1.2)
         for idx, u_rrc in enumerate(ue_rrcs):
-            u_rrc.start_connection(preamble_index=20 + idx)
+            cfg = ue_configs[idx] if idx < len(ue_configs) else {}
+            preamble = cfg.get("preamble_index")
+            if preamble is None:
+                if seed is not None:
+                    preamble = (seed + idx) % 64
+                else:
+                    preamble = secrets.randbelow(64)
+            u_rrc.start_connection(preamble_index=preamble)
 
         # 5. Wait for full Registration Complete or Rejection
         async def _wait_outcome():
@@ -214,6 +223,10 @@ async def run_registration_scenario(
                     return {"status": "SUCCESS"}
 
                 await asyncio.sleep(0.02)
+                if hasattr(clock, "on_tick"):
+                    clock.on_tick(clock.now_ms() + 20)
+                elif hasattr(clock, "advance_by"):
+                    clock.advance_by(20)
 
         outcome = await asyncio.wait_for(_wait_outcome(), timeout=timeout_s)
         duration_s = time.perf_counter() - start_real_time
