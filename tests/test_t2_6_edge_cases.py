@@ -268,10 +268,10 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
     from emu5g.nas.fgmm import decode_registration_reject, decode_authentication_request
 
     async def _test():
-        # 1. Hanging dummy server on 127.0.0.8:80
+        # 1. Hanging dummy server on 127.0.0.8:8089 (avoid colliding with default port 80)
         srv = socket.socket()
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.8", 80))
+        srv.bind(("127.0.0.8", 8089))
         srv.listen(8)
         held = []
         connected_event = asyncio.Event()
@@ -291,7 +291,7 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
 
         clock = LocalClock()
         clock.on_tick(0)
-        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:80")
+        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:8089")
 
         # UE 1: initiation with hanging AUSF
         ctx1 = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
@@ -314,7 +314,8 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
 
         # Feed reject PDU to UeNas to verify UE records the correct reject cause (catches K18)
         from emu5g.ue.nas import UeNas
-        ue_nas = UeNas(supi="imsi-001010000000001")
+        from emu5g.ue.usim import Usim
+        ue_nas = UeNas(usim=Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml"))
         ue_nas.handle_dl_nas(nas1[0])
         assert ue_nas.last_registration_reject_cause == 111, (
             f"UeNas must record reject cause #111, got {ue_nas.last_registration_reject_cause}"
@@ -326,11 +327,12 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
             c.close()
         srv.close()
 
-        # 2. Start real UDM and AUSF
+        # 2. Start real UDM and AUSF on port 8082
         udm = UdmServer(host="127.0.0.9", port=8080, subscribers_path="data/subscribers.yaml")
         await udm.start()
-        real_ausf = AusfServer(host="127.0.0.8", port=80, udm_url="http://127.0.0.9:8080")
+        real_ausf = AusfServer(host="127.0.0.8", port=8082, udm_url="http://127.0.0.9:8080")
         await real_ausf.start()
+        auth.ausf_url = "http://127.0.0.8:8082"
 
         try:
             # UE 2 served on the SAME AMF controller
