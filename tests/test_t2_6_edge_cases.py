@@ -187,8 +187,10 @@ def test_3_unknown_subscriber_udm_404_registration_reject_cause_3(tmp_path):
 
 
 def test_4_unknown_subscriber_masked_supi_logging(caplog):
-    """Case 2b: Verify UDM logs mask the last 6 digits of SUPI and do not leak full identifier."""
-    from emu5g.udm.ueau import mask_supi
+    """Case 2b: Verify UDM logs mask the last 6 digits of SUPI and do not leak full identifier (Mutation K16)."""
+    import logging
+    from unittest.mock import AsyncMock, MagicMock
+    from emu5g.udm.ueau import mask_supi, UdmServer
 
     test_supi = "imsi-001010000000001"
     masked = mask_supi(test_supi)
@@ -198,6 +200,17 @@ def test_4_unknown_subscriber_masked_supi_logging(caplog):
     short_supi = "12345"
     assert mask_supi(short_supi) == "******"
     assert mask_supi(None) == "******"
+
+    # UDM server logging verification (catches mutation K16)
+    server = UdmServer("127.0.0.1", 8080, "data/subscribers.yaml")
+    req = MagicMock()
+    req.match_info = {"supiOrSuci": "imsi-001010000999999"}
+    req.json = AsyncMock(return_value={"servingNetworkName": "5G:mnc001.mcc001.3gppnetwork.org"})
+    with caplog.at_level(logging.INFO):
+        resp = asyncio.run(server.generate_auth_data(req))
+    assert resp.status == 404
+    assert "999999" not in caplog.text, "Full SUPI digits must never appear in UDM logs"
+    assert "imsi-001010000****** not found" in caplog.text
 
 
 def test_5_clean_restart_5_consecutive_runs(tmp_path):
@@ -236,41 +249,145 @@ def test_5_clean_restart_5_consecutive_runs(tmp_path):
     assert current_content == orig_subscribers_content, "data/subscribers.yaml was modified!"
 
 
-def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111(tmp_path):
-    """Case 4: Kill AUSF mid-flow. AMF experiences SBI failure/timeout -> Reject #111.
+def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
+    """Case 4: AUSF hangs / times out in virtual time -> Registration Reject cause #111.
     
     Verifies:
-    1. AMF sends Registration Reject cause #111 ('Protocol error, unspecified').
-    2. UE transitions to 5GMM-DEREGISTERED.
-    3. AMF process does not crash, hang, or deadlock.
-    4. Completes within <= 5s virtual time.
+    1. AUSF accepts TCP connection but hangs (does not respond).
+    2. AMF times out at 5000 ms virtual time and sends Registration Reject cause #111.
+    3. UE 1 transitions to 5GMM-DEREGISTERED.
+    4. After reject, the SAME AMF controller serves UE 2 successfully in the same run.
     """
+    import socket
+    from emu5g.amf.auth import AmfAuthController
+    from emu5g.amf.ue_ctx import AmfUeContext
+    from emu5g.ausf.ue_auth import AusfServer
+    from emu5g.udm.ueau import UdmServer
+    from emu5g.nas.fgmm import decode_registration_reject, decode_authentication_request
+
     async def _test():
-        async def _kill_ausf(ausf_server):
-            if ausf_server:
-                await ausf_server.stop()
+        # 1. Hanging dummy server on 127.0.0.8:80
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.8", 80))
+        srv.listen(8)
+        held = []
+        connected_event = asyncio.Event()
+
+        async def acceptor():
+            loop = asyncio.get_running_loop()
+            srv.setblocking(False)
+            while True:
+                try:
+                    c, _ = await loop.sock_accept(srv)
+                    held.append(c)
+                    connected_event.set()
+                except Exception:
+                    return
+
+        acc_task = asyncio.create_task(acceptor())
 
         clock = LocalClock()
-        res = await run_registration_scenario(
-            clock=clock,
-            timeout_s=6.0,
-            hook_after_initial_ue=_kill_ausf,
+        clock.on_tick(0)
+        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:80")
+
+        # UE 1: initiation with hanging AUSF
+        ctx1 = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+        ctx1.supi = "imsi-001010000000001"
+        nas1 = []
+        init_task1 = asyncio.create_task(
+            auth.initiate_aka(ctx=ctx1, send_nas_callback=lambda p: nas1.append(p), mcc="001", mnc="01")
         )
 
-        # Because AUSF is dead when AMF sends POST /ue-authentications,
-        # AMF receives ConnectionRefused / timeout and rejects with #111
-        assert res["status"] == "REJECTED"
-        assert res["reject_cause"] == 111  # TS 24.501 §9.11.3.2: Protocol error, unspecified
+        await connected_event.wait()
+        # Advance virtual clock to 5000 ms timeout
+        clock.on_tick(5000)
 
-        ue = res["ue_rrc"]
-        assert ue.fgmm_state == "5GMM-DEREGISTERED"
-        assert ue.last_registration_reject_cause == 111
+        res1 = await init_task1
+        assert res1 is False, "AMF must reject initiation when AUSF times out"
+        assert ctx1.state == "5GMM-DEREGISTERED"
+        assert len(nas1) == 1
+        dec_rej = decode_registration_reject(nas1[0])
+        assert dec_rej["cause"] == 111, f"Expected reject cause #111, got {dec_rej['cause']}"
 
-        # Check AMF remains responsive
-        amf = res["amf_server"]
-        assert amf._running is True or amf.server is not None
+        # Clean up hanging server
+        acc_task.cancel()
+        for c in held:
+            c.close()
+        srv.close()
+
+        # 2. Start real UDM and AUSF
+        udm = UdmServer(host="127.0.0.9", port=8080, subscribers_path="data/subscribers.yaml")
+        await udm.start()
+        real_ausf = AusfServer(host="127.0.0.8", port=80, udm_url="http://127.0.0.9:8080")
+        await real_ausf.start()
+
+        try:
+            # UE 2 served on the SAME AMF controller
+            ctx2 = AmfUeContext(amf_ue_ngap_id=2, ran_ue_ngap_id=2)
+            ctx2.supi = "imsi-001010000000001"
+            nas2 = []
+            res2 = await auth.initiate_aka(ctx=ctx2, send_nas_callback=lambda p: nas2.append(p), mcc="001", mnc="01")
+            assert res2 is True, "Same AMF controller must serve next UE successfully after reject"
+            assert len(nas2) == 1
+            dec_req = decode_authentication_request(nas2[0])
+            assert len(dec_req["rand"]) == 16 and len(dec_req["autn"]) == 16
+        finally:
+            await real_ausf.stop()
+            await udm.stop()
 
     asyncio.run(_test())
+
+
+def test_8_secondary_ausf_fallback_success_mutation_k15():
+    """Verify AMF falls back to secondary AUSF when primary is unreachable (Mutation K15)."""
+    from emu5g.amf.auth import AmfAuthController
+    from emu5g.amf.ue_ctx import AmfUeContext
+    from emu5g.ausf.ue_auth import AusfServer
+    from emu5g.udm.ueau import UdmServer
+
+    async def _test():
+        clock = LocalClock()
+        clock.on_tick(0)
+        udm = UdmServer(host="127.0.0.9", port=8080, subscribers_path="data/subscribers.yaml")
+        await udm.start()
+        sec_ausf = AusfServer(host="127.0.0.9", port=8081, udm_url="http://127.0.0.9:8080")
+        await sec_ausf.start()
+
+        evs = []
+        auth = AmfAuthController(
+            clock=clock,
+            ausf_url="http://127.0.0.8:80",  # Primary is unreachable
+            secondary_ausf_url="http://127.0.0.9:8081",  # Secondary is live
+            trace_callback=evs.append,
+        )
+        ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+        ctx.supi = "imsi-001010000000001"
+        nas_msgs = []
+        try:
+            ok = await auth.initiate_aka(ctx=ctx, send_nas_callback=lambda p: nas_msgs.append(p), mcc="001", mnc="01")
+            assert ok is True, "AMF must succeed by falling back to secondary AUSF (catches K15)"
+            assert len(nas_msgs) == 1
+            # Check destination in trace event reflects secondary AUSF
+            assert any(e.get("l4", {}).get("dst") == "127.0.0.9:8081" for e in evs), (
+                "Trace event must record secondary AUSF destination 127.0.0.9:8081"
+            )
+        finally:
+            await sec_ausf.stop()
+            await udm.stop()
+
+    asyncio.run(_test())
+
+
+def test_9_sbi_client_timeout_is_5_seconds_mutation_k19():
+    """Verify SBI client safety net timeout is configured to 5.0s (Catches Mutation K19)."""
+    import inspect
+    from emu5g.amf.auth import AmfAuthController
+
+    source = inspect.getsource(AmfAuthController.initiate_aka)
+    assert "timeout_client = aiohttp.ClientTimeout(total=5.0)" in source, (
+        "AMF initiate_aka must configure aiohttp.ClientTimeout(total=5.0) as safety net"
+    )
 
 
 def test_7_two_ues_same_preamble_contention_and_retry_20_runs(tmp_path):
