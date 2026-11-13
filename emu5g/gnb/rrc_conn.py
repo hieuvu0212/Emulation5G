@@ -319,7 +319,7 @@ class GnbRrcConnController:
         }
 
     def send_dl_information_transfer(self, c_rnti: int, nas_pdu: bytes) -> Optional[bytes]:
-        """Transmit DLInformationTransfer carrying dedicated NAS over SRB1 (TS 38.331 §5.3.7.2)."""
+        """Transmit DLInformationTransfer carrying dedicated NAS over SRB2 or SRB1 (TS 38.331 §5.3.7.2, §6.2.2)."""
         ctx = self.ue_contexts.get(c_rnti)
         if not ctx:
             logger.warning(f"gNB {self.cell_id}: send_dl_information_transfer for unknown C-RNTI 0x{c_rnti:04x}")
@@ -328,9 +328,19 @@ class GnbRrcConnController:
         if self.air_client is None:
             raise ConnectionError(f"gNB {self.cell_id}: no air_client; cannot send DLInformationTransfer")
 
+        # TS 38.331 §6.2.2: Signalling radio bearer: SRB2 or SRB1 (only if SRB2 not established yet)
+        if ctx.get("srb2_pdcp") is not None:
+            active_pdcp = ctx["srb2_pdcp"]
+            srb_id = 2
+        elif ctx.get("srb1_pdcp") is not None:
+            active_pdcp = ctx["srb1_pdcp"]
+            srb_id = 1
+        else:
+            active_pdcp = None
+            srb_id = 1
+
         rrc_pdu = encode_dl_information_transfer(dedicated_nas_bytes=nas_pdu)
-        srb1_pdcp = ctx.get("srb1_pdcp")
-        pdcp_pdu = srb1_pdcp.send(rrc_pdu) if srb1_pdcp else rrc_pdu
+        pdcp_pdu = active_pdcp.send(rrc_pdu) if active_pdcp else rrc_pdu
 
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
@@ -353,6 +363,7 @@ class GnbRrcConnController:
             "msg_type": "DL_DCCH_MESSAGE",
             "ue_id": ctx.get("ue_id"),
             "c_rnti": c_rnti,
+            "srb_id": srb_id,
             "pci": self.pci,
             "channel": "nr-rrc.dl.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
@@ -677,9 +688,18 @@ class GnbRrcConnController:
             return None
 
         rrc_bytes: Optional[bytes] = None
-        if srb1_pdcp:
+        srb_id = msg.get("srb_id", 1)
+        if srb_id == 2:
+            target_pdcp = ctx.get("srb2_pdcp")
+            if not target_pdcp:
+                logger.warning(f"gNB {self.cell_id}: Received UL-DCCH on SRB2 for C-RNTI {c_rnti} but SRB2 not established; discarding")
+                return None
+        else:
+            target_pdcp = srb1_pdcp
+
+        if target_pdcp:
             try:
-                rrc_bytes = srb1_pdcp.receive(pdcp_bytes)
+                rrc_bytes = target_pdcp.receive(pdcp_bytes)
             except PdcpIntegrityError as pie:
                 # TS 38.331 §5.3.4.3: SecurityModeFailure is transmitted unprotected (MAC-I = 0)
                 # Check if this PDU is an unprotected SecurityModeFailure during pending SMC

@@ -319,8 +319,20 @@ class UeRrcConnController:
                 return
 
             if self.as_security_active:
+                srb_id = msg.get("srb_id", 1)
+                if srb_id == 2:
+                    target_pdcp = getattr(self, "srb2_pdcp", None)
+                    if not target_pdcp:
+                        logger.warning(f"UE {self.ue_id}: Received DL-DCCH on SRB2 but SRB2 not established; discarding")
+                        return
+                else:
+                    target_pdcp = self.srb1_pdcp
+                    if not target_pdcp:
+                        logger.warning(f"UE {self.ue_id}: Received DL-DCCH on SRB1 but SRB1 not established; discarding")
+                        return
+
                 try:
-                    rrc_bytes = self.srb1_pdcp.receive(pdcp_bytes) if self.srb1_pdcp else pdcp_bytes
+                    rrc_bytes = target_pdcp.receive(pdcp_bytes)
                 except PdcpIntegrityError as pie:
                     logger.warning(f"UE {self.ue_id}: PDCP integrity check failed outside SMC: {pie}; discarding")
                     self.integrity_failures = getattr(self, "integrity_failures", 0) + 1
@@ -974,12 +986,22 @@ class UeRrcConnController:
         logger.warning(f"UE {self.ue_id}: Sent SecurityModeFailure (unprotected) for tx_id={tx_id}")
 
     def send_ul_information_transfer(self, dedicated_nas: bytes) -> bytes:
-        """Encode and send ULInformationTransfer on SRB1 carrying dedicated NAS."""
-        if not self.srb1_pdcp or self.state != STATE_RRC_CONNECTED:
-            raise ConnectionError(f"UE {self.ue_id}: SRB1 not active or not in RRC_CONNECTED")
+        """Encode and send ULInformationTransfer on SRB2 (or SRB1 if SRB2 not established) carrying dedicated NAS (TS 38.331 §6.2.2)."""
+        if self.state != STATE_RRC_CONNECTED:
+            raise ConnectionError(f"UE {self.ue_id}: Not in RRC_CONNECTED")
+
+        # TS 38.331 §6.2.2: Signalling radio bearer: SRB2 or SRB1 (only if SRB2 not established yet)
+        if getattr(self, "srb2_pdcp", None) is not None:
+            active_pdcp = self.srb2_pdcp
+            srb_id = 2
+        elif self.srb1_pdcp is not None:
+            active_pdcp = self.srb1_pdcp
+            srb_id = 1
+        else:
+            raise ConnectionError(f"UE {self.ue_id}: Neither SRB1 nor SRB2 active")
 
         rrc_pdu = encode_ul_information_transfer(dedicated_nas_bytes=dedicated_nas)
-        pdcp_pdu = self.srb1_pdcp.send(rrc_pdu)
+        pdcp_pdu = active_pdcp.send(rrc_pdu)
         self.last_sent_pdcp_pdu = pdcp_pdu
 
         if self.air_client:
@@ -988,6 +1010,7 @@ class UeRrcConnController:
                 "ue_id": self.ue_id,
                 "pci": self.pci,
                 "c_rnti": self.c_rnti,
+                "srb_id": srb_id,
                 "channel": "nr-rrc.ul.dcch",
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
