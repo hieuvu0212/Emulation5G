@@ -132,7 +132,7 @@ class UeRrcConnController:
         self.rach_controller.on_other_message = self.handle_incoming_message
 
         # 5GMM Registration State (Task T1.2)
-        self.fgmm_state: str = "5GMM-DEREGISTERED"
+        self._fgmm_state: str = "5GMM-DEREGISTERED"
         self._t3510_timer_handle: Optional[Any] = None
         self.t3510_ms: int = 15000  # 15 s per TS 24.501 §10.2
         self.fiveg_guti: Optional[Dict[str, Any]] = None
@@ -231,6 +231,18 @@ class UeRrcConnController:
                 raw_hex=self.msg3_bytes.hex(),
             )
             self.trace_callback(ev_req)
+
+    @property
+    def fgmm_state(self) -> str:
+        if self.nas is not None:
+            return self.nas.state
+        return getattr(self, "_fgmm_state", "5GMM-DEREGISTERED")
+
+    @fgmm_state.setter
+    def fgmm_state(self, val: str) -> None:
+        self._fgmm_state = val
+        if self.nas is not None:
+            self.nas.state = val
 
     @property
     def last_registration_reject_cause(self) -> Optional[int]:

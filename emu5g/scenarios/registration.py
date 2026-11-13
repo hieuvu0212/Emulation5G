@@ -141,9 +141,10 @@ async def run_registration_scenario(
             u_id = str(cfg.get("ue_id", "1"))
             e_id = cfg.get("entity_id", f"ue_{u_id}")
             u_supi = cfg.get("supi", supi)
+            u_sub_path = cfg.get("subscribers_path", subscribers_path)
             u_air = AirClient(entity_id=e_id, entity_type="ue", air_port=air_port, pci=1, local_clock=clock)
-            u_usim = Usim(supi=u_supi, subscribers_path=subscribers_path)
             u_air.connect()
+            u_usim = Usim(supi=u_supi, subscribers_path=u_sub_path)
             u_rrc = UeRrcConnController(
                 ue_id=e_id,
                 clock=clock,
@@ -163,7 +164,12 @@ async def run_registration_scenario(
             async def _hooked_send_init(*args, **kwargs):
                 res = await orig_send_init(*args, **kwargs)
                 try:
-                    hk = hook_after_initial_ue()
+                    import inspect
+                    sig = inspect.signature(hook_after_initial_ue)
+                    if len(sig.parameters) > 0:
+                        hk = hook_after_initial_ue(ausf)
+                    else:
+                        hk = hook_after_initial_ue()
                     if asyncio.iscoroutine(hk):
                         await hk
                 except Exception as e:
@@ -172,9 +178,9 @@ async def run_registration_scenario(
 
             gnb_n2.send_initial_ue_message = _hooked_send_init
 
-        # Start all UE connections
-        for u_rrc in ue_rrcs:
-            u_rrc.start_connection()
+        # Start all UE connections with distinct preambles
+        for idx, u_rrc in enumerate(ue_rrcs):
+            u_rrc.start_connection(preamble_index=20 + idx)
 
         # 5. Wait for full Registration Complete or Rejection
         async def _wait_outcome():
