@@ -457,3 +457,197 @@ def test_6_t2_5a_integration_e2e_and_tshark(tmp_path):
         )
         band_out = r_bands.stdout.strip()
         assert "41" in band_out and "78" in band_out, f"Expected NR bands 41, 78 in tshark dissection, got '{band_out}'"
+
+
+
+# ---------------------------------------------------------------------------
+# Test 7: UE Capability RAT Filtering and Ordering (TS 38.331 §5.6.1.3 / Probe P214)
+# ---------------------------------------------------------------------------
+def test_7_ue_capability_rat_filtering_and_order():
+    """UE returns containers only for the requested RATs in requested order."""
+    from emu5g.ue.capability import build_ue_capability_containers
+    from emu5g.rrc.nr_rrc_dcch import (
+        encode_rrc_ue_capability_enquiry,
+        decode_rrc_ue_capability_enquiry,
+        decode_rrc_ue_capability_information,
+    )
+    from emu5g.ue.rrc_conn import UeRrcConnController
+    from emu5g.ue.usim import Usim
+
+    class DummyAir:
+        def __init__(self):
+            self.sock = object()
+            self.sent = []
+        def send(self, msg):
+            self.sent.append(msg)
+
+    clock = LocalClock()
+    evs = []
+    air = DummyAir()
+    ue = UeRrcConnController(
+        ue_id="ue_rat_test",
+        clock=clock,
+        usim=Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml"),
+        air_client=air,
+        trace_callback=evs.append,
+    )
+
+    # 1. Enquiry with rat_types=["nr"] -> UE returns only ["nr"] container (P214)
+    enq_nr = decode_rrc_ue_capability_enquiry(encode_rrc_ue_capability_enquiry(tx_id=1, rat_types=["nr"]))
+    ue._handle_ue_capability_enquiry(enq_nr)
+    info_ev = [e for e in evs if e.get("name") == "UECapabilityInformation"]
+    assert len(info_ev) == 1
+    dec_info = decode_rrc_ue_capability_information(bytes.fromhex(info_ev[0]["raw_hex"]))
+    rats = [c.get("rat-Type") for c in dec_info.get("containers", [])]
+    assert rats == ["nr"], f"Expected ['nr'], got {rats}"
+
+    # 2. Enquiry with rat_types=["eutra", "nr"] -> UE returns ["eutra", "nr"] in order
+    evs.clear()
+    enq_order = decode_rrc_ue_capability_enquiry(encode_rrc_ue_capability_enquiry(tx_id=2, rat_types=["eutra", "nr"]))
+    ue._handle_ue_capability_enquiry(enq_order)
+    info_ev = [e for e in evs if e.get("name") == "UECapabilityInformation"]
+    assert len(info_ev) == 1
+    dec_info = decode_rrc_ue_capability_information(bytes.fromhex(info_ev[0]["raw_hex"]))
+    rats = [c.get("rat-Type") for c in dec_info.get("containers", [])]
+    assert rats == ["eutra", "nr"], f"Expected ['eutra', 'nr'], got {rats}"
+
+
+# ---------------------------------------------------------------------------
+# Test 8: Unsolicited UECapabilityInformation Discarded (Probe P209b)
+# ---------------------------------------------------------------------------
+def test_8_unsolicited_capability_information_discarded():
+    """gNB drops UECapabilityInformation when no enquiry is pending or tx_id mismatches."""
+    from emu5g.rrc.nr_rrc_dcch import encode_rrc_ue_capability_information
+    clock = LocalClock()
+    sent_msgs = []
+
+    class MockAir:
+        def __init__(self):
+            self.sock = object()
+        def send(self, m):
+            sent_msgs.append(m)
+
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, air_client=MockAir(), require_ciphering=True)
+    c_rnti = 0x0061
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    ue_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    gnb.ue_contexts[c_rnti] = {
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "as_security_active": True,
+        "capability_enquiry_pending": False,  # Unsolicited!
+        "capability_enquiry_tx_id": 1,
+        "srb1_pdcp": gnb_pdcp,
+    }
+
+    raw_info = encode_rrc_ue_capability_information(tx_id=1, containers=[])
+    pdcp_pdu = ue_pdcp.send(raw_info)
+    res = gnb.handle_ul_dcch({
+        "msg_type": "UL_DCCH_MESSAGE",
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "pdcp_pdu": pdcp_pdu.hex(),
+    })
+    assert res is None, "gNB must discard unsolicited UECapabilityInformation"
+    assert "capability_completed" not in gnb.ue_contexts[c_rnti]
+
+    # Mismatched tx_id
+    gnb.ue_contexts[c_rnti]["capability_enquiry_pending"] = True
+    gnb.ue_contexts[c_rnti]["capability_enquiry_tx_id"] = 2
+    raw_info_tx1 = encode_rrc_ue_capability_information(tx_id=1, containers=[])
+    pdcp_pdu2 = ue_pdcp.send(raw_info_tx1)
+    res = gnb.handle_ul_dcch({
+        "msg_type": "UL_DCCH_MESSAGE",
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "pdcp_pdu": pdcp_pdu2.hex(),  # tx_id is 1 != 2
+    })
+    assert res is None, "gNB must discard UECapabilityInformation with mismatched tx_id"
+    assert "capability_completed" not in gnb.ue_contexts[c_rnti]
+
+
+# ---------------------------------------------------------------------------
+# Test 9: Mutation K3 - gNB Drops UECapabilityInformation Before AS SMC
+# ---------------------------------------------------------------------------
+def test_9_mutation_k3_gnb_drops_information_before_as_smc():
+    """Verify gNB drops UECapabilityInformation received before AS security is active (Mutation K3)."""
+    from emu5g.rrc.nr_rrc_dcch import encode_rrc_ue_capability_information
+    clock = LocalClock()
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, require_ciphering=True)
+    c_rnti = 0x0062
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    ue_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    gnb.ue_contexts[c_rnti] = {
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "as_security_active": False,  # Not active!
+        "capability_enquiry_pending": True,
+        "capability_enquiry_tx_id": 1,
+        "srb1_pdcp": gnb_pdcp,
+    }
+
+    raw_info = encode_rrc_ue_capability_information(tx_id=1, containers=[])
+    pdcp_pdu = ue_pdcp.send(raw_info)
+    res = gnb.handle_ul_dcch({
+        "msg_type": "UL_DCCH_MESSAGE",
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "pdcp_pdu": pdcp_pdu.hex(),
+    })
+    assert res is None, "gNB must discard UECapabilityInformation before AS security is active"
+    assert "capability_completed" not in gnb.ue_contexts[c_rnti]
+
+
+# ---------------------------------------------------------------------------
+# Test 10: Mutation K7 - gNB Drops ReconfigurationComplete When Not Pending
+# ---------------------------------------------------------------------------
+def test_10_mutation_k7_gnb_drops_reconfiguration_complete_when_not_pending():
+    """Verify gNB drops RRCReconfigurationComplete when reconfiguration is not pending (Mutation K7)."""
+    from emu5g.rrc.nr_rrc_dcch import encode_rrc_reconfiguration_complete
+    clock = LocalClock()
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, require_ciphering=True)
+    c_rnti = 0x0063
+    gnb_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    ue_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+    gnb.ue_contexts[c_rnti] = {
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "as_security_active": True,
+        "reconfiguration_pending": False,  # Not pending!
+        "reconfiguration_tx_id": 1,
+        "srb1_pdcp": gnb_pdcp,
+    }
+
+    raw_comp = encode_rrc_reconfiguration_complete(tx_id=1)
+    pdcp_pdu = ue_pdcp.send(raw_comp)
+    res = gnb.handle_ul_dcch({
+        "msg_type": "UL_DCCH_MESSAGE",
+        "c_rnti": c_rnti,
+        "ue_id": "ue1",
+        "pdcp_pdu": pdcp_pdu.hex(),
+    })
+    assert res is None, "gNB must discard RRCReconfigurationComplete when not pending"
+    assert "reconfiguration_completed" not in gnb.ue_contexts[c_rnti]
+
+
+# ---------------------------------------------------------------------------
+# Test 11: Capability Config Path Resolution and Error Tolerance (Probe P215)
+# ---------------------------------------------------------------------------
+def test_11_capability_config_path_resolution_and_error_tolerance(monkeypatch):
+    """Verify capability loading is robust to relative paths and working directory changes (P215)."""
+    import os
+    from emu5g.ue.capability import load_ue_capability_config, build_ue_capability_containers
+
+    # 1. Change cwd to review/ and verify loading still succeeds via package root resolution
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    review_dir = os.path.join(root, "review")
+    if os.path.isdir(review_dir):
+        monkeypatch.chdir(review_dir)
+        cfg = load_ue_capability_config("data/ue_capability.yaml")
+        assert "nr" in cfg
+        containers = build_ue_capability_containers(config_path="data/ue_capability.yaml")
+        assert len(containers) >= 1
+
+    # 2. Non-existent path returns empty containers without crashing
+    containers = build_ue_capability_containers(config_path="nonexistent_path_test.yaml")
+    assert containers == []
