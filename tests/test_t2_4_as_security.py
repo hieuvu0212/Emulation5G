@@ -1578,3 +1578,33 @@ def test_8_integration_dl_nas_before_ics_auto_ics_false():
             await udm.stop()
 
     asyncio.run(_run())
+
+
+def test_pdcp_entity_thread_safety_lock():
+    """Review 36 §5.1: Verify PdcpEntity has thread lock and safe concurrent send/receive."""
+    import threading
+    from emu5g.protocols.pdcp import PdcpEntity
+
+    pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+    assert hasattr(pdcp, "_lock")
+    assert isinstance(pdcp._lock, type(threading.RLock()))
+
+    # Concurrent sends do not corrupt COUNT or state
+    errors = []
+
+    def _worker():
+        try:
+            for _ in range(50):
+                pdcp.send(b"hello world")
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=_worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"Concurrent PDCP sends failed: {errors}"
+    assert pdcp.current_tx_count == 200
+

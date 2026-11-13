@@ -104,7 +104,7 @@ def test_2_two_ues_concurrent_registration_20_runs(tmp_path):
             res = await run_registration_scenario(
                 ue_configs=ue_configs,
                 subscribers_path=subscribers_copy,
-                timeout_s=15.0,
+                timeout_s=5.0,
             )
             assert res["status"] == "SUCCESS", f"Run {run_idx + 1} failed: {res.get('reject_cause')}"
 

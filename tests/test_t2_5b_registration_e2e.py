@@ -317,3 +317,48 @@ def test_3_e2e_registration_flow_timing_and_sequence(tmp_path):
             text=True,
         )
         assert r_reconf_comp.stdout.strip(), "tshark did not find nr-rrc.rrcReconfigurationComplete_element"
+
+
+def test_4_delayed_smc_ciphering_race_condition(tmp_path):
+    """Review 36 §5.1 / Probe P222: Verify that inserting delay during SMC transmission
+    does not cause DL ciphering race or PDCP integrity verification failures.
+    """
+    import emu5g.gnb.rrc_conn as GRC
+
+    pcap_path = str(tmp_path / "t2_5b_delayed_smc.pcapng")
+    o_enc = GRC.encode_rrc_security_mode_command
+    o_send = GRC.GnbRrcConnController._send_over_air
+
+    flag = {"smc": False}
+
+    def _enc_hook(*args, **kwargs):
+        flag["smc"] = True
+        return o_enc(*args, **kwargs)
+
+    def _send_hook(self_gnb, msg):
+        out = o_send(self_gnb, msg)
+        if flag["smc"]:
+            flag["smc"] = False
+            time.sleep(0.1)
+        return out
+
+    GRC.encode_rrc_security_mode_command = _enc_hook
+    GRC.GnbRrcConnController._send_over_air = _send_hook
+
+    try:
+        async def _test():
+            res = await run_registration_scenario(
+                pcapng_output_path=pcap_path,
+                timeout_s=6.0,
+            )
+            assert res["status"] == "SUCCESS", f"Expected SUCCESS, got {res.get('status')}"
+            ue = res["ue_rrc"]
+            assert ue.fgmm_state == "5GMM-REGISTERED"
+            assert ue.state == "RRC_CONNECTED"
+            assert getattr(ue, "integrity_failures", 0) == 0
+
+        asyncio.run(_test())
+    finally:
+        GRC.encode_rrc_security_mode_command = o_enc
+        GRC.GnbRrcConnController._send_over_air = o_send
+
