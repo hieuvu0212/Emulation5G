@@ -64,7 +64,7 @@ class GnbRrcConnController:
         require_ciphering: bool = True,
         integ_algos: Tuple[str, ...] = ("nia2",),
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
-        auto_capability_enquiry: bool = True,
+        auto_capability_enquiry: bool = False,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -443,6 +443,10 @@ class GnbRrcConnController:
         )
         pdcp_pdu = srb1_pdcp.send(smc_rrc)
 
+        # TS 38.331 §5.3.4.2: Enable DL ciphering on SRB1 immediately after generating SecurityModeCommand PDU
+        # (must activate before transmitting over air to prevent race with subsequent DL PDUs per Review 36 §5.1)
+        srb1_pdcp.tx_ciphering_enabled = True
+
         self._send_over_air({
             "msg_type": "DL_DCCH_MESSAGE",
             "ue_id": ctx.get("ue_id"),
@@ -451,9 +455,6 @@ class GnbRrcConnController:
             "channel": "nr-rrc.dl.dcch",
             "pdcp_pdu": pdcp_pdu.hex(),
         })
-
-        # TS 38.331 §5.3.4.2: Enable DL ciphering on SRB1 after sending SecurityModeCommand
-        srb1_pdcp.tx_ciphering_enabled = True
 
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:

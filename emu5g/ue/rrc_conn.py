@@ -750,6 +750,16 @@ class UeRrcConnController:
         # Transmit via SRB1 (integrity protected, NOT ciphered)
         pdcp_pdu = self.srb1_pdcp.send(complete_rrc) if self.srb1_pdcp else complete_rrc
 
+        # TS 38.331 §5.3.4.3: Activate ciphering (both TX and RX) immediately after generating Complete PDU,
+        # before transmitting over air to avoid race condition with gNB DL messages per Review 36 §5.1
+        if self.srb1_pdcp:
+            self.srb1_pdcp.ciphering_enabled = True
+            self.srb1_pdcp.tx_ciphering_enabled = True
+            self.srb1_pdcp.rx_ciphering_enabled = True
+
+        self.as_security_active = True
+        self.as_security_failed = False
+
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.air_client:
             self.air_client.send({
@@ -776,15 +786,6 @@ class UeRrcConnController:
                 plain_hex=complete_rrc.hex(),
             )
             self.trace_callback(ev)
-
-        # TS 38.331 §5.3.4.3: Activate ciphering (both TX and RX) after transmitting Complete
-        if self.srb1_pdcp:
-            self.srb1_pdcp.ciphering_enabled = True
-            self.srb1_pdcp.tx_ciphering_enabled = True
-            self.srb1_pdcp.rx_ciphering_enabled = True
-
-        self.as_security_active = True
-        self.as_security_failed = False
         logger.info(
             f"UE {self.ue_id}: Sent SecurityModeComplete (tx_id={tx_id}). "
             f"AS Security activated (ciph={ciph_algo}, integ={integ_algo})."
