@@ -419,6 +419,23 @@ class AmfN2Server:
 
             return None, None, None
 
+        elif msg_name == "UERadioCapabilityInfoIndication":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            cap = named_ies.get("ue_radio_capability")
+            if amf_ue_id in self.ue_contexts:
+                ctx = self.ue_contexts[amf_ue_id]
+                ctx.ue_radio_capability = cap
+                logger.info(
+                    f"AMF: Stored UERadioCapability for AMF-UE-NGAP-ID={amf_ue_id} "
+                    f"({len(cap) if cap else 0} bytes)"
+                )
+            else:
+                logger.warning(
+                    f"AMF: Received UERadioCapabilityInfoIndication for unknown AMF-UE-NGAP-ID={amf_ue_id}"
+                )
+            return None, None, None
+
         return None, None, None
 
     async def _handle_auth_response_and_smc(self, ctx: AmfUeContext, nas_pdu: bytes) -> None:

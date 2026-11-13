@@ -9,7 +9,7 @@ Thread-safe pycrate ASN.1 UPER codec with _ASN1_LOCK.
 
 import logging
 import threading
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from pycrate_asn1dir import RRCNR
 
@@ -463,4 +463,147 @@ def decode_rrc_security_mode_failure(raw_bytes: bytes) -> Dict[str, Any]:
     return {
         "message_type": "securityModeFailure",
         "tx_id": tx_id,
+    }
+
+
+
+def encode_rrc_ue_capability_enquiry(
+    tx_id: int = 1,
+    rat_types: Optional[List[str]] = None,
+) -> bytes:
+    """Encode UECapabilityEnquiry into DL-DCCH-Message UPER bytes (TS 38.331 ?6.2.2).
+    
+    Args:
+        tx_id: RRC transaction identifier (0..3).
+        rat_types: List of RAT-Types requested, default ["nr", "eutra-nr", "eutra"].
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+    if rat_types is None:
+        rat_types = ["nr", "eutra-nr", "eutra"]
+
+    req_list = [{"rat-Type": r} for r in rat_types]
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "ueCapabilityEnquiry",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "ueCapabilityEnquiry",
+                        {
+                            "ue-CapabilityRAT-RequestList": req_list,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(msg_dict)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_ue_capability_enquiry(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing UECapabilityEnquiry."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "ueCapabilityEnquiry":
+        raise ValueError(f"Expected ueCapabilityEnquiry, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+    req_list = []
+    if crit and crit[0] == "ueCapabilityEnquiry":
+        for item in crit[1].get("ue-CapabilityRAT-RequestList", []):
+            req_list.append(item.get("rat-Type"))
+
+    return {
+        "message_type": "ueCapabilityEnquiry",
+        "tx_id": tx_id,
+        "rat_types": req_list,
+    }
+
+
+def encode_rrc_ue_capability_information(
+    tx_id: int = 1,
+    containers: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Encode UECapabilityInformation into UL-DCCH-Message UPER bytes (TS 38.331 ?6.2.2).
+    
+    Args:
+        tx_id: RRC transaction identifier (0..3).
+        containers: List of dicts, each with 'rat-Type' (str) and 'ue-CapabilityRAT-Container' (bytes).
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+    if containers is None:
+        containers = []
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "ueCapabilityInformation",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "ueCapabilityInformation",
+                        {
+                            "ue-CapabilityRAT-ContainerList": containers,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_ue_capability_information(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing UECapabilityInformation."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit (64 KiB): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "ueCapabilityInformation":
+        raise ValueError(f"Expected ueCapabilityInformation, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+    container_list = []
+    if crit and crit[0] == "ueCapabilityInformation":
+        container_list = crit[1].get("ue-CapabilityRAT-ContainerList", [])
+
+    return {
+        "message_type": "ueCapabilityInformation",
+        "tx_id": tx_id,
+        "containers": container_list,
     }

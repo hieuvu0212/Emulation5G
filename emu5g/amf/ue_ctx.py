@@ -51,3 +51,4 @@ class AmfUeContext:
     smc_reject_cause: Optional[int] = None
     last_rx_ul_count: int = 0
     k_gnb: Optional[bytes] = None
+    ue_radio_capability: Optional[bytes] = None

@@ -14,7 +14,7 @@ import logging
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
-from pycrate_asn1dir import NGAP
+from pycrate_asn1dir import NGAP, RRCNR
 
 logger = logging.getLogger(__name__)
 
@@ -768,6 +768,8 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
                 named_ies["security_key"] = v
         elif ie_id == C.id_CoreNetworkAssistanceInformationForInactive.get_val():
             named_ies["core_network_assistance_info"] = v
+        elif ie_id == C.id_UERadioCapability.get_val():
+            named_ies["ue_radio_capability"] = bytes(v) if isinstance(v, (bytes, bytearray)) else v
 
     return {
         "msg_type": msg_type,
@@ -777,3 +779,67 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
         "ies": ies_by_id,
         "named_ies": named_ies,
     }
+
+
+
+def encode_ue_radio_access_capability_information(
+    containers: List[Dict[str, Any]],
+) -> bytes:
+    """Encode UERadioAccessCapabilityInformation UPER bytes (TS 38.331 ?6.2.2 / TS 38.413 ?9.3.1.74)."""
+    with _ASN1_LOCK:
+        cont_list_obj = RRCNR.NR_RRC_Definitions.UE_CapabilityRAT_ContainerList
+        cont_list_obj.set_val(containers)
+        cont_list_wire = cont_list_obj.to_uper()
+
+        internode = RRCNR.NR_InterNodeDefinitions.UERadioAccessCapabilityInformation
+        internode.set_val({
+            "criticalExtensions": (
+                "c1",
+                (
+                    "ueRadioAccessCapabilityInformation",
+                    {"ue-RadioAccessCapabilityInfo": cont_list_wire},
+                ),
+            )
+        })
+        return internode.to_uper()
+
+
+def encode_ue_radio_capability_info_indication(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    ue_radio_capability: bytes,
+) -> bytes:
+    """Encode NGAP UERadioCapabilityInfoIndication (TS 38.413 ?8.14.1, ?9.2.6.1)."""
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_UERadioCapability.get_val(),
+            "criticality": "ignore",
+            "value": ("UERadioCapability", ue_radio_capability),
+        },
+    ]
+
+    pdu_dict = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_UERadioCapabilityInfoIndication.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UERadioCapabilityInfoIndication",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()

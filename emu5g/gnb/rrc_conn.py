@@ -28,13 +28,16 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_setup,
 )
 from emu5g.crypto.kdf import derive_k_rrc_enc, derive_k_rrc_int
+from emu5g.ngap.codec import encode_ue_radio_access_capability_information
 from emu5g.rrc.nr_rrc_dcch import (
     decode_rrc_security_mode_complete,
     decode_rrc_security_mode_failure,
     decode_rrc_setup_complete,
+    decode_rrc_ue_capability_information,
     decode_ul_information_transfer,
     encode_dl_information_transfer,
     encode_rrc_security_mode_command,
+    encode_rrc_ue_capability_enquiry,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,6 +62,7 @@ class GnbRrcConnController:
         require_ciphering: bool = True,
         integ_algos: Tuple[str, ...] = ("nia2",),
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
+        auto_capability_enquiry: bool = True,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -116,6 +120,7 @@ class GnbRrcConnController:
         self.air_client = air_client
         self.bi = bi
         self.require_ciphering = require_ciphering
+        self.auto_capability_enquiry = auto_capability_enquiry
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
 
@@ -470,6 +475,70 @@ class GnbRrcConnController:
             f"(ciph={selected_ciph}, integ={selected_integ}). DL ciphering activated."
         )
 
+    def send_ue_capability_enquiry(
+        self,
+        c_rnti: int,
+        tx_id: int = 1,
+        rat_types: Optional[List[str]] = None,
+    ) -> bytes:
+        """Transmit UECapabilityEnquiry over SRB1 (DL-DCCH) (TS 38.331 §5.6.1).
+        
+        Requires AS security activation prior to transmission (§5.6.1.1).
+        """
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            raise KeyError(f"gNB {self.cell_id}: No UE context for C-RNTI=0x{c_rnti:04x}")
+
+        if not ctx.get("as_security_active"):
+            logger.error(
+                f"gNB {self.cell_id}: Cannot send UECapabilityEnquiry before AS security activation for C-RNTI 0x{c_rnti:04x}"
+            )
+            raise RuntimeError("Cannot send UECapabilityEnquiry before AS security activation")
+
+        srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
+        if not srb1_pdcp:
+            raise RuntimeError(f"gNB {self.cell_id}: Missing SRB1 PDCP entity for C-RNTI 0x{c_rnti:04x}")
+
+        if rat_types is None:
+            rat_types = ["nr", "eutra-nr", "eutra"]
+
+        enquiry_rrc = encode_rrc_ue_capability_enquiry(tx_id=tx_id, rat_types=rat_types)
+        pdcp_pdu = srb1_pdcp.send(enquiry_rrc)
+
+        ctx["capability_enquiry_pending"] = True
+        ctx["capability_enquiry_tx_id"] = tx_id
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst=f"UE#{c_rnti}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.dl.dcch",
+                name="UECapabilityEnquiry",
+                kind="msg",
+                raw_hex=enquiry_rrc.hex(),
+                plain_hex=enquiry_rrc.hex(),
+            )
+            self.trace_callback(ev)
+
+        logger.info(
+            f"gNB {self.cell_id}: Sent UECapabilityEnquiry to C-RNTI=0x{c_rnti:04x} (tx_id={tx_id}, rat_types={rat_types})"
+        )
+        return enquiry_rrc
+
     def handle_ul_dcch(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming UL-DCCH message (e.g. RRCSetupComplete) from UE over SRB1.
         
@@ -508,8 +577,8 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: Malformed PDCP PDU in UL-DCCH: {e}; discarding")
             return None
 
-        if len(pdcp_bytes) > 9000:
-            logger.warning(f"gNB {self.cell_id}: UL-DCCH PDCP PDU exceeds 9000 bytes; discarding")
+        if len(pdcp_bytes) > 65600:
+            logger.warning(f"gNB {self.cell_id}: UL-DCCH PDCP PDU exceeds 65600 bytes; discarding")
             return None
 
         rrc_bytes: Optional[bytes] = None
@@ -555,8 +624,8 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: Empty UL-DCCH payload from C-RNTI {c_rnti}; discarding")
             return None
 
-        if len(rrc_bytes) > 9000:
-            logger.warning(f"gNB {self.cell_id}: UL-DCCH RRC PDU exceeds 9000 bytes ({len(rrc_bytes)}); discarding")
+        if len(rrc_bytes) > 65536:
+            logger.warning(f"gNB {self.cell_id}: UL-DCCH RRC PDU exceeds 65536 bytes ({len(rrc_bytes)}); discarding")
             return None
 
         # 1. Try decoding as RRCSetupComplete
@@ -622,6 +691,8 @@ class GnbRrcConnController:
                 ctx["as_security_active"] = True
                 # TS 38.331 §5.3.4.3: Activate UL deciphering on SRB1 PDCP after verifying Complete
                 srb1_pdcp.rx_ciphering_enabled = True
+                if self.auto_capability_enquiry:
+                    self.send_ue_capability_enquiry(c_rnti)
                 return {
                     "status": "OK",
                     "c_rnti": c_rnti,
@@ -667,7 +738,56 @@ class GnbRrcConnController:
         except Exception:
             pass
 
-        # 4. Try decoding as ULInformationTransfer
+        # 4. Try decoding as UECapabilityInformation
+        try:
+            if len(rrc_bytes) > 65536:
+                logger.warning(
+                    f"gNB {self.cell_id}: UECapabilityInformation exceeds 64 KiB ({len(rrc_bytes)}); discarding"
+                )
+                return None
+            decoded_cap = decode_rrc_ue_capability_information(rrc_bytes)
+            if not ctx.get("as_security_active"):
+                logger.warning(
+                    f"gNB {self.cell_id}: Received UECapabilityInformation before AS security active; discarding"
+                )
+                return None
+            containers = decoded_cap.get("containers", [])
+            logger.info(
+                f"gNB {self.cell_id}: Received UECapabilityInformation from C-RNTI=0x{c_rnti:04x} with {len(containers)} containers"
+            )
+            internode_bytes = encode_ue_radio_access_capability_information(containers)
+            ctx["ue_radio_capability"] = internode_bytes
+            ctx["ue_capability_containers"] = containers
+            ctx["capability_completed"] = True
+            ctx["capability_enquiry_pending"] = False
+
+            if self.n2_client:
+                loop = getattr(self.n2_client, "_loop", None)
+                coro = self.n2_client.send_ue_radio_capability_info_indication(
+                    c_rnti=c_rnti,
+                    ue_radio_capability=internode_bytes,
+                )
+                if loop and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(coro, loop)
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(coro)
+                    except RuntimeError:
+                        logger.error(
+                            f"gNB {self.cell_id}: no running event loop for N2 UERadioCapabilityInfoIndication; dropping message"
+                        )
+                        coro.close()
+
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "message_type": "ueCapabilityInformation",
+                "containers": containers,
+            }
+        except Exception:
+            pass
+
+        # 5. Try decoding as ULInformationTransfer
         try:
             decoded_ul = decode_ul_information_transfer(rrc_bytes)
             dedicated_nas = decoded_ul.get("dedicated_nas_bytes", b"")

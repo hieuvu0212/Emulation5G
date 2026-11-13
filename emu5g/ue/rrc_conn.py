@@ -39,11 +39,14 @@ from emu5g.protocols.pdcp import PdcpIntegrityError
 from emu5g.rrc.nr_rrc_dcch import (
     decode_dl_information_transfer,
     decode_rrc_security_mode_command,
+    decode_rrc_ue_capability_enquiry,
     encode_rrc_security_mode_complete,
     encode_rrc_security_mode_failure,
     encode_rrc_setup_complete,
+    encode_rrc_ue_capability_information,
     encode_ul_information_transfer,
 )
+from emu5g.ue.capability import build_ue_capability_containers
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +79,10 @@ class UeRrcConnController:
         nas: Optional[Any] = None,
         air_client: Optional[AirClient] = None,
         require_ciphering: bool = False,
+        capability_config_path: str = "data/ue_capability.yaml",
     ):
         self.ue_id = ue_id
+        self.capability_config_path = capability_config_path
         self.require_ciphering = require_ciphering
         self.clock = clock
         self.pci = pci
@@ -308,6 +313,15 @@ class UeRrcConnController:
                     return
 
                 try:
+                    decoded_enquiry = decode_rrc_ue_capability_enquiry(rrc_bytes)
+                except Exception:
+                    decoded_enquiry = None
+
+                if decoded_enquiry is not None:
+                    self._handle_ue_capability_enquiry(decoded_enquiry)
+                    return
+
+                try:
                     decoded = decode_dl_information_transfer(rrc_bytes)
                     nas_bytes = decoded.get("dedicated_nas_bytes", b"")
                     if self.nas and nas_bytes:
@@ -333,6 +347,17 @@ class UeRrcConnController:
 
                 if decoded_smc is not None:
                     self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)
+                    return
+
+                try:
+                    decoded_enquiry = decode_rrc_ue_capability_enquiry(rrc_bytes)
+                except Exception:
+                    decoded_enquiry = None
+
+                if decoded_enquiry is not None:
+                    logger.warning(
+                        f"UE {self.ue_id}: Received UECapabilityEnquiry before AS security active; discarding"
+                    )
                     return
 
                 try:
@@ -735,6 +760,44 @@ class UeRrcConnController:
             f"UE {self.ue_id}: Sent SecurityModeComplete (tx_id={tx_id}). "
             f"AS Security activated (ciph={ciph_algo}, integ={integ_algo})."
         )
+
+    def _handle_ue_capability_enquiry(self, decoded_enquiry: Dict[str, Any]) -> None:
+        """Handle incoming UECapabilityEnquiry and respond with UECapabilityInformation (TS 38.331 §5.6.1)."""
+        tx_id = decoded_enquiry.get("tx_id", 1)
+        logger.info(f"UE {self.ue_id}: Handling UECapabilityEnquiry (tx_id={tx_id})")
+        config_path = getattr(self, "capability_config_path", "data/ue_capability.yaml")
+        containers = build_ue_capability_containers(config_path=config_path)
+        rrc_pdu = encode_rrc_ue_capability_information(tx_id=tx_id, containers=containers)
+
+        pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="UECapabilityInformation",
+                kind="msg",
+                raw_hex=rrc_pdu.hex(),
+                plain_hex=rrc_pdu.hex(),
+            )
+            self.trace_callback(ev)
+        logger.info(f"UE {self.ue_id}: Sent UECapabilityInformation (tx_id={tx_id}, {len(containers)} containers)")
 
     def _send_security_mode_failure(self, tx_id: int = 1) -> None:
         """Transmit RRC SecurityModeFailure unprotected (TS 38.331 §5.3.4.3)."""

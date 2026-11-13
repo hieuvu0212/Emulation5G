@@ -22,6 +22,7 @@ from emu5g.ngap.codec import (
     encode_initial_ue_message,
     encode_ng_setup_request,
     encode_uplink_nas_transport,
+    encode_ue_radio_capability_info_indication,
 )
 
 logger = logging.getLogger(__name__)
@@ -260,6 +261,27 @@ class GnbN2Client:
             mnc=self.mnc,
         )
         await self._send_pdu(pdu, "UplinkNASTransport")
+
+    async def send_ue_radio_capability_info_indication(
+        self,
+        c_rnti: int,
+        ue_radio_capability: bytes,
+    ) -> None:
+        """Transmit NGAP UERadioCapabilityInfoIndication to AMF."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
+        if ran_ue_id is None:
+            raise KeyError(f"No RAN-UE-NGAP-ID for C-RNTI 0x{c_rnti:04x}")
+
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id)
+        if amf_ue_id is None:
+            raise ValueError(f"Cannot send UERadioCapabilityInfoIndication: no AMF-UE-NGAP-ID learned for RAN-UE-NGAP-ID {ran_ue_id}")
+
+        pdu = encode_ue_radio_capability_info_indication(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+            ue_radio_capability=ue_radio_capability,
+        )
+        await self._send_pdu(pdu, "UERadioCapabilityInfoIndication")
 
     async def _send_pdu(self, pdu_bytes: bytes, name: str) -> None:
         """Send framed PDU over TCP and emit trace event with SCTP PPID 60."""
