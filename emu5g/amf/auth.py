@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import urllib.parse
 from binascii import hexlify, unhexlify
 from typing import Any, Callable, Dict, Optional, Tuple
 import uuid
@@ -165,34 +166,67 @@ class AmfAuthController:
         user_not_found = False
 
         for url in candidate_urls:
+            parsed = urllib.parse.urlparse(url)
+            dst_host = parsed.hostname or "127.0.0.8"
+            dst_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            dst_auth = f"{dst_host}:{dst_port}"
+            dst_ep = (dst_host, dst_port)
+
             conn = TracedConnector(
                 local_addr=("127.0.0.5", 0),
-                on_connect=lambda ep: self._emit_trace(
-                    wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", "127.0.0.8:80", body_bytes),
+                on_connect=(lambda ep, d_ep=dst_ep, d_auth=dst_auth: self._emit_trace(
+                    wire_req=format_http_request_bytes("POST", "/nausf-auth/v1/ue-authentications", d_auth, body_bytes),
                     name="POST ue-authentications",
                     src_ep=ep,
-                    dst_ep=("127.0.0.8", 80),
-                ) if self.trace_callback else None
+                    dst_ep=d_ep,
+                )) if self.trace_callback else None
             )
 
             try:
                 timeout_client = aiohttp.ClientTimeout(total=5.0)
-                async with aiohttp.ClientSession(connector=conn) as session:
-                    async with session.post(
-                        f"{url}/nausf-auth/v1/ue-authentications",
-                        json=req_body,
-                        timeout=timeout_client,
-                    ) as resp:
-                        if resp.status == 201:
-                            auth_data = await resp.json()
-                            break
-                        elif resp.status == 404:
-                            user_not_found = True
-                            logger.warning("AMF: AUSF/UDM returned 404 USER_NOT_FOUND for subscriber")
-                            break
-                        else:
-                            logger.error(f"AMF: AUSF at {url} returned status {resp.status} on ue-authentications")
-                            continue
+
+                async def _do_post(c=conn, target_url=url, to=timeout_client):
+                    async with aiohttp.ClientSession(connector=c) as session:
+                        async with session.post(
+                            f"{target_url}/nausf-auth/v1/ue-authentications",
+                            json=req_body,
+                            timeout=to,
+                        ) as resp:
+                            if resp.status == 201:
+                                return await resp.json(), False
+                            elif resp.status == 404:
+                                return None, True
+                            else:
+                                logger.error(f"AMF: AUSF at {target_url} returned status {resp.status} on ue-authentications")
+                                return None, False
+
+                post_task = asyncio.create_task(_do_post())
+                timer_handle = None
+                if self.clock:
+                    loop = asyncio.get_running_loop()
+                    timer_handle = self.clock.call_at(
+                        self.clock.now_ms() + 5000,
+                        lambda: loop.call_soon_threadsafe(post_task.cancel),
+                    )
+
+                try:
+                    data, not_found = await post_task
+                    if data:
+                        auth_data = data
+                        break
+                    if not_found:
+                        user_not_found = True
+                        logger.warning("AMF: AUSF/UDM returned 404 USER_NOT_FOUND for subscriber")
+                        break
+                finally:
+                    if timer_handle and self.clock:
+                        try:
+                            self.clock.cancel(timer_handle)
+                        except Exception:
+                            pass
+            except asyncio.CancelledError:
+                logger.warning(f"AMF: SBI request to {url} timed out in virtual time at {self.clock.now_ms() if self.clock else 0} ms")
+                continue
             except Exception as e:
                 logger.warning(f"AMF: Failed to contact AUSF at {url}: {e}")
                 continue
@@ -450,14 +484,20 @@ class AmfAuthController:
         # Confirm with AUSF
         confirm_body = {"resStar": res_star.hex()}
         confirm_body_bytes = json.dumps(confirm_body).encode("utf-8")
+        parsed_conf = urllib.parse.urlparse(self.ausf_url)
+        c_host = parsed_conf.hostname or "127.0.0.8"
+        c_port = parsed_conf.port or (443 if parsed_conf.scheme == "https" else 80)
+        c_auth = f"{c_host}:{c_port}"
+        c_ep = (c_host, c_port)
+
         conn = TracedConnector(
             local_addr=("127.0.0.5", 0),
-            on_connect=lambda ep: self._emit_trace(
-                wire_req=format_http_request_bytes("PUT", ctx.confirmation_url, "127.0.0.8:80", confirm_body_bytes),
+            on_connect=(lambda ep, d_ep=c_ep, d_auth=c_auth: self._emit_trace(
+                wire_req=format_http_request_bytes("PUT", ctx.confirmation_url, d_auth, confirm_body_bytes),
                 name="PUT 5g-aka-confirmation",
                 src_ep=ep,
-                dst_ep=("127.0.0.8", 80),
-            ) if self.trace_callback else None
+                dst_ep=d_ep,
+            )) if self.trace_callback else None
         )
 
         async with aiohttp.ClientSession(connector=conn) as session:
