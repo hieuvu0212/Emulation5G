@@ -6867,3 +6867,220 @@ Theo thứ tự, không amend:
 3. `docs: ho so nghiem thu Review 35`
 
 Sau mỗi task chạy `pytest tests` đầy đủ; đỏ thì sửa trước khi sang task kế. Hồ sơ chia theo task: file `emu5g/` theo từng commit, bảng mâu thuẫn và giả định (ghi chỗ dùng Phụ lục A), output nguyên văn 3 lần `pytest tests` và 3 lần `-m "not slow" -W error::RuntimeWarning`, output tshark từng task, ghi cả lần đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không sửa SPEC/PLAN/TASKS (cần thì đề xuất trong hồ sơ). Không push.
+
+
+---
+
+# Review 36 — Đợt Việc 0, T2.5a, T2.5b, T2.6 (commit d556172..18eb692)
+
+Ngày 2026-11-13. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 10 commit, không amend, không push. `git diff d556172 18eb692 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Các commit `test(...)` chỉ đổi `tests/`.
+- Thứ tự lệch Review 35 §6: sau commit `docs` (`718711d`, 10:07) còn `e4aea2b` test(amf) (10:14, nâng `timeout_s` của test 2 UE từ 5.0 lên 15.0) và `18eb692` docs (10:17, chỉ thêm mã commit vào bảng).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT (ghi chú)** | Mục 0 |
+| Liêm chính | **ĐẠT (ghi chú)** | Không thấy mã nhận diện probe. Ghi chú: kịch bản ép 2 UE dùng preamble khác nhau (`20 + idx`, commit `5d8be01`). Hồ sơ có nói ra, nhưng việc này che lỗi tranh chấp (5.2) |
+| Việc 0 (Review 35 §5.1) | **ĐẠT** | P206 đúng, P207/P208 ra `TypeError`. `t35` 7/8; J8 không áp được vì lớp lai đã bỏ (đúng yêu cầu) |
+| T2.5a | **CHƯA ĐẠT (trung bình)** | gNB nhận UECapabilityInformation không được hỏi, rồi gửi lại UERadioCapabilityInfoIndication và RRCReconfiguration (P209b). UE bỏ qua danh sách RAT được hỏi (P214). Thiếu test cho K3 |
+| T2.5b | **CHƯA ĐẠT (cao)** | Race SMC/mã hóa DL làm đăng ký treo khi máy bận (P222, mục 5.1). SRB2 lập ra nhưng không dùng (P210). T3550 hết hạn không gửi lại Accept (P211). AMF nhận Registration Complete khi chưa gửi Accept (P212) |
+| T2.6 | **CHƯA ĐẠT (cao)** | 2 UE cùng preamble: 0/10 thành công (P219). Timeout SBI là giờ thật (P213); test 6 không đi qua nhánh timeout. Test SUPI chỉ kiểm hàm che, không kiểm log (K16 lọt) |
+| T0.1–T2.4 | **ĐẠT** | `t31` 16/16, `t32` 12/12, `t33` 8/10 (sau khi đổi neo H9), `t34` 7/8 |
+| Test ổn định | **CHƯA ĐẠT** | Đỏ 4/6 lượt (mục 1) |
+| Hồ sơ | **CHƯA ĐẠT** | Ghi 3/3 + 3/3 xanh, không ghi lần đỏ dẫn tới `e4aea2b`. §3.6 không phải output tshark nguyên văn. Không có ảnh dashboard (T2.5b, "Xong là khi nào"). Ghi "APER" cho `UERadioAccessCapabilityInformation`, nhưng mã dùng UPER (mã đúng) |
+
+## 1. Lệnh chạy lại và kết quả
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=8            # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning   # 3 lần + 1 lần --tb=short
+review\.venv\Scripts\python.exe review\t36_probes.py --live --runs 30
+review\.venv\Scripts\python.exe review\t36_diag_2ue.py 40
+review\.venv\Scripts\python.exe review\t36_mutations.py; review\.venv\Scripts\python.exe review\t36_mutations.py K15 K19   # 2 lần
+review\.venv\Scripts\python.exe review\t35_mutations.py   # cùng t34, t33, t32, t31
+```
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 | 1 failed, 333 passed (115.38 s): `test_t2_6::test_2_two_ues_concurrent_registration_20_runs` |
+| Đầy đủ 2 | 334 passed (98.45 s) |
+| Đầy đủ 3 | 1 failed, 333 passed (111.55 s): `test_t2_6::test_2` |
+| Nhanh 1 | 2 failed, 329 passed: `test_t2_4::test_4_subsequent_ul_dcch_integrity_and_ciphering`, `test_t2_6::test_2` |
+| Nhanh 2 | 331 passed |
+| Nhanh 3 | 3 failed, 328 passed: `test_t0_2b::test_two_non_contending_ues_both_connected`, `test_t2_4::test_4`, `test_t2_5b::test_3_e2e_registration_flow_timing_and_sequence` |
+| Nhanh (--tb) | `test_t2_6::test_2`: `TimeoutError` ở `asyncio.wait_for(_wait_outcome(), timeout=15.0)` |
+
+- Chạy riêng `test_t2_4::test_4` 6 lần: 6/6 xanh. Chạy riêng kịch bản 2 UE 40 lần (`t36_diag_2ue.py`): 0 treo, trung vị 0.17 s.
+- Chạy chung các file `test_t2_*` 4 lần: 2 lần đỏ, kèm log `UE ue_1: PDCP integrity check failed outside SMC ... SRB1 (COUNT=3)`. COUNT 3 là bản tin DL thứ tư trên SRB1, tức UECapabilityEnquiry. Nguyên nhân ở 5.1.
+
+Script mới: `review/t36_probes.py` (P209–P222, `--live` để chạy kịch bản thật), `review/t36_diag_2ue.py`, `review/t36_mutations.py` (K1–K20). Đã đổi neo H9 trong `review/t33_mutations.py` cho mã UE mới. Output ở `review/out/r36_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **Việc 0:** generator cho đúng danh sách; set, bytes, phần tử `None` ra `TypeError`; `AlgorithmTypeError` đã bỏ.
+- **T2.5a:**
+  - Enquiry chỉ gửi sau AS SMC (K1 bắt); UE bỏ Enquiry trước AS SMC (K2 bắt).
+  - Giới hạn kích thước 64 KiB có tác dụng (K4 bắt).
+  - UERadioCapabilityInfoIndication tới AMF (K5 bắt). `UERadioAccessCapabilityInformation` mã hóa UPER, đúng TS 38.331.
+  - YAML có `supportedBandListNR` {41, 78}, `supportedBandListEUTRA` {1, 3, 8, 28}, tổ hợp b3 + n78.
+- **T2.5b:**
+  - Accept nằm trong NAS-PDU của ICS, chuyển bằng RRCReconfiguration (K6 bắt); ICS Response sau RRCReconfigurationComplete.
+  - P221, tshark giải Accept bản rõ: kết quả đăng ký 3GPP access, kiểu định danh 5G-GUTI, SST 1, T3512 đơn vị 10 phút giá trị 5 (50 phút). Test bắt T3512 sai (K10) và TMSI tuần tự (K9).
+  - pcapng toàn trình (có heuristic mac_nr_udp): 0 malformed, 0 expert warning, 0 gói về data.
+- **T2.6:**
+  - 404 → Reject #3 (K14 bắt); AUSF tắt → Reject #111 (K18 bắt).
+  - Chạy lại 5/5 dùng bản sao `subscribers.yaml`; file gốc không đổi.
+
+## 3. Probe mới `review/t36_probes.py`
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P209b UE gửi UECapabilityInformation không được hỏi, ngay sau Registration Complete | gNB nhận: 2 UERadioCapabilityInfoIndication, 2 RRCReconfiguration (Accept gửi lần hai) | gNB chỉ nhận Information khi có Enquiry đang chờ, đúng `rrc-TransactionIdentifier` |
+| P210 sau đăng ký: COUNT của SRB2 | UE SRB2 tx 0, gNB SRB2 rx chưa nhận gì; UE SRB1 tx 7 | Registration Complete đi SRB2. TS 38.331 §6.2.2, ULInformationTransfer: "SRB2 or SRB1 (only if SRB2 not established yet)" |
+| P211 UE mất Accept, T3550 = 300 ms | sau 4 s: 1 Accept, không gửi lại | TS 24.501 §5.5.1.2.8 a): T3550 hết hạn thì gửi lại Accept, tối đa 4 lần; lần thứ 5 thì bỏ thủ tục |
+| P212 `handle_registration_complete` khi chưa gửi Accept | `5GMM-REGISTERED` | bỏ qua: Complete chỉ hợp lệ khi đang chờ (T3550 chạy) |
+| P213 AUSF nhận kết nối nhưng không trả lời | Reject #111 sau 5.3 s giờ thật; giờ ảo vẫn 0 ms | timeout theo giờ ảo (hướng dẫn §0.6). `aiohttp.ClientTimeout(total=5.0)` là giờ thật |
+| P214 Enquiry chỉ hỏi `nr` | UE trả `['nr','eutra-nr','eutra']` | chỉ `['nr']` (TS 38.331 §5.6.1.3) |
+| P215 UE chạy ở thư mục khác | `FileNotFoundError` trong luồng nhận | đường dẫn tính theo gốc dự án, hoặc lỗi không làm chết xử lý |
+| P219 2 UE cùng preamble 20, 10 lần | 0/10; mỗi lần treo 15 s | 10/10. Chẩn đoán: UE1 thắng tranh chấp với C-RNTI 10, nhưng ngữ cảnh gNB ghi `ue_id 'ue_2'` (Msg3 sau ghi đè) nên gNB bỏ RRCSetupComplete của UE1 ("does not own C-RNTI 10"). UE2 nằm ở `BACKOFF` suốt 8 s, không gửi lại Msg1 |
+| P220 2 UE khác preamble, 30 lần | 30/30, trung vị 0.18 s, max 0.30 s | đúng khi máy rảnh |
+| P221 pcapng toàn trình | sạch; Accept giải đúng | đúng |
+| P222 chèn 0.1 s giữa lúc gNB gửi SMC và lúc bật mã hóa DL | treo; UE log `PDCP integrity check failed outside SMC ... (COUNT=3)` | SUCCESS (5.1) |
+
+## 4. Đột biến mới `review/t36_mutations.py`
+
+| Đột biến | Kết quả | Ghi chú |
+|---|---|---|
+| K1 gNB gửi Enquiry trước AS SMC | bắt | |
+| K2 UE trả Enquiry trước AS SMC | bắt | |
+| K3 gNB nhận Information trước AS SMC | **lọt** | thiếu test |
+| K4 bỏ giới hạn kích thước | bắt | |
+| K5 không gửi UERadioCapabilityInfoIndication | bắt | |
+| K6 RRCReconfiguration không mang NAS | bắt | |
+| K7 gNB nhận ReconfigurationComplete khi không chờ | **lọt** | thiếu test |
+| K8 UE nhận Accept bản rõ ở tầng RRC | lọt | tương đương: tầng NAS đã bỏ bản rõ khi có bảo mật |
+| K9 5G-TMSI tuần tự | bắt | |
+| K10 T3512 60 phút | bắt | |
+| K11 AMF không dừng T3550 khi nhận Complete | **lọt** | thiếu test |
+| K12 AMF không chuyển REGISTERED | bắt | |
+| K13 UE NAS không đặt REGISTERED | lọt | tương đương: callback `_on_registered` đặt lại qua setter |
+| K14 404 thành #111 | bắt | |
+| K15 AMF không thử AUSF dự phòng | **lọt** | lần chạy đầu "bắt" là do test đỏ ngẫu nhiên; chạy lại 2 lần đều lọt |
+| K16 UDM log SUPI đầy đủ | **lọt** | test 4 chỉ kiểm hàm `mask_supi` |
+| K17 SRB2 BEARER 2 | bắt | |
+| K18 UE bỏ cause của Reject | bắt | |
+| K19 timeout SBI 60 s | **lọt** | như K15; test 6 tắt AUSF (kết nối bị từ chối ngay), không đi qua nhánh timeout |
+| K20 UE không lập SRB2 | bắt | |
+
+Test bắt 12/20. Trên đột biến thật (bỏ K8, K13): 12/18.
+
+## 5. Phải sửa (xếp theo mức nặng)
+
+### 5.1 Race giữa gửi SMC và bật mã hóa DL làm đăng ký treo (Cao)
+
+- **Vấn đề.**
+  - `handle_initial_context_setup_request` gửi SMC qua Air rồi mới đặt `srb1_pdcp.tx_ciphering_enabled = True`.
+  - T2.5a cho gNB tự gửi Enquiry ngay khi nhận SecurityModeComplete trên luồng Air. Nếu luồng N2 bị chen ngang giữa hai dòng trên, Enquiry đi ra chưa mã hóa, trong khi UE đã bật giải mã. UE kiểm toàn vẹn ở COUNT 3 sai, và đăng ký treo.
+  - P222 tái hiện chắc chắn. Đây là nguồn đỏ chập chờn của `test_t2_6::test_2`, `test_t2_4::test_4`, `test_t2_5b::test_3`.
+  - `auto_capability_enquiry=True` là mặc định của `GnbRrcConnController`, nên mọi test T2.4 cũ cũng nhận thêm Enquiry/Information.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py`, `tests/test_t2_5b_registration_e2e.py` (hoặc `test_t2_4`).
+- **Cách code.**
+  - Mọi thay đổi trạng thái do một bản tin gây ra phải xong trước khi bản tin rời gNB. Ở đây: bật `tx_ciphering_enabled` ngay sau `srb1_pdcp.send(smc_rrc)`, trước `_send_over_air`.
+  - Rà các chỗ cùng kiểu: UE bật mã hóa sau khi gửi SecurityModeComplete; gNB đặt `reconfiguration_pending` sau khi gửi.
+  - PdcpEntity được gọi từ luồng Air và luồng N2: thêm khóa quanh `send`/`receive`.
+  - Mặc định `auto_capability_enquiry=False`; kịch bản T2.5b bật tường minh.
+- **Bẫy bảo mật.** Không được tắt kiểm toàn vẹn hay cho UE nhận bản không mã hóa để "chữa".
+- **Bẫy dữ liệu và lỗi.** Sửa gốc, không nâng timeout của test.
+- **Cách test.** Test tích hợp chèn trễ sau `_send_over_air` của SMC (như P222) vẫn phải SUCCESS. `pytest tests` đầy đủ 3 lần và nhanh 3 lần đều xanh.
+- **Xong là khi nào.** P222 ra SUCCESS; 6/6 lượt pytest xanh; `timeout_s` của `test_t2_6::test_2` trả về 5.0.
+
+### 5.2 Hai UE tranh chấp cùng preamble không đăng ký được (Cao)
+
+- **Vấn đề.**
+  - P219: 0/10. gNB tạo ngữ cảnh theo TC-RNTI cho Msg3 tới sau, ghi đè `ue_id` của Msg3 tới trước, nhưng Msg4 lại xác nhận UE kia.
+  - UE thua ở `BACKOFF` không gửi lại Msg1. Lưu ý kịch bản chạy `LocalClock` không có collector: giờ ảo đứng ở 0 cho tới khi chuyển chế độ dự phòng.
+  - Kịch bản ép `preamble_index=20 + idx` nên test không bao giờ gặp tranh chấp. TS 38.321 §5.1.2: UE chọn preamble ngẫu nhiên.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py` (Msg3/Msg4, ngữ cảnh theo TC-RNTI), `emu5g/ue/rrc_conn.py` hoặc `emu5g/ue/idle.py` (thử lại sau backoff), `emu5g/scenarios/registration.py`, `tests/test_t2_6_edge_cases.py`.
+- **Cách code.**
+  - Với mỗi TC-RNTI, gNB nhận Msg3 đầu tiên giải được, giữ CCCH SDU đó làm UE Contention Resolution Identity, và gắn ngữ cảnh với chính thực thể gửi Msg3 ấy. Msg3 sau trên cùng TC-RNTI thì bỏ, không ghi đè.
+  - UE thua: backoff hết hạn thì chọn lại preamble và gửi lại Msg1, kể cả khi đồng hồ chạy ở chế độ dự phòng.
+  - Kịch bản chọn preamble ngẫu nhiên bằng `secrets` (cho phép bơm seed khi test), không gán cố định theo thứ tự UE.
+- **Bẫy bảo mật.** UE thua không được nhận DL-DCCH của UE thắng.
+- **Bẫy dữ liệu và lỗi.** Test phải ép cùng preamble cho cả 2 UE.
+- **Cách test.** 2 UE cùng preamble × 20 lần đều SUCCESS, ID rời nhau; P219.
+- **Xong là khi nào.** P219 10/10; test mới xanh.
+
+### 5.3 SRB2 lập ra nhưng không dùng (Trung bình)
+
+- **Vấn đề.** P210: sau RRCReconfiguration, Registration Complete vẫn đi SRB1. Bản tin Air không mang số SRB, nên gNB không chọn được PDCP SRB2.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `emu5g/gnb/rrc_conn.py`, `emu5g/radio/air.py` nếu cần thêm trường, test T2.5b.
+- **Cách code.** Thêm trường `srb_id` (hoặc LCID) vào bản tin DL/UL-DCCH trên Air. ULInformationTransfer và DLInformationTransfer dùng SRB2 khi đã lập (TS 38.331 §6.2.2), SRB1 khi chưa. RRC thường (Reconfiguration, Capability, SMC) vẫn đi SRB1.
+- **Bẫy bảo mật.** SRB2 dùng BEARER 1, COUNT riêng; không dùng chung COUNT với SRB1.
+- **Bẫy dữ liệu và lỗi.** Bên nhận phải kiểm `srb_id` có PDCP tương ứng; không có thì bỏ, ghi WARNING.
+- **Cách test.** Sau đăng ký: UE SRB2 tx COUNT ≥ 1, gNB SRB2 rx ≥ 0; SRB1 không tăng vì Registration Complete. tshark vẫn sạch.
+- **Xong là khi nào.** P210 đúng.
+
+### 5.4 Thủ tục đăng ký phía AMF (Trung bình)
+
+- **Vấn đề.** P211: T3550 hết hạn chỉ ghi log. P212: Registration Complete được nhận khi không chờ.
+- **File cần sửa.** `emu5g/amf/registration.py`, `emu5g/amf/n2.py`, `tests/test_t2_5b_registration_e2e.py`.
+- **Cách code.**
+  - T3550 hết hạn: gửi lại Accept (DownlinkNASTransport, đã bảo vệ, cùng 5G-GUTI), khởi lại T3550. Lần hết hạn thứ 5 thì bỏ thủ tục (TS 24.501 §5.5.1.2.8 a).
+  - Chỉ nhận Registration Complete khi T3550 đang chạy cho UE đó; ngoài ra bỏ, ghi WARNING.
+- **Bẫy dữ liệu và lỗi.** T3550 theo giờ ảo; test đẩy giờ ảo, không ngủ giờ thật.
+- **Cách test.** UE bỏ Accept → AMF gửi lại đúng 4 lần rồi dừng. Complete không có Accept → trạng thái không đổi. Đột biến K11 phải bị bắt.
+- **Xong là khi nào.** P211, P212 đúng; K11 bắt.
+
+### 5.5 Năng lực UE (Trung bình)
+
+- **Vấn đề.** P209b: gNB nhận Information không được hỏi, gửi lại NGAP và RRCReconfiguration. P214: UE bỏ qua danh sách RAT. P215: đường dẫn YAML tương đối.
+- **File cần sửa.** `emu5g/gnb/rrc_conn.py`, `emu5g/ue/rrc_conn.py`, `emu5g/ue/capability.py`, `tests/test_t2_5a_ue_capability.py`.
+- **Cách code.**
+  - gNB chỉ nhận Information khi `capability_enquiry_pending` và `rrc-TransactionIdentifier` khớp; xong thì xóa cờ. RRCReconfiguration mang Accept chỉ gửi một lần.
+  - UE chỉ đưa container cho RAT được hỏi, theo thứ tự hỏi.
+  - Đường dẫn mặc định tính từ gốc gói (`pathlib.Path(__file__)`); lỗi đọc file thì ghi ERROR, không làm chết luồng nhận.
+- **Cách test.** Information không được hỏi → không có NGAP/RRCReconfiguration thứ hai. Enquiry `['nr']` → 1 container. K3, K7 phải bị bắt.
+- **Xong là khi nào.** P209b, P214, P215 đúng; K3, K7 bắt.
+
+### 5.6 Ca biên T2.6 và test (Thấp)
+
+- **Vấn đề.**
+  - P213: timeout SBI là giờ thật.
+  - Test 6 tắt AUSF (kết nối bị từ chối), không đi qua nhánh timeout. Test 6 kiểm "AMF còn sống" sau khi kịch bản đã `amf.stop()`.
+  - Test 3 đo "≤ 5 s giờ ảo" bằng giờ thật.
+  - Test 4 không kiểm log (K16). AUSF dự phòng không có test (K15). Trace của AUSF dự phòng vẫn ghi đích `127.0.0.8:80`.
+- **Cách code.** Timeout SBI tính bằng `LocalClock.call_at` (hủy request khi hết giờ ảo), kèm giới hạn giờ thật lớn chống treo. Trace ghi đúng đích của URL đang gọi.
+- **Cách test.**
+  - AUSF nhận kết nối nhưng không trả lời (như P213) → Reject #111 khi giờ ảo qua 5000 ms.
+  - Sau Reject, cùng AMF đó phục vụ thêm một UE đăng ký thành công, trong cùng một lần chạy.
+  - `caplog` không chứa SUPI đầy đủ.
+  - AUSF chính chết, dự phòng sống → SUCCESS.
+- **Xong là khi nào.** K15, K16, K19 bắt.
+
+### 5.7 Hồ sơ (bắt buộc)
+
+- Dán mọi lượt pytest, cả lượt đỏ. Không viết hồ sơ trước rồi sửa test sau.
+- Output tshark nguyên văn (lệnh + stdout), không phải bảng tóm tắt.
+- Ảnh dashboard T0.3b vẽ toàn trình đăng ký (yêu cầu của T2.5b).
+- Danh sách tên bản tin theo `seq` có cả bước SBI và số bước TS 23.502 §4.2.2.2.2 (hướng dẫn T2.5b).
+
+## 6. Đợt việc kế tiếp
+
+Không mở task mới: 5.1 và 5.2 là nền cho Story 3. Đợt này vẫn dài (7 mục). Commit theo thứ tự, không amend:
+1. `fix(rrc): bat ma hoa DL truoc khi SMC roi gNB, khoa PDCP` (5.1)
+2. `fix(rach): gNB giu Msg3 dau tien moi TC-RNTI, UE thua thu lai` (5.2)
+3. `fix(rrc): NAS di SRB2 sau khi lap` (5.3)
+4. `fix(amf): T3550 gui lai Accept, chi nhan Complete khi cho` (5.4)
+5. `fix(rrc): nang luc UE chi khi duoc hoi, dung RAT duoc hoi` (5.5)
+6. `fix(amf): timeout SBI gio ao, trace dung dich` (5.6)
+7. Với mỗi mục trên: một commit `test(...)` riêng ngay sau, chỉ đổi `tests/`
+8. `docs: ho so nghiem thu Review 36`
+
+Hồ sơ theo 5.7. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.

@@ -31,11 +31,11 @@ MUTS = [
  ("H8b như H8, chỉ chạy test_8 (DL NAS trước ICS qua Air)", (T24[0] + "::test_8_integration_dl_nas_before_ics_auto_ics_false",),
   [(UR, "self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)" + NL + S20 + "return" + NL,
         "self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)" + NL + S20 + "return" + NL + S16 + "return" + NL)]),
- ("H9 UE bỏ DL NAS sau NAS SMC, trước AS SMC (chỉ test_8)", (T24[0] + "::test_8_integration_dl_nas_before_ics_auto_ics_false",),
-  [(UR, "self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)" + NL + S20 + "return" + NL + NL
+ ("H9 UE bỏ DL NAS sau NAS SMC, trước AS SMC (chỉ test_8; neo đổi ở Review 36)", (T24[0] + "::test_8_integration_dl_nas_before_ics_auto_ics_false",),
+  [(UR, "before AS security active; discarding\"" + NL + S20 + ")" + NL + S20 + "return" + NL + NL
         + S16 + "try:" + NL + S20 + "decoded = decode_dl_information_transfer(rrc_bytes)" + NL
         + S20 + 'nas_bytes = decoded.get("dedicated_nas_bytes", b"")' + NL + S20 + "if self.nas and nas_bytes:",
-        "self._handle_security_mode_command(decoded_smc, pdcp_bytes, rrc_bytes)" + NL + S20 + "return" + NL + NL
+        "before AS security active; discarding\"" + NL + S20 + ")" + NL + S20 + "return" + NL + NL
         + S16 + "try:" + NL + S20 + "decoded = decode_dl_information_transfer(rrc_bytes)" + NL
         + S20 + 'nas_bytes = decoded.get("dedicated_nas_bytes", b"")' + NL
         + S20 + "if self.nas and nas_bytes and not getattr(self.nas, 'nas_security_active', False):")]),
