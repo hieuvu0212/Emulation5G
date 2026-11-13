@@ -40,11 +40,6 @@ from emu5g.rrc.nr_rrc_dcch import (
 logger = logging.getLogger(__name__)
 
 
-class AlgorithmTypeError(TypeError, ValueError):
-    """Raised when an algorithm configuration argument has invalid type (e.g. str instead of tuple/list)."""
-    pass
-
-
 class GnbRrcConnController:
     """Manages gNodeB RRC setup, contention resolution, and UE context storage."""
 
@@ -66,9 +61,31 @@ class GnbRrcConnController:
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
     ):
         if isinstance(integ_algos, str):
-            raise AlgorithmTypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
+            raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
         if isinstance(ciph_algos, str):
-            raise AlgorithmTypeError(f"ciph_algos must be a sequence of algorithm names, got str '{ciph_algos}'")
+            raise TypeError(f"ciph_algos must be a sequence of algorithm names, got str '{ciph_algos}'")
+
+        if isinstance(integ_algos, (set, frozenset)):
+            raise TypeError("integ_algos cannot be a set or frozenset (order defines priority)")
+        if isinstance(ciph_algos, (set, frozenset)):
+            raise TypeError("ciph_algos cannot be a set or frozenset (order defines priority)")
+
+        try:
+            integ_algos = tuple(integ_algos)
+        except TypeError as e:
+            raise TypeError(f"integ_algos must be iterable, got {type(integ_algos).__name__}") from e
+
+        try:
+            ciph_algos = tuple(ciph_algos)
+        except TypeError as e:
+            raise TypeError(f"ciph_algos must be iterable, got {type(ciph_algos).__name__}") from e
+
+        for a in integ_algos:
+            if not isinstance(a, str):
+                raise TypeError(f"integ_algos elements must be str, got {type(a).__name__} ({a})")
+        for a in ciph_algos:
+            if not isinstance(a, str):
+                raise TypeError(f"ciph_algos elements must be str, got {type(a).__name__} ({a})")
 
         if not integ_algos:
             raise ValueError("integ_algos cannot be empty")

@@ -1127,6 +1127,20 @@ def test_5_negative_security_boundaries_and_error_handling():
     gnb_valid_nea0 = GnbRrcConnController(require_ciphering=False, ciph_algos=("nea0",))
     assert gnb_valid_nea0.configured_ciph_algos == ["nea0"]
 
+    # 18. Review 35 ?5.1: normalization and validation of algorithm sequences
+    with pytest.raises(TypeError, match="set or frozenset"):
+        GnbRrcConnController(ciph_algos={"nea2", "nea0"})
+    with pytest.raises(TypeError, match="set or frozenset"):
+        GnbRrcConnController(integ_algos={"nia2"})
+    with pytest.raises(TypeError, match="elements must be str"):
+        GnbRrcConnController(ciph_algos=b"nea2")
+    with pytest.raises(TypeError, match="elements must be str"):
+        GnbRrcConnController(ciph_algos=("nea2", None))
+    # generator is consumed into tuple once and configured successfully
+    gnb_gen = GnbRrcConnController(ciph_algos=(a for a in ("nea2", "nea0")), integ_algos=(a for a in ("nia2",)))
+    assert gnb_gen.configured_ciph_algos == ["nea2", "nea0"]
+    assert gnb_gen.configured_integ_algos == ["nia2"]
+
 
 # ---------------------------------------------------------------------------
 # Test 6: Post-SMC DL ciphering (F1), ICS NAS-PDU retention (F11), and non-zero UL COUNT K_gNB derivation (F15)
