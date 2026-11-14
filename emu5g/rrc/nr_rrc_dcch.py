@@ -619,6 +619,7 @@ def encode_rrc_reconfiguration(
     qfi_list: Optional[List[int]] = None,
     drb_to_release_list: Optional[List[int]] = None,
     meas_config: Optional[Dict[str, Any]] = None,
+    reconfiguration_with_sync: Optional[Dict[str, Any]] = None,
 ) -> bytes:
     """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
     
@@ -674,10 +675,33 @@ def encode_rrc_reconfiguration(
     if meas_config is not None:
         rrc_ies["measConfig"] = meas_config
 
+    nce: Dict[str, Any] = {}
     if dedicated_nas_list:
-        rrc_ies["nonCriticalExtension"] = {
-            "dedicatedNAS-MessageList": dedicated_nas_list
-        }
+        nce["dedicatedNAS-MessageList"] = dedicated_nas_list
+
+    if reconfiguration_with_sync:
+        cgc = NR.CellGroupConfig
+        target_pci = reconfiguration_with_sync.get("target_pci", 1)
+        new_c_rnti = reconfiguration_with_sync.get("new_c_rnti", 0x4602)
+        t304 = reconfiguration_with_sync.get("t304", "ms1000")
+        cgc.set_val({
+            "cellGroupId": 0,
+            "spCellConfig": {
+                "reconfigurationWithSync": {
+                    "spCellConfigCommon": {
+                        "physCellId": target_pci,
+                        "dmrs-TypeA-Position": "pos2",
+                        "ss-PBCH-BlockPower": -60,
+                    },
+                    "newUE-Identity": new_c_rnti,
+                    "t304": t304,
+                }
+            }
+        })
+        nce["masterCellGroup"] = cgc.to_uper()
+
+    if nce:
+        rrc_ies["nonCriticalExtension"] = nce
 
     val = {
         "message": (
@@ -742,9 +766,27 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
             drbs_to_release = list(rbc.get("drb-ToReleaseList", []))
         if "measConfig" in crit_dict:
             meas_config = crit_dict["measConfig"]
+        reconfig_sync = None
         if "nonCriticalExtension" in crit_dict:
             nce = crit_dict["nonCriticalExtension"]
             nas_list = nce.get("dedicatedNAS-MessageList", [])
+            mcg = nce.get("masterCellGroup")
+            if mcg:
+                if isinstance(mcg, tuple) and mcg[0] == "CellGroupConfig":
+                    cgc_dict = mcg[1]
+                elif isinstance(mcg, (bytes, bytearray)):
+                    cgc_obj = NR.CellGroupConfig
+                    cgc_obj.from_uper(mcg)
+                    cgc_dict = cgc_obj.get_val()
+                else:
+                    cgc_dict = {}
+                sync_val = cgc_dict.get("spCellConfig", {}).get("reconfigurationWithSync", {})
+                if sync_val:
+                    reconfig_sync = {
+                        "target_pci": sync_val.get("spCellConfigCommon", {}).get("physCellId"),
+                        "new_c_rnti": sync_val.get("newUE-Identity"),
+                        "t304": sync_val.get("t304"),
+                    }
 
     return {
         "message_type": "rrcReconfiguration",
@@ -755,6 +797,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
         "sdap_configs": sdap_configs,
         "dedicated_nas_list": nas_list,
         "meas_config": meas_config,
+        "reconfiguration_with_sync": reconfig_sync,
     }
 
 

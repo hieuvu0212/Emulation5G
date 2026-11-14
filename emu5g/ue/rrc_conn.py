@@ -967,6 +967,53 @@ class UeRrcConnController:
             self.meas_config = decoded["meas_config"]
             logger.info(f"UE {self.ue_id}: Stored meas_config from RRCReconfiguration")
 
+        # 0. Check for Handover (reconfigurationWithSync) per TS 38.331 §5.3.5.3
+        sync_cfg = decoded.get("reconfiguration_with_sync")
+        if sync_cfg:
+            target_pci = sync_cfg.get("target_pci", self.pci)
+            new_c_rnti = sync_cfg.get("new_c_rnti", self.c_rnti)
+            logger.info(
+                f"UE {self.ue_id}: Executing Handover to target PCI={target_pci}, new C-RNTI=0x{new_c_rnti:04x}"
+            )
+            old_k_gnb = getattr(self, "k_gnb", None)
+            if old_k_gnb is None and getattr(self, "nas", None):
+                old_k_gnb = getattr(self.nas, "k_gnb", None)
+
+            if old_k_gnb:
+                nr_arfcn = getattr(self, "nr_arfcn", 600000)
+                k_gnb_star = derive_k_gnb_star(old_k_gnb, target_pci, nr_arfcn)
+                self.k_gnb = k_gnb_star
+                self.k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
+                self.k_rrc_int = derive_k_rrc_int(k_gnb_star, 2)
+                self.k_up_enc = derive_k_up_enc(k_gnb_star, 2)
+                self.k_up_int = derive_k_up_int(k_gnb_star, 2)
+                logger.info(f"UE {self.ue_id}: Derived target K_gNB* and new AS keys for PCI={target_pci}")
+
+            self.pci = target_pci
+            self.c_rnti = new_c_rnti
+            self.tc_rnti = new_c_rnti
+
+            # Re-initialize SRB1 with new security keys
+            self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+            self.srb1_pdcp.set_security(
+                key_int=self.k_rrc_int,
+                key_enc=self.k_rrc_enc,
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            self.as_security_active = True
+
+            if getattr(self, "pdu_manager", None):
+                self.pdu_manager.configure_drb1(pdu_session_id=1, drb_id=1, k_gnb=self.k_gnb)
+
+            if getattr(self, "on_handover_complete", None):
+                try:
+                    self.on_handover_complete(target_pci, new_c_rnti)
+                except Exception:
+                    pass
+
         # 1. Setup SRB2 if requested
         if 2 in srb_ids and getattr(self, "srb2_pdcp", None) is None:
             self.srb2_pdcp = PdcpEntity(rb_id=2, is_srb=True, entity_side="ue")

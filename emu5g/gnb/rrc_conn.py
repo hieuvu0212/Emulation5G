@@ -45,7 +45,21 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_setup,
 )
 from emu5g.crypto.kdf import derive_k_rrc_enc, derive_k_rrc_int, derive_k_up_enc, derive_k_up_int
-from emu5g.ngap.codec import encode_ue_radio_access_capability_information
+from emu5g.ngap.codec import (
+    encode_ue_radio_access_capability_information,
+    encode_path_switch_request,
+    decode_path_switch_request_ack,
+)
+from emu5g.xnap.codec import (
+    encode_handover_request,
+    decode_handover_request,
+    encode_handover_request_ack,
+    decode_handover_request_ack,
+    encode_sn_status_transfer,
+    decode_sn_status_transfer,
+    encode_ue_context_release,
+    decode_ue_context_release,
+)
 from emu5g.rrc.nr_rrc_dcch import (
     decode_rrc_security_mode_complete,
     decode_rrc_security_mode_failure,
@@ -157,6 +171,9 @@ class GnbRrcConnController:
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.measurement_reports: List[Dict[str, Any]] = []
+        self.xn_peers: Dict[int, Any] = {}
+        self.handover_history: List[Dict[str, Any]] = []
+        self.amf_handler: Optional[Callable[[bytes], Optional[bytes]]] = None
         self.inactive_ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
         self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
@@ -1175,10 +1192,19 @@ class GnbRrcConnController:
         # 5. Try decoding as RRCReconfigurationComplete
         try:
             decoded_reconf_comp = decode_rrc_reconfiguration_complete(rrc_bytes)
-            if ctx.get("reconfiguration_pending") and decoded_reconf_comp.get("tx_id") == ctx.get("reconfiguration_tx_id", 1):
+            is_ho_prep = ctx.get("handover_state") == "PREPARED"
+            if (ctx.get("reconfiguration_pending") and decoded_reconf_comp.get("tx_id") == ctx.get("reconfiguration_tx_id", 1)) or is_ho_prep:
                 logger.info(f"gNB {self.cell_id}: Received RRCReconfigurationComplete from C-RNTI=0x{c_rnti:04x}")
                 ctx["reconfiguration_pending"] = False
                 ctx["reconfiguration_completed"] = True
+
+                if is_ho_prep:
+                    ctx["handover_state"] = "COMPLETED"
+                    logger.info(f"gNB {self.cell_id}: Handover completed for C-RNTI=0x{c_rnti:04x}")
+                    buffered = ctx.pop("forwarded_dl_packets", [])
+                    for pkt in buffered:
+                        self._send_dl_data_to_ue(c_rnti, pkt)
+                    self.initiate_path_switch(c_rnti)
 
                 # TS 38.413 §8.3.1.2: Transmit InitialContextSetupResponse to AMF
                 if self.n2_client:
@@ -1379,3 +1405,365 @@ class GnbRrcConnController:
                 c_rnti=c_rnti,
                 cause=("radioNetwork", "user-inactivity"),
             )
+
+    def register_xn_peer(self, peer_pci: int, peer_controller: Any) -> None:
+        """Register a peer gNB for Xn communication."""
+        self.xn_peers[peer_pci] = peer_controller
+
+    def initiate_xn_handover(
+        self,
+        source_c_rnti: int,
+        target_pci: int,
+        target_controller: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Source gNB initiates Direct Xn Handover to Target gNB (TS 38.423 §9.1.1.1)."""
+        ctx = self.ue_contexts.get(source_c_rnti)
+        if not ctx:
+            raise ValueError(f"Unknown source C-RNTI 0x{source_c_rnti:04x}")
+
+        if target_controller is None:
+            target_controller = self.xn_peers.get(target_pci)
+        if not target_controller:
+            raise ValueError(f"No target gNB controller available for target PCI {target_pci}")
+
+        # TS 33.501 Annex A.11: Horizontal key derivation for Target gNB
+        k_gnb = ctx.get("k_gnb", b"\x00" * 32)
+        nr_arfcn = getattr(self, "nr_arfcn", 600000)
+        k_gnb_star = derive_k_gnb_star(k_gnb, target_pci, nr_arfcn)
+
+        amf_ue_id = ctx.get("amf_ue_ngap_id", 100)
+        source_ue_id = source_c_rnti
+
+        ho_req_bytes = encode_handover_request(
+            source_ue_id=source_ue_id,
+            target_pci=target_pci,
+            amf_ue_ngap_id=amf_ue_id,
+            k_gnb_star=k_gnb_star,
+            rrc_context=b"",
+            pdu_session_id=ctx.get("pdu_session_id", 1),
+            source_ip=self.ip,
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="xnap",
+                    iface="Xn",
+                    name="HandoverRequest",
+                    raw_hex=ho_req_bytes.hex(),
+                    plain_hex=ho_req_bytes.hex(),
+                    l4={"src": f"{self.ip}:38422", "dst": f"{target_controller.ip}:38422", "ppid": 61},
+                    ts_sim_ms=now_ms,
+                )
+            )
+
+        # Send over Xn to Target gNB
+        ack_bytes = target_controller.handle_xn_handover_request(ho_req_bytes, source_controller=self)
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="xnap",
+                    iface="Xn",
+                    name="HandoverRequestAcknowledge",
+                    raw_hex=ack_bytes.hex(),
+                    plain_hex=ack_bytes.hex(),
+                    l4={"src": f"{target_controller.ip}:38422", "dst": f"{self.ip}:38422", "ppid": 61},
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                )
+            )
+
+        ack_dec = decode_handover_request_ack(ack_bytes)
+        target_ue_id = ack_dec.get("target_ue_id")
+        rrc_container = ack_dec.get("rrc_container", b"")
+
+        # Mark source state as handover in progress
+        ctx["handover_in_progress"] = True
+        ctx["target_pci"] = target_pci
+        ctx["target_c_rnti"] = target_ue_id
+        ctx["target_controller"] = target_controller
+
+        # Send RRCReconfiguration down to UE over Uu
+        srb1_pdcp = ctx.get("srb1_pdcp")
+        enc_pdu = srb1_pdcp.send(rrc_container) if srb1_pdcp else rrc_container
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "ue_id": ctx.get("ue_id", 1),
+                "pci": self.pci,
+                "c_rnti": source_c_rnti,
+                "channel": "nr-rrc.dl.dcch",
+                "pdcp_pdu": enc_pdu.hex(),
+            })
+
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="nr-rrc",
+                    channel="nr-rrc.dl.dcch",
+                    name="RRCReconfiguration",
+                    raw_hex=rrc_container.hex(),
+                    plain_hex=rrc_container.hex(),
+                    l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                )
+            )
+
+        # Source sends SNStatusTransfer over Xn
+        sn_bytes = encode_sn_status_transfer(
+            source_ue_id=source_ue_id,
+            target_ue_id=target_ue_id,
+            drb_id=1,
+            ul_sn=getattr(ctx.get("drb1_pdcp"), "rx_sn", 0) if ctx.get("drb1_pdcp") else 0,
+            dl_sn=getattr(ctx.get("drb1_pdcp"), "tx_sn", 0) if ctx.get("drb1_pdcp") else 0,
+        )
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="xnap",
+                    iface="Xn",
+                    name="SNStatusTransfer",
+                    raw_hex=sn_bytes.hex(),
+                    plain_hex=sn_bytes.hex(),
+                    l4={"src": f"{self.ip}:38422", "dst": f"{target_controller.ip}:38422", "ppid": 61},
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                )
+            )
+        target_controller.handle_xn_sn_status_transfer(sn_bytes)
+
+        rec = {
+            "source_c_rnti": source_c_rnti,
+            "target_c_rnti": target_ue_id,
+            "target_pci": target_pci,
+            "k_gnb_star": k_gnb_star,
+            "ho_req_bytes": ho_req_bytes,
+            "ack_bytes": ack_bytes,
+            "rrc_container": rrc_container,
+            "sn_bytes": sn_bytes,
+        }
+        self.handover_history.append(rec)
+        return rec
+
+    def handle_xn_handover_request(self, req_bytes: bytes, source_controller: Optional[Any] = None) -> bytes:
+        """Target gNB handles HandoverRequest, allocates C-RNTI, prepares RRC container (TS 38.423 §9.1.1.1)."""
+        req = decode_handover_request(req_bytes)
+        source_ue_id = req.get("source_ue_id")
+        target_c_rnti = self.id_allocator_c_rnti.allocate()
+        k_star = req.get("k_gnb_star", b"\x00" * 32)
+
+        k_rrc_enc = derive_k_rrc_enc(k_star, 2)
+        k_rrc_int = derive_k_rrc_int(k_star, 2)
+        k_up_enc = derive_k_up_enc(k_star, 2)
+        k_up_int = derive_k_up_int(k_star, 2)
+
+        # Target SRB1 entity with derived AS keys
+        srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+        srb1_pdcp.set_security(
+            key_int=k_rrc_int,
+            key_enc=k_rrc_enc,
+            enable_integrity=True,
+            enable_ciphering=True,
+            enable_tx_ciphering=True,
+            enable_rx_ciphering=True,
+        )
+
+        self.ue_contexts[target_c_rnti] = {
+            "c_rnti": target_c_rnti,
+            "pci": self.pci,
+            "cell_id": self.cell_id,
+            "k_gnb": k_star,
+            "k_rrc_enc": k_rrc_enc,
+            "k_rrc_int": k_rrc_int,
+            "k_up_enc": k_up_enc,
+            "k_up_int": k_up_int,
+            "srb1_pdcp": srb1_pdcp,
+            "amf_ue_ngap_id": req.get("amf_ue_ngap_id", 100),
+            "ran_ue_ngap_id": target_c_rnti,
+            "source_ue_id": source_ue_id,
+            "source_controller": source_controller,
+            "pdu_sessions": req.get("pdu_sessions", []),
+            "forwarded_dl_packets": [],
+            "delivered_dl_packets": [],
+            "handover_state": "PREPARED",
+            "as_security_active": True,
+        }
+
+        # Build RRCReconfiguration with reconfigurationWithSync (TS 38.331 §5.3.5.3)
+        rrc_reconf = encode_rrc_reconfiguration(
+            tx_id=1,
+            reconfiguration_with_sync={
+                "target_pci": self.pci,
+                "new_c_rnti": target_c_rnti,
+                "t304": "ms1000",
+            },
+        )
+
+        ack_bytes = encode_handover_request_ack(
+            source_ue_id=source_ue_id,
+            target_ue_id=target_c_rnti,
+            pdu_session_id=1,
+            qfi=1,
+            rrc_container=rrc_reconf,
+        )
+        return ack_bytes
+
+    def handle_xn_sn_status_transfer(self, sn_bytes: bytes) -> None:
+        """Target gNB handles SNStatusTransfer."""
+        dec = decode_sn_status_transfer(sn_bytes)
+        target_c_rnti = dec.get("target_ue_id")
+        ctx = self.ue_contexts.get(target_c_rnti)
+        if ctx:
+            ctx["sn_status"] = dec.get("drbs", [])
+
+    def forward_user_plane_data(self, c_rnti: int, data: bytes) -> bool:
+        """Source gNB forwards user plane packets to Target gNB during handover."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if ctx and ctx.get("handover_in_progress"):
+            tgt_ctrl = ctx.get("target_controller")
+            tgt_c_rnti = ctx.get("target_c_rnti")
+            if tgt_ctrl and tgt_c_rnti:
+                tgt_ctrl.receive_forwarded_data(tgt_c_rnti, data)
+                return True
+        return False
+
+    def receive_forwarded_data(self, target_c_rnti: int, data: bytes) -> None:
+        """Target gNB receives forwarded DL data over Xn."""
+        ctx = self.ue_contexts.get(target_c_rnti)
+        if not ctx:
+            return
+        if ctx.get("handover_state") == "COMPLETED":
+            self._send_dl_data_to_ue(target_c_rnti, data)
+        else:
+            ctx.setdefault("forwarded_dl_packets", []).append(data)
+
+    def _send_dl_data_to_ue(self, c_rnti: int, data: bytes) -> None:
+        """Deliver DL user plane packet to UE."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return
+        ctx.setdefault("delivered_dl_packets", []).append(data)
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "DL_DATA",
+                "c_rnti": c_rnti,
+                "pci": self.pci,
+                "data": data.hex(),
+            })
+
+    def initiate_path_switch(self, c_rnti: int) -> Optional[bytes]:
+        """Target gNB sends PathSwitchRequest over N2 to AMF."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return None
+
+        amf_ue_id = ctx.get("amf_ue_ngap_id", 100)
+        req_bytes = encode_path_switch_request(
+            ran_ue_ngap_id=c_rnti,
+            amf_ue_ngap_id=amf_ue_id,
+            pdu_sessions=[{
+                "pdu_session_id": 1,
+                "target_dl_ip": getattr(self, "gtpu_ip", "127.0.0.3"),
+                "target_dl_teid": c_rnti.to_bytes(4, "big"),
+                "qfi": 1,
+            }],
+            target_pci=self.pci,
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="ngap",
+                    iface="N2",
+                    name="PathSwitchRequest",
+                    raw_hex=req_bytes.hex(),
+                    plain_hex=req_bytes.hex(),
+                    l4={"src": f"{self.ip}:38412", "dst": "127.0.0.1:38412", "ppid": 60},
+                    ts_sim_ms=now_ms,
+                )
+            )
+
+        ctx["path_switch_sent"] = True
+
+        # Call AMF handler if registered
+        if self.amf_handler:
+            try:
+                ack_bytes = self.amf_handler(req_bytes)
+                if ack_bytes:
+                    self.handle_path_switch_ack(c_rnti, ack_bytes)
+                    return ack_bytes
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: PathSwitch handler error: {e}")
+
+        return req_bytes
+
+    def handle_path_switch_ack(self, c_rnti: int, ack_bytes: bytes) -> None:
+        """Target gNB receives PathSwitchRequestAcknowledge and sends UEContextRelease to Source."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="ngap",
+                    iface="N2",
+                    name="PathSwitchRequestAcknowledge",
+                    raw_hex=ack_bytes.hex(),
+                    plain_hex=ack_bytes.hex(),
+                    l4={"src": "127.0.0.1:38412", "dst": f"{self.ip}:38412", "ppid": 60},
+                    ts_sim_ms=now_ms,
+                )
+            )
+
+        ctx["path_switch_ack_received"] = True
+
+        source_ue_id = ctx.get("source_ue_id")
+        source_ctrl = ctx.get("source_controller")
+        if source_ue_id and source_ctrl:
+            rel_bytes = encode_ue_context_release(
+                source_ue_id=source_ue_id,
+                target_ue_id=c_rnti,
+            )
+            if self.trace_collector:
+                self.trace_collector.write_event(
+                    make_trace_event(
+                        kind="msg",
+                        proto="xnap",
+                        iface="Xn",
+                        name="UEContextRelease",
+                        raw_hex=rel_bytes.hex(),
+                        plain_hex=rel_bytes.hex(),
+                        l4={"src": f"{self.ip}:38422", "dst": f"{source_ctrl.ip}:38422", "ppid": 61},
+                        ts_sim_ms=now_ms,
+                    )
+                )
+            source_ctrl.handle_xn_ue_context_release(rel_bytes)
+
+    def handle_xn_ue_context_release(self, rel_bytes: bytes) -> None:
+        """Source gNB releases UE context following UEContextRelease."""
+        dec = decode_ue_context_release(rel_bytes)
+        source_ue_id = dec.get("source_ue_id")
+        if self.trace_collector:
+            self.trace_collector.write_event(
+                make_trace_event(
+                    kind="msg",
+                    proto="xnap",
+                    iface="Xn",
+                    name="UEContextRelease",
+                    raw_hex=rel_bytes.hex(),
+                    plain_hex=rel_bytes.hex(),
+                    l4={"src": "0.0.0.0:38422", "dst": f"{self.ip}:38422", "ppid": 61},
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                )
+            )
+        if source_ue_id in self.ue_contexts:
+            del self.ue_contexts[source_ue_id]
+            logger.info(f"gNB {self.cell_id}: Released UE context 0x{source_ue_id:04x} following Xn handover")

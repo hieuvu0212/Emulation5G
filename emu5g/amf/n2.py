@@ -34,6 +34,8 @@ from emu5g.ngap.codec import (
     decode_ngap_pdu,
     encode_downlink_nas_transport,
     encode_error_indication,
+    encode_path_switch_request_ack,
+    decode_path_switch_request,
     encode_initial_context_setup_request,
     encode_ng_setup_failure,
     encode_ng_setup_response,
@@ -584,6 +586,63 @@ class AmfN2Server:
             if ctx and self.pdu_controller:
                 asyncio.create_task(self.pdu_controller.handle_pdu_session_resource_setup_response(ctx, msg))
             return None, None, None
+
+        elif msg_name == "PathSwitchRequest":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(
+                f"AMF: Received PathSwitchRequest for AMF-UE-NGAP-ID={amf_ue_id}, new RAN-UE-NGAP-ID={ran_ue_id}"
+            )
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx:
+                ctx.ran_ue_ngap_id = ran_ue_id
+                if current_gnb_id:
+                    ctx.gnb_id = current_gnb_id
+
+            switched_sessions = []
+            try:
+                req_dec = decode_path_switch_request(raw_bytes)
+                pdu_sessions = req_dec.get("pdu_sessions", [])
+            except Exception:
+                pdu_sessions = []
+
+            for s in pdu_sessions:
+                pdu_id = s.get("pdu_session_id", 1)
+                target_dl_teid = s.get("target_dl_teid", b"\x00\x00\x00\x02")
+                target_dl_ip = s.get("target_dl_ip", "127.0.0.3")
+                if getattr(self, "smf_client", None):
+                    try:
+                        self.smf_client.update_sm_context(
+                            ue_id=getattr(ctx, "supi", ""),
+                            pdu_session_id=pdu_id,
+                            dl_teid=target_dl_teid,
+                            dl_ip=target_dl_ip,
+                        )
+                    except Exception:
+                        pass
+                switched_sessions.append({
+                    "pdu_session_id": pdu_id,
+                    "upf_ip": getattr(self, "upf_ip", "127.0.0.10"),
+                    "upf_teid": getattr(self, "upf_teid", b"\x00\x00\x00\x01"),
+                })
+
+            if not switched_sessions:
+                switched_sessions.append({
+                    "pdu_session_id": 1,
+                    "upf_ip": "127.0.0.10",
+                    "upf_teid": b"\x00\x00\x00\x01",
+                })
+
+            k_val = getattr(ctx, "k_gnb", b"\x00" * 32) if ctx else b"\x00" * 32
+            ack_bytes = encode_path_switch_request_ack(
+                amf_ue_ngap_id=amf_ue_id or 1,
+                ran_ue_ngap_id=ran_ue_id or 1,
+                pdu_sessions_switched=switched_sessions,
+                ncc=0,
+                nh_key=k_val,
+                sst=1,
+            )
+            return ack_bytes, current_gnb_id, "PathSwitchRequestAcknowledge"
 
         return None, None, None
 

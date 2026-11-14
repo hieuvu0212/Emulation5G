@@ -788,6 +788,12 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
                 named_ies["security_key"] = v
         elif ie_id == C.id_CoreNetworkAssistanceInformationForInactive.get_val():
             named_ies["core_network_assistance_info"] = v
+        elif ie_id == C.id_PDUSessionResourceToBeSwitchedDLList.get_val():
+            named_ies["pdu_session_resource_to_be_switched_dl_list"] = v
+        elif ie_id == C.id_PDUSessionResourceSwitchedList.get_val():
+            named_ies["pdu_session_resource_switched_list"] = v
+        elif ie_id == C.id_SecurityContext.get_val():
+            named_ies["security_context"] = v
         elif ie_id == C.id_UERadioCapability.get_val():
             named_ies["ue_radio_capability"] = bytes(v) if isinstance(v, (bytes, bytearray)) else v
         elif ie_id == C.id_UE_NGAP_IDs.get_val():
@@ -1900,3 +1906,292 @@ def encode_paging(
     with _ASN1_LOCK:
         PDU_DESC.set_val(val)
         return PDU_DESC.to_aper()
+
+
+def encode_path_switch_request(
+    ran_ue_ngap_id: int,
+    amf_ue_ngap_id: int,
+    pdu_sessions: List[Dict[str, Any]],
+    mcc: str = "001",
+    mnc: str = "01",
+    target_pci: int = 102,
+    tac: bytes = b"\x00\x00\x01",
+) -> bytes:
+    """Encode NGAP PathSwitchRequest (TS 38.413 §9.1.5.1)."""
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    
+    switched_dl_items = []
+    for s in pdu_sessions:
+        pdu_id = s.get("pdu_session_id", 1)
+        dl_ip = s.get("target_dl_ip", "127.0.0.3")
+        dl_teid = s.get("target_dl_teid", b"\x00\x00\x00\x02")
+        dl_ip_bytes = socket.inet_aton(dl_ip) if isinstance(dl_ip, str) else bytes(dl_ip)
+        
+        transfer = NGAP.NGAP_IEs.PathSwitchRequestTransfer
+        transfer.set_val({
+            "dL-NGU-UP-TNLInformation": (
+                "gTPTunnel",
+                {
+                    "transportLayerAddress": (int.from_bytes(dl_ip_bytes, "big"), 32),
+                    "gTP-TEID": dl_teid,
+                },
+            ),
+            "qosFlowAcceptedList": [{"qosFlowIdentifier": s.get("qfi", 1)}],
+        })
+        transfer_bytes = transfer.to_aper()
+        switched_dl_items.append({
+            "pDUSessionID": pdu_id,
+            "pathSwitchRequestTransfer": transfer_bytes,
+        })
+
+    ies = [
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_UserLocationInformation.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UserLocationInformation",
+                (
+                    "userLocationInformationNR",
+                    {
+                        "nR-CGI": {
+                            "pLMNIdentity": plmn_b,
+                            "nRCellIdentity": (target_pci, 36),
+                        },
+                        "tAI": {
+                            "pLMNIdentity": plmn_b,
+                            "tAC": tac,
+                        },
+                    },
+                ),
+            ),
+        },
+        {
+            "id": C.id_UESecurityCapabilities.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UESecurityCapabilities",
+                {
+                    "nRencryptionAlgorithms": (0b1110000000000000, 16),
+                    "nRintegrityProtectionAlgorithms": (0b1110000000000000, 16),
+                    "eUTRAencryptionAlgorithms": (0b1110000000000000, 16),
+                    "eUTRAintegrityProtectionAlgorithms": (0b1110000000000000, 16),
+                },
+            ),
+        },
+        {
+            "id": C.id_PDUSessionResourceToBeSwitchedDLList.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionResourceToBeSwitchedDLList", switched_dl_items),
+        },
+    ]
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_PathSwitchRequest.get_val(),
+            "criticality": "reject",
+            "value": ("PathSwitchRequest", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_path_switch_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PathSwitchRequest APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {
+        "msg_name": "PathSwitchRequest",
+        "procedure_code": body.get("procedureCode"),
+    }
+
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+
+        if iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = vdata
+        elif iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = vdata
+        elif iid == C.id_PDUSessionResourceToBeSwitchedDLList.get_val():
+            sessions = []
+            for item in vdata:
+                pdu_id = item.get("pDUSessionID")
+                trans_raw = item.get("pathSwitchRequestTransfer")
+                target_dl_ip = ""
+                target_dl_teid = b""
+                if trans_raw:
+                    transfer = NGAP.NGAP_IEs.PathSwitchRequestTransfer
+                    transfer.from_aper(trans_raw)
+                    tval = transfer.get_val()
+                    tnl = tval.get("dL-NGU-UP-TNLInformation", (None, {}))[1]
+                    t_addr = tnl.get("transportLayerAddress", (0, 32))[0]
+                    target_dl_ip = socket.inet_ntoa(t_addr.to_bytes(4, "big"))
+                    target_dl_teid = tnl.get("gTP-TEID", b"")
+                sessions.append({
+                    "pdu_session_id": pdu_id,
+                    "target_dl_ip": target_dl_ip,
+                    "target_dl_teid": target_dl_teid,
+                })
+            res["pdu_sessions"] = sessions
+
+    return res
+
+
+def encode_path_switch_request_ack(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_sessions_switched: List[Dict[str, Any]],
+    ncc: int = 0,
+    nh_key: bytes = b"\x00" * 32,
+    sst: int = 1,
+) -> bytes:
+    """Encode NGAP PathSwitchRequestAcknowledge (TS 38.413 §9.1.5.2)."""
+    switched_items = []
+    for s in pdu_sessions_switched:
+        pdu_id = s.get("pdu_session_id", 1)
+        upf_ip = s.get("upf_ip", "127.0.0.10")
+        upf_teid = s.get("upf_teid", b"\x00\x00\x00\x01")
+        upf_ip_bytes = socket.inet_aton(upf_ip) if isinstance(upf_ip, str) else bytes(upf_ip)
+
+        transfer = NGAP.NGAP_IEs.PathSwitchRequestAcknowledgeTransfer
+        transfer.set_val({
+            "uL-NGU-UP-TNLInformation": (
+                "gTPTunnel",
+                {
+                    "transportLayerAddress": (int.from_bytes(upf_ip_bytes, "big"), 32),
+                    "gTP-TEID": upf_teid,
+                },
+            ),
+            "securityIndication": {
+                "integrityProtectionIndication": "not-needed",
+                "confidentialityProtectionIndication": "not-needed",
+            },
+        })
+        switched_items.append({
+            "pDUSessionID": pdu_id,
+            "pathSwitchRequestAcknowledgeTransfer": transfer.to_aper(),
+        })
+
+    nh_int = int.from_bytes(nh_key, "big") if isinstance(nh_key, bytes) else nh_key
+
+    ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_SecurityContext.get_val(),
+            "criticality": "reject",
+            "value": (
+                "SecurityContext",
+                {
+                    "nextHopChainingCount": ncc,
+                    "nextHopNH": (nh_int, 256),
+                },
+            ),
+        },
+        {
+            "id": C.id_PDUSessionResourceSwitchedList.get_val(),
+            "criticality": "ignore",
+            "value": ("PDUSessionResourceSwitchedList", switched_items),
+        },
+        {
+            "id": C.id_AllowedNSSAI.get_val(),
+            "criticality": "reject",
+            "value": (
+                "AllowedNSSAI",
+                [{"s-NSSAI": {"sST": bytes([sst & 0xFF])}}],
+            ),
+        },
+    ]
+
+    val = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_PathSwitchRequest.get_val(),
+            "criticality": "reject",
+            "value": ("PathSwitchRequestAcknowledge", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_path_switch_request_ack(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PathSwitchRequestAcknowledge APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {
+        "msg_name": "PathSwitchRequestAcknowledge",
+        "procedure_code": body.get("procedureCode"),
+    }
+
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = vdata
+        elif iid == C.id_SecurityContext.get_val():
+            res["security_context"] = vdata
+        elif iid == C.id_PDUSessionResourceSwitchedList.get_val():
+            sessions = []
+            for item in vdata:
+                pdu_id = item.get("pDUSessionID")
+                trans_raw = item.get("pathSwitchRequestAcknowledgeTransfer")
+                upf_ip = ""
+                upf_teid = b""
+                if trans_raw:
+                    transfer = NGAP.NGAP_IEs.PathSwitchRequestAcknowledgeTransfer
+                    transfer.from_aper(trans_raw)
+                    tval = transfer.get_val()
+                    tnl = tval.get("uL-NGU-UP-TNLInformation", (None, {}))[1]
+                    t_addr = tnl.get("transportLayerAddress", (0, 32))[0]
+                    upf_ip = socket.inet_ntoa(t_addr.to_bytes(4, "big"))
+                    upf_teid = tnl.get("gTP-TEID", b"")
+                sessions.append({
+                    "pdu_session_id": pdu_id,
+                    "upf_ip": upf_ip,
+                    "upf_teid": upf_teid,
+                })
+            res["pdu_sessions_switched"] = sessions
+
+    return res
