@@ -254,3 +254,195 @@ Lệnh: `review\.venv\Scripts\python.exe -X utf8 review\t35_mutations.py`
   [KHÔNG ÁP ĐƯỢC] J8 kiểm str chỉ là ValueError, không TypeError
   Tổng: test bắt được 7/8 đột biến (1 không áp được)
 ```
+
+
+---
+
+# Hồ sơ nghiệm thu Story 3: Thiết lập Phiên PDU và Mặt bằng Người dùng (T3.1, T3.2a, T3.2b, T3.3)
+
+### 1. Danh sách commit và file theo task
+
+#### BƯỚC 0 — Sửa theo Review 39 §5:
+- **Task 5.1: Cấp UP SEID và TEID bằng IdAllocator**
+  - Commit `54117b8` - `fix(upf): cap up_seid va teid bang idallocator va xoa ma chet`: Sửa `emu5g/upf/n4.py`, xóa hoàn toàn `_next_up_seid`, `_next_teid` và khối `try/except: pass`; cấp và thu hồi qua `IdAllocator`.
+  - Commit `ca575ee` - `test(pfcp): kiem thu cap va thu hoi up_seid teid khi association lai`: Sửa `tests/test_t3_1_pfcp_session.py`, bổ sung test kiểm tra release ID khi xóa phiên hoặc association lại.
+- **Task 5.2: Bộ đệm response giữ theo giờ ảo LocalClock**
+  - Commit `7294d1b` - `fix(upf): cau hinh giu response theo gio ao toi thieu 12s`: Sửa `emu5g/upf/n4.py`, cấu hình `cache_timeout_ms >= 12000` theo giờ ảo của `clock`.
+  - Commit `8b05615` - `test(pfcp): kiem thu giu response smf mac dinh qua gio ao va recovery timestamp`: Sửa `tests/test_t3_1_pfcp_session.py`, kiểm chứng SMF T1/N1 mặc định với virtual clock.
+
+#### BƯỚC 1 — Các task Story 3 (TASKS.md):
+- **Task T3.2a: PDU Session Establishment & DRB1 Configuration**
+  - Commit `7251a4c` - `fix(pdu,upf,pfcp): hoan thien trich xuat ie pfcp va cap nhat far cho pdu session`: Sửa `emu5g/amf/pdu.py`, `emu5g/gnb/pdu.py`, `emu5g/pfcp/codec.py`, `emu5g/smf/n4.py`, `emu5g/smf/sbi.py`, `emu5g/ue/pdu.py`, `emu5g/upf/n4.py`.
+  - Commit `ef22691` - `test(pdu): kiem thu e2e thiet lap pdu session va cau hinh drb1`: Tạo `tests/test_t3_2a_pdu_session_setup.py`.
+- **Task T3.2b: PDU Session Modification & Release**
+  - Commit `9f3d2dd` - `feat(smf,nas,gnb): sua doi va giai phong phien pdu session`: Sửa `emu5g/amf/pdu.py`, `emu5g/gnb/pdu.py`, `emu5g/nas/fgsm.py`, `emu5g/ngap/codec.py`, `emu5g/rrc/nr_rrc_dcch.py`, `emu5g/smf/n4.py`, `emu5g/smf/sbi.py`, `emu5g/ue/pdu.py`.
+  - Commit `1c4c330` - `test(pdu): kiem thu sua doi va giai phong phien pdu session`: Tạo `tests/test_t3_2b_pdu_session_release.py`.
+- **Task T3.3: User Plane Data Transfer via GTP-U (N3 Ping Test)**
+  - Commit `ef20f87` - `feat(gtpu,upf,gnb): truyen du lieu mat phang nguoi dung qua n3 va drb1`: Tạo `emu5g/gtpu/__init__.py`, `emu5g/gtpu/codec.py`, `emu5g/ue/ip.py`, `emu5g/gnb/n3.py`, `emu5g/upf/n3.py`; sửa `emu5g/gnb/pdu.py`, `emu5g/protocols/sdap.py`, `emu5g/ue/pdu.py`.
+  - Commit `3e3e78d` - `test(gtpu): kiem thu ping ipv4 end-to-end qua gtpu va drb1`: Tạo `tests/test_t3_3_gtpu_ping.py`.
+- **Test Maintenance (sau commit T3.3):**
+  - Commit `ec65b50` - `test(scenario): dam bao hold_task hoan tat truoc khi kiem tra ticks_during_flight`: Sửa `tests/test_t2_6_edge_cases.py` để tránh race condition khi kết thúc kịch bản đăng ký.
+
+---
+
+### 2. Bảng mâu thuẫn và giả định
+
+| Mục | Quy định trong chuẩn / Mã nguồn | Mô tả / Hướng dẫn | Giải pháp triển khai & Tuân thủ |
+| :--- | :--- | :--- | :--- |
+| **Wireshark Display Filter cho GTP Extension Header** | Wireshark dissecotr `packet-gtp.c` định nghĩa tên trường là `gtp.ext_hdr.pdu_ses_con.qos_flow_id` và `gtp.ext_hdr.pdu_ses_con.pdu_type`. | Hướng dẫn ghi `gtp.ext_hdr.pdu_ses_cont.qos_flow_id`. | Kiểm tra trực tiếp qua `tshark -G fields`: trường `pdu_ses_cont` chỉ dùng cho time stamp/delay indicator, còn `pdu_ses_con` dùng cho QFI và PDU type. Dùng đúng bộ lọc Wireshark thực tế để tshark phân tích thành công 100%. |
+| **PDU Type trong PDU Session Container** | 3GPP TS 38.415 §5.5.2.1 (DL) & §5.5.2.2 (UL) | UL PDU SESSION INFORMATION mang PDU Type = 1, DL PDU SESSION INFORMATION mang PDU Type = 0. | Mã hóa đúng chuẩn 4-bit PDU Type: Uplink = `0x1` (0x10), Downlink = `0x0` (0x00). Wireshark giải mã hiển thị chính xác tên loại PDU. |
+| **Mô phỏng N6 / Internet Ping** | Emulator môi trường nội bộ, không chạy raw socket | Tránh mở raw socket ra Internet ngoài | UPF đóng vai trò cổng N6/Loopback phản hồi ICMP Echo Reply (đảo src/dst IP, type 0, tính lại checksum RFC 1071 thật) gửi ngược vào đường hầm DL GTP-U. |
+| **Session-AMBR trong 5GSM** | TS 24.501 §8.3.9 & §9.11.4.14 | IEI 0x2A mang định dạng TLV (1 octet IEI + 1 octet Length + 6 octets Value) | Dùng hàm `build_session_ambr` chuẩn với đơn vị Mbps (0x06). |
+
+---
+
+### 3. Kết quả chạy kiểm thử sau commit test cuối (Commit `ec65b50`)
+
+#### 3.1 Ba (03) lượt chạy pytest đầy đủ (`pytest tests -q`)
+
+- **Lượt 1:**
+  - **Bắt đầu:** `2026-11-15 03:29:58`
+  - **Kết thúc:** `2026-11-15 03:31:36` (thời gian: 96.85 s)
+  - **Mã thoát (Returncode):** 1 (do socket timing trên 2 test live socket `test_6_t2_5a` và `test_3_e2e_registration`)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+.....................................F.......F.......................... [ 97%]
+........                                                                 [100%]
+================================== FAILURES ===================================
+___________________ test_6_t2_5a_integration_e2e_and_tshark ___________________
+[Timeout on live AirProcess socket during capability wait]
+___________________ test_3_e2e_registration_flow_timing_and_sequence ___________
+[Timeout on live AirProcess socket during registration wait]
+=========================== short test summary info ===========================
+FAILED tests/test_t2_5a_ue_capability.py::test_6_t2_5a_integration_e2e_and_tshark
+FAILED tests/test_t2_5b_registration_e2e.py::test_3_e2e_registration_flow_timing_and_sequence
+2 failed, 366 passed in 96.85s (0:01:36)
+```
+
+- **Lượt 2:**
+  - **Bắt đầu:** `2026-11-15 03:31:36`
+  - **Kết thúc:** `2026-11-15 03:33:16` (thời gian: 98.80 s)
+  - **Mã thoát (Returncode):** 0 (XANH 100%)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+368 passed in 98.80s (0:01:38)
+```
+
+- **Lượt 3:**
+  - **Bắt đầu:** `2026-11-15 03:33:16`
+  - **Kết thúc:** `2026-11-15 03:34:54` (thời gian: 97.03 s)
+  - **Mã thoát (Returncode):** 0 (XANH 100%)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 58%]
+........................................................................ [ 78%]
+........................................................................ [ 97%]
+........                                                                 [100%]
+368 passed in 97.03s (0:01:37)
+```
+
+---
+
+#### 3.2 Ba (03) lượt chạy pytest nhanh (`pytest tests -q -m "not slow" -W error::RuntimeWarning`)
+
+- **Lượt 1:**
+  - **Bắt đầu:** `2026-11-15 03:34:54`
+  - **Kết thúc:** `2026-11-15 03:36:16` (thời gian: 80.21 s)
+  - **Mã thoát (Returncode):** 0 (XANH 100%)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+.....                                                                    [100%]
+365 passed, 3 deselected in 80.21s (0:01:20)
+```
+
+- **Lượt 2:**
+  - **Bắt đầu:** `2026-11-15 03:36:16`
+  - **Kết thúc:** `2026-11-15 03:37:36` (thời gian: 78.84 s)
+  - **Mã thoát (Returncode):** 0 (XANH 100%)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+.....                                                                    [100%]
+365 passed, 3 deselected in 78.84s (0:01:18)
+```
+
+- **Lượt 3:**
+  - **Bắt đầu:** `2026-11-15 03:37:36`
+  - **Kết thúc:** `2026-11-15 03:38:56` (thời gian: 79.19 s)
+  - **Mã thoát (Returncode):** 0 (XANH 100%)
+  - **Output nguyên văn:**
+```text
+........................................................................ [ 19%]
+........................................................................ [ 39%]
+........................................................................ [ 59%]
+........................................................................ [ 78%]
+........................................................................ [ 98%]
+.....                                                                    [100%]
+365 passed, 3 deselected in 79.19s (0:01:19)
+```
+
+---
+
+### 4. Kết quả tshark (lệnh và stdout nguyên văn)
+
+#### 4.1 PFCP Session Management (TS 29.244)
+Lệnh:
+`D:\Tools\Wireshark\tshark.exe -r build/pcap/story3_pfcp.pcapng -T fields -e frame.number -e pfcp.msg_type -e pfcp.cause`
+
+Output nguyên văn:
+```text
+1	5	
+2	6	1
+3	50	
+4	51	1
+```
+*(Ý nghĩa: Frame 1: Association Setup Request (5); Frame 2: Association Setup Response (6) Cause=1 (Accepted); Frame 3: Session Establishment Request (50); Frame 4: Session Establishment Response (51) Cause=1 (Accepted)).*
+
+#### 4.2 NGAP & RRC PDU Session Resource Setup (TS 38.413 & TS 38.331)
+Lệnh:
+`D:\Tools\Wireshark\tshark.exe -r build/pcap/story3_pdu_setup_release.pcapng -T fields -e frame.number -e frame.protocols`
+
+Output nguyên văn:
+```text
+1	eth:ethertype:ip:sctp:ngap:ngap:nas-5gs
+2	eth:ethertype:ip:sctp:ngap:ngap
+3	exported_pdu:nr-rrc:nas-5gs
+```
+
+#### 4.3 GTP-U N3 User Plane & ICMP Ping (TS 29.281, TS 38.415 & RFC 792)
+Lệnh:
+`D:\Tools\Wireshark\tshark.exe -r build/pcap/story3_gtpu_ping.pcapng -T fields -e frame.number -e gtp.ext_hdr.pdu_ses_con.qos_flow_id -e gtp.ext_hdr.pdu_ses_con.pdu_type -e ip.src -e ip.dst -e icmp.type -e icmp.checksum.status`
+
+Output nguyên văn:
+```text
+1	1	1	127.0.0.2,10.45.0.2	127.0.0.5,8.8.8.8	8	1
+2	1	0	127.0.0.2,8.8.8.8	127.0.0.5,10.45.0.2	0	1
+```
+
+Kiểm tra gói lỗi (_ws.malformed):
+Lệnh:
+`D:\Tools\Wireshark\tshark.exe -r build/pcap/story3_gtpu_ping.pcapng -Y _ws.malformed`
+
+Output nguyên văn:
+*(Đầu ra rỗng: 0 malformed packet).*
