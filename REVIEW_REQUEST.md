@@ -269,3 +269,98 @@ Sơ đồ trình tự và phân tích trực quan toàn trình đăng ký 5G SA 
 - 100% các tiêu chí từ Review 37 (§5.1, §5.2, §5.3) đã được giải quyết triệt để và minh bạch.
 - Tất cả các kiểm tra kiểm thử, probe đo kiểm và bộ kiểm đột biến đều đạt kết quả 100% xanh trên HEAD.
 - Toàn bộ Story 2 (T2.1, T2.2a, T2.2b, T2.3, T2.4, T2.5a, T2.5b, T2.6) đã hoàn thiện với độ tin cậy và liêm chính cao nhất. Sẵn sàng đóng Story 2 và chuyển tiếp sang Story 3 (Task T3.1).
+
+
+---
+---
+
+# Hồ sơ Nghiệm thu Task T3.1 — Giao diện N4 PFCP (Association & Session Establishment)
+
+## 1. Tóm tắt Nhiệm vụ T3.1
+Hoàn thành toàn diện Task T3.1 theo `TASKS.md` và Hướng dẫn thực hiện (`review/HUONG_DAN_TASK_TIEP_THEO.md` §T3.1, TS 29.244 §6.2.6, §7.4.4, §7.5.2, §7.5.3, §8):
+- **Giao thức PFCP trên UDP cổng 8805:**
+  - SMF bind `127.0.0.4:8805`, UPF bind `127.0.0.7:8805`.
+  - Đóng gói chuẩn 3GPP TS 29.244 qua codec `emu5g/pfcp/codec.py` bọc thư viện chuẩn hóa `pycrate_mobile.TS29244_PFCP`, đồng bộ hóa bằng `GLOBAL_ASN1_LOCK` chống xung đột đa luồng.
+  - Quản lý định dạng Header chuẩn 3GPP: Version 1, S flag (0 cho node message, 1 cho session message), 24-bit Sequence Number, SEID 64-bit (0 trong Request Session Establishment, CP SEID trong Response).
+- **Thủ tục PFCP Association Setup (TS 29.244 §6.2.6, §7.4.4):**
+  - SMF gửi Association Setup Request mang Node ID IPv4 (`127.0.0.4`) và Recovery Time Stamp (NTP epoch 32-bit từ 1900-01-01).
+  - UPF xác thực, lưu trữ Node ID liên kết, phản hồi Association Setup Response với Cause 1 (Request accepted) và Recovery Time Stamp của UPF.
+- **Thủ tục PFCP Session Establishment (TS 29.244 §7.5.2, §7.5.3):**
+  - SMF khởi tạo phiên với CP F-SEID (cấp SEID 1001, IPv4 `127.0.0.4`).
+  - Thiết lập 2 PDR:
+    - UL (PDR ID 1, Precedence 100, Source Interface Access, F-TEID cờ CH=1, Network Instance "internet", UE IP `10.45.0.2` SD=0, Outer Header Removal GTP-U/UDP/IPv4, FAR ID 1, QER ID 1).
+    - DL (PDR ID 2, Precedence 100, Source Interface Core, UE IP `10.45.0.2` SD=1, FAR ID 2, QER ID 1).
+  - Thiết lập 2 FAR:
+    - UL (FAR ID 1, Apply Action FORW, Destination Interface Core).
+    - DL (FAR ID 2, Apply Action BUFF).
+  - Thiết lập 1 QER:
+    - QER ID 1, Gate Status OPEN/OPEN, MBR UL/DL 100 Mbps, QFI 1.
+  - UPF cấp UP F-SEID (SEID 2001, IPv4 `127.0.0.7`) và F-TEID (TEID 5001) trong Created PDR, chuyển trạng thái SessionContext.
+- **Cơ chế Truyền lại & Khử trùng lặp (Retransmission T1/N1 & Deduplication):**
+  - SMF thực hiện truyền lại với cùng Sequence Number theo T1 (3.0 s giờ ảo hoặc timeout ngắn) tối đa N1 lần (3).
+  - UPF lưu bộ đệm phản hồi gần nhất theo `(peer_ip, seq_num)`. Khi nhận request trùng Sequence Number, UPF phản hồi ngay bản tin trong cache, không tạo trùng lặp phiên (giữ nguyên 1 ngữ cảnh duy nhất).
+- **Phòng chống Bẫy Bảo mật & Ca biên (Security Pitfalls):**
+  - UPF từ chối bản tin Session Establishment từ Node ID chưa thiết lập Association với Cause 72 (`No established PFCP Association`).
+  - UPF từ chối bản tin Session mang SEID không tồn tại với Cause 65 (`Session context not found`).
+  - UPF kiểm soát giới hạn tối đa số PDR mỗi phiên (`MAX_PDRS_PER_SESSION = 16`) tránh cạn kiệt tài nguyên.
+  - Kiểm tra độ dài Header so với kích thước thực tế gói UDP nhận được để ngăn chặn tràn bộ đệm hoặc gói tin bị cắt cụt.
+- **Kiểm tra Wireshark / tshark:**
+  - Nhận diện đúng giao thức `pfcp` trên UDP 8805: 0 malformed, 0 warning.
+
+## 2. Bảng Danh sách Commit Task T3.1
+
+| Commit SHA | Tiêu đề commit | File sửa đổi |
+|---|---|---|
+| `2c19bd3` | `feat(pfcp): codec dong goi va giai ma ban tin n4 pfcp` | `emu5g/pfcp/__init__.py`, `emu5g/pfcp/codec.py`, `emu5g/upf/__init__.py`, `emu5g/upf/rules.py` |
+| `0dbf675` | `test(pfcp): test codec pfcp, kiem tra tshark va xu ly loi ie` | `tests/test_t3_1_pfcp_session.py` |
+| `f7a07c5` | `feat(smf,upf): tien trinh upf va smf n4 thiet lap association va session` | `emu5g/collector/collector.py`, `emu5g/smf/__init__.py`, `emu5g/smf/n4.py`, `emu5g/upf/__main__.py`, `emu5g/upf/n4.py` |
+| `c6ccc04` | `test(smf,upf): test tich hop smf va upf that qua udp 8805, retransmission va ca bien` | `tests/test_t3_1_pfcp_session.py` |
+| *(HEAD)* | `docs: ho so nghiem thu Task T3.1` | `REVIEW_REQUEST.md` |
+
+## 3. Nhật ký Thực thi Kiểm thử T3.1 (Verbatim Test Logs)
+
+### 3.1 Chạy Bộ Kiểm thử Task T3.1
+Lệnh: `pytest tests/test_t3_1_pfcp_session.py -v`
+```text
+tests/test_t3_1_pfcp_session.py::test_1_pfcp_codec_encode_decode_unit_and_tshark PASSED [ 20%]
+tests/test_t3_1_pfcp_session.py::test_2_pfcp_association_setup_e2e PASSED [ 40%]
+tests/test_t3_1_pfcp_session.py::test_3_pfcp_session_establishment_e2e PASSED [ 60%]
+tests/test_t3_1_pfcp_session.py::test_4_retransmission_and_duplicate_handling PASSED [ 80%]
+tests/test_t3_1_pfcp_session.py::test_5_security_pitfalls_and_edge_cases PASSED [100%]
+
+============================== 5 passed in 2.09s ==============================
+```
+
+### 3.2 Chạy Toàn bộ Bộ Test Suite Toàn hệ thống (353 passed)
+Lệnh: `pytest tests -q -p no:cacheprovider`
+```text
+........................................................................ [ 20%]
+........................................................................ [ 40%]
+........................................................................ [ 61%]
+........................................................................ [ 81%]
+.................................................................        [100%]
+353 passed in 110.72s (0:01:50)
+```
+
+### 3.3 Chạy Bộ Test Nhanh (350 passed, 3 deselected, 0 warning)
+Lệnh: `pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning`
+```text
+........................................................................ [ 20%]
+........................................................................ [ 41%]
+........................................................................ [ 61%]
+........................................................................ [ 82%]
+..............................................................           [100%]
+350 passed, 3 deselected in 91.43s (0:01:31)
+```
+
+### 3.4 Bóc tách Báo hiệu Wireshark / tshark Giao diện N4
+Lệnh: `D:\Tools\Wireshark\tshark.exe -r session_e2e.pcapng`
+```text
+    1      0.000    127.0.0.4 → 127.0.0.7    PFCP 67 PFCP Association Setup Request
+    2      0.000    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Association Setup Response
+    3      0.000    127.0.0.4 → 127.0.0.7    PFCP 292 PFCP Session Establishment Request
+    4      0.000    127.0.0.7 → 127.0.0.4    PFCP 112 PFCP Session Establishment Response
+```
+Kiểm tra gói lỗi / dị dạng:
+Lệnh: `D:\Tools\Wireshark\tshark.exe -r session_e2e.pcapng -Y "_ws.malformed"`
+*(Kết quả: 0 gói dị dạng, không có bất kỳ cảnh báo expert warning nào)*
