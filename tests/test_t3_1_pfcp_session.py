@@ -549,6 +549,24 @@ def test_5_security_pitfalls_and_edge_cases():
             with pytest.raises(ValueError, match="Maximum PDR limit"):
                 ctx.add_pdr(PDR(pdr_id=999, precedence=200, pdi=PDI()))
 
+            # 7. Datagram longer than header length (extra trailing bytes) -> dropped, no session created (catches L20)
+            sessions_count = len(upf.sessions)
+            extra_bytes_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            extra_bytes_sock.bind(("127.0.0.4", 0))
+            bad_datagram = encode_session_establishment_request(
+                seq_num=7777,
+                seid=0,
+                node_id="127.0.0.4",
+                cp_fseid=(7001, "127.0.0.4"),
+                pdr_list=[],
+                far_list=[],
+                qer_list=[],
+            ) + b"\x00" * 8
+            extra_bytes_sock.sendto(bad_datagram, ("127.0.0.7", 8805))
+            extra_bytes_sock.close()
+            await asyncio.sleep(0.05)
+            assert len(upf.sessions) == sessions_count
+
         finally:
             await smf.stop()
             await upf.stop()
@@ -637,6 +655,72 @@ def test_6_id_allocator_allocation_and_release_on_reassociation_and_deletion():
 
         finally:
             await smf.stop()
+            await upf.stop()
+
+    asyncio.run(_run())
+
+
+def test_7_default_smf_t1_virtual_clock_cache_retention_p230():
+    """Test SMF with default T1=3000ms / N1=3 and UPF response cache retention under virtual clock."""
+    async def _run():
+        clock = LocalClock()
+        clock.on_tick(0)
+
+        upf = UpfN4Server(ip="127.0.0.7", port=8805, clock=clock)
+        await upf.start()
+
+        # UDP proxy on 127.0.0.4:8807 -> UPF 127.0.0.7:8805
+        loop = asyncio.get_running_loop()
+        proxy_transport, proxy = await loop.create_datagram_endpoint(
+            lambda: UdpDropProxy(target_addr=("127.0.0.7", 8805)),
+            local_addr=("127.0.0.4", 8807),
+        )
+
+        # SMF with default T1 (3000 ms) and N1 (3)
+        smf = SmfN4Client(
+            smf_ip="127.0.0.4",
+            smf_port=8805,
+            upf_ip="127.0.0.4",
+            upf_port=8807,
+            clock=clock,
+            t1_ms=3000,
+            n1=3,
+        )
+        await smf.start()
+
+        try:
+            ok = await smf.setup_association()
+            assert ok is True
+
+            # Drop the 1st Session Establishment response
+            proxy.drop_next_responses = 1
+            dropped_before = proxy.dropped_count
+            sess_task = asyncio.create_task(smf.establish_session(ue_ip="10.45.0.2"))
+
+            for _ in range(50):
+                if proxy.dropped_count > dropped_before:
+                    break
+                await asyncio.sleep(0.01)
+            assert proxy.dropped_count == dropped_before + 1
+            assert not sess_task.done()
+
+            # Advance virtual clock past default T1 (3000 ms) to trigger retransmission
+            clock.on_tick(clock.now_ms() + 3000)
+            session = await asyncio.wait_for(sess_task, timeout=2.0)
+            assert session["up_seid"] == 2001
+
+            # Exactly 1 session context created (P230 requirement)
+            assert len(upf.sessions) == 1
+            assert 2001 in upf.sessions
+
+            # Advance virtual clock past cache_timeout_ms (15000 ms)
+            clock.on_tick(clock.now_ms() + 16000)
+            upf._purge_expired_cache(clock.now_ms())
+            assert len(upf.retrans_cache) == 0
+
+        finally:
+            await smf.stop()
+            proxy_transport.close()
             await upf.stop()
 
     asyncio.run(_run())
