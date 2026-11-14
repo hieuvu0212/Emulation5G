@@ -248,6 +248,10 @@ def test_2_pfcp_association_setup_e2e(tmp_path):
             assert smf.upf_node_id == "127.0.0.7"
             assert "127.0.0.4" in upf.associated_nodes
             assert upf.associated_nodes["127.0.0.4"] == smf.recovery_time_stamp
+
+            # Verify Recovery Time Stamp is in NTP format per TS 29.244 §8.2.27 (catches L8)
+            assert smf.recovery_time_stamp > 2208988800, f"Recovery Time Stamp must be NTP timestamp (> 2208988800), got {smf.recovery_time_stamp}"
+            assert abs(smf.recovery_time_stamp - (time.time() + 2208988800)) < 10
         finally:
             await smf.stop()
             await upf.stop()
@@ -269,6 +273,10 @@ def test_3_pfcp_session_establishment_e2e(tmp_path):
         upf = UpfN4Server(ip="127.0.0.7", port=8805, trace_callback=writer.write_event)
         smf = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, trace_callback=writer.write_event)
 
+        sent_requests = []
+        orig_send = smf._send
+        smf._send = lambda payload, name: (sent_requests.append((name, payload)), orig_send(payload, name))[1]
+
         await upf.start()
         await smf.start()
 
@@ -281,6 +289,18 @@ def test_3_pfcp_session_establishment_e2e(tmp_path):
             assert session["up_seid"] == 2001
             assert session["allocated_teid"] == 5001
             assert session["ue_ip"] == "10.45.0.2"
+
+            # Assert Session Establishment Request has SEID header == 0 per TS 29.244 §7.2.2.4.2 (catches L5)
+            est_req_pkts = [p for n, p in sent_requests if "Establishment" in n]
+            assert len(est_req_pkts) >= 1
+            est_req_msg, _ = decode_pfcp(est_req_pkts[0])
+            req_hdr = get_header_info(est_req_msg)
+            assert req_hdr["seid"] == 0, f"Request header SEID must be 0 per §7.2.2.4.2, got 0x{req_hdr['seid']:x}"
+
+            # Establish second session: verify unique UP SEID and TEID across sessions (catches L11, L12)
+            session2 = await smf.establish_session(ue_ip="10.45.0.3", dnn="internet", qfi=1)
+            assert session["up_seid"] != session2["up_seid"], f"UP SEID must be unique across sessions: {session['up_seid']} vs {session2['up_seid']}"
+            assert session["allocated_teid"] != session2["allocated_teid"], f"TEID must be unique across sessions: {session['allocated_teid']} vs {session2['allocated_teid']}"
 
             # Assert UPF session context
             assert 2001 in upf.sessions
@@ -428,18 +448,35 @@ def test_5_security_pitfalls_and_edge_cases():
             sess = await smf.establish_session()
             assert len(upf.sessions) == 1
 
-            # 5. Session message with unknown SEID
+            # 5. Session message with unknown SEID -> replies with Cause 65 (catches L10)
             unknown_seid = 0xDEADBEEFCAFE
-            dummy_req = encode_session_establishment_response(
+            loop = asyncio.get_running_loop()
+            test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            test_sock.bind(("127.0.0.4", 0))
+            test_sock.setblocking(False)
+
+            # Build a Session Modification Request (type 52) with unknown SEID
+            mod_req = bytearray(encode_session_establishment_request(
                 seq_num=999,
                 seid=unknown_seid,
                 node_id="127.0.0.4",
-                cause=CAUSE_REQUEST_ACCEPTED,
-            )
-            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            raw_sock.sendto(dummy_req, ("127.0.0.7", 8805))
-            raw_sock.close()
-            await asyncio.sleep(0.05)
+                cp_fseid=(1001, "127.0.0.4"),
+                pdr_list=[],
+                far_list=[],
+                qer_list=[],
+            ))
+            mod_req[1] = 52  # PFCP_SESSION_MODIFICATION_REQ
+            test_sock.sendto(bytes(mod_req), ("127.0.0.7", 8805))
+            resp_data = await asyncio.wait_for(loop.sock_recv(test_sock, 4096), timeout=1.0)
+            test_sock.close()
+
+            resp_msg, _ = decode_pfcp(resp_data)
+            assert resp_msg is not None
+            resp_hdr = get_header_info(resp_msg)
+            assert resp_hdr["msg_type"] == 53  # Session Modification Response
+            resp_ies = get_ies(resp_msg)
+            cause_val = [i["data"].get_val() for i in resp_ies if i["type"] == 19][0]
+            assert cause_val == CAUSE_SESSION_CONTEXT_NOT_FOUND, f"Expected Cause 65 for unknown SEID, got {cause_val}"
 
             # 6. Test Max PDR Limit in SessionContext
             ctx = upf.sessions[sess["up_seid"]]
