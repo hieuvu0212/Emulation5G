@@ -82,6 +82,7 @@ class GnbRrcConnController:
         integ_algos: Tuple[str, ...] = ("nia2",),
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
         auto_capability_enquiry: bool = False,
+        nr_arfcn: int = 600000,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -142,6 +143,7 @@ class GnbRrcConnController:
         self.auto_capability_enquiry = auto_capability_enquiry
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
+        self.nr_arfcn = nr_arfcn
 
         if self.air_client is not None:
             self.air_client.on_message_callback = self._handle_air_message
@@ -329,7 +331,7 @@ class GnbRrcConnController:
 
             # TS 33.501 Annex A.11: Horizontal key derivation
             k_gnb = ctx.get("k_gnb")
-            k_gnb_star = derive_k_gnb_star(k_gnb, self.pci, self.nr_arfcn)
+            k_gnb_star = derive_k_gnb_star(k_gnb, self.pci, getattr(self, 'nr_arfcn', 600000))
             ctx["k_gnb"] = k_gnb_star
 
             ctx["k_rrc_enc"] = derive_k_rrc_enc(k_gnb_star, 2)
@@ -341,7 +343,7 @@ class GnbRrcConnController:
             if srb1_pdcp:
                 srb1_pdcp.tx_count = 0
                 srb1_pdcp.rx_count = 0
-                srb1_pdcp.last_rx_count = 0
+                srb1_pdcp.last_rx_count = -1
                 srb1_pdcp._received_counts.clear()
                 srb1_pdcp.set_security(
                     key_int=ctx["k_rrc_int"],

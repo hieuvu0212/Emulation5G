@@ -449,7 +449,7 @@ class UeRrcConnController:
                     return
 
         # Forward RACH messages to rach_controller
-        if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_REJECT"):
+        if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_RESUME", "MSG4_RRC_REJECT"):
             self.rach_controller.handle_incoming_message(msg)
 
     def _on_rach_success(self, c_rnti: int, ccch_sdu: bytes) -> None:
