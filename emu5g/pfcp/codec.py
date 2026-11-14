@@ -22,6 +22,10 @@ PFCP_ASSOCIATION_SETUP_REQ = 5
 PFCP_ASSOCIATION_SETUP_RESP = 6
 PFCP_SESSION_ESTABLISHMENT_REQ = 50
 PFCP_SESSION_ESTABLISHMENT_RESP = 51
+PFCP_SESSION_MODIFICATION_REQ = 52
+PFCP_SESSION_MODIFICATION_RESP = 53
+PFCP_SESSION_DELETION_REQ = 54
+PFCP_SESSION_DELETION_RESP = 55
 
 # 3GPP TS 29.244 §8.2.1 Cause values
 CAUSE_REQUEST_ACCEPTED = 1
@@ -46,6 +50,7 @@ IE_NETWORK_INSTANCE = 22
 IE_GATE_STATUS = 25
 IE_MBR = 26
 IE_PRECEDENCE = 29
+IE_OFFENDING_IE = 40
 IE_DESTINATION_INTERFACE = 42
 IE_UP_FUNCTION_FEATURES = 43
 IE_APPLY_ACTION = 44
@@ -127,13 +132,15 @@ def decode_pfcp(data: bytes) -> Tuple[Optional[Any], Optional[str]]:
 
     msg_len = (data[2] << 8) | data[3]
     expected_len = msg_len + 4
-    if len(data) < expected_len:
-        return None, f"Truncated PFCP packet: header indicates {expected_len} bytes, received {len(data)}"
+    if len(data) != expected_len:
+        return None, f"Packet length mismatch: header specifies {expected_len} bytes, datagram has {len(data)} bytes"
 
     parse_data = data[:expected_len]
     with GLOBAL_ASN1_LOCK:
         try:
             msg, err = pfcp.parse_PFCP(parse_data)
+            if msg is not None and err in (0, 4):
+                return msg, None
             if err != 0 or msg is None:
                 return None, f"PFCP ASN.1/TLV decode error code {err}"
             return msg, None
@@ -320,6 +327,7 @@ def encode_session_establishment_response(
     cause: int,
     up_fseid: Optional[Tuple[int, str]] = None,
     created_pdrs: Optional[List[Dict[str, Any]]] = None,
+    offending_ie: Optional[int] = None,
 ) -> bytes:
     """Build and encode a PFCP Session Establishment Response (TS 29.244 §7.5.3.1).
 
@@ -339,6 +347,10 @@ def encode_session_establishment_response(
 
         # Cause (type 19)
         ies.add_ie(IE_CAUSE, cause)
+
+        # Offending IE (type 40)
+        if offending_ie is not None:
+            ies.add_ie(IE_OFFENDING_IE, offending_ie)
 
         # If accepted, include UP F-SEID and Created PDRs
         if cause == CAUSE_REQUEST_ACCEPTED:
@@ -360,6 +372,52 @@ def encode_session_establishment_response(
                         )
                     ies.add_ie(IE_CREATED_PDR, cpdr_sub)
 
+        return resp.to_bytes()
+
+
+def encode_session_modification_response(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+    cause: int,
+    offending_ie: Optional[int] = None,
+) -> bytes:
+    """Build and encode a PFCP Session Modification Response (TS 29.244 §7.5.5.1)."""
+    with GLOBAL_ASN1_LOCK:
+        resp = pfcp.PFCPSessionModificationResp()
+        resp["Hdr"]["S"].set_val(1)
+        resp["Hdr"]["SEID"].set_val(seid)
+        resp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = resp["PFCPSessionModificationRespIEs"]
+        ies.clear()
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+        ies.add_ie(IE_CAUSE, cause)
+        if offending_ie is not None:
+            ies.add_ie(IE_OFFENDING_IE, offending_ie)
+        return resp.to_bytes()
+
+
+def encode_session_deletion_response(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+    cause: int,
+    offending_ie: Optional[int] = None,
+) -> bytes:
+    """Build and encode a PFCP Session Deletion Response (TS 29.244 §7.5.7.1)."""
+    with GLOBAL_ASN1_LOCK:
+        resp = pfcp.PFCPSessionDeletionResp()
+        resp["Hdr"]["S"].set_val(1)
+        resp["Hdr"]["SEID"].set_val(seid)
+        resp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = resp["PFCPSessionDeletionRespIEs"]
+        ies.clear()
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+        ies.add_ie(IE_CAUSE, cause)
+        if offending_ie is not None:
+            ies.add_ie(IE_OFFENDING_IE, offending_ie)
         return resp.to_bytes()
 
 

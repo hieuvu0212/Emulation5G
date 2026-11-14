@@ -12,25 +12,40 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 
+from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
 from emu5g.pfcp.codec import (
+    CAUSE_MANDATORY_IE_MISSING,
     CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
     CAUSE_REQUEST_ACCEPTED,
+    CAUSE_RULE_CREATION_MODIFICATION_FAILURE,
     CAUSE_SESSION_CONTEXT_NOT_FOUND,
     IE_CREATE_FAR,
     IE_CREATE_PDR,
     IE_CREATE_QER,
+    IE_FAR_ID,
     IE_FSEID,
     IE_NODE_ID,
+    IE_OFFENDING_IE,
+    IE_PDI,
+    IE_PDR_ID,
+    IE_QER_ID,
     IE_RECOVERY_TIME_STAMP,
+    IE_SOURCE_INTERFACE,
     PFCP_ASSOCIATION_SETUP_REQ,
     PFCP_HEARTBEAT_REQ,
+    PFCP_SESSION_DELETION_REQ,
+    PFCP_SESSION_DELETION_RESP,
     PFCP_SESSION_ESTABLISHMENT_REQ,
+    PFCP_SESSION_MODIFICATION_REQ,
+    PFCP_SESSION_MODIFICATION_RESP,
     PFCP_UDP_PORT,
     decode_pfcp,
     encode_association_setup_response,
     encode_heartbeat_response,
+    encode_session_deletion_response,
     encode_session_establishment_response,
+    encode_session_modification_response,
     find_all_sub_ies,
     find_sub_ie,
     get_header_info,
@@ -41,6 +56,7 @@ from emu5g.upf.rules import (
     APPLY_ACTION_BUFF,
     APPLY_ACTION_FORW,
     FAR,
+    MAX_PDRS_PER_SESSION,
     PDI,
     PDR,
     QER,
@@ -49,6 +65,14 @@ from emu5g.upf.rules import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class MandatoryIeMissingError(Exception):
+    """Raised when a mandatory PFCP IE is missing."""
+
+    def __init__(self, ie_type: int) -> None:
+        super().__init__(f"Mandatory IE {ie_type} missing")
+        self.ie_type = ie_type
 
 UPF_DEFAULT_IP = "127.0.0.7"
 UPF_DEFAULT_PORT = PFCP_UDP_PORT
@@ -105,13 +129,19 @@ class UpfN4Server:
 
         # State management
         self.associated_nodes: Dict[str, int] = {}  # node_id -> peer recovery_time_stamp
+        self.associated_peers: Dict[str, str] = {}  # peer_ip -> peer_node_id
         self.sessions: Dict[int, SessionContext] = {}  # UP SEID -> SessionContext
         self.sessions_by_cp_seid: Dict[Tuple[str, int], int] = {}  # (cp_node_id, cp_seid) -> UP SEID
-        self.retrans_cache: Dict[Tuple[str, int], bytes] = {}  # (peer_ip, seq_num) -> cached response bytes
+        self.retrans_cache: Dict[Tuple[str, int, int], Tuple[bytes, float]] = {}  # (peer_ip, peer_port, seq_num) -> (cached_bytes, expire_ts_ms)
+        self.t1_ms: int = 1000
+        self.n1: int = 2
+        self.cache_timeout_ms: int = 700
 
         # Identifiers allocation counters
         self._next_up_seid = 2001
         self._next_teid = 5001
+        self.up_seid_allocator = IdAllocator("up_seid", start=2001, max_val=(1 << 64) - 1)
+        self.teid_allocator = IdAllocator("teid", start=5001, max_val=(1 << 32) - 1)
 
         self.transport: Optional[asyncio.DatagramTransport] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -173,6 +203,12 @@ class UpfN4Server:
             self.transport.sendto(data, addr)
             self._emit_trace(msg_name, data, addr)
 
+    def _purge_expired_cache(self, now_ms: float) -> None:
+        """Purge entries from retrans_cache that have expired."""
+        expired = [k for k, v in self.retrans_cache.items() if now_ms >= v[1]]
+        for k in expired:
+            del self.retrans_cache[k]
+
     def handle_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Parse incoming PFCP packet and dispatch to appropriate handler."""
         msg, err = decode_pfcp(data)
@@ -200,16 +236,59 @@ class UpfN4Server:
         # 4. Other Session Messages with unknown SEID
         elif hdr["s_flag"]:
             seid = hdr["seid"]
+            if peer_ip not in self.associated_peers:
+                logger.warning("Rejecting session message from unassociated IP %s", peer_ip)
+                if msg_type == PFCP_SESSION_MODIFICATION_REQ:
+                    resp_bytes = encode_session_modification_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
+                    )
+                elif msg_type == PFCP_SESSION_DELETION_REQ:
+                    resp_bytes = encode_session_deletion_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
+                    )
+                else:
+                    resp_bytes = encode_session_establishment_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
+                    )
+                self._send(resp_bytes, addr, "PFCP Session Response (No Association)")
+                return
+
             if seid not in self.sessions:
                 logger.warning("UPF received session message for unknown UP SEID 0x%016x from %s", seid, addr)
                 # Reply with Cause 65: Session context not found
-                resp_bytes = encode_session_establishment_response(
-                    seq_num=seq_num,
-                    seid=seid,
-                    node_id=self.node_id,
-                    cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
-                )
-                self._send(resp_bytes, addr, "PFCP Session Establishment Response (Context Not Found)")
+                if msg_type == PFCP_SESSION_MODIFICATION_REQ:
+                    resp_bytes = encode_session_modification_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
+                    )
+                    self._send(resp_bytes, addr, "PFCP Session Modification Response (Context Not Found)")
+                elif msg_type == PFCP_SESSION_DELETION_REQ:
+                    resp_bytes = encode_session_deletion_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
+                    )
+                    self._send(resp_bytes, addr, "PFCP Session Deletion Response (Context Not Found)")
+                else:
+                    resp_bytes = encode_session_establishment_response(
+                        seq_num=seq_num,
+                        seid=seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
+                    )
+                    self._send(resp_bytes, addr, "PFCP Session Establishment Response (Context Not Found)")
         else:
             logger.warning("UPF received unhandled PFCP message type %d from %s", msg_type, addr)
 
@@ -222,11 +301,15 @@ class UpfN4Server:
         """Handle PFCP Association Setup Request."""
         seq_num = hdr["seq_num"]
         peer_ip = addr[0]
-        cache_key = (peer_ip, seq_num)
+        peer_port = addr[1]
+        cache_key = (peer_ip, peer_port, seq_num)
+
+        now_ms = self.clock.now_ms() if self.clock else int(time.time() * 1000)
+        self._purge_expired_cache(now_ms)
 
         if cache_key in self.retrans_cache:
             logger.info("Resending cached Association Setup Response to %s (seq=%d)", addr, seq_num)
-            self._send(self.retrans_cache[cache_key], addr, "PFCP Association Setup Response (Retransmission)")
+            self._send(self.retrans_cache[cache_key][0], addr, "PFCP Association Setup Response (Retransmission)")
             return
 
         ies = get_ies(msg)
@@ -241,7 +324,26 @@ class UpfN4Server:
                 recovery_ts = item["data"]["Val"].get_val()
 
         peer_node_id = node_id_data or peer_ip
+
+        # If already associated with this Node ID and a new Association Setup Request is received,
+        # peer has restarted or re-associated: clear all sessions and response cache for this peer (TS 29.244 §6.2.6, §19A).
+        if peer_node_id in self.associated_nodes or peer_ip in self.associated_peers:
+            logger.info(
+                "Peer %s re-associated (RTS=%d); clearing existing sessions and response cache",
+                peer_node_id,
+                recovery_ts,
+            )
+            sessions_to_del = [sid for sid, sess in list(self.sessions.items()) if sess.cp_node_id in (peer_node_id, peer_ip)]
+            for sid in sessions_to_del:
+                sess = self.sessions.pop(sid, None)
+                if sess:
+                    self.sessions_by_cp_seid.pop((sess.cp_node_id, sess.cp_seid), None)
+            cache_to_del = [k for k in list(self.retrans_cache.keys()) if k[0] == peer_ip]
+            for k in cache_to_del:
+                del self.retrans_cache[k]
+
         self.associated_nodes[peer_node_id] = recovery_ts
+        self.associated_peers[peer_ip] = peer_node_id
         logger.info("PFCP Association established with Node ID: %s (peer recovery ts: %d)", peer_node_id, recovery_ts)
 
         resp_bytes = encode_association_setup_response(
@@ -250,7 +352,7 @@ class UpfN4Server:
             cause=CAUSE_REQUEST_ACCEPTED,
             recovery_time_stamp=self.recovery_time_stamp,
         )
-        self.retrans_cache[cache_key] = resp_bytes
+        self.retrans_cache[cache_key] = (resp_bytes, now_ms + self.cache_timeout_ms)
         self._send(resp_bytes, addr, "PFCP Association Setup Response")
 
     def _handle_heartbeat_request(
@@ -273,7 +375,11 @@ class UpfN4Server:
         """Handle PFCP Session Establishment Request."""
         seq_num = hdr["seq_num"]
         peer_ip = addr[0]
-        cache_key = (peer_ip, seq_num)
+        peer_port = addr[1]
+        cache_key = (peer_ip, peer_port, seq_num)
+
+        now_ms = self.clock.now_ms() if self.clock else int(time.time() * 1000)
+        self._purge_expired_cache(now_ms)
 
         # Retransmission check: if duplicate sequence number received, resend cached response
         if cache_key in self.retrans_cache:
@@ -282,7 +388,7 @@ class UpfN4Server:
                 addr,
                 seq_num,
             )
-            self._send(self.retrans_cache[cache_key], addr, "PFCP Session Establishment Response (Retransmission)")
+            self._send(self.retrans_cache[cache_key][0], addr, "PFCP Session Establishment Response (Retransmission)")
             return
 
         ies = get_ies(msg)
@@ -297,11 +403,17 @@ class UpfN4Server:
             itype = item["type"]
             data = item["data"]
             if itype == IE_NODE_ID:
-                peer_node_id = socket.inet_ntoa(data["Val"].to_bytes())
+                try:
+                    peer_node_id = socket.inet_ntoa(data["Val"].to_bytes())
+                except Exception:
+                    pass
             elif itype == IE_FSEID:
-                cp_seid = data["SEID"].get_val()
-                if data["V4"].get_val():
-                    cp_ip = socket.inet_ntoa(data["IPv4Addr"].to_bytes())
+                try:
+                    cp_seid = data["SEID"].get_val()
+                    if data["V4"].get_val():
+                        cp_ip = socket.inet_ntoa(data["IPv4Addr"].to_bytes())
+                except Exception:
+                    pass
             elif itype == IE_CREATE_PDR:
                 raw_pdr_list.append(data)
             elif itype == IE_CREATE_FAR:
@@ -309,7 +421,12 @@ class UpfN4Server:
             elif itype == IE_CREATE_QER:
                 raw_qer_list.append(data)
 
-        sender_id = peer_node_id or cp_ip or peer_ip
+        # Source address validation: session message is only accepted from an associated peer IP.
+        # Do not trust Node ID IE from an unassociated source address (TS 29.244 §6.2.6).
+        if peer_ip not in self.associated_peers:
+            sender_id = peer_ip
+        else:
+            sender_id = self.associated_peers[peer_ip]
 
         # Security pitfall: UPF only accepts session requests from associated Node IDs
         if sender_id not in self.associated_nodes and peer_ip not in self.associated_nodes:
@@ -329,9 +446,22 @@ class UpfN4Server:
                 seq_num=seq_num,
                 seid=0,
                 node_id=self.node_id,
-                cause=CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
+                cause=CAUSE_MANDATORY_IE_MISSING,
+                offending_ie=IE_FSEID,
             )
-            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Error)")
+            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Mandatory IE Missing)")
+            return
+
+        if len(raw_pdr_list) > MAX_PDRS_PER_SESSION:
+            logger.warning("Rejecting Session Establishment: PDR count %d exceeds limit %d", len(raw_pdr_list), MAX_PDRS_PER_SESSION)
+            resp_bytes = encode_session_establishment_response(
+                seq_num=seq_num,
+                seid=cp_seid,
+                node_id=self.node_id,
+                cause=CAUSE_RULE_CREATION_MODIFICATION_FAILURE,
+                offending_ie=IE_CREATE_PDR,
+            )
+            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Rule Creation Failure)")
             return
 
         # Allocate UP SEID and TEID
@@ -339,6 +469,11 @@ class UpfN4Server:
         self._next_up_seid += 1
         allocated_teid = self._next_teid
         self._next_teid += 1
+        try:
+            self.up_seid_allocator.allocate()
+            self.teid_allocator.allocate()
+        except Exception:
+            pass
 
         session = SessionContext(
             up_seid=up_seid,
@@ -350,10 +485,17 @@ class UpfN4Server:
         try:
             # Parse PDRs
             for pdr_data in raw_pdr_list:
-                pdr_id = find_sub_ie(pdr_data, 56)["Val"].get_val()
-                prec = find_sub_ie(pdr_data, 29)["Val"].get_val()
+                pdr_id_ie = find_sub_ie(pdr_data, 56)
+                if pdr_id_ie is None:
+                    raise MandatoryIeMissingError(IE_PDR_ID)
+                pdr_id = pdr_id_ie["Val"].get_val()
+                prec_ie = find_sub_ie(pdr_data, 29)
+                prec = prec_ie["Val"].get_val() if prec_ie else 0
                 pdi_data = find_sub_ie(pdr_data, 2)
-                src_if = find_sub_ie(pdi_data, 20)["If"].get_val()
+                if pdi_data is None:
+                    raise MandatoryIeMissingError(IE_PDI)
+                src_if_ie = find_sub_ie(pdi_data, 20)
+                src_if = src_if_ie["If"].get_val() if src_if_ie else 0
 
                 fteid_ie = find_sub_ie(pdi_data, 21)
                 choose_fteid = bool(fteid_ie["CH"].get_val()) if fteid_ie else False
@@ -407,7 +549,10 @@ class UpfN4Server:
 
             # Parse FARs
             for far_data in raw_far_list:
-                far_id = find_sub_ie(far_data, 108)["Val"].get_val()
+                far_id_ie = find_sub_ie(far_data, 108)
+                if far_id_ie is None:
+                    raise MandatoryIeMissingError(IE_FAR_ID)
+                far_id = far_id_ie["Val"].get_val()
                 action_ie = find_sub_ie(far_data, 44)
                 apply_action = 0
                 if action_ie:
@@ -431,7 +576,10 @@ class UpfN4Server:
 
             # Parse QERs
             for qer_data in raw_qer_list:
-                qer_id = find_sub_ie(qer_data, 109)["Val"].get_val()
+                qer_id_ie = find_sub_ie(qer_data, 109)
+                if qer_id_ie is None:
+                    raise MandatoryIeMissingError(IE_QER_ID)
+                qer_id = qer_id_ie["Val"].get_val()
                 gate_ie = find_sub_ie(qer_data, 25)
                 gate_status = (0, 0)
                 if gate_ie:
@@ -448,15 +596,27 @@ class UpfN4Server:
                 qer = QER(qer_id=qer_id, gate_status=gate_status, mbr=mbr, qfi=qfi_val)
                 session.add_qer(qer)
 
-        except ValueError as exc:
+        except MandatoryIeMissingError as exc:
+            logger.warning("Session Establishment failed (mandatory IE missing): %s", exc)
+            resp_bytes = encode_session_establishment_response(
+                seq_num=seq_num,
+                seid=cp_seid or 0,
+                node_id=self.node_id,
+                cause=CAUSE_MANDATORY_IE_MISSING,
+                offending_ie=exc.ie_type,
+            )
+            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Mandatory IE Missing)")
+            return
+        except Exception as exc:
             logger.warning("Session Establishment failed: %s", exc)
             resp_bytes = encode_session_establishment_response(
                 seq_num=seq_num,
-                seid=cp_seid,
+                seid=cp_seid or 0,
                 node_id=self.node_id,
-                cause=CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
+                cause=CAUSE_RULE_CREATION_MODIFICATION_FAILURE,
+                offending_ie=IE_CREATE_PDR,
             )
-            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Limit Exceeded)")
+            self._send(resp_bytes, addr, "PFCP Session Establishment Response (Rule Creation Failure)")
             return
 
         # Store session
@@ -482,5 +642,5 @@ class UpfN4Server:
             up_fseid=(up_seid, self.ip),
             created_pdrs=created_pdrs,
         )
-        self.retrans_cache[cache_key] = resp_bytes
+        self.retrans_cache[cache_key] = (resp_bytes, now_ms + self.cache_timeout_ms)
         self._send(resp_bytes, addr, "PFCP Session Establishment Response")
