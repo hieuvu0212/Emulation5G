@@ -554,3 +554,89 @@ def test_5_security_pitfalls_and_edge_cases():
             await upf.stop()
 
     asyncio.run(_run())
+
+
+def test_6_id_allocator_allocation_and_release_on_reassociation_and_deletion():
+    """Test that UP SEID and TEID are managed by IdAllocator and released properly."""
+    async def _run():
+        upf = UpfN4Server(ip="127.0.0.7", port=8805)
+        smf = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805)
+
+        await upf.start()
+        await smf.start()
+
+        try:
+            ok = await smf.setup_association()
+            assert ok is True
+
+            # 1. Establish session 1
+            s1 = await smf.establish_session(ue_ip="10.45.0.2")
+            seid1 = s1["up_seid"]
+            teid1 = s1["allocated_teid"]
+
+            # Must be allocated in IdAllocator
+            assert upf.up_seid_allocator.is_allocated(seid1)
+            assert upf.teid_allocator.is_allocated(teid1)
+
+            # 2. Establish session 2
+            s2 = await smf.establish_session(ue_ip="10.45.0.3")
+            seid2 = s2["up_seid"]
+            teid2 = s2["allocated_teid"]
+
+            assert seid1 != seid2
+            assert teid1 != teid2
+            assert upf.up_seid_allocator.is_allocated(seid2)
+            assert upf.teid_allocator.is_allocated(teid2)
+            assert len(upf.sessions) == 2
+
+            # 3. Peer re-associates with new Recovery Time Stamp -> old sessions cleared and IDs released
+            new_rts = unix_to_ntp(time.time() + 10)
+            smf.recovery_time_stamp = new_rts
+            ok2 = await smf.setup_association()
+            assert ok2 is True
+
+            assert len(upf.sessions) == 0
+            assert not upf.up_seid_allocator.is_allocated(seid1)
+            assert not upf.up_seid_allocator.is_allocated(seid2)
+            assert not upf.teid_allocator.is_allocated(teid1)
+            assert not upf.teid_allocator.is_allocated(teid2)
+
+            # 4. Establish new session after re-association
+            s3 = await smf.establish_session(ue_ip="10.45.0.4")
+            seid3 = s3["up_seid"]
+            teid3 = s3["allocated_teid"]
+            assert upf.up_seid_allocator.is_allocated(seid3)
+            assert upf.teid_allocator.is_allocated(teid3)
+            assert len(upf.sessions) == 1
+
+            # 5. Send Session Deletion Request for session 3
+            del_req = bytearray(encode_session_establishment_request(
+                seq_num=888,
+                seid=seid3,
+                node_id="127.0.0.4",
+                cp_fseid=(3001, "127.0.0.4"),
+                pdr_list=[],
+                far_list=[],
+                qer_list=[],
+            ))
+            del_req[1] = 54  # PFCP_SESSION_DELETION_REQ
+            loop = asyncio.get_running_loop()
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(("127.0.0.4", 0))
+            sock.setblocking(False)
+            sock.sendto(bytes(del_req), ("127.0.0.7", 8805))
+            resp_b = await asyncio.wait_for(loop.sock_recv(sock, 4096), timeout=1.0)
+            sock.close()
+
+            resp_msg, _ = decode_pfcp(resp_b)
+            hdr = get_header_info(resp_msg)
+            assert hdr["msg_type"] == 55  # PFCP_SESSION_DELETION_RESP
+            assert len(upf.sessions) == 0
+            assert not upf.up_seid_allocator.is_allocated(seid3)
+            assert not upf.teid_allocator.is_allocated(teid3)
+
+        finally:
+            await smf.stop()
+            await upf.stop()
+
+    asyncio.run(_run())
