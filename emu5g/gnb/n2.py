@@ -24,6 +24,8 @@ from emu5g.ngap.codec import (
     encode_uplink_nas_transport,
     encode_ue_radio_capability_info_indication,
     encode_initial_context_setup_response,
+    encode_ue_context_release_request,
+    encode_ue_context_release_complete,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +77,7 @@ class GnbN2Client:
         self.dl_nas_callback = dl_nas_callback
         self.initial_context_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.pdu_session_resource_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
+        self.ue_context_release_command_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
 
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
@@ -413,6 +416,23 @@ class GnbN2Client:
                     if self.pdu_session_resource_setup_callback and c_rnti:
                         self.pdu_session_resource_setup_callback(c_rnti, msg)
 
+                elif msg_name == "UEContextReleaseCommand":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    if ran_ue_id is not None and amf_ue_id is not None:
+                        self.ran_id_to_amf_id[ran_ue_id] = amf_ue_id
+                        self.amf_id_to_ran_id[amf_ue_id] = ran_ue_id
+
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    logger.info(
+                        f"gNB {self.gnb_id}: Received UEContextReleaseCommand for "
+                        f"RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x}), AMF-UE-NGAP-ID={amf_ue_id}"
+                    )
+                    if self.ue_context_release_command_callback and c_rnti:
+                        self.ue_context_release_command_callback(c_rnti, msg)
+
+                    await self.send_ue_context_release_complete(c_rnti, amf_ue_id=amf_ue_id, ran_ue_id=ran_ue_id)
+
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -438,3 +458,53 @@ class GnbN2Client:
             ran_ue_ngap_id=ran_ue_id,
         )
         await self._send_pdu(pdu, "InitialContextSetupResponse")
+
+
+    async def send_ue_context_release_request(
+        self,
+        c_rnti: int,
+        cause: Tuple[str, str] = ("radioNetwork", "user-inactivity"),
+    ) -> None:
+        """Transmit NGAP UEContextReleaseRequest to AMF (TS 38.413 §8.3.2)."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
+        if ran_ue_id is None:
+            raise KeyError(f"No RAN-UE-NGAP-ID for C-RNTI 0x{c_rnti:04x}")
+
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id)
+        if amf_ue_id is None:
+            raise ValueError(f"No AMF-UE-NGAP-ID learned for RAN-UE-NGAP-ID {ran_ue_id}")
+
+        pdu = encode_ue_context_release_request(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+            cause=cause,
+        )
+        await self._send_pdu(pdu, "UEContextReleaseRequest")
+
+    async def send_ue_context_release_complete(
+        self,
+        c_rnti: int,
+        amf_ue_id: Optional[int] = None,
+        ran_ue_id: Optional[int] = None,
+    ) -> None:
+        """Transmit NGAP UEContextReleaseComplete to AMF (TS 38.413 §8.3.3)."""
+        if ran_ue_id is None:
+            ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
+        if ran_ue_id is None:
+            return
+
+        if amf_ue_id is None:
+            amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id)
+        if amf_ue_id is None:
+            return
+
+        pdu = encode_ue_context_release_complete(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+        )
+        await self._send_pdu(pdu, "UEContextReleaseComplete")
+        # Clean up associations
+        self.c_rnti_to_ran_id.pop(c_rnti, None)
+        self.ran_id_to_c_rnti.pop(ran_ue_id, None)
+        self.ran_id_to_amf_id.pop(ran_ue_id, None)
+        self.amf_id_to_ran_id.pop(amf_ue_id, None)

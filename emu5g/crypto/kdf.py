@@ -256,3 +256,20 @@ def derive_k_up_int(k_gnb: bytes, algorithm_id: int = 2) -> bytes:
     out = kdf(k_gnb, 0x69, p0, p1)
     return out[-16:]
 
+
+def derive_k_gnb_star(k_gnb: bytes, pci: int, arfcn_dl: int) -> bytes:
+    """Derive K_gNB* per 3GPP TS 33.501 Annex A.11 (horizontal key derivation).
+
+    FC = 0x70
+    P0 = PCI (2 octets)
+    L0 = 2 octets
+    P1 = ARFCN-DL (3 octets)
+    L1 = 3 octets
+    Key = K_gNB
+    Returns 32-byte (256-bit) K_gNB*.
+    """
+    p0 = pci.to_bytes(2, "big")
+    p1 = arfcn_dl.to_bytes(3, "big")
+    return kdf(k_gnb, 0x70, p0, p1)
+
+

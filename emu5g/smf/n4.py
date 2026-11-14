@@ -426,17 +426,23 @@ class SmfN4Client:
         apply_action_forw: bool = True,
     ) -> Dict[str, Any]:
         """Send PFCP Session Modification Request to update DL FAR with gNB TEID."""
-        update_far = {
-            "far_id": far_id,
-            "apply_action": {"FORW": 1} if apply_action_forw else {"BUFF": 1},
-            "update_forwarding_parameters": {
-                "destination_interface": INTERFACE_ACCESS,
-                "outer_header_creation": {
-                    "teid": gnb_teid_dl,
-                    "ipv4": gnb_ip,
+        if apply_action_forw:
+            update_far = {
+                "far_id": far_id,
+                "apply_action": {"FORW": 1},
+                "update_forwarding_parameters": {
+                    "destination_interface": INTERFACE_ACCESS,
+                    "outer_header_creation": {
+                        "teid": gnb_teid_dl,
+                        "ipv4": gnb_ip,
+                    },
                 },
-            },
-        }
+            }
+        else:
+            update_far = {
+                "far_id": far_id,
+                "apply_action": {"BUFF": 1, "NOCP": 1},
+            }
 
         def _build(seq: int) -> bytes:
             return encode_session_modification_request(

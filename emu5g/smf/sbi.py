@@ -541,6 +541,34 @@ class SmfServer:
         content_type = request.headers.get("Content-Type", "")
         raw_body = await request.read()
 
+        json_data = {}
+        if "application/json" in content_type:
+            try:
+                json_data = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                pass
+
+        if "multipart/related" in content_type:
+            parts = parse_multipart_related(content_type, raw_body)
+            json_part = next((p for p in parts if "json" in p["content_type"] or p.get("content_id") == "json"), None)
+            if json_part:
+                try:
+                    json_data = json.loads(json_part["body"].decode("utf-8"))
+                except Exception:
+                    pass
+
+        if json_data.get("upCnxState") == "DEACTIVATED":
+            session.up_cnx_state = "DEACTIVATED"
+            session.state = "DEACTIVATED"
+            if self.n4_client and session.cp_seid and session.up_seid:
+                await self.n4_client.modify_session_dl_far(
+                    cp_seid=session.cp_seid,
+                    up_seid=session.up_seid,
+                    gnb_teid_dl=0,
+                    apply_action_forw=False,
+                )
+            return web.Response(status=204)
+
         n2_transfer_bytes = None
         if "multipart/related" in content_type:
             parts = parse_multipart_related(content_type, raw_body)

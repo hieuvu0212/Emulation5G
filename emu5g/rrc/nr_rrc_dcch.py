@@ -12,6 +12,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from pycrate_asn1dir import RRCNR
+from emu5g.crypto.nia2 import compute_nia2
 
 logger = logging.getLogger(__name__)
 
@@ -799,3 +800,314 @@ def decode_rrc_reconfiguration_complete(raw_bytes: bytes) -> Dict[str, Any]:
         "message_type": "rrcReconfigurationComplete",
         "tx_id": tx_id,
     }
+
+
+def encode_rrc_release(
+    tx_id: int = 1,
+    suspend_config: Optional[Dict[str, Any]] = None,
+) -> bytes:
+    """Encode RRCRelease into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.8, §6.2.2).
+    
+    If suspend_config is None -> RRCRelease without suspendConfig (transition to RRC_IDLE).
+    If suspend_config is provided -> RRCRelease with suspendConfig (transition to RRC_INACTIVE).
+    """
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    rrc_release_ies: Dict[str, Any] = {}
+    if suspend_config is not None:
+        full_irnti = suspend_config.get("full_i_rnti", 0x123456789A)
+        short_irnti = suspend_config.get("short_i_rnti", 0x123456)
+        paging_cycle = suspend_config.get("ran_paging_cycle", "rf32")
+        t380 = suspend_config.get("t380", "min30")
+        ncc = suspend_config.get("next_hop_chaining_count", 0)
+        cell_id = suspend_config.get("cell_id", 1)
+
+        rrc_release_ies["suspendConfig"] = {
+            "fullI-RNTI": (full_irnti, 40),
+            "shortI-RNTI": (short_irnti, 24),
+            "ran-PagingCycle": paging_cycle,
+            "ran-NotificationAreaInfo": ("cellList", [{"ran-AreaCells": [(cell_id, 36)]}]),
+            "t380": t380,
+            "nextHopChainingCount": ncc,
+        }
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcRelease",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcRelease",
+                        rrc_release_ies,
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_release(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing RRCRelease."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcRelease":
+        raise ValueError(f"Expected rrcRelease, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+    sc_dict = None
+    if crit and crit[0] == "rrcRelease":
+        ies = crit[1]
+        sc_raw = ies.get("suspendConfig")
+        if sc_raw:
+            full_i_rnti_tup = sc_raw.get("fullI-RNTI", (0, 40))
+            short_i_rnti_tup = sc_raw.get("shortI-RNTI", (0, 24))
+            sc_dict = {
+                "full_i_rnti": full_i_rnti_tup[0] if isinstance(full_i_rnti_tup, tuple) else full_i_rnti_tup,
+                "short_i_rnti": short_i_rnti_tup[0] if isinstance(short_i_rnti_tup, tuple) else short_i_rnti_tup,
+                "ran_paging_cycle": sc_raw.get("ran-PagingCycle"),
+                "t380": sc_raw.get("t380"),
+                "next_hop_chaining_count": sc_raw.get("nextHopChainingCount", 0),
+            }
+
+    return {
+        "message_type": "rrcRelease",
+        "tx_id": tx_id,
+        "suspend_config": sc_dict,
+    }
+
+
+def encode_rrc_resume(tx_id: int = 1) -> bytes:
+    """Encode RRCResume into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.13, §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcResume",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcResume",
+                        {},
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_resume(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing RRCResume."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"DL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcResume":
+        raise ValueError(f"Expected rrcResume, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+
+    return {
+        "message_type": "rrcResume",
+        "tx_id": tx_id,
+    }
+
+
+def encode_rrc_resume_complete(tx_id: int = 1, selected_plmn_id: int = 1) -> bytes:
+    """Encode RRCResumeComplete into UL-DCCH-Message UPER bytes (TS 38.331 §5.3.13, §6.2.2)."""
+    if tx_id < 0 or tx_id > 3:
+        raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcResumeComplete",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "rrcResumeComplete",
+                        {
+                            "selectedPLMN-Identity": selected_plmn_id,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(val)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_resume_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing RRCResumeComplete."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcResumeComplete":
+        raise ValueError(f"Expected rrcResumeComplete, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+    selected_plmn_id = 1
+    if crit and crit[0] == "rrcResumeComplete":
+        selected_plmn_id = crit[1].get("selectedPLMN-Identity", 1)
+
+    return {
+        "message_type": "rrcResumeComplete",
+        "tx_id": tx_id,
+        "selected_plmn_id": selected_plmn_id,
+    }
+
+
+def encode_rrc_resume_request(
+    short_i_rnti: int,
+    resume_mac_i: int,
+    resume_cause: str = "mo-Data",
+) -> bytes:
+    """Encode RRCResumeRequest into UL-CCCH-Message UPER bytes (TS 38.331 §5.3.13, §6.2.2)."""
+    val = {
+        "message": (
+            "c1",
+            (
+                "rrcResumeRequest",
+                {
+                    "rrcResumeRequest": {
+                        "resumeIdentity": (short_i_rnti, 24),
+                        "resumeMAC-I": (resume_mac_i, 16),
+                        "resumeCause": resume_cause,
+                        "spare": (0, 1),
+                    }
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_CCCH_Message.set_val(val)
+        return NR.UL_CCCH_Message.to_uper()
+
+
+def decode_rrc_resume_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-CCCH-Message UPER bytes containing RRCResumeRequest."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"UL-CCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_CCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_CCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-CCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcResumeRequest":
+        raise ValueError(f"Expected rrcResumeRequest, got {c1_choice[0]}")
+
+    body = c1_choice[1].get("rrcResumeRequest", {})
+    r_id_tup = body.get("resumeIdentity", (0, 24))
+    short_i_rnti = r_id_tup[0] if isinstance(r_id_tup, tuple) else r_id_tup
+    mac_i_tup = body.get("resumeMAC-I", (0, 16))
+    resume_mac_i = mac_i_tup[0] if isinstance(mac_i_tup, tuple) else mac_i_tup
+
+    return {
+        "message_type": "rrcResumeRequest",
+        "short_i_rnti": short_i_rnti,
+        "resume_mac_i": resume_mac_i,
+        "resume_cause": body.get("resumeCause", "mo-Data"),
+    }
+
+
+def compute_resume_mac_i(
+    k_rrc_int: bytes,
+    pci: int,
+    cell_id: int,
+    c_rnti: int,
+) -> int:
+    """Compute 16-bit resumeMAC-I per 3GPP TS 38.331 §5.3.13.3.
+    
+    Calculated over VarResumeMAC-Input {sourcePhysCellId, targetCellIdentity, source-c-RNTI}
+    with COUNT=0xFFFFFFFF, BEARER=0x1F, DIRECTION=1 using 128-NIA2.
+    Returns 16-bit integer (least significant 16 bits of MAC-I).
+    """
+    with _ASN1_LOCK:
+        v = RRCNR.NR_UE_Variables.VarResumeMAC_Input
+        v.set_val({
+            "sourcePhysCellId": pci,
+            "targetCellIdentity": (cell_id, 36),
+            "source-c-RNTI": c_rnti,
+        })
+        enc_uper = v.to_uper()
+
+    mac_4 = compute_nia2(
+        key=k_rrc_int,
+        count=0xFFFFFFFF,
+        bearer=0x1F,
+        direction=1,
+        message=enc_uper,
+    )
+    return int.from_bytes(mac_4[-2:], "big")
+
+
+def verify_resume_mac_i(
+    k_rrc_int: bytes,
+    pci: int,
+    cell_id: int,
+    c_rnti: int,
+    candidate_mac_i: int,
+) -> bool:
+    """Verify resumeMAC-I matching calculated 16-bit value."""
+    expected = compute_resume_mac_i(k_rrc_int, pci, cell_id, c_rnti)
+    return expected == candidate_mac_i
+

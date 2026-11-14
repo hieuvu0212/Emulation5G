@@ -295,6 +295,30 @@ class AmfPduController:
             except Exception as e:
                 logger.warning(f"AMF failed to call SMF modify context at {url}: {e}")
 
+    async def deactivate_up_connection(self, supi: str, pdu_session_id: Optional[int] = None) -> None:
+        """Deactivate UP connection for PDU session(s) of supi by sending modify request with upCnxState: DEACTIVATED."""
+        matching_sessions = []
+        for (s_supi, p_id), s_info in self.sessions.items():
+            if s_supi == supi and (pdu_session_id is None or p_id == pdu_session_id):
+                matching_sessions.append((p_id, s_info))
+
+        if not matching_sessions and self.sessions:
+            matching_sessions = list(self.sessions.items())
+        elif not matching_sessions:
+            matching_sessions = [(1, {"sm_context_ref": "default"})]
+
+        client = await self._get_http_client()
+        for p_id, s_info in matching_sessions:
+            sm_context_ref = s_info.get("sm_context_ref", "default")
+            url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify"
+            payload = json.dumps({"upCnxState": "DEACTIVATED"}).encode("utf-8")
+            headers = {"Content-Type": "application/json"}
+            try:
+                async with client.post(url, data=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                    logger.info(f"AMF: Deactivated UP connection for {supi} PDU {p_id}, SMF status {resp.status}")
+            except Exception as e:
+                logger.warning(f"AMF: Failed to deactivate UP connection on SMF: {e}")
+
     async def stop(self) -> None:
         """Close HTTP client."""
         if self._http_client and not self._http_client.closed:

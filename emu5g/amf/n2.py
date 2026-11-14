@@ -37,6 +37,7 @@ from emu5g.ngap.codec import (
     encode_initial_context_setup_request,
     encode_ng_setup_failure,
     encode_ng_setup_response,
+    encode_ue_context_release_command,
     plmn_to_bytes,
 )
 
@@ -265,6 +266,37 @@ class AmfN2Server:
                 mnc=self.supported_mnc,
             )
             return resp_pdu, gnb_id_detected, "NGSetupResponse"
+
+        elif msg_name == "UEContextReleaseRequest":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            cause = named_ies.get("cause", ("radioNetwork", "user-inactivity"))
+            if amf_ue_id not in self.ue_contexts:
+                logger.warning(f"AMF: Unknown AMF-UE-NGAP-ID {amf_ue_id} in UEContextReleaseRequest")
+                return None, None, None
+            ctx = self.ue_contexts[amf_ue_id]
+            logger.info(f"AMF: Received UEContextReleaseRequest for AMF-UE-NGAP-ID={amf_ue_id}, sending UEContextReleaseCommand")
+            cmd_pdu = encode_ue_context_release_command(
+                amf_ue_ngap_id=amf_ue_id,
+                ran_ue_ngap_id=ran_ue_id or ctx.ran_ue_ngap_id,
+                cause=cause,
+            )
+            return cmd_pdu, current_gnb_id, "UEContextReleaseCommand"
+
+        elif msg_name == "UEContextReleaseComplete":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            if amf_ue_id in self.ue_contexts:
+                ctx = self.ue_contexts[amf_ue_id]
+                ctx.cm_state = "CM-IDLE"
+                ctx.n2_connected = False
+                real_gnb_id = current_gnb_id or ctx.gnb_id or 1
+                self.ran_to_amf_map.pop((real_gnb_id, ran_ue_id or ctx.ran_ue_ngap_id), None)
+                logger.info(f"AMF: Received UEContextReleaseComplete for AMF-UE-NGAP-ID={amf_ue_id}, UE is now CM-IDLE")
+                if self.pdu_controller:
+                    supi = getattr(ctx, "supi", None) or f"imsi-{ctx.amf_ue_ngap_id}"
+                    asyncio.create_task(self.pdu_controller.deactivate_up_connection(supi))
+            return None, None, None
 
         elif msg_name == "InitialUEMessage":
             ran_ue_id = named_ies.get("ran_ue_ngap_id")

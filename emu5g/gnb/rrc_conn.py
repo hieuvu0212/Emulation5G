@@ -1,3 +1,20 @@
+from emu5g.common.ids import IdAllocator
+from emu5g.crypto.kdf import (
+    derive_k_gnb_star,
+    derive_k_rrc_enc,
+    derive_k_rrc_int,
+    derive_k_up_enc,
+    derive_k_up_int,
+)
+from emu5g.rrc.nr_rrc_dcch import (
+    decode_rrc_resume_request,
+    encode_rrc_release,
+    decode_rrc_release,
+    encode_rrc_resume,
+    decode_rrc_resume,
+    decode_rrc_resume_complete,
+    verify_resume_mac_i,
+)
 """gNB RRC Connection and Contention Resolution Controller (Task T1.1 per TS 38.331 and TS 38.321).
 
 Handles:
@@ -135,6 +152,12 @@ class GnbRrcConnController:
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
+        self.inactive_ue_contexts: Dict[int, Dict[str, Any]] = {}
+        self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
+        self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
+        self.inactivity_timeout_s = 10.0
+        if self.n2_client is not None:
+            self.n2_client.ue_context_release_command_callback = self.handle_ue_context_release_command
         self.nas_uplink_queue: list = []
 
     def _handle_air_message(self, msg: dict) -> None:
@@ -209,11 +232,17 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: Malformed hex in Msg3: {e}; discarding")
             return None
 
+        decoded = None
+        is_resume = False
         try:
             decoded = decode_rrc_setup_request(msg3_bytes)
-        except Exception as e:
-            logger.warning(f"gNB {self.cell_id}: Failed to decode RRCSetupRequest UPER: {e}; discarding")
-            return None
+        except Exception:
+            try:
+                decoded = decode_rrc_resume_request(msg3_bytes)
+                is_resume = True
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: Failed to decode Msg3 UPER: {e}; discarding")
+                return None
 
         now_ms = self.clock.now_ms() if self.clock else 0
         tc_rnti = msg.get("tc_rnti")
@@ -261,6 +290,139 @@ class GnbRrcConnController:
                 "tc_rnti": tc_rnti,
                 "raw_hex": rej_bytes.hex(),
                 "wait_time_s": self.reject_wait_time_s,
+            }
+
+        if is_resume:
+            short_irnti = decoded.get("short_i_rnti")
+            resume_mac_i = decoded.get("resume_mac_i")
+            resume_cause = decoded.get("resume_cause", "mo-Data")
+
+            ctx = self.inactive_ue_contexts.get(short_irnti)
+            if not ctx:
+                logger.warning(f"gNB {self.cell_id}: Unknown shortI-RNTI 0x{short_irnti:06x} in RRCResumeRequest; rejecting")
+                rej_bytes = encode_rrc_reject(wait_time_s=self.reject_wait_time_s)
+                return {
+                    "msg_type": "MSG4_RRC_REJECT",
+                    "source_id": self.cell_id,
+                    "cell_id": self.cell_id,
+                    "pci": self.pci,
+                    "tc_rnti": tc_rnti,
+                    "raw_hex": rej_bytes.hex(),
+                    "wait_time_s": self.reject_wait_time_s,
+                }
+
+            k_rrc_int = ctx.get("k_rrc_int")
+            stored_c_rnti = ctx.get("c_rnti", 0)
+            valid_mac = verify_resume_mac_i(k_rrc_int, self.pci, self.cell_id, stored_c_rnti, resume_mac_i)
+            if not valid_mac:
+                logger.warning(f"gNB {self.cell_id}: Invalid resumeMAC-I {resume_mac_i:#x}; rejecting resume")
+                rej_bytes = encode_rrc_reject(wait_time_s=self.reject_wait_time_s)
+                return {
+                    "msg_type": "MSG4_RRC_REJECT",
+                    "source_id": self.cell_id,
+                    "cell_id": self.cell_id,
+                    "pci": self.pci,
+                    "tc_rnti": tc_rnti,
+                    "raw_hex": rej_bytes.hex(),
+                    "wait_time_s": self.reject_wait_time_s,
+                }
+
+            # TS 33.501 Annex A.11: Horizontal key derivation
+            k_gnb = ctx.get("k_gnb")
+            k_gnb_star = derive_k_gnb_star(k_gnb, self.pci, self.nr_arfcn)
+            ctx["k_gnb"] = k_gnb_star
+
+            ctx["k_rrc_enc"] = derive_k_rrc_enc(k_gnb_star, 2)
+            ctx["k_rrc_int"] = derive_k_rrc_int(k_gnb_star, 2)
+            ctx["k_up_enc"] = derive_k_up_enc(k_gnb_star, 2)
+            ctx["k_up_int"] = derive_k_up_int(k_gnb_star, 2)
+
+            srb1_pdcp = ctx.get("srb1_pdcp")
+            if srb1_pdcp:
+                srb1_pdcp.tx_count = 0
+                srb1_pdcp.rx_count = 0
+                srb1_pdcp.last_rx_count = 0
+                srb1_pdcp._received_counts.clear()
+                srb1_pdcp.set_security(
+                    key_int=ctx["k_rrc_int"],
+                    key_enc=ctx["k_rrc_enc"],
+                    enable_integrity=True,
+                    enable_ciphering=True,
+                    enable_tx_ciphering=True,
+                    enable_rx_ciphering=True,
+                )
+
+            ce_bytes = build_contention_resolution_ce(msg3_bytes)
+            if resume_cause == "rna-Update":
+                new_short = self.id_allocator_short_irnti.allocate()
+                new_full = self.id_allocator_full_irnti.allocate()
+                new_sc = {
+                    "short_i_rnti": new_short,
+                    "full_i_rnti": new_full,
+                    "ran_paging_cycle": "rf32",
+                    "t380": "min30",
+                    "next_hop_chaining_count": 0,
+                    "cell_id": self.cell_id,
+                }
+                rel_bytes = encode_rrc_release(tx_id=1, suspend_config=new_sc)
+                mac_dl_sch = build_mac_dl_sch_pdu(ce_bytes, rel_bytes)
+                ctx["short_i_rnti"] = new_short
+                ctx["full_i_rnti"] = new_full
+                self.inactive_ue_contexts.pop(short_irnti, None)
+                self.inactive_ue_contexts[new_short] = ctx
+                return {
+                    "msg_type": "MSG4_RRC_RESUME",
+                    "source_id": self.cell_id,
+                    "cell_id": self.cell_id,
+                    "pci": self.pci,
+                    "tc_rnti": tc_rnti,
+                    "raw_hex": rel_bytes.hex(),
+                    "mac_pdu": mac_dl_sch.hex(),
+                    "mac_ce": {
+                        "type": "UE_CONTENTION_RESOLUTION_IDENTITY",
+                        "raw_hex": ce_bytes.hex(),
+                    },
+                    "contention_resolution_id": ce_bytes.hex(),
+                }
+
+            resume_bytes = encode_rrc_resume(tx_id=1)
+            mac_dl_sch = build_mac_dl_sch_pdu(ce_bytes, resume_bytes)
+            new_c_rnti = tc_rnti
+            ctx["c_rnti"] = new_c_rnti
+            ctx["tc_rnti"] = tc_rnti
+            ctx["state"] = "RRC_CONNECTED"
+            self.ue_contexts[new_c_rnti] = ctx
+            self.inactive_ue_contexts.pop(short_irnti, None)
+
+            if self.trace_callback:
+                ev_res = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"gNB#{self.pci}",
+                    dst=f"UE#{ctx.get('ue_id')}",
+                    iface="Uu",
+                    proto="nr-rrc",
+                    channel="nr-rrc.dl.dcch",
+                    name="RRCResume",
+                    kind="msg",
+                    raw_hex=resume_bytes.hex(),
+                    tc_rnti=tc_rnti,
+                )
+                self.trace_callback(ev_res)
+
+            return {
+                "msg_type": "MSG4_RRC_RESUME",
+                "source_id": self.cell_id,
+                "cell_id": self.cell_id,
+                "pci": self.pci,
+                "tc_rnti": tc_rnti,
+                "raw_hex": resume_bytes.hex(),
+                "mac_pdu": mac_dl_sch.hex(),
+                "mac_ce": {
+                    "type": "UE_CONTENTION_RESOLUTION_IDENTITY",
+                    "raw_hex": ce_bytes.hex(),
+                },
+                "contention_resolution_id": ce_bytes.hex(),
             }
 
         # Successful RRC Setup path:
@@ -813,6 +975,20 @@ class GnbRrcConnController:
         except Exception:
             pass
 
+        # 1b. Try decoding as RRCResumeComplete
+        try:
+            decoded_rc = decode_rrc_resume_complete(rrc_bytes)
+            logger.info(f"gNB {self.cell_id}: Received RRCResumeComplete from C-RNTI=0x{c_rnti:04x}")
+            ctx["rrc_state"] = "RRC_CONNECTED"
+            ctx["resume_completed"] = True
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "message_type": "rrcResumeComplete",
+            }
+        except Exception:
+            pass
+
         # 2. Try decoding as SecurityModeComplete
         try:
             decoded_smc_comp = decode_rrc_security_mode_complete(rrc_bytes)
@@ -1014,3 +1190,92 @@ class GnbRrcConnController:
         except Exception as e:
             logger.warning(f"gNB {self.cell_id}: Failed to decode UL-DCCH as RRCSetupComplete or ULInformationTransfer: {e}; discarding")
             return None
+
+    def send_rrc_release(
+        self,
+        c_rnti: int,
+        suspend_config: Optional[Dict[str, Any]] = None,
+        tx_id: int = 1,
+    ) -> bytes:
+        """Transmit DL-DCCH RRCRelease to UE (TS 38.331 §5.3.8)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            raise KeyError(f"Unknown C-RNTI: {c_rnti:#x}")
+
+        rrc_bytes = encode_rrc_release(tx_id=tx_id, suspend_config=suspend_config)
+        srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
+        if srb1_pdcp:
+            pdcp_pdu = srb1_pdcp.send(rrc_bytes)
+        else:
+            pdcp_pdu = rrc_bytes
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        ue_id = ctx.get("ue_id", f"ue_{c_rnti}")
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst=f"UE#{ue_id}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.dl.dcch",
+                name="RRCRelease",
+                kind="msg",
+                raw_hex=rrc_bytes.hex(),
+                c_rnti=c_rnti,
+            ))
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "cell_id": self.cell_id,
+                "pci": self.pci,
+                "c_rnti": c_rnti,
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        return rrc_bytes
+
+    def suspend_ue_context(self, c_rnti: int) -> Dict[str, Any]:
+        """Transition connected UE to RRC_INACTIVE per TS 38.331 §5.3.8 (keeps N2/N3 intact)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            raise KeyError(f"Unknown C-RNTI: {c_rnti:#x}")
+
+        short_irnti = self.id_allocator_short_irnti.allocate()
+        full_irnti = self.id_allocator_full_irnti.allocate()
+        sc = {
+            "short_i_rnti": short_irnti,
+            "full_i_rnti": full_irnti,
+            "ran_paging_cycle": "rf32",
+            "t380": "min30",
+            "next_hop_chaining_count": 0,
+            "cell_id": self.cell_id,
+        }
+        self.send_rrc_release(c_rnti=c_rnti, suspend_config=sc)
+
+        ctx["state"] = "RRC_INACTIVE"
+        ctx["short_i_rnti"] = short_irnti
+        ctx["full_i_rnti"] = full_irnti
+        self.inactive_ue_contexts[short_irnti] = ctx
+        self.ue_contexts.pop(c_rnti, None)
+        logger.info(f"gNB {self.cell_id}: UE 0x{c_rnti:04x} suspended to RRC_INACTIVE with shortI-RNTI 0x{short_irnti:06x}")
+        return sc
+
+    def handle_ue_context_release_command(self, c_rnti: int, msg: Dict[str, Any]) -> None:
+        """Handle NGAP UEContextReleaseCommand by releasing RRC and clearing context."""
+        if c_rnti in self.ue_contexts:
+            try:
+                self.send_rrc_release(c_rnti=c_rnti, suspend_config=None)
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: Failed to send RRCRelease: {e}")
+            self.ue_contexts.pop(c_rnti, None)
+            logger.info(f"gNB {self.cell_id}: UEContextRelease complete for C-RNTI 0x{c_rnti:04x}, context deleted")
+
+    async def trigger_inactivity_release(self, c_rnti: int) -> None:
+        """Trigger NGAP UEContextReleaseRequest due to user inactivity (TS 23.502 §4.2.6)."""
+        if self.n2_client:
+            await self.n2_client.send_ue_context_release_request(
+                c_rnti=c_rnti,
+                cause=("radioNetwork", "user-inactivity"),
+            )

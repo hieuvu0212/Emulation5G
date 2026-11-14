@@ -772,6 +772,12 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
             named_ies["core_network_assistance_info"] = v
         elif ie_id == C.id_UERadioCapability.get_val():
             named_ies["ue_radio_capability"] = bytes(v) if isinstance(v, (bytes, bytearray)) else v
+        elif ie_id == C.id_UE_NGAP_IDs.get_val():
+            if isinstance(v, tuple) and v[0] == "uE-NGAP-ID-pair":
+                named_ies["amf_ue_ngap_id"] = v[1].get("aMF-UE-NGAP-ID")
+                named_ies["ran_ue_ngap_id"] = v[1].get("rAN-UE-NGAP-ID")
+            elif isinstance(v, tuple) and v[0] == "aMF-UE-NGAP-ID":
+                named_ies["amf_ue_ngap_id"] = v[1]
 
     return {
         "msg_type": msg_type,
@@ -1660,3 +1666,128 @@ def decode_pdu_session_resource_modify_response(raw_bytes: bytes) -> Dict[str, A
         "ran_ue_ngap_id": ran_id,
         "sessions": sessions,
     }
+
+
+def encode_ue_context_release_request(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    cause: Tuple[str, str] = ("radioNetwork", "user-inactivity"),
+) -> bytes:
+    """Encode UEContextReleaseRequest (TS 38.413 §9.2.3.1, procedureCode 42) to APER bytes."""
+    if not (0 <= amf_ue_ngap_id < (1 << 40)):
+        raise ValueError(f"AMF-UE-NGAP-ID out of range: {amf_ue_ngap_id}")
+    if not (0 <= ran_ue_ngap_id < (1 << 32)):
+        raise ValueError(f"RAN-UE-NGAP-ID out of range: {ran_ue_ngap_id}")
+
+    ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_Cause.get_val(),
+            "criticality": "ignore",
+            "value": ("Cause", cause),
+        },
+    ]
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_UEContextReleaseRequest.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UEContextReleaseRequest",
+                {"protocolIEs": ies},
+            ),
+        },
+    )
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def encode_ue_context_release_command(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    cause: Tuple[str, str] = ("radioNetwork", "user-inactivity"),
+) -> bytes:
+    """Encode UEContextReleaseCommand (TS 38.413 §9.2.3.2, procedureCode 41) to APER bytes."""
+    if not (0 <= amf_ue_ngap_id < (1 << 40)):
+        raise ValueError(f"AMF-UE-NGAP-ID out of range: {amf_ue_ngap_id}")
+    if not (0 <= ran_ue_ngap_id < (1 << 32)):
+        raise ValueError(f"RAN-UE-NGAP-ID out of range: {ran_ue_ngap_id}")
+
+    pair = {
+        "aMF-UE-NGAP-ID": amf_ue_ngap_id,
+        "rAN-UE-NGAP-ID": ran_ue_ngap_id,
+    }
+    ies = [
+        {
+            "id": C.id_UE_NGAP_IDs.get_val(),
+            "criticality": "reject",
+            "value": ("UE-NGAP-IDs", ("uE-NGAP-ID-pair", pair)),
+        },
+        {
+            "id": C.id_Cause.get_val(),
+            "criticality": "ignore",
+            "value": ("Cause", cause),
+        },
+    ]
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_UEContextRelease.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UEContextReleaseCommand",
+                {"protocolIEs": ies},
+            ),
+        },
+    )
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def encode_ue_context_release_complete(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+) -> bytes:
+    """Encode UEContextReleaseComplete (TS 38.413 §9.2.3.3, procedureCode 41) to APER bytes."""
+    if not (0 <= amf_ue_ngap_id < (1 << 40)):
+        raise ValueError(f"AMF-UE-NGAP-ID out of range: {amf_ue_ngap_id}")
+    if not (0 <= ran_ue_ngap_id < (1 << 32)):
+        raise ValueError(f"RAN-UE-NGAP-ID out of range: {ran_ue_ngap_id}")
+
+    ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+    ]
+    val = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_UEContextRelease.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UEContextReleaseComplete",
+                {"protocolIEs": ies},
+            ),
+        },
+    )
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()

@@ -1,3 +1,17 @@
+from emu5g.crypto.kdf import (
+    derive_k_gnb_star,
+    derive_k_rrc_enc,
+    derive_k_rrc_int,
+    derive_k_up_enc,
+    derive_k_up_int,
+)
+from emu5g.rrc.nr_rrc_dcch import (
+    decode_rrc_release,
+    decode_rrc_resume,
+    encode_rrc_resume_request,
+    encode_rrc_resume_complete,
+    compute_resume_mac_i,
+)
 """UE RRC Connection Controller (Task T1.1 per 3GPP TS 38.331 and TS 38.321).
 
 Implements:
@@ -94,6 +108,7 @@ class UeRrcConnController:
         self.run_id = run_id or str(uuid.uuid4())
 
         self.state: str = STATE_RRC_IDLE
+        self.inactive_as_context: Optional[Dict[str, Any]] = None
         self.establishment_cause: str = "mo-Signalling"
 
         self.random_value: Optional[int] = None
@@ -349,6 +364,15 @@ class UeRrcConnController:
                     return
 
                 try:
+                    decoded_rel = decode_rrc_release(rrc_bytes)
+                except Exception:
+                    decoded_rel = None
+
+                if decoded_rel is not None:
+                    self._handle_rrc_release(decoded_rel)
+                    return
+
+                try:
                     decoded_enquiry = decode_rrc_ue_capability_enquiry(rrc_bytes)
                 except Exception:
                     decoded_enquiry = None
@@ -383,6 +407,15 @@ class UeRrcConnController:
                     return
 
                 if not rrc_bytes:
+                    return
+
+                try:
+                    decoded_rel = decode_rrc_release(rrc_bytes)
+                except Exception:
+                    decoded_rel = None
+
+                if decoded_rel is not None:
+                    self._handle_rrc_release(decoded_rel)
                     return
 
                 try:
@@ -427,6 +460,56 @@ class UeRrcConnController:
 
         if not ccch_sdu:
             logger.warning(f"UE {self.ue_id}: Missing RRCSetup payload in Msg4")
+            return
+
+        res_decoded = None
+        try:
+            res_decoded = decode_rrc_resume(ccch_sdu)
+        except Exception:
+            pass
+
+        if res_decoded and getattr(self, "inactive_as_context", None):
+            self._cancel_t300()
+            self.c_rnti = c_rnti
+            self.tc_rnti = c_rnti
+
+            old_k_gnb = self.inactive_as_context["k_gnb"]
+            nr_arfcn = getattr(self, "nr_arfcn", 600000)
+            k_gnb_star = derive_k_gnb_star(old_k_gnb, self.pci, nr_arfcn)
+            self.k_gnb = k_gnb_star
+
+            self.k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
+            self.k_rrc_int = derive_k_rrc_int(k_gnb_star, 2)
+            self.k_up_enc = derive_k_up_enc(k_gnb_star, 2)
+            self.k_up_int = derive_k_up_int(k_gnb_star, 2)
+
+            self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+            self.srb1_pdcp.set_security(
+                key_int=self.k_rrc_int,
+                key_enc=self.k_rrc_enc,
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            self.as_security_active = True
+            self.state = STATE_RRC_CONNECTED
+            logger.info(f"UE {self.ue_id}: RRC Connection resumed! C-RNTI=0x{self.c_rnti:04x}")
+
+            now_ms = self.clock.now_ms() if self.clock else 0
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="RRC_CONNECTED",
+                    kind="state",
+                    state="RRC_CONNECTED",
+                ))
+
+            self.send_rrc_resume_complete(tx_id=res_decoded.get("tx_id", 1))
             return
 
         try:
@@ -1049,3 +1132,130 @@ class UeRrcConnController:
             self.trace_callback(ev)
 
         return rrc_pdu
+
+    def _handle_rrc_release(self, decoded_rel: Dict[str, Any]) -> None:
+        """Handle incoming RRCRelease message per TS 38.331 §5.3.8."""
+        sc = decoded_rel.get("suspend_config")
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if sc is not None:
+            self.inactive_as_context = {
+                "k_gnb": getattr(self, "k_gnb", None),
+                "k_rrc_int": getattr(self, "k_rrc_int", None),
+                "k_rrc_enc": getattr(self, "k_rrc_enc", None),
+                "k_up_int": getattr(self, "k_up_int", None),
+                "k_up_enc": getattr(self, "k_up_enc", None),
+                "c_rnti": self.c_rnti,
+                "pci": self.pci,
+                "cell_id": getattr(self, "cell_id", 1),
+                "short_i_rnti": sc.get("short_i_rnti"),
+                "full_i_rnti": sc.get("full_i_rnti"),
+                "ran_paging_cycle": sc.get("ran_paging_cycle"),
+                "t380": sc.get("t380"),
+                "next_hop_chaining_count": sc.get("next_hop_chaining_count", 0),
+            }
+            self.state = "RRC_INACTIVE"
+            logger.info(f"UE {self.ue_id}: Entered RRC_INACTIVE (shortI-RNTI=0x{sc.get('short_i_rnti', 0):06x})")
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="RRC_INACTIVE",
+                    kind="state",
+                    state="RRC_INACTIVE",
+                ))
+        else:
+            self.state = STATE_RRC_IDLE
+            self.c_rnti = None
+            self.srb1_pdcp = None
+            self.srb2_pdcp = None
+            self.drb1_pdcp = None
+            logger.info(f"UE {self.ue_id}: Entered RRC_IDLE per RRCRelease without suspendConfig")
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="RRC_IDLE",
+                    kind="state",
+                    state="RRC_IDLE",
+                ))
+
+    def send_rrc_resume_request(self, resume_cause: str = "mo-Data") -> bytes:
+        """Construct and initiate RRCResumeRequest over UL-CCCH (TS 38.331 §5.3.13)."""
+        if not hasattr(self, "inactive_as_context") or not self.inactive_as_context:
+            raise RuntimeError(f"UE {self.ue_id}: Cannot send RRCResumeRequest without inactive AS context")
+
+        k_rrc_int = self.inactive_as_context["k_rrc_int"]
+        pci = self.inactive_as_context["pci"]
+        cell_id = self.inactive_as_context.get("cell_id", 1)
+        c_rnti = self.inactive_as_context["c_rnti"]
+        short_irnti = self.inactive_as_context["short_i_rnti"]
+
+        resume_mac_i = compute_resume_mac_i(
+            k_rrc_int=k_rrc_int,
+            pci=pci,
+            cell_id=cell_id,
+            c_rnti=c_rnti,
+        )
+        req_bytes = encode_rrc_resume_request(
+            short_i_rnti=short_irnti,
+            resume_mac_i=resume_mac_i,
+            resume_cause=resume_cause,
+        )
+        self.msg3_bytes = req_bytes
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.ccch",
+                name="RRCResumeRequest",
+                kind="msg",
+                raw_hex=req_bytes.hex(),
+            ))
+
+        self.rach_controller.start_rach(msg3_sdu=req_bytes)
+        return req_bytes
+
+    def send_rrc_resume_complete(self, tx_id: int = 1) -> bytes:
+        """Transmit RRCResumeComplete over SRB1 (TS 38.331 §5.3.13)."""
+        rc_bytes = encode_rrc_resume_complete(tx_id=tx_id, selected_plmn_id=1)
+        if self.srb1_pdcp:
+            pdcp_pdu = self.srb1_pdcp.send(rc_bytes)
+        else:
+            pdcp_pdu = rc_bytes
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="RRCResumeComplete",
+                kind="msg",
+                raw_hex=rc_bytes.hex(),
+            ))
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        return rc_bytes
