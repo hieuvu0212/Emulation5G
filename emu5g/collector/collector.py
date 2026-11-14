@@ -419,8 +419,12 @@ class TraceClient:
 
             data = (json.dumps(event) + "\n").encode("utf-8")
             with self._lock:
+                if self._sock is None:
+                    pending_event = event
+                    if not self._running:
+                        break
+                    continue
                 try:
-                    assert self._sock is not None
                     self._sock.sendall(data)
                     pending_event = None
                 except OSError:
@@ -436,6 +440,8 @@ class TraceClient:
         """Close connection and stop client."""
         self._running = False
         self._send_queue.put(None)
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=2.0)
         with self._lock:
             if self._sock:
                 try:
@@ -443,5 +449,3 @@ class TraceClient:
                 except Exception:
                     pass
                 self._sock = None
-        if self._worker_thread and self._worker_thread.is_alive():
-            self._worker_thread.join(timeout=0.5)
