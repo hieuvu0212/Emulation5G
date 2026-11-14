@@ -175,6 +175,12 @@ class AmfPduController:
             logger.warning(f"AMF: Cannot handle N1N2 transfer: no active UE context for SUPI={supi}")
             return False
 
+        if getattr(ctx, "cm_state", "CM-CONNECTED") == "CM-IDLE":
+            logger.info(f"AMF: UE SUPI={supi} is CM-IDLE; queuing N2 SM info and triggering Paging")
+            ctx.pending_n2_sm_info = (pdu_session_id, n2_transfer)
+            self.trigger_paging(ctx)
+            return True
+
         # Protect DL NAS Transport
         dl_nas_pdu = build_dl_nas_transport(pdu_session_id=pdu_session_id, payload_container=n1_msg)
         if ctx.nas_sec_ctx and ctx.nas_security_active:
@@ -324,3 +330,71 @@ class AmfPduController:
         if self._http_client and not self._http_client.closed:
             await self._http_client.close()
             self._http_client = None
+
+    def trigger_paging(self, ctx: Any) -> None:
+        """Initiate NGAP Paging for UE in CM-IDLE (TS 38.413 §8.5.1, TS 23.502 §4.2.3.3)."""
+        fiveg_s_tmsi = getattr(ctx, "fiveg_s_tmsi", None)
+        if fiveg_s_tmsi is None and getattr(ctx, "fiveg_guti", None):
+            set_id = ctx.fiveg_guti.get("amf_set_id", 1)
+            pointer = ctx.fiveg_guti.get("amf_pointer", 0)
+            tmsi = ctx.fiveg_guti.get("tmsi", 1)
+            fiveg_s_tmsi = (set_id << 38) | (pointer << 32) | tmsi
+            ctx.fiveg_s_tmsi = fiveg_s_tmsi
+        if fiveg_s_tmsi is None:
+            fiveg_s_tmsi = 0x004112345678
+
+        from emu5g.ngap.codec import encode_paging
+        paging_pdu = encode_paging(
+            ue_paging_identity=fiveg_s_tmsi,
+            tai_list=[{"plmn": "00101", "tac": 1}],
+        )
+
+        for gnb_id, writer in self.n2_server.gnb_sessions.items():
+            peername = writer.get_extra_info("peername") if hasattr(writer, "get_extra_info") else None
+            dst_ip = peername[0] if peername else "127.0.0.2"
+            asyncio.create_task(self.n2_server._send_pdu(writer, paging_pdu, dst_ip, "Paging", gnb_id=gnb_id))
+
+        clock = getattr(self.n2_server, "clock", None)
+        if clock and hasattr(clock, "call_later"):
+            ctx.paging_timer_handle = clock.call_later(6000, lambda: self._on_t3513_expired(ctx))
+        logger.info(f"AMF: Triggered NGAP Paging for 5G-S-TMSI 0x{fiveg_s_tmsi:012x}")
+
+    def _on_t3513_expired(self, ctx: Any) -> None:
+        """Paging timer T3513 expired without receiving Service Request."""
+        logger.warning(f"AMF: Paging timer T3513 expired for UE SUPI={getattr(ctx, 'supi', '')}")
+        ctx.paging_timed_out = True
+
+    async def activate_up_connection(
+        self,
+        supi: str,
+        pdu_session_id: int = 1,
+        gnb_teid_dl: Optional[int] = None,
+        gnb_ip: str = "127.0.0.2",
+    ) -> None:
+        """Activate UP connection for PDU session by sending modify request with upCnxState: ACTIVATED."""
+        ref = self.sessions.get((supi, pdu_session_id))
+        if not ref:
+            for (s, p), r in self.sessions.items():
+                if s == supi:
+                    ref = r
+                    break
+        if not ref:
+            logger.warning(f"AMF: No SM context ref found to activate UP connection for supi={supi}")
+            return
+
+        url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{ref}/modify"
+        client = await self._get_client()
+        update_data: Dict[str, Any] = {"upCnxState": "ACTIVATED"}
+        if gnb_teid_dl:
+            update_data["gnb_teid_dl"] = gnb_teid_dl
+            update_data["gnb_ip"] = gnb_ip
+        try:
+            async with client.post(
+                url,
+                json=update_data,
+                headers={"Content-Type": "application/json"},
+            ) as resp:
+                if resp.status not in (200, 204):
+                    logger.warning(f"AMF: SMF returned status {resp.status} on activate UP connection")
+        except Exception as e:
+            logger.warning(f"AMF failed to call SMF modify at {url}: {e}")

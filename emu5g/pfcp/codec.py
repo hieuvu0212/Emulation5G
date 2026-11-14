@@ -52,6 +52,7 @@ IE_FTEID = 21
 IE_NETWORK_INSTANCE = 22
 IE_GATE_STATUS = 25
 IE_MBR = 26
+IE_REPORT_TYPE = 39
 IE_PRECEDENCE = 29
 IE_OFFENDING_IE = 40
 IE_DESTINATION_INTERFACE = 42
@@ -60,6 +61,7 @@ IE_APPLY_ACTION = 44
 IE_PDR_ID = 56
 IE_FSEID = 57
 IE_NODE_ID = 60
+IE_DOWNLINK_DATA_REPORT = 83
 IE_OUTER_HEADER_CREATION = 84
 IE_UE_IP_ADDRESS = 93
 IE_OUTER_HEADER_REMOVAL = 95
@@ -539,3 +541,49 @@ def encode_heartbeat_response(seq_num: int, recovery_time_stamp: int) -> bytes:
         ies.clear()
         ies.add_ie(IE_RECOVERY_TIME_STAMP, {"Val": recovery_time_stamp})
         return hresp.to_bytes()
+
+
+
+def encode_session_report_request(
+    seid: int,
+    seq_num: int,
+    report_type_dldr: bool = True,
+    pdr_id: int = 2,
+) -> bytes:
+    """Build and encode a PFCP Session Report Request (TS 29.244 §7.5.8.1)."""
+    with GLOBAL_ASN1_LOCK:
+        req = pfcp.PFCPSessionReportReq()
+        req["Hdr"]["S"].set_val(1)
+        req["Hdr"]["SEID"].set_val(seid)
+        req["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = req["PFCPSessionReportReqIEs"]
+        ies.clear()
+
+        # Report Type (type 39)
+        dldr_val = 1 if report_type_dldr else 0
+        ies.add_ie(IE_REPORT_TYPE, {"DLDR": dldr_val})
+
+        # Downlink Data Report (type 83) containing PDR ID (type 56)
+        ies.add_ie(IE_DOWNLINK_DATA_REPORT, [{"Type": IE_PDR_ID, "Data": {"Val": pdr_id}}])
+
+        return req.to_bytes()
+
+
+def encode_session_report_response(
+    seid: int,
+    seq_num: int,
+    cause: int = CAUSE_REQUEST_ACCEPTED,
+) -> bytes:
+    """Build and encode a PFCP Session Report Response (TS 29.244 §7.5.8.2)."""
+    with GLOBAL_ASN1_LOCK:
+        resp = pfcp.PFCPSessionReportResp()
+        resp["Hdr"]["S"].set_val(1)
+        resp["Hdr"]["SEID"].set_val(seid)
+        resp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = resp["PFCPSessionReportRespIEs"]
+        ies.clear()
+        ies.add_ie(IE_CAUSE, cause)
+
+        return resp.to_bytes()

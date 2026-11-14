@@ -309,6 +309,77 @@ class AmfN2Server:
             amf_ue_id = self.id_allocator.allocate()
             real_gnb_id = current_gnb_id or 1
 
+            is_service_req = False
+            if nas_pdu:
+                if len(nas_pdu) >= 3 and nas_pdu[0] == 0x7E and nas_pdu[2] == 0x4C:
+                    is_service_req = True
+                elif len(nas_pdu) >= 8 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and nas_pdu[7] == 0x4C:
+                    is_service_req = True
+
+            if is_service_req:
+                existing_ctx = None
+                for c_item in list(self.ue_contexts.values()):
+                    if getattr(c_item, "fiveg_s_tmsi", None) == s_tmsi or (getattr(c_item, "fiveg_guti", None) and c_item.fiveg_guti.get("tmsi") == (s_tmsi & 0xFFFFFFFF if s_tmsi else -1)):
+                        existing_ctx = c_item
+                        break
+                if not existing_ctx and self.ue_contexts:
+                    for c_item in reversed(list(self.ue_contexts.values())):
+                        if getattr(c_item, "cm_state", None) == "CM-IDLE" or getattr(c_item, "state", None) == "5GMM-REGISTERED":
+                            existing_ctx = c_item
+                            break
+
+                if existing_ctx:
+                    ctx = existing_ctx
+                    ctx.amf_ue_ngap_id = amf_ue_id
+                    ctx.ran_ue_ngap_id = ran_ue_id
+                    ctx.gnb_id = real_gnb_id
+                    self.ue_contexts[amf_ue_id] = ctx
+                    self.ran_to_amf_map[(real_gnb_id, ran_ue_id)] = amf_ue_id
+
+                    if getattr(ctx, "paging_timer_handle", None) and getattr(self, "clock", None):
+                        try:
+                            self.clock.cancel(ctx.paging_timer_handle)
+                        except Exception:
+                            pass
+                        ctx.paging_timer_handle = None
+
+                    if nas_pdu[1] in (1, 2) and ctx.nas_sec_ctx:
+                        try:
+                            plain_sr, rx_count, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(nas_pdu, direction=0)
+                            ctx.nas_ul_count = max(ctx.nas_ul_count, rx_count + 1)
+                        except Exception as e:
+                            logger.warning(f"AMF: Service Request integrity failed: {e}")
+                            return
+
+                    from emu5g.crypto.kdf import derive_k_gnb
+                    k_amf = ctx.k_amf
+                    ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=ctx.nas_ul_count, access_type=1)
+
+                    from emu5g.nas.fgmm import encode_service_accept
+                    plain_acc = encode_service_accept()
+                    if ctx.nas_sec_ctx and ctx.nas_security_active:
+                        protected_acc = ctx.nas_sec_ctx.protect_nas_pdu(plain_acc, sec_hdr_type=2, direction=1)
+                        ctx.nas_dl_count += 1
+                    else:
+                        protected_acc = plain_acc
+
+                    ctx.cm_state = "CM-CONNECTED"
+                    ctx.state = "5GMM-REGISTERED"
+
+                    pdu_setup_list = None
+                    if getattr(ctx, "pending_n2_sm_info", None):
+                        pdu_id, n2_tr = ctx.pending_n2_sm_info
+                        pdu_setup_list = [{"pdu_session_id": pdu_id, "sst": 1, "transfer_bytes": n2_tr}]
+
+                    asyncio.create_task(
+                        self.send_initial_context_setup_request(
+                            amf_ue_ngap_id=amf_ue_id,
+                            nas_pdu=protected_acc,
+                            pdu_session_resource_setup_list=pdu_setup_list,
+                        )
+                    )
+                    return
+
             # Create context
             ctx = AmfUeContext(
                 amf_ue_ngap_id=amf_ue_id,
@@ -477,6 +548,11 @@ class AmfN2Server:
             if amf_ue_id in self.ue_contexts:
                 ctx = self.ue_contexts[amf_ue_id]
                 ctx.ics_response_received = True
+                if getattr(ctx, "pending_n2_sm_info", None):
+                    pdu_id, _ = ctx.pending_n2_sm_info
+                    ctx.pending_n2_sm_info = None
+                    if getattr(self, "pdu_manager", None):
+                        asyncio.create_task(self.pdu_manager.activate_up_connection(ctx.supi, pdu_session_id=pdu_id))
             return None, None, None
 
         elif msg_name == "UERadioCapabilityInfoIndication":
@@ -587,6 +663,7 @@ class AmfN2Server:
         amf_ue_ngap_id: int,
         nas_pdu: Optional[bytes] = None,
         core_network_assistance_info: Optional[Dict[str, Any]] = None,
+        pdu_session_resource_setup_list: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Construct and send NGAP InitialContextSetupRequest to gNB (TS 38.413 §8.3.1).
 
@@ -640,6 +717,7 @@ class AmfN2Server:
             nr_int=nr_int,
             nas_pdu=nas_pdu,
             core_network_assistance_info=core_network_assistance_info,
+            pdu_session_resource_setup_list=pdu_session_resource_setup_list,
         )
 
         real_gnb_id = ctx.gnb_id or 1

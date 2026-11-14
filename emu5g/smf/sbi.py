@@ -69,6 +69,8 @@ class SmfServer:
         self.port = port
         self.ip_pool = ip_pool or IpPool()
         self.n4_client = n4_client
+        if self.n4_client is not None:
+            self.n4_client.session_report_callback = self._handle_session_report
         self.amf_url = amf_url
         self.pcf_url = pcf_url
         self.clock = clock
@@ -569,6 +571,21 @@ class SmfServer:
                 )
             return web.Response(status=204)
 
+        if json_data.get("upCnxState") == "ACTIVATED":
+            session.up_cnx_state = "ACTIVATED"
+            session.state = "ACTIVE"
+            gnb_teid = json_data.get("gnb_teid_dl", session.gnb_teid_dl)
+            gnb_ip = json_data.get("gnb_ip", session.gnb_ip)
+            if self.n4_client and session.cp_seid and session.up_seid:
+                await self.n4_client.modify_session_dl_far(
+                    cp_seid=session.cp_seid,
+                    up_seid=session.up_seid,
+                    gnb_teid_dl=gnb_teid,
+                    gnb_ip=gnb_ip,
+                    apply_action_forw=True,
+                )
+            return web.Response(status=204)
+
         n2_transfer_bytes = None
         if "multipart/related" in content_type:
             parts = parse_multipart_related(content_type, raw_body)
@@ -649,3 +666,33 @@ class SmfServer:
             await self.runner.cleanup()
             self.runner = None
             self.site = None
+
+    async def _handle_session_report(self, seid: int, msg: Any) -> None:
+        """Handle PFCP Session Report Request from UPF (TS 23.502 §4.2.3.3 step 3b)."""
+        sess = None
+        for s in self.sessions.values():
+            if getattr(s, "up_seid", None) == seid or getattr(s, "cp_seid", None) == seid:
+                sess = s
+                break
+        if not sess and self.sessions:
+            sess = list(self.sessions.values())[0]
+
+        if not sess:
+            logger.warning(f"SMF: Session Report for unknown SEID 0x{seid:x}")
+            return
+
+        from emu5g.ngap.codec import encode_pdu_session_resource_setup_request_transfer
+        n2_transfer = encode_pdu_session_resource_setup_request_transfer(
+            upf_ip=sess.upf_ip or "127.0.0.7",
+            teid_ul=sess.teid_ul,
+            qfi=1,
+            five_qi=9,
+            pdu_session_type="ipv4",
+        )
+        logger.info(f"SMF: Forwarding DL data notification (N1N2MessageTransfer) for SUPI={sess.supi}, PDU={sess.pdu_session_id}")
+        await self._send_n1_n2_transfer(
+            supi=sess.supi,
+            pdu_session_id=sess.pdu_session_id,
+            n1_msg=b"",
+            n2_transfer=n2_transfer,
+        )

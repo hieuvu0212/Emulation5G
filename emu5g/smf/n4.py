@@ -112,6 +112,7 @@ class SmfN4Client:
         self.upf_recovery_time_stamp: Optional[int] = None
         self.sessions: Dict[int, Dict[str, Any]] = {}  # CP SEID -> session info
         self.pending_requests: Dict[int, asyncio.Future[Any]] = {}
+        self.session_report_callback: Optional[Callable[..., Any]] = None
 
         self.transport: Optional[asyncio.DatagramTransport] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -186,6 +187,22 @@ class SmfN4Client:
 
         hdr = get_header_info(msg)
         seq_num = hdr["seq_num"]
+
+        if hdr.get("msg_type") == 56:
+            from emu5g.pfcp.codec import encode_session_report_response, CAUSE_REQUEST_ACCEPTED
+            resp_b = encode_session_report_response(
+                seid=hdr.get("seid", 0),
+                seq_num=seq_num,
+                cause=CAUSE_REQUEST_ACCEPTED,
+            )
+            self._send(resp_b, "PFCP Session Report Response")
+            cb = getattr(self, "session_report_callback", None)
+            if cb:
+                if asyncio.iscoroutinefunction(cb):
+                    asyncio.create_task(cb(hdr.get("seid", 0), msg))
+                else:
+                    cb(hdr.get("seid", 0), msg)
+            return
 
         fut = self.pending_requests.get(seq_num)
         if fut and not fut.done():

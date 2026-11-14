@@ -250,9 +250,71 @@ class UpfN3Server:
                                 "ts_sim_ms": now_ms,
                             })
 
-                elif far.apply_action == APPLY_ACTION_BUFF:
-                    # Buffering for Downlink Data Notification (Story 4)
+                elif far.apply_action & APPLY_ACTION_BUFF:
+                    # Buffering for Downlink Data Notification (Task T4.2)
                     if not hasattr(matched_sess, "buffered_packets"):
                         matched_sess.buffered_packets = []  # type: ignore[attr-defined]
-                    matched_sess.buffered_packets.append(reply_ip)  # type: ignore[attr-defined]
-                    logger.info(f"UPF N3: Buffered DL packet ({len(reply_ip)} bytes) per FAR BUFF")
+                    max_buf = 10
+                    if len(matched_sess.buffered_packets) >= max_buf:
+                        matched_sess.buffered_packets.pop(0)  # drop oldest
+                        matched_sess.dropped_buffer_overflow_count = getattr(matched_sess, "dropped_buffer_overflow_count", 0) + 1
+                    matched_sess.buffered_packets.append((reply_ip, 1))
+                    logger.info(f"UPF N3: Buffered DL packet ({len(reply_ip)} bytes) per FAR BUFF (queue_len={len(matched_sess.buffered_packets)})")
+
+                    if not getattr(matched_sess, "dldr_notified", False):
+                        matched_sess.dldr_notified = True
+                        if self.upf_n4:
+                            self.upf_n4.send_session_report_request(matched_sess.cp_seid, pdr_id=dl_pdr.pdr_id)
+
+    def send_dl_packet(self, sess: Any, ip_payload: bytes, qfi: int = 1) -> bool:
+        """Send an encapsulated GTP-U Downlink packet to gNodeB."""
+        for pdr in sess.pdrs.values():
+            if pdr.pdr_id == 2:  # DL PDR
+                far = sess.fars.get(pdr.far_id)
+                if not far or far.apply_action != APPLY_ACTION_FORW:
+                    return False
+                params = far.forwarding_parameters
+                if not params or not params.outer_header_creation:
+                    return False
+                gnb_dl_teid = params.outer_header_creation.get("teid", 0)
+                gnb_ip = params.outer_header_creation.get("ipv4", "127.0.0.2")
+
+                dl_gtp = encode_gtpu(
+                    teid=gnb_dl_teid,
+                    payload=ip_payload,
+                    qfi=qfi,
+                    is_dl=True,
+                )
+                if self.transport:
+                    self.transport.sendto(dl_gtp, (gnb_ip, GTPU_PORT))
+                    self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, GTPU_PORT), "data": dl_gtp})
+                    logger.info(f"UPF N3: Sent DL packet ({len(ip_payload)} bytes, TEID 0x{gnb_dl_teid:08X}) to {gnb_ip}:{GTPU_PORT}")
+                    if self.trace_callback:
+                        now_ms = int(self.clock.now() * 1000) if self.clock else 1050
+                        self.trace_callback({
+                            "kind": "msg",
+                            "proto": "gtp",
+                            "udp_sport": self.port,
+                            "udp_dport": GTPU_PORT,
+                            "raw_hex": dl_gtp.hex(),
+                            "ts_sim_ms": now_ms,
+                        })
+                return True
+        return False
+
+    def flush_buffered_packets(self, sess: Any) -> int:
+        """Flush all queued DL packets for the session in FIFO order."""
+        if not hasattr(sess, "buffered_packets") or not sess.buffered_packets:
+            return 0
+        packets = list(sess.buffered_packets)
+        sess.buffered_packets.clear()
+        sess.dldr_notified = False
+        count = 0
+        for item in packets:
+            if isinstance(item, tuple):
+                pkt, q = item[0], item[1]
+            else:
+                pkt, q = item, 1
+            if self.send_dl_packet(sess, pkt, qfi=q):
+                count += 1
+        return count

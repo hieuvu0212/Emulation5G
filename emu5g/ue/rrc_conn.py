@@ -322,6 +322,34 @@ class UeRrcConnController:
 
         msg_type = msg.get("msg_type")
 
+        # PCCH Paging (Task T4.2 / TS 38.331 §5.3.2, TS 38.304 §7.1)
+        if msg_type in ("BROADCAST", "PCCH_PAGING") or msg.get("channel") == "nr-rrc.pcch":
+            payload = msg.get("payload")
+            paged_tmsis = []
+            if payload:
+                if isinstance(payload, str):
+                    payload = unhexlify(payload)
+                try:
+                    from emu5g.rrc.nr_rrc_pcch import decode_rrc_paging
+                    decoded_paging = decode_rrc_paging(payload)
+                    paged_tmsis = decoded_paging.get("paging_records", [])
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: Failed to decode PCCH Paging: {e}")
+            if not paged_tmsis and msg.get("s_tmsi") is not None:
+                paged_tmsis = [msg.get("s_tmsi")]
+
+            ue_s_tmsi = None
+            if self.fiveg_guti is not None:
+                ue_s_tmsi = self.fiveg_guti.get("5g_s_tmsi")
+            if ue_s_tmsi is None and self.nas:
+                ue_s_tmsi = getattr(self.nas, "fiveg_s_tmsi", None)
+
+            if ue_s_tmsi is not None and ue_s_tmsi in paged_tmsis:
+                logger.info(f"UE {self.ue_id}: Paged on PCCH for 5G-S-TMSI 0x{ue_s_tmsi:012x}; initiating mt-Access")
+                if self.state in (STATE_IDLE, "RRC_IDLE", STATE_INACTIVE, "RRC_INACTIVE"):
+                    self.start_connection(establishment_cause="mt-Access")
+            return
+
         # DL-DCCH (Task T2.2, T2.4 / TS 38.331 §5.3.4, §5.3.7)
         if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
             c_rnti = msg.get("c_rnti")
@@ -651,8 +679,22 @@ class UeRrcConnController:
             )
             self.trace_callback(ev_t3510)
 
-        # 3. Build NAS Registration Request PDU
-        nas_pdu = build_registration_request(
+        # 3. Build NAS PDU (Registration Request or Service Request for mt-Access)
+        if self.establishment_cause == "mt-Access":
+            from emu5g.nas.fgmm import encode_service_request
+            ue_s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else 0x004112345678
+            ng_ksi = getattr(self.nas, "ngksi", 1) if self.nas else 1
+            plain_sr = encode_service_request(ng_ksi=ng_ksi, service_type=2, s_tmsi=ue_s_tmsi)
+            if self.nas and getattr(self.nas, "nas_sec_ctx", None) and self.nas.nas_security_active:
+                nas_pdu = self.nas.nas_sec_ctx.protect_nas_pdu(
+                    plain_pdu=plain_sr,
+                    sec_hdr_type=1,  # SEC_HDR_INTEGRITY (TS 24.501 §4.4.4.2)
+                    direction=0,     # NAS_DIR_UPLINK
+                )
+            else:
+                nas_pdu = plain_sr
+        else:
+            nas_pdu = build_registration_request(
             mcc=self.mcc,
             mnc=self.mnc,
             msin=self.msin,

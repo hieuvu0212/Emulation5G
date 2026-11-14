@@ -128,7 +128,9 @@ class UpfN4Server:
         # State management
         self.associated_nodes: Dict[str, int] = {}  # node_id -> peer recovery_time_stamp
         self.associated_peers: Dict[str, str] = {}  # peer_ip -> peer_node_id
-        self.sessions: Dict[int, SessionContext] = {}  # UP SEID -> SessionContext
+        self.sessions: Dict[int, SessionContext] = {}
+        self.n3_server: Optional[Any] = None
+        self.last_peer_addr: Tuple[str, int] = ("127.0.0.4", 8805)  # UP SEID -> SessionContext
         self.sessions_by_cp_seid: Dict[Tuple[str, int], int] = {}  # (cp_node_id, cp_seid) -> UP SEID
         self.retrans_cache: Dict[Tuple[str, int, int], Tuple[bytes, float]] = {}  # (peer_ip, peer_port, seq_num) -> (cached_bytes, expire_ts_ms)
         self.cache_timeout_ms: int = cache_timeout_ms
@@ -333,6 +335,11 @@ class UpfN4Server:
                             if gate_ie:
                                 qer.gate_status = (gate_ie["ULGate"].get_val(), gate_ie["DLGate"].get_val())
 
+                    if getattr(self, "n3_server", None):
+                        for far in sess.fars.values():
+                            if (far.apply_action & 2) and far.forwarding_parameters and far.forwarding_parameters.outer_header_creation:
+                                self.n3_server.flush_buffered_packets(sess)
+
                     resp_bytes = encode_session_modification_response(
                         seq_num=seq_num,
                         seid=sess.cp_seid,
@@ -373,6 +380,7 @@ class UpfN4Server:
 
         now_ms = self.clock.now_ms() if self.clock else int(time.time() * 1000)
         self._purge_expired_cache(now_ms)
+        self.last_peer_addr = addr
 
         ies = get_ies(msg)
         node_id_data = None
@@ -717,3 +725,18 @@ class UpfN4Server:
         )
         self.retrans_cache[cache_key] = (resp_bytes, now_ms + self.cache_timeout_ms)
         self._send(resp_bytes, addr, "PFCP Session Establishment Response")
+
+
+    def send_session_report_request(self, seid: int, pdr_id: int = 2) -> None:
+        """Send PFCP Session Report Request (Report Type: DLDR) to peer SMF (TS 29.244 §7.5.8)."""
+        seq_num = self._next_seq_num
+        self._next_seq_num = (self._next_seq_num + 1) & 0xFFFFFF
+        from emu5g.pfcp.codec import encode_session_report_request
+        report_bytes = encode_session_report_request(
+            seid=seid,
+            seq_num=seq_num,
+            report_type_dldr=True,
+            pdr_id=pdr_id,
+        )
+        target_addr = getattr(self, "last_peer_addr", ("127.0.0.4", 8805))
+        self._send(report_bytes, target_addr, "PFCP Session Report Request")

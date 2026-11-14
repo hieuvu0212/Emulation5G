@@ -354,9 +354,9 @@ class AirProcess:
 
         if msg_type == "UPDATE_POSITION":
             self._handle_update_position(sock, msg)
-        elif msg_type == "BROADCAST":
+        elif msg_type in ("BROADCAST", "PCCH_PAGING"):
             if sender_type not in ("gnb", "enb"):
-                logger.warning(f"Rejecting BROADCAST from non-base-station {sender_id}")
+                logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
                 return
             msg["source_id"] = sender_id
             self._handle_broadcast(msg)

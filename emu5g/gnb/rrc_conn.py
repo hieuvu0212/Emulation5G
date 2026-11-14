@@ -151,6 +151,7 @@ class GnbRrcConnController:
         if self.n2_client is not None:
             self.n2_client.dl_nas_callback = self.send_dl_information_transfer
             self.n2_client.initial_context_setup_callback = self.handle_initial_context_setup_request
+            self.n2_client.paging_callback = self.handle_paging
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
@@ -561,8 +562,12 @@ class GnbRrcConnController:
             return
 
         # Store optional NAS-PDU if present (gNB retains it; forwarded later in T2.5b)
+        ctx["initial_context_setup_received"] = True
+        ctx["k_gnb"] = k_gnb
         if named_ies.get("nas_pdu"):
             ctx["nas_pdu"] = named_ies["nas_pdu"]
+        if named_ies.get("pdu_session_resource_setup_list_cxt_req"):
+            ctx["pending_pdu_session_setup_list"] = named_ies["pdu_session_resource_setup_list_cxt_req"]
 
         # Algorithm selection
         ue_sec_cap = named_ies.get("ue_security_capabilities", {})
@@ -727,6 +732,39 @@ class GnbRrcConnController:
             f"gNB {self.cell_id}: Sent UECapabilityEnquiry to C-RNTI=0x{c_rnti:04x} (tx_id={tx_id}, rat_types={rat_types})"
         )
         return enquiry_rrc
+
+    def handle_paging(self, s_tmsi: int, named_ies: Optional[Dict[str, Any]] = None) -> None:
+        """Handle incoming NGAP Paging from AMF (TS 38.413 §8.5.1, TS 38.304 §7.1)."""
+        from emu5g.rrc.nr_rrc_pcch import encode_rrc_paging
+        paging_bytes = encode_rrc_paging(s_tmsi)
+        paging_frame = (s_tmsi % 1024) % 128
+        msg = {
+            "msg_type": "PCCH_PAGING",
+            "source_id": self.cell_id,
+            "cell_id": self.cell_id,
+            "pci": self.pci,
+            "channel": "nr-rrc.pcch",
+            "paging_frame": paging_frame,
+            "s_tmsi": s_tmsi,
+            "payload": paging_bytes,
+        }
+        self._send_over_air(msg)
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"gNB#{self.pci}",
+                dst="Broadcast",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.pcch",
+                name="Paging",
+                kind="msg",
+                raw_hex=paging_bytes.hex() if isinstance(paging_bytes, (bytes, bytearray)) else paging_bytes,
+                plain_hex=paging_bytes.hex() if isinstance(paging_bytes, (bytes, bytearray)) else paging_bytes,
+            )
+            self.trace_callback(ev)
 
     def send_rrc_reconfiguration(
         self,
@@ -1002,6 +1040,20 @@ class GnbRrcConnController:
                 srb1_pdcp.rx_ciphering_enabled = True
                 if self.auto_capability_enquiry:
                     self.send_ue_capability_enquiry(c_rnti)
+                elif (ctx.get("nas_pdu") or ctx.get("pending_pdu_session_setup_list")) and not ctx.get("reconfiguration_sent"):
+                    ctx["reconfiguration_sent"] = True
+                    pdu_list = ctx.get("pending_pdu_session_setup_list") or []
+                    drb_id = 1 if pdu_list else None
+                    psi = pdu_list[0].get("pdu_session_id", 1) if pdu_list else None
+                    nas_list = [ctx["nas_pdu"]] if ctx.get("nas_pdu") else None
+                    self.send_rrc_reconfiguration(
+                        c_rnti=c_rnti,
+                        tx_id=1,
+                        srb_id=2,
+                        dedicated_nas_list=nas_list,
+                        drb_id=drb_id,
+                        pdu_session_id=psi,
+                    )
                 return {
                     "status": "OK",
                     "c_rnti": c_rnti,

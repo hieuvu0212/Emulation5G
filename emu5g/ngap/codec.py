@@ -537,6 +537,7 @@ def encode_initial_context_setup_request(
     eutra_int: int = 0x0000,
     nas_pdu: Optional[bytes] = None,
     core_network_assistance_info: Optional[Dict[str, Any]] = None,
+    pdu_session_resource_setup_list: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """Encode InitialContextSetupRequest (TS 38.413 §9.2.2.1) to APER bytes.
 
@@ -628,6 +629,23 @@ def encode_initial_context_setup_request(
             "id": C.id_CoreNetworkAssistanceInformationForInactive.get_val(),
             "criticality": "ignore",
             "value": ("CoreNetworkAssistanceInformationForInactive", core_network_assistance_info),
+        })
+
+    if pdu_session_resource_setup_list:
+        items = []
+        for pdu_item in pdu_session_resource_setup_list:
+            item_dict: Dict[str, Any] = {
+                "pDUSessionID": pdu_item.get("pdu_session_id", 1),
+                "s-NSSAI": {"sST": bytes([pdu_item.get("sst", 1)])},
+                "pDUSessionResourceSetupRequestTransfer": bytes(pdu_item["transfer_bytes"]),
+            }
+            if pdu_item.get("nas_pdu"):
+                item_dict["nAS-PDU"] = bytes(pdu_item["nas_pdu"])
+            items.append(item_dict)
+        ies.append({
+            "id": C.id_PDUSessionResourceSetupListCxtReq.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionResourceSetupListCxtReq", items),
         })
 
     val = (
@@ -778,6 +796,20 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
                 named_ies["ran_ue_ngap_id"] = v[1].get("rAN-UE-NGAP-ID")
             elif isinstance(v, tuple) and v[0] == "aMF-UE-NGAP-ID":
                 named_ies["amf_ue_ngap_id"] = v[1]
+        elif ie_id == C.id_UEPagingIdentity.get_val():
+            if isinstance(v, tuple) and v[0] == "fiveG-S-TMSI":
+                st = v[1]
+                set_id = st.get("aMFSetID", (0, 10))[0] if isinstance(st.get("aMFSetID"), tuple) else st.get("aMFSetID", 0)
+                ptr = st.get("aMFPointer", (0, 6))[0] if isinstance(st.get("aMFPointer"), tuple) else st.get("aMFPointer", 0)
+                tmsi_raw = st.get("fiveG-TMSI", b"\x00\x00\x00\x00")
+                tmsi = int.from_bytes(tmsi_raw, "big") if isinstance(tmsi_raw, (bytes, bytearray)) else int(tmsi_raw)
+                s_tmsi_val = (set_id << 38) | (ptr << 32) | tmsi
+                named_ies["fiveg_s_tmsi"] = s_tmsi_val
+            named_ies["ue_paging_identity"] = v
+        elif ie_id == C.id_TAIListForPaging.get_val():
+            named_ies["tai_list_for_paging"] = v
+        elif ie_id == C.id_PDUSessionResourceSetupListCxtReq.get_val():
+            named_ies["pdu_session_resource_setup_list_cxt_req"] = v
 
     return {
         "msg_type": msg_type,
@@ -1784,6 +1816,83 @@ def encode_ue_context_release_complete(
             "criticality": "reject",
             "value": (
                 "UEContextReleaseComplete",
+                {"protocolIEs": ies},
+            ),
+        },
+    )
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+
+def encode_paging(
+    ue_paging_identity: Any,
+    tai_list: Optional[List[Dict[str, Any]]] = None,
+    paging_drx: Optional[str] = None,
+) -> bytes:
+    """Encode NGAP Paging message (TS 38.413 §9.2.4.1, procedureCode 24) to APER bytes.
+
+    Args:
+        ue_paging_identity: 48-bit integer 5G-S-TMSI or dict with set_id, pointer, tmsi.
+        tai_list: Optional list of TAI dicts [{'plmn': '00101', 'tac': 1}].
+        paging_drx: Optional PagingDRX enum string.
+    """
+    if isinstance(ue_paging_identity, int):
+        set_id = (ue_paging_identity >> 38) & 0x3FF
+        pointer = (ue_paging_identity >> 32) & 0x3F
+        tmsi_b = (ue_paging_identity & 0xFFFFFFFF).to_bytes(4, "big")
+    elif isinstance(ue_paging_identity, dict):
+        set_id = ue_paging_identity.get("set_id", 1)
+        pointer = ue_paging_identity.get("pointer", 0)
+        tmsi = ue_paging_identity.get("tmsi", 1)
+        tmsi_b = tmsi.to_bytes(4, "big") if isinstance(tmsi, int) else bytes(tmsi)
+    else:
+        set_id = 1
+        pointer = 0
+        tmsi_b = b"\x00\x00\x00\x01"
+
+    ies = [
+        {
+            "id": C.id_UEPagingIdentity.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UEPagingIdentity",
+                (
+                    "fiveG-S-TMSI",
+                    {
+                        "aMFSetID": (set_id, 10),
+                        "aMFPointer": (pointer, 6),
+                        "fiveG-TMSI": tmsi_b,
+                    },
+                ),
+            ),
+        }
+    ]
+
+    if tai_list:
+        items = []
+        for t in tai_list:
+            plmn_str = str(t.get("plmn", "00101"))
+            mcc = plmn_str[:3]
+            mnc = plmn_str[3:]
+            plmn_b = plmn_to_bytes(mcc, mnc)
+            tac = t.get("tac", 1)
+            tac_b = tac.to_bytes(3, "big") if isinstance(tac, int) else bytes.fromhex(str(tac))
+            items.append({"tAI": {"pLMNIdentity": plmn_b, "tAC": tac_b}})
+        ies.append({
+            "id": C.id_TAIListForPaging.get_val(),
+            "criticality": "ignore",
+            "value": ("TAIListForPaging", items),
+        })
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_Paging.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "Paging",
                 {"protocolIEs": ies},
             ),
         },

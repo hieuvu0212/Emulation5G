@@ -793,3 +793,89 @@ def decode_registration_reject(raw_bytes: bytes) -> Dict[str, Any]:
         "msg_type": msg_type,
         "cause": cause,
     }
+
+
+
+def encode_service_request(
+    ng_ksi: int = 1,
+    service_type: int = 2,
+    s_tmsi: int = 0x004112345678,
+) -> bytes:
+    """Encode plain NAS 5GS Service Request (TS 24.501 §8.2.16, message type 0x4C).
+
+    Args:
+        ng_ksi: NAS key set identifier (0..6).
+        service_type: Service type (2 for mobile terminated services, 0 for signalling, 1 for data).
+        s_tmsi: 48-bit 5G-S-TMSI integer.
+    """
+    req = FGMM.FGMMServiceRequest()
+    req["5GMMHeader"]["SecHdr"].set_val(0)
+    req["ServiceType"]["V"].set_val(service_type & 0x0F)
+    req["NAS_KSI"]["V"].set_val(ng_ksi & 0x07)
+
+    set_id = (s_tmsi >> 38) & 0x3FF
+    pointer = (s_tmsi >> 32) & 0x3F
+    tmsi = s_tmsi & 0xFFFFFFFF
+
+    stmsi = IE.FGSIDSTMSI()
+    stmsi["AMFSetID"].set_val(set_id)
+    stmsi["AMFPtr"].set_val(pointer)
+    stmsi["5GTMSI"].set_val(tmsi)
+
+    b_stmsi = stmsi.to_bytes()
+    req["5GSID"]["V"].set_val(b_stmsi)
+    req["5GSID"]["L"].set_val(len(b_stmsi))
+    return req.to_bytes()
+
+
+def decode_service_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode plain NAS 5GS Service Request (TS 24.501 §8.2.16)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Service Request too short: {len(raw_bytes)} bytes")
+    req = FGMM.FGMMServiceRequest()
+    req.from_bytes(raw_bytes)
+    msg_type = req["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x4C:
+        raise ValueError(f"Expected Service Request (0x4C), got 0x{msg_type:02x}")
+    st = req["ServiceType"]["V"].get_val()
+    ksi = req["NAS_KSI"]["NAS_KSI"]["Value"].get_val()
+
+    sid_bytes = req["5GSID"].to_bytes()
+    stmsi = IE.FGSIDSTMSI()
+    stmsi.from_bytes(sid_bytes[2:])
+    set_id = stmsi["AMFSetID"].get_val()
+    ptr = stmsi["AMFPtr"].get_val()
+    tmsi = stmsi["5GTMSI"].get_val()
+    s_tmsi_val = (set_id << 38) | (ptr << 32) | tmsi
+
+    return {
+        "epd": req["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": req["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+        "service_type": st,
+        "ng_ksi": ksi,
+        "s_tmsi": s_tmsi_val,
+    }
+
+
+def encode_service_accept() -> bytes:
+    """Encode plain NAS 5GS Service Accept (TS 24.501 §8.2.17, message type 0x4E)."""
+    acc = FGMM.FGMMServiceAccept()
+    acc["5GMMHeader"]["SecHdr"].set_val(0)
+    return acc.to_bytes()
+
+
+def decode_service_accept(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode plain NAS 5GS Service Accept (TS 24.501 §8.2.17)."""
+    if len(raw_bytes) < 3:
+        raise ValueError(f"Service Accept too short: {len(raw_bytes)} bytes")
+    acc = FGMM.FGMMServiceAccept()
+    acc.from_bytes(raw_bytes)
+    msg_type = acc["5GMMHeader"]["Type"].get_val()
+    if msg_type != 0x4E:
+        raise ValueError(f"Expected Service Accept (0x4E), got 0x{msg_type:02x}")
+    return {
+        "epd": acc["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": acc["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+    }

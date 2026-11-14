@@ -78,6 +78,7 @@ class GnbN2Client:
         self.initial_context_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.pdu_session_resource_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.ue_context_release_command_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
+        self.paging_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
 
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
@@ -415,6 +416,12 @@ class GnbN2Client:
                     )
                     if self.pdu_session_resource_setup_callback and c_rnti:
                         self.pdu_session_resource_setup_callback(c_rnti, msg)
+
+                elif msg_name == "Paging":
+                    s_tmsi = named_ies.get("fiveg_s_tmsi")
+                    logger.info(f"gNB {self.gnb_id}: Received NGAP Paging for 5G-S-TMSI=0x{s_tmsi:012x if s_tmsi else 0}")
+                    if getattr(self, "paging_callback", None):
+                        self.paging_callback(s_tmsi, named_ies)
 
                 elif msg_name == "UEContextReleaseCommand":
                     amf_ue_id = named_ies.get("amf_ue_ngap_id")
