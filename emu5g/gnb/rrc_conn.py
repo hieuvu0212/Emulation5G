@@ -815,7 +815,12 @@ class GnbRrcConnController:
             if k_gnb:
                 k_up_enc = derive_k_up_enc(k_gnb)
                 k_up_int = derive_k_up_int(k_gnb)
-                drb1_pdcp.configure_keys(k_enc=k_up_enc, k_int=k_up_int, cipher_algo=2, integ_algo=2)
+                drb1_pdcp.set_security(
+                    key_int=k_up_int,
+                    key_enc=k_up_enc,
+                    enable_integrity=True,
+                    enable_ciphering=True,
+                )
             ctx["drb1_pdcp"] = drb1_pdcp
 
         reconf_rrc = encode_rrc_reconfiguration(
