@@ -85,6 +85,7 @@ class AmfAuthController:
         ciph_algo: int = NAS_ALG_128_NEA2,
         integ_algo: int = NAS_ALG_128_NIA2,
         allow_nea0: bool = True,
+        sbi_real_timeout_s: Optional[float] = None,
     ):
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
@@ -95,6 +96,7 @@ class AmfAuthController:
         self.ciph_algo = ciph_algo
         self.integ_algo = integ_algo
         self.allow_nea0 = allow_nea0
+        self.sbi_real_timeout_s = sbi_real_timeout_s
         self._t3560_handle: Optional[Any] = None
         self._active_ue_auth: Dict[int, AmfUeContext] = {}
         self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
@@ -183,7 +185,10 @@ class AmfAuthController:
             )
 
             try:
-                timeout_client = aiohttp.ClientTimeout(total=5.0)
+                if getattr(self, "sbi_real_timeout_s", None) is not None:
+                    timeout_client = aiohttp.ClientTimeout(total=self.sbi_real_timeout_s)
+                else:
+                    timeout_client = aiohttp.ClientTimeout(total=5.0)
 
                 async def _do_post(c=conn, target_url=url, to=timeout_client):
                     async with aiohttp.ClientSession(connector=c) as session:
@@ -204,9 +209,15 @@ class AmfAuthController:
                 timer_handle = None
                 if self.clock:
                     loop = asyncio.get_running_loop()
+
+                    def _on_virtual_timeout():
+                        if getattr(self.clock, "is_fallback_mode", lambda: False)():
+                            return
+                        loop.call_soon_threadsafe(post_task.cancel)
+
                     timer_handle = self.clock.call_at(
                         self.clock.now_ms() + 5000,
-                        lambda: loop.call_soon_threadsafe(post_task.cancel),
+                        _on_virtual_timeout,
                     )
 
                 try:
@@ -225,6 +236,9 @@ class AmfAuthController:
                         except Exception:
                             pass
             except asyncio.CancelledError:
+                cur = asyncio.current_task()
+                if cur and hasattr(cur, "cancelling") and cur.cancelling() > 0:
+                    raise
                 logger.warning(f"AMF: SBI request to {url} timed out in virtual time at {self.clock.now_ms() if self.clock else 0} ms")
                 continue
             except Exception as e:

@@ -53,6 +53,7 @@ async def run_registration_scenario(
     start_ausf: bool = True,
     hook_after_initial_ue: Optional[Callable[[], Any]] = None,
     seed: Optional[int] = None,
+    sbi_real_timeout_s: float = 30.0,
 ) -> Dict[str, Any]:
     """Execute full 5GS registration scenario end-to-end with single or multiple UEs."""
     if clock is None:
@@ -94,6 +95,7 @@ async def run_registration_scenario(
         auto_smc=True,
         auto_ics=True,
         auto_accept=True,
+        sbi_real_timeout_s=sbi_real_timeout_s,
     )
     await amf.start()
 

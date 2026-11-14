@@ -68,6 +68,7 @@ class AmfN2Server:
         auto_smc: bool = True,
         auto_ics: bool = True,
         auto_accept: bool = False,
+        sbi_real_timeout_s: Optional[float] = None,
     ):
         self.ip = ip
         self.port = port
@@ -82,6 +83,7 @@ class AmfN2Server:
         self.auto_smc = auto_smc
         self.auto_ics = auto_ics
         self.auto_accept = auto_accept
+        self.sbi_real_timeout_s = sbi_real_timeout_s
         self.registration_controller = AmfRegistrationController(clock=clock, trace_callback=trace_callback)
         self.registration_controller.retransmit_callback = self._on_retransmit_registration_accept
         self.auth = auth or AmfAuthController(
@@ -90,6 +92,7 @@ class AmfN2Server:
             ausf_url=ausf_url,
             secondary_ausf_url=secondary_ausf_url,
             trace_callback=trace_callback,
+            sbi_real_timeout_s=sbi_real_timeout_s,
         )
 
         self.server: Optional[asyncio.Server] = None
