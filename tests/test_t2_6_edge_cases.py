@@ -486,6 +486,11 @@ def test_7_two_ues_same_preamble_contention_and_retry_20_runs(tmp_path):
             assert amf_ctxs[0].fiveg_guti["5g_tmsi"] != amf_ctxs[1].fiveg_guti["5g_tmsi"]
             assert amf_ctxs[0].fiveg_guti != amf_ctxs[1].fiveg_guti
 
+            # Verify that contention occurred and was resolved by retry (Review 37 §5.2)
+            assert any(getattr(u, "had_contention_failure", False) for u in ue_rrcs), (
+                "At least one UE must have detected contention resolution failure and retried successfully"
+            )
+
             successful_runs += 1
 
         assert successful_runs == total_runs == 20
