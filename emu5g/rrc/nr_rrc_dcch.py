@@ -618,6 +618,7 @@ def encode_rrc_reconfiguration(
     pdu_session_id: Optional[int] = None,
     qfi_list: Optional[List[int]] = None,
     drb_to_release_list: Optional[List[int]] = None,
+    meas_config: Optional[Dict[str, Any]] = None,
 ) -> bytes:
     """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
     
@@ -629,6 +630,7 @@ def encode_rrc_reconfiguration(
         pdu_session_id: PDU session ID associated with SDAP config (default 1).
         qfi_list: Mapped QoS flows for SDAP config (default [1]).
         drb_to_release_list: List of DRB identities to release (e.g. [1]).
+        meas_config: Optional MeasConfig dictionary (TS 38.331 §5.5, §6.2.2).
     """
     if tx_id < 0 or tx_id > 3:
         raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
@@ -668,6 +670,9 @@ def encode_rrc_reconfiguration(
 
     if rbc:
         rrc_ies["radioBearerConfig"] = rbc
+
+    if meas_config is not None:
+        rrc_ies["measConfig"] = meas_config
 
     if dedicated_nas_list:
         rrc_ies["nonCriticalExtension"] = {
@@ -722,6 +727,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
     drbs_to_release = []
     sdap_configs = []
     nas_list = []
+    meas_config = None
     if crit and crit[0] == "rrcReconfiguration":
         crit_dict = crit[1]
         if "radioBearerConfig" in crit_dict:
@@ -734,6 +740,8 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
                 if cn_assoc and cn_assoc[0] == "sdap-Config":
                     sdap_configs.append(cn_assoc[1])
             drbs_to_release = list(rbc.get("drb-ToReleaseList", []))
+        if "measConfig" in crit_dict:
+            meas_config = crit_dict["measConfig"]
         if "nonCriticalExtension" in crit_dict:
             nce = crit_dict["nonCriticalExtension"]
             nas_list = nce.get("dedicatedNAS-MessageList", [])
@@ -746,6 +754,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
         "drb_to_release_list": drbs_to_release,
         "sdap_configs": sdap_configs,
         "dedicated_nas_list": nas_list,
+        "meas_config": meas_config,
     }
 
 
@@ -1110,4 +1119,267 @@ def verify_resume_mac_i(
     """Verify resumeMAC-I matching calculated 16-bit value."""
     expected = compute_resume_mac_i(k_rrc_int, pci, cell_id, c_rnti)
     return expected == candidate_mac_i
+
+
+def build_meas_config(
+    meas_id: int = 1,
+    meas_object_id: int = 1,
+    report_config_id: int = 1,
+    ssb_frequency: int = 640000,
+    ssb_subcarrier_spacing: str = "kHz30",
+    event_type: str = "eventA3",
+    a3_offset_db: int = 2,
+    hysteresis_db: float = 1.0,
+    time_to_trigger: str = "ms320",
+    filter_coefficient_rsrp: str = "fc4",
+    filter_coefficient_rsrq: str = "fc4",
+    filter_coefficient_sinr: str = "fc4",
+    max_report_cells: int = 4,
+    report_interval: str = "ms1024",
+    report_amount: str = "r1",
+) -> Dict[str, Any]:
+    """Build a standard 3GPP MeasConfig dictionary for RRCReconfiguration (TS 38.331 §5.5, §6.2.2)."""
+    filt = {
+        "filterCoefficientRSRP": filter_coefficient_rsrp,
+        "filterCoefficientRSRQ": filter_coefficient_rsrq,
+        "filterCoefficientRS-SINR": filter_coefficient_sinr,
+    }
+
+    event_id_val = (
+        "eventA3",
+        {
+            "a3-Offset": ("rsrp", a3_offset_db),
+            "reportOnLeave": False,
+            "hysteresis": int(round(hysteresis_db * 2)),
+            "timeToTrigger": time_to_trigger,
+            "useAllowedCellList": False,
+        },
+    )
+
+    return {
+        "measObjectToAddModList": [
+            {
+                "measObjectId": meas_object_id,
+                "measObject": (
+                    "measObjectNR",
+                    {
+                        "ssbFrequency": ssb_frequency,
+                        "ssbSubcarrierSpacing": ssb_subcarrier_spacing,
+                        "referenceSignalConfig": {},
+                        "quantityConfigIndex": 1,
+                        "offsetMO": {
+                            "rsrpOffsetSSB": "dB0",
+                            "rsrqOffsetSSB": "dB0",
+                            "sinrOffsetSSB": "dB0",
+                            "rsrpOffsetCSI-RS": "dB0",
+                            "rsrqOffsetCSI-RS": "dB0",
+                            "sinrOffsetCSI-RS": "dB0",
+                        },
+                    },
+                ),
+            }
+        ],
+        "reportConfigToAddModList": [
+            {
+                "reportConfigId": report_config_id,
+                "reportConfig": (
+                    "reportConfigNR",
+                    {
+                        "reportType": (
+                            "eventTriggered",
+                            {
+                                "eventId": event_id_val,
+                                "rsType": "ssb",
+                                "reportInterval": report_interval,
+                                "reportAmount": report_amount,
+                                "reportQuantityCell": {
+                                    "rsrp": True,
+                                    "rsrq": True,
+                                    "sinr": True,
+                                },
+                                "maxReportCells": max_report_cells,
+                                "includeBeamMeasurements": False,
+                            },
+                        )
+                    },
+                ),
+            }
+        ],
+        "measIdToAddModList": [
+            {
+                "measId": meas_id,
+                "measObjectId": meas_object_id,
+                "reportConfigId": report_config_id,
+            }
+        ],
+        "quantityConfig": {
+            "quantityConfigNR-List": [
+                {
+                    "quantityConfigCell": {
+                        "ssb-FilterConfig": filt,
+                        "csi-RS-FilterConfig": filt,
+                    }
+                }
+            ]
+        },
+    }
+
+
+def encode_measurement_report(
+    meas_id: int = 1,
+    serv_pci: int = 1,
+    serv_rsrp_dbm: float = -90.0,
+    serv_rsrq_db: Optional[float] = None,
+    serv_sinr_db: Optional[float] = None,
+    neigh_meas_list: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Encode MeasurementReport into UL-DCCH-Message UPER bytes (TS 38.331 §5.5.5, §6.2.2)."""
+    def _rsrp_range(v: float) -> int:
+        return max(0, min(127, int(round(v + 156))))
+
+    def _rsrq_range(v: float) -> int:
+        return max(0, min(127, int(round((v + 43) * 2))))
+
+    def _sinr_range(v: float) -> int:
+        return max(0, min(127, int(round((v + 23) * 2))))
+
+    serv_cell_results: Dict[str, Any] = {
+        "rsrp": _rsrp_range(serv_rsrp_dbm),
+    }
+    if serv_rsrq_db is not None:
+        serv_cell_results["rsrq"] = _rsrq_range(serv_rsrq_db)
+    else:
+        serv_cell_results["rsrq"] = 50
+    if serv_sinr_db is not None:
+        serv_cell_results["sinr"] = _sinr_range(serv_sinr_db)
+    else:
+        serv_cell_results["sinr"] = 40
+
+    meas_results: Dict[str, Any] = {
+        "measId": meas_id,
+        "measResultServingMOList": [
+            {
+                "servCellId": 0,
+                "measResultServingCell": {
+                    "physCellId": serv_pci,
+                    "measResult": {
+                        "cellResults": {
+                            "resultsSSB-Cell": serv_cell_results,
+                        }
+                    },
+                },
+            }
+        ],
+    }
+
+    if neigh_meas_list:
+        nr_neighs = []
+        for n in neigh_meas_list:
+            n_pci = n.get("pci", 2)
+            n_rsrp = n.get("rsrp_dbm", -80.0)
+            n_cell_res: Dict[str, Any] = {
+                "rsrp": _rsrp_range(n_rsrp),
+            }
+            if n.get("rsrq_db") is not None:
+                n_cell_res["rsrq"] = _rsrq_range(n["rsrq_db"])
+            else:
+                n_cell_res["rsrq"] = 55
+            if n.get("sinr_db") is not None:
+                n_cell_res["sinr"] = _sinr_range(n["sinr_db"])
+            else:
+                n_cell_res["sinr"] = 45
+
+            nr_neighs.append({
+                "physCellId": n_pci,
+                "measResult": {
+                    "cellResults": {
+                        "resultsSSB-Cell": n_cell_res,
+                    }
+                },
+            })
+
+        meas_results["measResultNeighCells"] = ("measResultListNR", nr_neighs)
+
+    val = {
+        "message": (
+            "c1",
+            (
+                "measurementReport",
+                {
+                    "criticalExtensions": (
+                        "measurementReport",
+                        {
+                            "measResults": meas_results,
+                        },
+                    )
+                },
+            ),
+        )
+    }
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(val)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing MeasurementReport (TS 38.331 §6.2.2)."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 65536:
+        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "measurementReport":
+        raise ValueError(f"Expected measurementReport, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    crit = body.get("criticalExtensions", ())
+    if not crit or crit[0] != "measurementReport":
+        raise ValueError(f"MeasurementReport missing criticalExtensions: {crit}")
+
+    meas_results = crit[1].get("measResults", {})
+    meas_id = meas_results.get("measId", 0)
+
+    serv_mo_list = meas_results.get("measResultServingMOList", [])
+    serv_cell_info: Dict[str, Any] = {}
+    if serv_mo_list:
+        serv_sc = serv_mo_list[0].get("measResultServingCell", {})
+        pci = serv_sc.get("physCellId", 0)
+        ssb_cell = serv_sc.get("measResult", {}).get("cellResults", {}).get("resultsSSB-Cell", {})
+        serv_cell_info = {
+            "pci": pci,
+            "rsrp_dbm": (ssb_cell.get("rsrp", 0) - 156.0) if "rsrp" in ssb_cell else None,
+            "rsrq_db": ((ssb_cell.get("rsrq", 0) / 2.0) - 43.0) if "rsrq" in ssb_cell else None,
+            "sinr_db": ((ssb_cell.get("sinr", 0) / 2.0) - 23.0) if "sinr" in ssb_cell else None,
+        }
+
+    neigh_cells: List[Dict[str, Any]] = []
+    neigh_choice = meas_results.get("measResultNeighCells")
+    if neigh_choice and neigh_choice[0] == "measResultListNR":
+        for n in neigh_choice[1]:
+            pci = n.get("physCellId", 0)
+            ssb_cell = n.get("measResult", {}).get("cellResults", {}).get("resultsSSB-Cell", {})
+            neigh_cells.append({
+                "pci": pci,
+                "rsrp_dbm": (ssb_cell.get("rsrp", 0) - 156.0) if "rsrp" in ssb_cell else None,
+                "rsrq_db": ((ssb_cell.get("rsrq", 0) / 2.0) - 43.0) if "rsrq" in ssb_cell else None,
+                "sinr_db": ((ssb_cell.get("sinr", 0) / 2.0) - 23.0) if "sinr" in ssb_cell else None,
+            })
+
+    return {
+        "message_type": "measurementReport",
+        "meas_id": meas_id,
+        "serv_cell": serv_cell_info,
+        "neigh_cells": neigh_cells,
+    }
+
 

@@ -57,6 +57,7 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_rrc_ue_capability_enquiry,
     encode_rrc_reconfiguration,
     decode_rrc_reconfiguration_complete,
+    decode_measurement_report,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,7 @@ class GnbRrcConnController:
 
         self._next_rnti: int = 10
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
+        self.measurement_reports: List[Dict[str, Any]] = []
         self.inactive_ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
         self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
@@ -775,6 +777,7 @@ class GnbRrcConnController:
         drb_id: Optional[int] = None,
         pdu_session_id: Optional[int] = None,
         qfi_list: Optional[List[int]] = None,
+        meas_config: Optional[Dict[str, Any]] = None,
     ) -> bytes:
         """Transmit RRCReconfiguration over SRB1 (DL-DCCH) (TS 38.331 §5.3.5).
         
@@ -830,6 +833,7 @@ class GnbRrcConnController:
             drb_id=drb_id,
             pdu_session_id=pdu_session_id,
             qfi_list=qfi_list,
+            meas_config=meas_config,
         )
         pdcp_pdu = srb1_pdcp.send(reconf_rrc)
 
@@ -1213,6 +1217,43 @@ class GnbRrcConnController:
                     f"(pending={ctx.get('reconfiguration_pending')}, tx_id={decoded_reconf_comp.get('tx_id')}); discarding"
                 )
                 return None
+        except Exception:
+            pass
+
+        # 7. Try decoding as MeasurementReport (TS 38.331 §5.5.5)
+        try:
+            decoded_meas = decode_measurement_report(rrc_bytes)
+            if decoded_meas and decoded_meas.get("message_type") == "measurementReport":
+                ctx["last_measurement_report"] = decoded_meas
+                meas_entry = {
+                    "c_rnti": c_rnti,
+                    "ue_id": ctx_ue_id,
+                    "report": decoded_meas,
+                    "ts_sim_ms": self.clock.now_ms() if self.clock else 0,
+                }
+                self.measurement_reports.append(meas_entry)
+                logger.info(
+                    f"gNB {self.cell_id}: Received MeasurementReport from C-RNTI=0x{c_rnti:04x} "
+                    f"(measId={decoded_meas.get('meas_id')}, serv_pci={decoded_meas.get('serv_cell', {}).get('pci')})"
+                )
+                if self.trace_collector:
+                    self.trace_collector.write_event(
+                        make_trace_event(
+                            kind="msg",
+                            proto="nr-rrc",
+                            channel="nr-rrc.ul.dcch",
+                            raw_hex=rrc_bytes.hex(),
+                            plain_hex=rrc_bytes.hex(),
+                            l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
+                            ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                        )
+                    )
+                return {
+                    "status": "OK",
+                    "c_rnti": c_rnti,
+                    "message_type": "measurementReport",
+                    "report": decoded_meas,
+                }
         except Exception:
             pass
 

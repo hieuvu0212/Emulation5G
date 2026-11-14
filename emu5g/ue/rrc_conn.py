@@ -29,7 +29,7 @@ Implements:
 from binascii import unhexlify
 import logging
 import random
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 
 from emu5g.common.simclock import LocalClock
@@ -53,6 +53,7 @@ from emu5g.protocols.pdcp import PdcpIntegrityError
 from emu5g.rrc.nr_rrc_dcch import (
     decode_dl_information_transfer,
     decode_rrc_reconfiguration,
+    encode_measurement_report,
     decode_rrc_security_mode_command,
     decode_rrc_ue_capability_enquiry,
     encode_rrc_reconfiguration_complete,
@@ -118,6 +119,11 @@ class UeRrcConnController:
         self.c_rnti: Optional[int] = None
         self.srb1_pdcp: Optional[PdcpEntity] = None
         self.srb2_pdcp: Optional[PdcpEntity] = None
+        self.meas_config: Optional[Dict[str, Any]] = None
+        self.filtered_rsrp: Dict[int, float] = {}
+        self.l3_filter_k: int = 4
+        self.a3_entering_timestamp: Optional[int] = None
+        self.measurement_reports_sent: List[Dict[str, Any]] = []
         self.pdu_manager: Optional[Any] = None
 
         self._t300_timer_handle: Optional[Any] = None
@@ -957,6 +963,9 @@ class UeRrcConnController:
         srb_ids = decoded.get("srb_ids", [])
         dedicated_nas = decoded.get("dedicated_nas_list", [])
         logger.info(f"UE {self.ue_id}: Handling RRCReconfiguration (tx_id={tx_id}, srbs={srb_ids})")
+        if decoded.get("meas_config"):
+            self.meas_config = decoded["meas_config"]
+            logger.info(f"UE {self.ue_id}: Stored meas_config from RRCReconfiguration")
 
         # 1. Setup SRB2 if requested
         if 2 in srb_ids and getattr(self, "srb2_pdcp", None) is None:
@@ -1303,3 +1312,163 @@ class UeRrcConnController:
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
         return rc_bytes
+
+
+    def update_radio_measurements(
+        self,
+        serving_pci: int,
+        serving_rsrp_dbm: float,
+        neighbor_measurements: Optional[List[Dict[str, Any]]] = None,
+        serving_rsrq_db: Optional[float] = None,
+        serving_sinr_db: Optional[float] = None,
+        current_time_ms: Optional[int] = None,
+    ) -> Optional[bytes]:
+        """Update L3-filtered measurements and evaluate Event A3 (TS 38.331 §5.5.3, §5.5.4.4).
+        
+        L3 filtering (TS 38.331 §5.5.3.2):
+            F_n = (1 - a) * F_{n-1} + a * M_n, where a = (1/2)^(k/4) = 0.5 (for k=4).
+        Event A3 entering condition (TS 38.331 §5.5.4.4):
+            M_n - Hys > M_p + Off
+        When entering condition holds continuously for TTT (320 ms), triggers MeasurementReport.
+        If condition is interrupted before TTT expires, TTT timer is reset.
+        """
+        if neighbor_measurements is None:
+            neighbor_measurements = []
+
+        now_ms = current_time_ms if current_time_ms is not None else (self.clock.now_ms() if self.clock else 0)
+
+        # 1. Apply L3 filter
+        a = (0.5) ** (self.l3_filter_k / 4.0)
+        if serving_pci not in self.filtered_rsrp:
+            self.filtered_rsrp[serving_pci] = float(serving_rsrp_dbm)
+        else:
+            self.filtered_rsrp[serving_pci] = (1.0 - a) * self.filtered_rsrp[serving_pci] + a * float(serving_rsrp_dbm)
+        m_p = self.filtered_rsrp[serving_pci]
+
+        filtered_neighbors = []
+        for neigh in neighbor_measurements:
+            n_pci = neigh.get("pci", 0)
+            n_raw_rsrp = float(neigh.get("rsrp_dbm", -140.0))
+            if n_pci not in self.filtered_rsrp:
+                self.filtered_rsrp[n_pci] = n_raw_rsrp
+            else:
+                self.filtered_rsrp[n_pci] = (1.0 - a) * self.filtered_rsrp[n_pci] + a * n_raw_rsrp
+            m_n = self.filtered_rsrp[n_pci]
+            filtered_neighbors.append({
+                "pci": n_pci,
+                "rsrp_dbm": m_n,
+                "rsrq_db": neigh.get("rsrq_db"),
+                "sinr_db": neigh.get("sinr_db"),
+            })
+
+        # 2. Evaluate Event A3 condition
+        a3_offset_db = 2.0
+        hysteresis_db = 1.0
+        ttt_ms = 320
+        meas_id = 1
+
+        if self.meas_config:
+            rep_list = self.meas_config.get("reportConfigToAddModList", [])
+            for rep in rep_list:
+                rc = rep.get("reportConfig", ())
+                if rc and rc[0] == "reportConfigNR":
+                    rt = rc[1].get("reportType", ())
+                    if rt and rt[0] == "eventTriggered":
+                        ev = rt[1].get("eventId", ())
+                        if ev and ev[0] == "eventA3":
+                            a3_dict = ev[1]
+                            a3_off = a3_dict.get("a3-Offset", ())
+                            if a3_off:
+                                a3_offset_db = float(a3_off[1])
+                            hys_val = a3_dict.get("hysteresis", 2)
+                            hysteresis_db = float(hys_val) / 2.0
+                            ttt_str = a3_dict.get("timeToTrigger", "ms320")
+                            if ttt_str.startswith("ms"):
+                                try:
+                                    ttt_ms = int(ttt_str[2:])
+                                except ValueError:
+                                    ttt_ms = 320
+            meas_id_list = self.meas_config.get("measIdToAddModList", [])
+            if meas_id_list:
+                meas_id = meas_id_list[0].get("measId", 1)
+
+        triggering_neighbors = [
+            n for n in filtered_neighbors
+            if (n["rsrp_dbm"] - hysteresis_db) > (m_p + a3_offset_db)
+        ]
+
+        if triggering_neighbors:
+            if self.a3_entering_timestamp is None:
+                self.a3_entering_timestamp = now_ms
+                logger.info(
+                    f"UE {self.ue_id}: Event A3 entering condition met at t={now_ms} ms "
+                    f"(Mp={m_p:.1f}, Mn={[n['rsrp_dbm'] for n in triggering_neighbors]}, "
+                    f"Off={a3_offset_db}, Hys={hysteresis_db})"
+                )
+            if now_ms - self.a3_entering_timestamp >= ttt_ms:
+                logger.info(
+                    f"UE {self.ue_id}: Event A3 triggered after TTT={ttt_ms} ms at t={now_ms} ms! "
+                    f"Sending MeasurementReport"
+                )
+                report_bytes = self._send_measurement_report(
+                    meas_id=meas_id,
+                    serv_pci=serving_pci,
+                    serv_rsrp_dbm=m_p,
+                    serv_rsrq_db=serving_rsrq_db,
+                    serv_sinr_db=serving_sinr_db,
+                    triggering_neighbors=triggering_neighbors,
+                )
+                self.a3_entering_timestamp = now_ms + 1000000
+                return report_bytes
+        else:
+            if self.a3_entering_timestamp is not None:
+                logger.info(
+                    f"UE {self.ue_id}: Event A3 condition interrupted at t={now_ms} ms; resetting TTT timer"
+                )
+                self.a3_entering_timestamp = None
+
+        return None
+
+    def _send_measurement_report(
+        self,
+        meas_id: int,
+        serv_pci: int,
+        serv_rsrp_dbm: float,
+        serv_rsrq_db: Optional[float],
+        serv_sinr_db: Optional[float],
+        triggering_neighbors: List[Dict[str, Any]],
+    ) -> bytes:
+        """Encode and transmit MeasurementReport over SRB1/SRB2 with PDCP security (TS 38.331 §5.5.5)."""
+        rrc_pdu = encode_measurement_report(
+            meas_id=meas_id,
+            serv_pci=serv_pci,
+            serv_rsrp_dbm=serv_rsrp_dbm,
+            serv_rsrq_db=serv_rsrq_db,
+            serv_sinr_db=serv_sinr_db,
+            neigh_meas_list=triggering_neighbors,
+        )
+
+        target_pdcp = self.srb1_pdcp
+        srb_id = 1
+
+        pdcp_pdu = target_pdcp.send(rrc_pdu) if target_pdcp else rrc_pdu
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "srb_id": srb_id,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+
+        self.measurement_reports_sent.append({
+            "meas_id": meas_id,
+            "serv_pci": serv_pci,
+            "serv_rsrp_dbm": serv_rsrp_dbm,
+            "neigh_meas_list": triggering_neighbors,
+            "ts_sim_ms": self.clock.now_ms() if self.clock else 0,
+        })
+        return rrc_pdu
