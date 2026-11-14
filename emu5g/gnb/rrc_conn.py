@@ -1045,7 +1045,7 @@ class GnbRrcConnController:
                 srb1_pdcp.rx_ciphering_enabled = True
                 if self.auto_capability_enquiry:
                     self.send_ue_capability_enquiry(c_rnti)
-                elif (ctx.get("nas_pdu") or ctx.get("pending_pdu_session_setup_list")) and not ctx.get("reconfiguration_sent"):
+                elif ctx.get("pending_pdu_session_setup_list") and not ctx.get("reconfiguration_sent"):
                     ctx["reconfiguration_sent"] = True
                     pdu_list = ctx.get("pending_pdu_session_setup_list") or []
                     drb_id = 1 if pdu_list else None
