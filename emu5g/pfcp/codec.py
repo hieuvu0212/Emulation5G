@@ -1,0 +1,385 @@
+"""PFCP protocol codec wrapping pycrate TS29244_PFCP.
+
+Handles encoding and decoding of PFCP messages over N4 (UDP port 8805)
+according to 3GPP TS 29.244. All pycrate operations are guarded by
+GLOBAL_ASN1_LOCK for thread safety.
+"""
+
+import logging
+import socket
+from typing import Any, Dict, List, Optional, Tuple, Union
+import pycrate_mobile.TS29244_PFCP as pfcp
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK
+
+logger = logging.getLogger(__name__)
+
+PFCP_UDP_PORT = 8805
+
+# 3GPP TS 29.244 §7.2.2.2 Message Types
+PFCP_HEARTBEAT_REQ = 1
+PFCP_HEARTBEAT_RESP = 2
+PFCP_ASSOCIATION_SETUP_REQ = 5
+PFCP_ASSOCIATION_SETUP_RESP = 6
+PFCP_SESSION_ESTABLISHMENT_REQ = 50
+PFCP_SESSION_ESTABLISHMENT_RESP = 51
+
+# 3GPP TS 29.244 §8.2.1 Cause values
+CAUSE_REQUEST_ACCEPTED = 1
+CAUSE_REQUEST_REJECTED = 64
+CAUSE_SESSION_CONTEXT_NOT_FOUND = 65
+CAUSE_MANDATORY_IE_MISSING = 66
+CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION = 72
+CAUSE_RULE_CREATION_MODIFICATION_FAILURE = 73
+CAUSE_NO_RESOURCES_AVAILABLE = 75
+
+# 3GPP TS 29.244 §8.1.2 IE Types
+IE_CREATE_PDR = 1
+IE_PDI = 2
+IE_CREATE_FAR = 3
+IE_FORWARDING_PARAMETERS = 4
+IE_CREATE_QER = 7
+IE_CREATED_PDR = 8
+IE_CAUSE = 19
+IE_SOURCE_INTERFACE = 20
+IE_FTEID = 21
+IE_NETWORK_INSTANCE = 22
+IE_GATE_STATUS = 25
+IE_MBR = 26
+IE_PRECEDENCE = 29
+IE_DESTINATION_INTERFACE = 42
+IE_UP_FUNCTION_FEATURES = 43
+IE_APPLY_ACTION = 44
+IE_PDR_ID = 56
+IE_FSEID = 57
+IE_NODE_ID = 60
+IE_UE_IP_ADDRESS = 93
+IE_OUTER_HEADER_REMOVAL = 95
+OUTER_HEADER_REMOVAL_GTPU_UDP_IPV4 = 0
+IE_RECOVERY_TIME_STAMP = 96
+IE_FAR_ID = 108
+IE_QER_ID = 109
+IE_QFI = 124
+
+# NTP timestamp conversion (TS 29.244 §8.2.27, seconds since Jan 1, 1900)
+NTP_OFFSET = 2208988800
+
+
+def unix_to_ntp(t: float) -> int:
+    """Convert Unix timestamp (seconds since 1970) to NTP timestamp (since 1900)."""
+    return int(t) + NTP_OFFSET
+
+
+def ntp_to_unix(t: int) -> float:
+    """Convert NTP timestamp (seconds since 1900) to Unix timestamp (since 1970)."""
+    return float(t - NTP_OFFSET)
+
+
+def find_sub_ie(seq: Any, ie_type: int) -> Optional[Any]:
+    """Find the Data part of a sub-IE by IE type inside a sequence of IEs."""
+    if seq is None:
+        return None
+    try:
+        for elt in seq:
+            if hasattr(elt, "__getitem__") and "Type" in elt._by_name:
+                if elt["Type"].get_val() == ie_type:
+                    return elt["Data"]
+    except Exception:
+        pass
+    return None
+
+
+def find_all_sub_ies(seq: Any, ie_type: int) -> List[Any]:
+    """Find all Data parts of sub-IEs by IE type inside a sequence of IEs."""
+    results = []
+    if seq is None:
+        return results
+    try:
+        for elt in seq:
+            if hasattr(elt, "__getitem__") and "Type" in elt._by_name:
+                if elt["Type"].get_val() == ie_type:
+                    results.append(elt["Data"])
+    except Exception:
+        pass
+    return results
+
+
+def decode_pfcp(data: bytes) -> Tuple[Optional[Any], Optional[str]]:
+    """Decode a PFCP UDP packet according to 3GPP TS 29.244.
+
+    Validates packet length against header specifications to guard against
+    buffer truncation or corrupt datagrams.
+
+    Returns:
+        (msg, error_str): Decoded pycrate PFCP message or None with error reason.
+    """
+    if len(data) < 4:
+        return None, f"Packet too short for PFCP header ({len(data)} bytes < 4)"
+
+    flags = data[0]
+    version = (flags >> 5) & 0x07
+    if version != 1:
+        return None, f"Unsupported PFCP version: {version}"
+
+    s_flag = bool(flags & 0x01)
+    min_hdr_len = 16 if s_flag else 8
+    if len(data) < min_hdr_len:
+        return None, f"Packet too short for PFCP header (needs {min_hdr_len} bytes, got {len(data)})"
+
+    msg_len = (data[2] << 8) | data[3]
+    expected_len = msg_len + 4
+    if len(data) < expected_len:
+        return None, f"Truncated PFCP packet: header indicates {expected_len} bytes, received {len(data)}"
+
+    parse_data = data[:expected_len]
+    with GLOBAL_ASN1_LOCK:
+        try:
+            msg, err = pfcp.parse_PFCP(parse_data)
+            if err != 0 or msg is None:
+                return None, f"PFCP ASN.1/TLV decode error code {err}"
+            return msg, None
+        except Exception as exc:
+            return None, f"PFCP decode exception: {exc}"
+
+
+def get_header_info(msg: Any) -> Dict[str, Any]:
+    """Extract standard PFCP header fields."""
+    hdr = msg[0]
+    return {
+        "version": hdr["Version"].get_val(),
+        "s_flag": bool(hdr["S"].get_val()),
+        "msg_type": hdr["Type"].get_val(),
+        "length": hdr["Len"].get_val(),
+        "seid": hdr["SEID"].get_val() if hdr["S"].get_val() else 0,
+        "seq_num": hdr["SeqNum"].get_val(),
+    }
+
+
+def get_ies(msg: Any) -> List[Dict[str, Any]]:
+    """Extract the list of top-level IEs from a decoded PFCP message."""
+    result = []
+    content = getattr(msg, "_content", None)
+    if content and len(content) > 1 and content[1] is not None:
+        for ie in content[1]:
+            ie_type = ie["Type"].get_val()
+            data = ie["Data"]
+            result.append({"type": ie_type, "raw": ie, "data": data})
+    return result
+
+
+def encode_association_setup_request(
+    seq_num: int,
+    node_id: str,
+    recovery_time_stamp: int,
+) -> bytes:
+    """Build and encode a PFCP Association Setup Request (TS 29.244 §7.4.4.1)."""
+    with GLOBAL_ASN1_LOCK:
+        req = pfcp.PFCPAssociationSetupReq()
+        req["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+        ies = req["PFCPAssociationSetupReqIEs"]
+        ies.clear()
+        # Recovery Time Stamp (type 96)
+        ies.add_ie(IE_RECOVERY_TIME_STAMP, {"Val": recovery_time_stamp})
+        # Node ID (type 60): IPv4 address
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+        return req.to_bytes()
+
+
+def encode_association_setup_response(
+    seq_num: int,
+    node_id: str,
+    cause: int,
+    recovery_time_stamp: int,
+    up_features: Optional[bytes] = None,
+) -> bytes:
+    """Build and encode a PFCP Association Setup Response (TS 29.244 §7.4.4.2)."""
+    with GLOBAL_ASN1_LOCK:
+        resp = pfcp.PFCPAssociationSetupResp()
+        resp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+        ies = resp["PFCPAssociationSetupRespIEs"]
+        ies.clear()
+        # Node ID (type 60)
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+        # Cause (type 19)
+        ies.add_ie(IE_CAUSE, cause)
+        # Recovery Time Stamp (type 96)
+        ies.add_ie(IE_RECOVERY_TIME_STAMP, {"Val": recovery_time_stamp})
+        # UP Function Features (type 43, optional)
+        if up_features:
+            ies.add_ie(IE_UP_FUNCTION_FEATURES, up_features)
+        return resp.to_bytes()
+
+
+def encode_session_establishment_request(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+    cp_fseid: Tuple[int, str],
+    pdr_list: List[Dict[str, Any]],
+    far_list: List[Dict[str, Any]],
+    qer_list: List[Dict[str, Any]],
+) -> bytes:
+    """Build and encode a PFCP Session Establishment Request (TS 29.244 §7.5.2.1).
+
+    In Session Establishment Request, the SEID in the header is 0 per TS 29.244 §7.2.2.4.2.
+    """
+    with GLOBAL_ASN1_LOCK:
+        req = pfcp.PFCPSessionEstablishmentReq()
+        req["Hdr"]["S"].set_val(1)
+        req["Hdr"]["SEID"].set_val(seid)
+        req["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = req["PFCPSessionEstablishmentReqIEs"]
+        ies.clear()
+
+        # Node ID (type 60)
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+
+        # CP F-SEID (type 57)
+        cp_seid_val, cp_ip = cp_fseid
+        ies.add_ie(
+            IE_FSEID,
+            {"V4": 1, "SEID": cp_seid_val, "IPv4Addr": socket.inet_aton(cp_ip)},
+        )
+
+        # Create PDRs
+        for pdr in pdr_list:
+            pdr_sub_ies: List[Dict[str, Any]] = [
+                {"Type": IE_PDR_ID, "Data": {"Val": pdr["pdr_id"]}},
+                {"Type": IE_PRECEDENCE, "Data": {"Val": pdr["precedence"]}},
+            ]
+            pdi = pdr["pdi"]
+            pdi_sub_ies: List[Dict[str, Any]] = [
+                {"Type": IE_SOURCE_INTERFACE, "Data": {"If": pdi["source_interface"]}}
+            ]
+            if pdi.get("choose_fteid"):
+                pdi_sub_ies.append({"Type": IE_FTEID, "Data": {"CH": 1}})
+            elif pdi.get("fteid"):
+                teid_val, fteid_ip = pdi["fteid"]
+                pdi_sub_ies.append(
+                    {"Type": IE_FTEID, "Data": {"V4": 1, "TEID": teid_val, "IPv4Addr": socket.inet_aton(fteid_ip)}}
+                )
+            if pdi.get("network_instance"):
+                ni_raw = pdi["network_instance"]
+                if isinstance(ni_raw, str):
+                    # Encode APN format with length prefix
+                    ni_bytes = b"".join(bytes([len(part)]) + part.encode("ascii") for part in ni_raw.split("."))
+                else:
+                    ni_bytes = bytes(ni_raw)
+                pdi_sub_ies.append({"Type": IE_NETWORK_INSTANCE, "Data": ni_bytes})
+            if pdi.get("ue_ip"):
+                ue_ip_str = pdi["ue_ip"]
+                sd_val = pdi.get("sd", 0)
+                pdi_sub_ies.append(
+                    {"Type": IE_UE_IP_ADDRESS, "Data": {"V4": 1, "SD": sd_val, "IPv4Addr": socket.inet_aton(ue_ip_str)}}
+                )
+            pdr_sub_ies.append({"Type": IE_PDI, "Data": pdi_sub_ies})
+
+            if pdr.get("outer_header_removal") is not None:
+                pdr_sub_ies.append({"Type": IE_OUTER_HEADER_REMOVAL, "Data": {"Desc": pdr["outer_header_removal"]}})
+            if pdr.get("far_id") is not None:
+                pdr_sub_ies.append({"Type": IE_FAR_ID, "Data": {"Val": pdr["far_id"]}})
+            if pdr.get("qer_id") is not None:
+                pdr_sub_ies.append({"Type": IE_QER_ID, "Data": {"Val": pdr["qer_id"]}})
+
+            ies.add_ie(IE_CREATE_PDR, pdr_sub_ies)
+
+        # Create FARs
+        for far in far_list:
+            far_sub_ies: List[Dict[str, Any]] = [
+                {"Type": IE_FAR_ID, "Data": {"Val": far["far_id"]}},
+                {"Type": IE_APPLY_ACTION, "Data": {"Octet1": far["apply_action"]}},
+            ]
+            if far.get("forwarding_parameters"):
+                fp = far["forwarding_parameters"]
+                fp_sub_ies: List[Dict[str, Any]] = [
+                    {"Type": IE_DESTINATION_INTERFACE, "Data": {"Val": fp["destination_interface"]}}
+                ]
+                far_sub_ies.append({"Type": IE_FORWARDING_PARAMETERS, "Data": fp_sub_ies})
+            ies.add_ie(IE_CREATE_FAR, far_sub_ies)
+
+        # Create QERs
+        for qer in qer_list:
+            qer_sub_ies: List[Dict[str, Any]] = [
+                {"Type": IE_QER_ID, "Data": {"Val": qer["qer_id"]}},
+                {"Type": IE_GATE_STATUS, "Data": {"ULGate": qer.get("ul_gate", 0), "DLGate": qer.get("dl_gate", 0)}},
+            ]
+            if qer.get("mbr"):
+                ul_mbr, dl_mbr = qer["mbr"]
+                qer_sub_ies.append({"Type": IE_MBR, "Data": {"UL": ul_mbr, "DL": dl_mbr}})
+            if qer.get("qfi") is not None:
+                qer_sub_ies.append({"Type": IE_QFI, "Data": {"QFI": qer["qfi"]}})
+            ies.add_ie(IE_CREATE_QER, qer_sub_ies)
+
+        return req.to_bytes()
+
+
+def encode_session_establishment_response(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+    cause: int,
+    up_fseid: Optional[Tuple[int, str]] = None,
+    created_pdrs: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Build and encode a PFCP Session Establishment Response (TS 29.244 §7.5.3.1).
+
+    The SEID in the header is set to the CP SEID.
+    """
+    with GLOBAL_ASN1_LOCK:
+        resp = pfcp.PFCPSessionEstablishmentResp()
+        resp["Hdr"]["S"].set_val(1)
+        resp["Hdr"]["SEID"].set_val(seid)
+        resp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = resp["PFCPSessionEstablishmentRespIEs"]
+        ies.clear()
+
+        # Node ID (type 60)
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+
+        # Cause (type 19)
+        ies.add_ie(IE_CAUSE, cause)
+
+        # If accepted, include UP F-SEID and Created PDRs
+        if cause == CAUSE_REQUEST_ACCEPTED:
+            if up_fseid:
+                up_seid_val, up_ip = up_fseid
+                ies.add_ie(
+                    IE_FSEID,
+                    {"V4": 1, "SEID": up_seid_val, "IPv4Addr": socket.inet_aton(up_ip)},
+                )
+            if created_pdrs:
+                for cpdr in created_pdrs:
+                    cpdr_sub: List[Dict[str, Any]] = [
+                        {"Type": IE_PDR_ID, "Data": {"Val": cpdr["pdr_id"]}}
+                    ]
+                    if cpdr.get("fteid"):
+                        teid_val, fteid_ip = cpdr["fteid"]
+                        cpdr_sub.append(
+                            {"Type": IE_FTEID, "Data": {"V4": 1, "TEID": teid_val, "IPv4Addr": socket.inet_aton(fteid_ip)}}
+                        )
+                    ies.add_ie(IE_CREATED_PDR, cpdr_sub)
+
+        return resp.to_bytes()
+
+
+def encode_heartbeat_request(seq_num: int, recovery_time_stamp: int) -> bytes:
+    """Build and encode a PFCP Heartbeat Request (TS 29.244 §7.4.2.1)."""
+    with GLOBAL_ASN1_LOCK:
+        hreq = pfcp.PFCPHeartbeatReq()
+        hreq["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+        ies = hreq["PFCPHeartbeatReqIEs"]
+        ies.clear()
+        ies.add_ie(IE_RECOVERY_TIME_STAMP, {"Val": recovery_time_stamp})
+        return hreq.to_bytes()
+
+
+def encode_heartbeat_response(seq_num: int, recovery_time_stamp: int) -> bytes:
+    """Build and encode a PFCP Heartbeat Response (TS 29.244 §7.4.2.2)."""
+    with GLOBAL_ASN1_LOCK:
+        hresp = pfcp.PFCPHeartbeatResp()
+        hresp["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+        ies = hresp["PFCPHeartbeatRespIEs"]
+        ies.clear()
+        ies.add_ie(IE_RECOVERY_TIME_STAMP, {"Val": recovery_time_stamp})
+        return hresp.to_bytes()
