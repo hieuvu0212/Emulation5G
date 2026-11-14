@@ -111,6 +111,7 @@ class UpfN4Server:
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         recovery_time_stamp: Optional[int] = None,
+        cache_timeout_ms: int = 15000,
     ) -> None:
         self.ip = ip
         self.port = port
@@ -130,7 +131,7 @@ class UpfN4Server:
         self.sessions: Dict[int, SessionContext] = {}  # UP SEID -> SessionContext
         self.sessions_by_cp_seid: Dict[Tuple[str, int], int] = {}  # (cp_node_id, cp_seid) -> UP SEID
         self.retrans_cache: Dict[Tuple[str, int, int], Tuple[bytes, float]] = {}  # (peer_ip, peer_port, seq_num) -> (cached_bytes, expire_ts_ms)
-        self.cache_timeout_ms: int = 700
+        self.cache_timeout_ms: int = cache_timeout_ms
 
         # Identifiers allocators (TS 29.244 §5.2)
         self.up_seid_allocator = IdAllocator("up_seid", start=2001, max_val=(1 << 64) - 1)
