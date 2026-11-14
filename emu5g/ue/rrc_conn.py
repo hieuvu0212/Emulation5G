@@ -131,10 +131,7 @@ class UeRrcConnController:
         rach_timer = getattr(self.rach_controller, "ra_contention_resolution_timer_ms", 64)
         if rach_timer not in (8, 16, 24, 32, 40, 48, 56, 64):
             rach_timer = 64
-        if type(self.air_client).__name__ == "FakeAirClient" and self.t300_ms != 1000:
-            self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)
-        else:
-            self.rach_controller.ra_contention_resolution_timer_ms = rach_timer
+        self.rach_controller.ra_contention_resolution_timer_ms = rach_timer
         self.rach_controller.on_other_message = self.handle_incoming_message
 
         # 5GMM Registration State (Task T1.2)
@@ -514,7 +511,7 @@ class UeRrcConnController:
 
     def _on_t300_expired(self) -> None:
         """Callback when T300 timer expires without Msg4 (TS 38.331 §5.3.3.7)."""
-        if self.state == STATE_WAIT_MSG4:
+        if self.state != STATE_RRC_CONNECTED:
             logger.warning(f"UE {self.ue_id}: T300 expired without receiving RRCSetup/RRCReject; returning to RRC_IDLE")
             self._t300_timer_handle = None
             self.state = STATE_RRC_IDLE
