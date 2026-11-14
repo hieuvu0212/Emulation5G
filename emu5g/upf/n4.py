@@ -310,11 +310,6 @@ class UpfN4Server:
         now_ms = self.clock.now_ms() if self.clock else int(time.time() * 1000)
         self._purge_expired_cache(now_ms)
 
-        if cache_key in self.retrans_cache:
-            logger.info("Resending cached Association Setup Response to %s (seq=%d)", addr, seq_num)
-            self._send(self.retrans_cache[cache_key][0], addr, "PFCP Association Setup Response (Retransmission)")
-            return
-
         ies = get_ies(msg)
         node_id_data = None
         recovery_ts = 0
@@ -331,6 +326,12 @@ class UpfN4Server:
         # If already associated with this Node ID and a new Association Setup Request is received,
         # peer has restarted or re-associated: clear all sessions and response cache for this peer (TS 29.244 §6.2.6, §19A).
         if peer_node_id in self.associated_nodes or peer_ip in self.associated_peers:
+            prev_rts = self.associated_nodes.get(peer_node_id, self.associated_nodes.get(peer_ip, 0))
+            if recovery_ts == prev_rts and cache_key in self.retrans_cache:
+                logger.info("Resending cached Association Setup Response to %s (seq=%d)", addr, seq_num)
+                self._send(self.retrans_cache[cache_key][0], addr, "PFCP Association Setup Response (Retransmission)")
+                return
+
             logger.info(
                 "Peer %s re-associated (RTS=%d); clearing existing sessions and response cache",
                 peer_node_id,
@@ -347,6 +348,11 @@ class UpfN4Server:
             cache_to_del = [k for k in list(self.retrans_cache.keys()) if k[0] == peer_ip]
             for k in cache_to_del:
                 del self.retrans_cache[k]
+
+        elif cache_key in self.retrans_cache:
+            logger.info("Resending cached Association Setup Response to %s (seq=%d)", addr, seq_num)
+            self._send(self.retrans_cache[cache_key][0], addr, "PFCP Association Setup Response (Retransmission)")
+            return
 
         self.associated_nodes[peer_node_id] = recovery_ts
         self.associated_peers[peer_ip] = peer_node_id
