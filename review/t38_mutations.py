@@ -1,4 +1,4 @@
-"""Review 38 - đột biến cho Review 37 phần A và T3.1 (L1..L16).
+"""Review 38/39 - đột biến cho Review 37 phần A và T3.1 (L1..L20).
 Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t38_mutations.py [tiền tố, ví dụ L3] [--all] [--root THƯ_MỤC]
 --all: chạy cả tests/ (-m "not slow") thay cho test T3.1, T2.6, T1.1, T0.2b.
 --root: chạy trên bản sao khác (ví dụ snapshot git archive của một commit).
@@ -12,7 +12,7 @@ if '--root' in sys.argv:
 GR = os.path.join('emu5g', 'gnb', 'rrc_conn.py')
 T24 = ('tests/test_t3_1_pfcp_session.py', 'tests/test_t2_6_edge_cases.py', 'tests/test_t1_1_rach_rrc_setup.py', 'tests/test_t0_2b_air_rach.py')
 SN = os.path.join('emu5g', 'smf', 'n4.py'); UN4 = os.path.join('emu5g', 'upf', 'n4.py'); RU = os.path.join('emu5g', 'upf', 'rules.py')
-SC = os.path.join('emu5g', 'scenarios', 'registration.py')
+SC = os.path.join('emu5g', 'scenarios', 'registration.py'); PC = os.path.join('emu5g', 'pfcp', 'codec.py')
 UR = os.path.join('emu5g', 'ue', 'rrc_conn.py'); UN = os.path.join('emu5g', 'ue', 'nas.py')
 AR = os.path.join('emu5g', 'amf', 'registration.py'); AA = os.path.join('emu5g', 'amf', 'auth.py')
 UD = os.path.join('emu5g', 'udm', 'ueau.py'); FG = os.path.join('emu5g', 'nas', 'fgmm.py')
@@ -33,6 +33,10 @@ MUTS = [
  ("L14 timer tranh chấp trở lại 2000 ms", [(UR, 'self.rach_controller.ra_contention_resolution_timer_ms = rach_timer', 'self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)')]),
  ("L15 thử ngược: bỏ nhánh FakeAirClient", [(UR, 'if type(self.air_client).__name__ == "FakeAirClient" and self.t300_ms != 1000:', 'if False:')]),
  ("L16 tắt timeout SBI giờ ảo", [(AA, 'self.clock.now_ms() + 5000,', 'self.clock.now_ms() + 500000,')]),
+ ("L17 thử ngược: bỏ lời gọi IdAllocator (Review 39)", [(UN4, 'self.up_seid_allocator.allocate()\n            self.teid_allocator.allocate()', 'pass\n            pass')]),
+ ("L18 bộ đệm response hết hạn ngay (Review 39)", [(UN4, 'self.cache_timeout_ms: int = 700', 'self.cache_timeout_ms: int = 0')]),
+ ("L19 không xóa phiên khi peer association lại (Review 39)", [(UN4, 'if peer_node_id in self.associated_nodes or peer_ip in self.associated_peers:', 'if False:')]),
+ ("L20 nhận datagram dài hơn độ dài header (Review 39)", [(PC, 'if len(data) != expected_len:', 'if len(data) < expected_len:')]),
 ]
 
 DESEL = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--deselect']

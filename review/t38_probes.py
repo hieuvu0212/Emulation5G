@@ -1,4 +1,4 @@
-"""Review 38 - đo T3.1 PFCP (P223..P230).
+"""Review 38/39 - đo T3.1 PFCP (P223..P231).
 Chạy: $env:PYTHONIOENCODING='utf-8'; review/.venv/Scripts/python.exe review/t38_probes.py
 Dùng IP riêng (SMF 127.0.0.44, UPF 127.0.0.77, kẻ lạ 127.0.0.99) nên chạy song song với pytest được.
 """
@@ -138,3 +138,51 @@ async def main():
     await smf2.stop(); await upf.stop()
 
 asyncio.run(main())
+
+# ---------------------------------------------------------------- Review 39
+class DropProxy(asyncio.DatagramProtocol):
+    """Chuyển tiếp SMF <-> UPF, bỏ n response đầu tiên của UPF."""
+    def __init__(self, target, drop):
+        self.target, self.drop, self.client, self.t = target, drop, None, None
+    def connection_made(self, t):
+        self.t = t
+    def datagram_received(self, data, addr):
+        if addr == self.target:
+            if self.drop > 0:
+                self.drop -= 1; return
+            if self.client:
+                self.t.sendto(data, self.client)
+        else:
+            self.client = addr; self.t.sendto(data, self.target)
+
+
+async def p230():
+    # SMF dùng T1 mặc định (3000 ms, giờ thật vì không truyền clock), response Session Establishment đầu bị mất
+    loop = asyncio.get_running_loop()
+    upf = UpfN4Server(ip=UPF_IP, port=8805); await upf.start()
+    tr, proxy = await loop.create_datagram_endpoint(lambda: DropProxy((UPF_IP, 8805), 0), local_addr=("127.0.0.45", 8805))
+    smf = SmfN4Client(smf_ip=SMF_IP, smf_port=8805, upf_ip="127.0.0.45", upf_port=8805)
+    await smf.start(); await smf.setup_association()
+    proxy.drop = 1
+    t0 = time.perf_counter()
+    try:
+        s = await smf.establish_session(ue_ip="10.45.0.9"); r = f"UP SEID {s.get('up_seid')}"
+    except Exception as e:
+        r = f"{type(e).__name__}: {e}"
+    print(f"[P230] SMF T1 mặc định {smf.t1_ms} ms, mất response đầu: {r} sau {time.perf_counter() - t0:.1f} s; "
+          f"UPF có {len(upf.sessions)} phiên, UP SEID {sorted(upf.sessions)} (đúng: 1 phiên; UPF giữ response cũ ít nhất T1 x (N1+1) của peer, "
+          f"đang là cache_timeout_ms={upf.cache_timeout_ms})")
+    await smf.stop(); tr.close(); await upf.stop(); await asyncio.sleep(1.0)
+
+    # P231: IdAllocator có cấp ID thật không (so allocator với SEID/TEID trong phiên)
+    upf = UpfN4Server(ip=UPF_IP, port=8805); await upf.start()
+    smf = SmfN4Client(smf_ip=SMF_IP, smf_port=8805, upf_ip=UPF_IP, upf_port=8805, t1_ms=300, n1=1, real_timeout_s=2.0)
+    await asyncio.sleep(0.3); await smf.start(); await smf.setup_association()
+    a = await smf.establish_session(ue_ip="10.45.0.10"); b = await smf.establish_session(ue_ip="10.45.0.11")
+    print(f"[P231] phiên: UP SEID {a.get('up_seid')}, {b.get('up_seid')}; TEID {a.get('allocated_teid')}, {b.get('allocated_teid')}; "
+          f"bộ đếm _next_up_seid={getattr(upf, '_next_up_seid', None)}, _next_teid={getattr(upf, '_next_teid', None)}; "
+          f"IdAllocator._next: up_seid={getattr(getattr(upf, 'up_seid_allocator', None), '_next', None)}, teid={getattr(getattr(upf, 'teid_allocator', None), '_next', None)} "
+          "(ghi nhận: ID trong phiên phải do IdAllocator cấp; hồ sơ khai như vậy)")
+    await smf.stop(); await upf.stop()
+
+asyncio.run(p230())

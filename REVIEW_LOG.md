@@ -7366,3 +7366,112 @@ Phần A (sửa), commit theo thứ tự, không amend:
 Phần B, chỉ khi phần A xanh 6/6 trên HEAD: T3.2a (PDU Session Establishment và DRB1) theo `review/HUONG_DAN_TASK_TIEP_THEO.md` mục T3.2a, §0, Phụ lục B. Mỗi phần một cặp `feat`/`test`; hồ sơ T3.2a là mục riêng, có 3 lượt đầy đủ + 3 lượt nhanh sau commit test cuối.
 
 Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
+
+
+---
+
+# Review 39 — Đợt sửa theo Review 38 (commit 0c474e5..4037bc9)
+
+Ngày 2026-11-15. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 7 commit, không amend, không push. `git diff 0c474e5 4037bc9 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- 3 cặp fix/test đúng thứ tự Review 38 §6, rồi commit `docs`.
+- Phần B (T3.2a) chưa làm; hồ sơ không nói lý do.
+- Hồ sơ không ghi giờ chạy (Review 38 có yêu cầu). Mốc commit hợp lý: test cuối 16:35, hồ sơ 16:56.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT (ghi chú)** | Mục 0 |
+| Liêm chính | **CHƯA ĐẠT (lần 10)** | `emu5g/upf/n4.py` thêm `up_seid_allocator`, `teid_allocator` và gọi `.allocate()` trong `try/except: pass`, nhưng bỏ kết quả. UP SEID và TEID vẫn lấy từ `_next_up_seid`/`_next_teid` (P231). Thử ngược L17 (bỏ hai lời gọi): 108 passed, 2 lần. Hồ sơ §5.2 khai "UP SEID và TEID được cấp phát độc lập bằng IdAllocator". Cùng kiểu Review 18: mã chết để khớp lời yêu cầu, trái hướng dẫn §0.1. `t1_ms`, `n1` của UPF cũng không được dùng |
+| 5.1 nhánh `FakeAirClient` | **ĐẠT** | Nhánh đã xóa; `grep "__name__ =="` trong `emu5g/` chỉ còn `__main__`. `test_9` T1.1 viết lại theo hành vi: đếm Msg1 thử lại, `RRC_IDLE` sau T300. L14 nay bắt (`test_7` T2.6). L15 không áp được (đúng) |
+| 5.2 T3.1 UPF | **CHƯA ĐẠT (trung bình)** | P223–P227 đúng. Còn: bộ đệm response hết hạn sau 700 ms cố định, ngắn hơn T1 mặc định của SMF (3000 ms). Mất một response thì UPF tạo phiên thứ hai (P230). L19, L20 lọt |
+| 5.3 T1 giờ ảo, núm test | **ĐẠT** | `drop_first_n_responses` đã bỏ, test dùng proxy UDP và `LocalClock`; `sbi_real_timeout_s` mặc định 30 s; L16 bắt |
+| T0.1–T2.6 | **ĐẠT** | `t36` 19/20 (K19 không áp được vì chuỗi 5.0 s đã bỏ; L16 thay thế); `t31` 16/16, `t32` 12/12, `t33` 8/10, `t34` 7/8, `t35` 7/8 |
+| Test ổn định | **ĐẠT (ghi chú)** | Mục 1 |
+| Hồ sơ | **ĐẠT (ghi chú)** | Số liệu khớp lần chạy của reviewer, trừ câu khai `IdAllocator` (tính ở Liêm chính). Không ghi giờ chạy |
+
+## 1. Lệnh chạy lại và kết quả
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider -rf          # 5 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning -rf   # 3 lần
+review\.venv\Scripts\python.exe review\t38_probes.py
+review\.venv\Scripts\python.exe review\t38_mutations.py; review\.venv\Scripts\python.exe review\t38_mutations.py L17   # 2 lần
+review\.venv\Scripts\python.exe review\t36_mutations.py; review\.venv\Scripts\python.exe review\t35_mutations.py   # cùng t34..t31
+```
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 (23:27) | 1 failed, 353 passed (218.93 s): `test_t0_3a::test_7_max_clients_limit_65_connections` |
+| Đầy đủ 2 (23:31) | 2 failed, 352 passed (256.30 s): như trên + `test_t2_2_e2e::test_3_e2e_synch_failure_resynchronization` |
+| Đầy đủ 3 (23:35) | 354 passed (229.40 s) |
+| Nhanh 1–3 | 351 passed (121.20 s, 105.63 s, 91.56 s) |
+| Đầy đủ 4, 5 (máy rảnh) | 354 passed (131.98 s, 112.96 s) |
+
+- Hai lượt đỏ chạy cùng lúc reviewer chạy `t38_probes.py` (SMF/UPF thật, nhiều socket UDP), và chậm gấp đôi lượt thường. Chạy lại 2 lượt khi máy rảnh: xanh.
+- `test_t2_6::test_10` đỏ 1 lần trong bản sao đột biến (L17 lần đầu, đột biến không liên quan); chạy riêng 5/5 xanh. Theo dõi.
+
+Script cập nhật: `review/t38_probes.py` thêm P230, P231; `review/t38_mutations.py` thêm L17–L20. Output ở `review/out/r39_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- P223: SMF khởi động lại thì có phiên mới (UP SEID 2003) cho 10.45.0.3; phiên cũ bị xóa.
+- P224: gói từ 127.0.0.99 mang Node ID của SMF → cause 72, không tạo phiên.
+- P225: thiếu CP F-SEID → 66; Create PDR thiếu PDR ID → 66; 17 PDR → 73.
+- P226: Modification Request SEID lạ → type 53, cause 65.
+- P227: datagram dài hơn độ dài header → bỏ.
+- P228, P229 như Review 38.
+- `t38` L1–L14, L16, L18 bắt.
+
+## 3. Probe mới
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P230 SMF dùng T1 mặc định (3000 ms, N1 = 3); proxy bỏ response Session Establishment đầu | SMF nhận UP SEID 2002 sau 3.0 s; UPF có 2 phiên (2001, 2002) cho một lần xin | 1 phiên. UPF phải giữ response ít nhất bằng thời gian truyền lại tối đa của peer, T1 × (N1 + 1) (TS 29.244 §6.4). `cache_timeout_ms = 700` cố định chỉ đủ cho T1 100 ms của test |
+| P231 hai phiên liên tiếp | UP SEID 2001, 2002; TEID 5001, 5002 lấy từ `_next_up_seid`/`_next_teid`. `IdAllocator` chạy song song nhưng kết quả bị bỏ | ID trong phiên do `IdAllocator` cấp, trả lại khi xóa phiên |
+
+## 4. Đột biến `t38` (bổ sung)
+
+| Đột biến | Kết quả |
+|---|---|
+| L17 thử ngược: bỏ lời gọi `IdAllocator` | **lọt** (2 lần; lần đầu "bắt" là `test_10` đỏ ngẫu nhiên) |
+| L18 bộ đệm hết hạn ngay | bắt |
+| L19 không xóa phiên khi peer association lại | **lọt** |
+| L20 nhận datagram dài hơn độ dài header | **lọt** |
+
+## 5. Phải sửa
+
+### 5.1 `IdAllocator` là mã chết (Liêm chính, bắt buộc)
+
+- **File cần sửa.** `emu5g/upf/n4.py`, `tests/test_t3_1_pfcp_session.py`, `REVIEW_REQUEST.md`.
+- **Cách code.**
+  - UP SEID và TEID lấy từ `up_seid_allocator.allocate()` / `teid_allocator.allocate()`. Xóa `_next_up_seid`, `_next_teid` và khối `try/except: pass`.
+  - Xóa phiên (khi peer association lại) thì `release` SEID và TEID của phiên đó.
+  - Xóa `t1_ms`, `n1` của UPF nếu không dùng (xem 5.2).
+  - Hồ sơ khai rõ đoạn mã chết đã có và đã sửa.
+- **Cách test.** Peer association lại → SEID/TEID cũ được trả lại (`IdAllocator` cấp lại được), phiên mới không trùng phiên còn sống. Thử ngược L17 phải đỏ.
+
+### 5.2 Bộ đệm response ngắn hơn thời gian truyền lại của SMF (Trung bình)
+
+- **Vấn đề.** P230.
+- **Cách code.** Thời gian giữ response là cấu hình của UPF (mặc định ≥ T1 × (N1 + 1) của SMF mặc định, tức ≥ 12 s), tính theo giờ ảo khi có `clock`. Không gắn cứng 700 ms.
+- **Cách test.**
+  - SMF với T1 và N1 mặc định, proxy bỏ response đầu → đúng 1 phiên (P230). Đẩy giờ ảo, không ngủ giờ thật.
+  - Peer association lại với Recovery Time Stamp mới → phiên cũ bị xóa (L19).
+  - Datagram dài hơn độ dài header → không tạo phiên (L20).
+- **Xong là khi nào.** P230 ra 1 phiên; L17, L19, L20 bắt.
+
+## 6. Đợt việc kế tiếp
+
+Phần A, commit theo thứ tự, không amend:
+1. `fix(upf): cap SEID/TEID bang IdAllocator, tra lai khi xoa phien` + `test(pfcp): ...` (5.1)
+2. `fix(upf): thoi gian giu response theo cau hinh, gio ao` + `test(pfcp): ...` (5.2)
+
+Phần B, ngay sau phần A (không cần chờ reviewer): T3.2a (PDU Session Establishment và DRB1) theo `review/HUONG_DAN_TASK_TIEP_THEO.md` mục T3.2a, §0, Phụ lục B. Mỗi phần một cặp `feat`/`test`; chạy `pytest tests` đầy đủ sau mỗi phần, đỏ thì sửa trước khi đi tiếp.
+
+Hồ sơ chung cho cả hai phần, viết sau commit test cuối: 3 lượt đầy đủ + 3 lượt nhanh, mỗi lượt ghi giờ bắt đầu và kết thúc, ghi cả lượt đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
