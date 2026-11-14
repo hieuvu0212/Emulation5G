@@ -391,15 +391,59 @@ def test_8_secondary_ausf_fallback_success_mutation_k15():
     asyncio.run(_test())
 
 
-def test_9_sbi_client_timeout_is_5_seconds_mutation_k19():
-    """Verify SBI client safety net timeout is configured to 5.0s (Catches Mutation K19)."""
-    import inspect
+def test_9_sbi_client_real_timeout_behavioral_rejection(tmp_path):
+    """Review 37 §5.1 / §5.3: AUSF accepts connection but does not reply.
+    The virtual clock is NOT ticked. AMF must terminate via real-time safety net timeout
+    and reject the UE with cause #111 (Protocol error, unspecified) (catches Mutation K19).
+    """
+    import socket
     from emu5g.amf.auth import AmfAuthController
+    from emu5g.amf.ue_ctx import AmfUeContext
+    from emu5g.nas.fgmm import decode_registration_reject
 
-    source = inspect.getsource(AmfAuthController.initiate_aka)
-    assert "timeout_client = aiohttp.ClientTimeout(total=5.0)" in source, (
-        "AMF initiate_aka must configure aiohttp.ClientTimeout(total=5.0) as safety net"
-    )
+    async def _test():
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.8", 8089))
+        srv.listen(5)
+        held = []
+
+        async def acceptor():
+            loop = asyncio.get_running_loop()
+            srv.setblocking(False)
+            while True:
+                try:
+                    c, _ = await loop.sock_accept(srv)
+                    held.append(c)
+                except Exception:
+                    return
+
+        acc_task = asyncio.create_task(acceptor())
+        clock = LocalClock()  # Virtual clock is NEVER ticked
+        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:8089")
+        ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
+        ctx.supi = "imsi-001010000000001"
+        nas_msgs = []
+
+        try:
+            # Without clock advancement, initiate_aka must finish in ~5.0 s real time via safety net timeout (< 10.0 s).
+            # If K19 mutates timeout to 60.0 s, this wait_for will expire and raise TimeoutError (catches K19).
+            ok = await asyncio.wait_for(
+                auth.initiate_aka(ctx=ctx, send_nas_callback=lambda p: nas_msgs.append(p), mcc="001", mnc="01"),
+                timeout=10.0,
+            )
+            assert ok is False, "AMF must fail authentication when AUSF hangs"
+            assert ctx.state == "5GMM-DEREGISTERED", "UE context must return to 5GMM-DEREGISTERED"
+            assert len(nas_msgs) == 1, "AMF must transmit Registration Reject"
+            dec_rej = decode_registration_reject(nas_msgs[0])
+            assert dec_rej["cause"] == 111, f"Expected reject cause #111, got {dec_rej['cause']}"
+        finally:
+            acc_task.cancel()
+            for c in held:
+                c.close()
+            srv.close()
+
+    asyncio.run(_test())
 
 
 def test_7_two_ues_same_preamble_contention_and_retry_20_runs(tmp_path):
