@@ -36,6 +36,7 @@ from emu5g.pfcp.codec import (
     ntp_to_unix,
     unix_to_ntp,
 )
+from emu5g.common.simclock import LocalClock
 from emu5g.smf.n4 import SmfN4Client
 from emu5g.upf.n4 import UpfN4Server
 from emu5g.upf.rules import (
@@ -368,38 +369,97 @@ def test_3_pfcp_session_establishment_e2e(tmp_path):
     asyncio.run(_run())
 
 
+class UdpDropProxy(asyncio.DatagramProtocol):
+    """UDP proxy that forwards between SMF and UPF, dropping initial responses to test retransmission."""
+
+    def __init__(self, target_addr: tuple[str, int]) -> None:
+        self.target_addr = target_addr
+        self.client_addr: tuple[str, int] | None = None
+        self.transport: asyncio.DatagramTransport | None = None
+        self.drop_next_responses: int = 0
+        self.dropped_count: int = 0
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport  # type: ignore[assignment]
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        if addr == self.target_addr:
+            if self.drop_next_responses > 0:
+                self.drop_next_responses -= 1
+                self.dropped_count += 1
+                return
+            if self.client_addr and self.transport:
+                self.transport.sendto(data, self.client_addr)
+        else:
+            self.client_addr = addr
+            if self.transport:
+                self.transport.sendto(data, self.target_addr)
+
+
 def test_4_retransmission_and_duplicate_handling(tmp_path):
-    """Test response drop simulation, retransmissions with same sequence number, and duplicate avoidance."""
+    """Test response drop simulation via UDP proxy, virtual clock retransmissions, and duplicate avoidance."""
     async def _run():
         pcap_file = tmp_path / "retrans.pcapng"
         writer = PcapNGWriter(pcap_file)
 
-        # Configure UPF to drop the very first response it generates
-        upf = UpfN4Server(ip="127.0.0.7", port=8805, drop_first_n_responses=1, trace_callback=writer.write_event)
-        # Configure SMF with short retransmission timer (50 ms)
+        clock = LocalClock()
+        clock.on_tick(0)
+
+        # Configure UPF on 127.0.0.7:8805
+        upf = UpfN4Server(ip="127.0.0.7", port=8805, clock=clock, trace_callback=writer.write_event)
+        await upf.start()
+
+        # Start UDP drop proxy on 127.0.0.4:8806 forwarding to UPF 127.0.0.7:8805
+        loop = asyncio.get_running_loop()
+        proxy_transport, proxy = await loop.create_datagram_endpoint(
+            lambda: UdpDropProxy(target_addr=("127.0.0.7", 8805)),
+            local_addr=("127.0.0.4", 8806),
+        )
+
+        # Configure SMF on 127.0.0.4:8805 talking to proxy 127.0.0.4:8806 with virtual clock
         smf = SmfN4Client(
             smf_ip="127.0.0.4",
             smf_port=8805,
-            upf_ip="127.0.0.7",
-            upf_port=8805,
-            t1_ms=50,
+            upf_ip="127.0.0.4",
+            upf_port=8806,
+            clock=clock,
+            t1_ms=100,
             n1=3,
             trace_callback=writer.write_event,
         )
-
-        await upf.start()
         await smf.start()
 
         try:
             # Association with 1 dropped response
-            ok = await smf.setup_association()
+            proxy.drop_next_responses = 1
+            assoc_task = asyncio.create_task(smf.setup_association())
+            for _ in range(50):
+                if proxy.dropped_count >= 1:
+                    break
+                await asyncio.sleep(0.01)
+            assert proxy.dropped_count == 1
+            assert not assoc_task.done()
+
+            # Advance virtual clock past T1 (100 ms) to trigger retransmission
+            clock.on_tick(clock.now_ms() + 100)
+            ok = await asyncio.wait_for(assoc_task, timeout=2.0)
             assert ok is True
             assert smf.associated is True
 
             # Session establishment with 1 dropped response
-            upf.drop_first_n_responses = 1
-            upf._dropped_count = 0
-            session = await smf.establish_session(ue_ip="10.45.0.2", dnn="internet", qfi=1)
+            proxy.drop_next_responses = 1
+            dropped_before = proxy.dropped_count
+            sess_task = asyncio.create_task(smf.establish_session(ue_ip="10.45.0.2", dnn="internet", qfi=1))
+            for _ in range(50):
+                if proxy.dropped_count > dropped_before:
+                    break
+                await asyncio.sleep(0.01)
+            assert proxy.dropped_count == dropped_before + 1
+            assert not sess_task.done()
+
+            # Advance virtual clock past T1 (100 ms) to trigger retransmission
+            clock.on_tick(clock.now_ms() + 100)
+            session = await asyncio.wait_for(sess_task, timeout=2.0)
             assert session["up_seid"] == 2001
 
             # Verify that despite retransmissions, only 1 session context was created
@@ -408,6 +468,7 @@ def test_4_retransmission_and_duplicate_handling(tmp_path):
 
         finally:
             await smf.stop()
+            proxy_transport.close()
             await upf.stop()
             writer.close()
 

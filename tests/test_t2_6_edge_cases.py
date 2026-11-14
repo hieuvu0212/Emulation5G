@@ -303,9 +303,12 @@ def test_6_ausf_killed_mid_flow_sbi_timeout_and_reject_cause_111():
 
         await connected_event.wait()
         # Advance virtual clock to 5000 ms timeout
+        t_start = time.perf_counter()
         clock.on_tick(5000)
 
-        res1 = await init_task1
+        res1 = await asyncio.wait_for(init_task1, timeout=1.0)
+        t_elapsed = time.perf_counter() - t_start
+        assert t_elapsed <= 1.0, f"Reject must arrive within 1.0 s of real time, took {t_elapsed:.2f} s"
         assert res1 is False, "AMF must reject initiation when AUSF times out"
         assert ctx1.state == "5GMM-DEREGISTERED"
         assert len(nas1) == 1
@@ -420,7 +423,7 @@ def test_9_sbi_client_real_timeout_behavioral_rejection(tmp_path):
 
         acc_task = asyncio.create_task(acceptor())
         clock = LocalClock()  # Virtual clock is NEVER ticked
-        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:8089")
+        auth = AmfAuthController(clock=clock, ausf_url="http://127.0.0.8:8089", sbi_real_timeout_s=5.0)
         ctx = AmfUeContext(amf_ue_ngap_id=1, ran_ue_ngap_id=1)
         ctx.supi = "imsi-001010000000001"
         nas_msgs = []
@@ -496,4 +499,65 @@ def test_7_two_ues_same_preamble_contention_and_retry_20_runs(tmp_path):
         assert successful_runs == total_runs == 20
 
     asyncio.run(_test())
+
+
+def test_10_scenario_pauses_clock_when_air_has_messages_in_flight(monkeypatch):
+    """Review 38 §5.3 / Mutation L13:
+    Verify that the registration scenario loop does not advance the virtual clock
+    while Air medium has messages in flight.
+    """
+    from emu5g.radio.air import AirProcess
+    from emu5g.scenarios.registration import run_registration_scenario
+
+    async def _test():
+        orig_has = AirProcess.has_messages_in_flight
+        active_in_flight = False
+
+        def spy_has_messages(self):
+            if active_in_flight:
+                return True
+            return orig_has(self)
+
+        monkeypatch.setattr(AirProcess, "has_messages_in_flight", spy_has_messages)
+
+        clock = LocalClock()
+        recorded_ticks = []
+        orig_on_tick = clock.on_tick
+
+        def spy_on_tick(ts):
+            recorded_ticks.append(ts)
+            return orig_on_tick(ts)
+
+        clock.on_tick = spy_on_tick
+
+        air_in_flight_tested = False
+        ticks_during_flight = -1
+
+        async def _hold_in_flight():
+            nonlocal active_in_flight, ticks_during_flight
+            active_in_flight = True
+            count_start = len(recorded_ticks)
+            await asyncio.sleep(0.08)
+            ticks_during_flight = len(recorded_ticks) - count_start
+            active_in_flight = False
+
+        def _trace(event):
+            nonlocal air_in_flight_tested
+            if event.get("name") == "InitialUEMessage" and not air_in_flight_tested:
+                air_in_flight_tested = True
+                asyncio.create_task(_hold_in_flight())
+
+        res = await run_registration_scenario(
+            clock=clock,
+            trace_callback=_trace,
+            timeout_s=6.0,
+        )
+        assert res["status"] == "SUCCESS"
+        assert air_in_flight_tested is True, "Test must have triggered the in-flight check"
+        assert ticks_during_flight == 0, (
+            f"Scenario loop advanced clock {ticks_during_flight} times while Air had messages in flight! (Catches L13)"
+        )
+
+    asyncio.run(_test())
+
 
