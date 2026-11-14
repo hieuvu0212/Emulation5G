@@ -611,15 +611,21 @@ def decode_rrc_ue_capability_information(raw_bytes: bytes) -> Dict[str, Any]:
 
 def encode_rrc_reconfiguration(
     tx_id: int = 1,
-    srb_id: int = 2,
+    srb_id: Optional[int] = 2,
     dedicated_nas_list: Optional[List[bytes]] = None,
+    drb_id: Optional[int] = None,
+    pdu_session_id: Optional[int] = None,
+    qfi_list: Optional[List[int]] = None,
 ) -> bytes:
     """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
     
     Args:
         tx_id: RRC transaction identifier (0..3).
-        srb_id: SRB identity to add/modify (default 2 for SRB2).
+        srb_id: SRB identity to add/modify (default 2 for SRB2, None if not adding SRB).
         dedicated_nas_list: List of dedicated NAS messages (e.g. Registration Accept).
+        drb_id: DRB identity to add/modify (e.g. 1 for DRB1).
+        pdu_session_id: PDU session ID associated with SDAP config (default 1).
+        qfi_list: Mapped QoS flows for SDAP config (default [1]).
     """
     if tx_id < 0 or tx_id > 3:
         raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
@@ -627,10 +633,37 @@ def encode_rrc_reconfiguration(
         dedicated_nas_list = []
 
     rrc_ies: Dict[str, Any] = {}
+    rbc: Dict[str, Any] = {}
     if srb_id:
-        rrc_ies["radioBearerConfig"] = {
-            "srb-ToAddModList": [{"srb-Identity": srb_id}]
-        }
+        rbc["srb-ToAddModList"] = [{"srb-Identity": srb_id}]
+    if drb_id:
+        rbc["drb-ToAddModList"] = [
+            {
+                "drb-Identity": drb_id,
+                "cnAssociation": (
+                    "sdap-Config",
+                    {
+                        "pdu-Session": pdu_session_id or 1,
+                        "sdap-HeaderDL": "absent",
+                        "sdap-HeaderUL": "present",
+                        "defaultDRB": True,
+                        "mappedQoS-FlowsToAdd": qfi_list or [1],
+                    },
+                ),
+                "pdcp-Config": {
+                    "drb": {
+                        "pdcp-SN-SizeUL": "len18bits",
+                        "pdcp-SN-SizeDL": "len18bits",
+                        "discardTimer": "ms100",
+                        "headerCompression": ("notUsed", 0),
+                    },
+                },
+            }
+        ]
+
+    if rbc:
+        rrc_ies["radioBearerConfig"] = rbc
+
     if dedicated_nas_list:
         rrc_ies["nonCriticalExtension"] = {
             "dedicatedNAS-MessageList": dedicated_nas_list
@@ -680,6 +713,8 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
     crit = body.get("criticalExtensions", ())
 
     srbs = []
+    drbs = []
+    sdap_configs = []
     nas_list = []
     if crit and crit[0] == "rrcReconfiguration":
         crit_dict = crit[1]
@@ -687,6 +722,11 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
             rbc = crit_dict["radioBearerConfig"]
             for item in rbc.get("srb-ToAddModList", []):
                 srbs.append(item.get("srb-Identity"))
+            for item in rbc.get("drb-ToAddModList", []):
+                drbs.append(item.get("drb-Identity"))
+                cn_assoc = item.get("cnAssociation", ())
+                if cn_assoc and cn_assoc[0] == "sdap-Config":
+                    sdap_configs.append(cn_assoc[1])
         if "nonCriticalExtension" in crit_dict:
             nce = crit_dict["nonCriticalExtension"]
             nas_list = nce.get("dedicatedNAS-MessageList", [])
@@ -695,6 +735,8 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
         "message_type": "rrcReconfiguration",
         "tx_id": tx_id,
         "srb_ids": srbs,
+        "drb_ids": drbs,
+        "sdap_configs": sdap_configs,
         "dedicated_nas_list": nas_list,
     }
 

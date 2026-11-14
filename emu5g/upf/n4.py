@@ -209,6 +209,9 @@ class UpfN4Server:
         msg_type = hdr["msg_type"]
         seq_num = hdr["seq_num"]
         peer_ip = addr[0]
+        peer_port = addr[1]
+        cache_key = (peer_ip, peer_port, seq_num)
+        now_ms = self.clock.now_ms() if self.clock else int(time.time() * 1000)
 
         # 1. Association Setup Request (TS 29.244 §7.4.4.1)
         if msg_type == PFCP_ASSOCIATION_SETUP_REQ:
@@ -278,6 +281,55 @@ class UpfN4Server:
                         cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
                     )
                     self._send(resp_bytes, addr, "PFCP Session Establishment Response (Context Not Found)")
+            elif msg_type == PFCP_SESSION_MODIFICATION_REQ:
+                sess = self.sessions.get(seid)
+                if sess:
+                    ies = get_ies(msg)
+                    update_fars = find_all_sub_ies(ies, 10)  # IE_UPDATE_FAR
+                    for ufar_data in update_fars:
+                        far_id_ie = find_sub_ie(ufar_data, 108)  # IE_FAR_ID
+                        far_id = far_id_ie["Val"].get_val() if far_id_ie else 2
+                        far = sess.fars.get(far_id)
+                        if far:
+                            action_ie = find_sub_ie(ufar_data, 44)  # IE_APPLY_ACTION
+                            if action_ie:
+                                far.apply_action = action_ie["Octet1"].get_val()
+                            ufp_ie = find_sub_ie(ufar_data, 11)  # IE_UPDATE_FORWARDING_PARAMETERS
+                            if ufp_ie:
+                                dest_if_ie = find_sub_ie(ufp_ie, 42)
+                                dest_if = dest_if_ie["Val"].get_val() if dest_if_ie else 0
+                                ohc_ie = find_sub_ie(ufp_ie, 84)  # IE_OUTER_HEADER_CREATION
+                                ohc_data = None
+                                if ohc_ie:
+                                    teid = ohc_ie["TEID"].get_val()
+                                    raw_ip = ohc_ie["IPv4Addr"].to_bytes()
+                                    ip_str = socket.inet_ntoa(raw_ip)
+                                    ohc_data = {"teid": teid, "ipv4": ip_str}
+                                far.forwarding_parameters = ForwardingParameters(
+                                    destination_interface=dest_if,
+                                    outer_header_creation=ohc_data,
+                                )
+                    update_qers = find_all_sub_ies(ies, 14)  # IE_UPDATE_QER
+                    for uqer_data in update_qers:
+                        qer_id_ie = find_sub_ie(uqer_data, 109)
+                        qer_id = qer_id_ie["Val"].get_val() if qer_id_ie else 1
+                        qer = sess.qers.get(qer_id)
+                        if qer:
+                            mbr_ie = find_sub_ie(uqer_data, 26)
+                            if mbr_ie:
+                                qer.mbr = (mbr_ie["UL"].get_val(), mbr_ie["DL"].get_val())
+                            gate_ie = find_sub_ie(uqer_data, 25)
+                            if gate_ie:
+                                qer.gate_status = (gate_ie["ULGate"].get_val(), gate_ie["DLGate"].get_val())
+
+                    resp_bytes = encode_session_modification_response(
+                        seq_num=seq_num,
+                        seid=sess.cp_seid,
+                        node_id=self.node_id,
+                        cause=CAUSE_REQUEST_ACCEPTED,
+                    )
+                    self.retrans_cache[cache_key] = (resp_bytes, now_ms + self.cache_timeout_ms)
+                    self._send(resp_bytes, addr, "PFCP Session Modification Response")
             elif msg_type == PFCP_SESSION_DELETION_REQ:
                 sess = self.sessions.pop(seid, None)
                 if sess:
@@ -291,6 +343,7 @@ class UpfN4Server:
                     node_id=self.node_id,
                     cause=CAUSE_REQUEST_ACCEPTED,
                 )
+                self.retrans_cache[cache_key] = (resp_bytes, now_ms + self.cache_timeout_ms)
                 self._send(resp_bytes, addr, "PFCP Session Deletion Response")
         else:
             logger.warning("UPF received unhandled PFCP message type %d from %s", msg_type, addr)

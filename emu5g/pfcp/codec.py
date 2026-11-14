@@ -43,6 +43,9 @@ IE_CREATE_FAR = 3
 IE_FORWARDING_PARAMETERS = 4
 IE_CREATE_QER = 7
 IE_CREATED_PDR = 8
+IE_UPDATE_FAR = 10
+IE_UPDATE_FORWARDING_PARAMETERS = 11
+IE_UPDATE_QER = 14
 IE_CAUSE = 19
 IE_SOURCE_INTERFACE = 20
 IE_FTEID = 21
@@ -57,6 +60,7 @@ IE_APPLY_ACTION = 44
 IE_PDR_ID = 56
 IE_FSEID = 57
 IE_NODE_ID = 60
+IE_OUTER_HEADER_CREATION = 84
 IE_UE_IP_ADDRESS = 93
 IE_OUTER_HEADER_REMOVAL = 95
 OUTER_HEADER_REMOVAL_GTPU_UDP_IPV4 = 0
@@ -419,6 +423,88 @@ def encode_session_deletion_response(
         if offending_ie is not None:
             ies.add_ie(IE_OFFENDING_IE, offending_ie)
         return resp.to_bytes()
+
+
+def encode_session_modification_request(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+    update_far_list: Optional[List[Dict[str, Any]]] = None,
+    update_qer_list: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Build and encode a PFCP Session Modification Request (TS 29.244 §7.5.4.1)."""
+    with GLOBAL_ASN1_LOCK:
+        req = pfcp.PFCPSessionModificationReq()
+        req["Hdr"]["S"].set_val(1)
+        req["Hdr"]["SEID"].set_val(seid)
+        req["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = req["PFCPSessionModificationReqIEs"]
+        ies.clear()
+
+        # Node ID (type 60)
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+
+        # Update FARs
+        if update_far_list:
+            for ufar in update_far_list:
+                ufar_sub_ies: List[Dict[str, Any]] = [
+                    {"Type": IE_FAR_ID, "Data": {"Val": ufar["far_id"]}},
+                ]
+                if "apply_action" in ufar:
+                    ufar_sub_ies.append({"Type": IE_APPLY_ACTION, "Data": {"Octet1": ufar["apply_action"]}})
+                if "update_forwarding_parameters" in ufar:
+                    ufp = ufar["update_forwarding_parameters"]
+                    ufp_sub_ies: List[Dict[str, Any]] = []
+                    if "destination_interface" in ufp:
+                        ufp_sub_ies.append({"Type": IE_DESTINATION_INTERFACE, "Data": {"Val": ufp["destination_interface"]}})
+                    if "outer_header_creation" in ufp:
+                        ohc_val = ufp["outer_header_creation"]
+                        if isinstance(ohc_val, dict) and "teid" in ohc_val:
+                            ohc_dict = {
+                                "GTPU_UDP_IPv4": 1,
+                                "TEID": ohc_val["teid"],
+                                "IPv4Addr": socket.inet_aton(ohc_val.get("ipv4", "127.0.0.2")),
+                            }
+                        else:
+                            ohc_dict = ohc_val
+                        ufp_sub_ies.append({"Type": IE_OUTER_HEADER_CREATION, "Data": ohc_dict})
+                    ufar_sub_ies.append({"Type": IE_UPDATE_FORWARDING_PARAMETERS, "Data": ufp_sub_ies})
+                ies.add_ie(IE_UPDATE_FAR, ufar_sub_ies)
+
+        # Update QERs
+        if update_qer_list:
+            for uqer in update_qer_list:
+                uqer_sub_ies: List[Dict[str, Any]] = [
+                    {"Type": IE_QER_ID, "Data": {"Val": uqer["qer_id"]}},
+                ]
+                if "gate_status" in uqer:
+                    uqer_sub_ies.append({"Type": IE_GATE_STATUS, "Data": {"ULGate": uqer["gate_status"][0], "DLGate": uqer["gate_status"][1]}})
+                if "mbr" in uqer:
+                    uqer_sub_ies.append({"Type": IE_MBR, "Data": {"UL": uqer["mbr"][0], "DL": uqer["mbr"][1]}})
+                if "qfi" in uqer:
+                    uqer_sub_ies.append({"Type": IE_QFI, "Data": {"QFI": uqer["qfi"]}})
+                ies.add_ie(IE_UPDATE_QER, uqer_sub_ies)
+
+        return req.to_bytes()
+
+
+def encode_session_deletion_request(
+    seq_num: int,
+    seid: int,
+    node_id: str,
+) -> bytes:
+    """Build and encode a PFCP Session Deletion Request (TS 29.244 §7.5.6.1)."""
+    with GLOBAL_ASN1_LOCK:
+        req = pfcp.PFCPSessionDeletionReq()
+        req["Hdr"]["S"].set_val(1)
+        req["Hdr"]["SEID"].set_val(seid)
+        req["Hdr"]["SeqNum"].set_val(seq_num & 0xFFFFFF)
+
+        ies = req["PFCPSessionDeletionReqIEs"]
+        ies.clear()
+        ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
+        return req.to_bytes()
 
 
 def encode_heartbeat_request(seq_num: int, recovery_time_stamp: int) -> bytes:

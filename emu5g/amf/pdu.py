@@ -1,0 +1,275 @@
+"""AMF PDU Session Management (3GPP TS 23.502 §4.3.2.2 / TS 29.502 / TS 38.413).
+
+Coordinates N1/N2 signalling for PDU Session Establishment:
+- Relays UL NAS Transport from UE to SMF (Nsmf_PDUSession_CreateSMContext)
+- Handles Namf_Communication_N1N2MessageTransfer from SMF
+- Triggers NGAP PDUSessionResourceSetupRequest to gNodeB
+- Forwards NGAP PDUSessionResourceSetupResponse to SMF (Nsmf_PDUSession_UpdateSMContext)
+"""
+
+import asyncio
+import json
+import logging
+from typing import Any, Callable, Dict, Optional, Tuple
+import uuid
+
+import aiohttp
+from aiohttp import web
+
+from emu5g.common.multipart import build_multipart_related, parse_multipart_related
+from emu5g.common.sbi import make_problem_details
+from emu5g.common.trace import make_trace_event
+from emu5g.nas.fgsm import (
+    build_dl_nas_transport,
+    decode_ul_nas_transport,
+)
+from emu5g.ngap.codec import (
+    decode_pdu_session_resource_setup_response,
+    encode_downlink_nas_transport,
+    encode_pdu_session_resource_setup_request,
+)
+
+logger = logging.getLogger(__name__)
+
+AMF_SBI_DEFAULT_PORT = 80
+
+
+class AmfPduController:
+    """AMF controller for PDU session signaling over SBI and N2."""
+
+    def __init__(
+        self,
+        n2_server: Any,
+        auth_controller: Optional[Any] = None,
+        smf_url: str = "http://127.0.0.4:80",
+        smf_callback: Optional[Callable[..., Any]] = None,
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> None:
+        self.n2_server = n2_server
+        self.auth_controller = auth_controller
+        self.smf_url = smf_url
+        self.smf_callback = smf_callback
+        self.clock = clock
+        self.run_id = run_id or str(uuid.uuid4())
+        self.trace_callback = trace_callback
+
+        # Map (supi, pdu_session_id) -> session info dict
+        self.sessions: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        self._http_client: Optional[aiohttp.ClientSession] = None
+
+    async def _get_http_client(self) -> aiohttp.ClientSession:
+        if self._http_client is None or self._http_client.closed:
+            self._http_client = aiohttp.ClientSession()
+        return self._http_client
+
+    def _now_ms(self) -> int:
+        if self.clock:
+            return self.clock.now_ms()
+        import time
+        return int(time.time() * 1000)
+
+    async def handle_ul_nas_transport(self, ctx: Any, plain_pdu: bytes) -> None:
+        """Handle plain UL NAS Transport (0x67) from UE per TS 24.501 §8.2.10."""
+        try:
+            decoded = decode_ul_nas_transport(plain_pdu)
+        except Exception as e:
+            logger.warning(f"AMF: Failed to decode UL NAS Transport: {e}")
+            return
+
+        pdu_session_id = decoded.get("pdu_session_id", 1)
+        req_type = decoded.get("request_type", 1)
+        dnn = decoded.get("dnn", "internet")
+        s_nssai = decoded.get("s_nssai", 1)
+        n1_msg = decoded.get("payload_container", b"")
+
+        supi = getattr(ctx, "supi", "") or f"imsi-{getattr(ctx, 'amf_ue_ngap_id', 1)}"
+
+        logger.info(
+            f"AMF: Processing UL NAS Transport for SUPI={supi}, PDU_SESSION_ID={pdu_session_id}, DNN={dnn}"
+        )
+
+        # Store session mapping
+        self.sessions[(supi, pdu_session_id)] = {
+            "amf_ue_ngap_id": ctx.amf_ue_ngap_id,
+            "ran_ue_ngap_id": ctx.ran_ue_ngap_id,
+            "gnb_id": getattr(ctx, "gnb_id", 1) or 1,
+            "dnn": dnn,
+            "s_nssai": s_nssai,
+        }
+
+        # Check if direct SMF callback is available
+        if self.smf_callback:
+            try:
+                res = self.smf_callback(supi, pdu_session_id, dnn, s_nssai, n1_msg)
+                if asyncio.iscoroutine(res):
+                    await res
+                return
+            except Exception as e:
+                logger.warning(f"AMF direct SMF callback failed: {e}")
+
+        # Send multipart/related to SMF POST /nsmf-pdusession/v1/sm-contexts
+        req_json = {
+            "supi": supi,
+            "pduSessionId": pdu_session_id,
+            "dnn": dnn,
+            "sNssai": {"sst": s_nssai},
+            "servingNfId": "amf-1",
+            "anType": "3GPP_ACCESS",
+            "n1SmMsg": {"contentId": "n1msg"},
+        }
+        parts = [
+            {
+                "content_type": "application/json",
+                "headers": {"Content-ID": "json"},
+                "body": json.dumps(req_json).encode("utf-8"),
+            },
+            {
+                "content_type": "application/vnd.3gpp.5gnas",
+                "headers": {"Content-ID": "n1msg"},
+                "body": n1_msg,
+            },
+        ]
+        body, content_type_hdr = build_multipart_related(parts)
+        url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts"
+        headers = {"Content-Type": content_type_hdr}
+
+        try:
+            client = await self._get_http_client()
+            async with client.post(url, data=body, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                if resp.status == 201:
+                    location = resp.headers.get("Location", "")
+                    if location:
+                        self.sessions[(supi, pdu_session_id)]["sm_context_ref"] = location.rstrip("/").split("/")[-1]
+                else:
+                    logger.warning(f"AMF: SMF returned status {resp.status} on CreateSMContext")
+        except Exception as e:
+            logger.warning(f"AMF failed to call SMF CreateSMContext at {url}: {e}")
+
+    async def handle_n1_n2_message_transfer(
+        self,
+        supi: str,
+        n1_msg: bytes,
+        n2_transfer: Optional[bytes] = None,
+        pdu_session_id: int = 1,
+    ) -> bool:
+        """Handle N1/N2 message transfer from SMF (TS 29.518 §5.2.2.3)."""
+        # Find UE context by supi
+        ctx = None
+        for ue_ctx in self.n2_server.ue_contexts.values():
+            if getattr(ue_ctx, "supi", None) == supi:
+                ctx = ue_ctx
+                break
+
+        if ctx is None:
+            # Fallback: take latest UE context
+            if self.n2_server.ue_contexts:
+                ctx = list(self.n2_server.ue_contexts.values())[-1]
+
+        if ctx is None:
+            logger.warning(f"AMF: Cannot handle N1N2 transfer: no active UE context for SUPI={supi}")
+            return False
+
+        # Protect DL NAS Transport
+        dl_nas_pdu = build_dl_nas_transport(pdu_session_id=pdu_session_id, payload_container=n1_msg)
+        if ctx.nas_sec_ctx and ctx.nas_security_active:
+            protected_nas = ctx.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=dl_nas_pdu,
+                sec_hdr_type=2,  # Integrity and ciphered
+                direction=1,  # Downlink
+            )
+            ctx.nas_dl_count += 1
+        else:
+            protected_nas = dl_nas_pdu
+
+        if n2_transfer is not None:
+            # Send NGAP PDUSessionResourceSetupRequest to gNodeB
+            gnb_id = getattr(ctx, "gnb_id", 1) or 1
+            writer = self.n2_server.gnb_sessions.get(gnb_id)
+            if not writer and self.n2_server.active_connections:
+                writer = self.n2_server.active_connections[0]
+
+            if not writer:
+                logger.warning(f"AMF: No active gNB connection for gnb_id={gnb_id}")
+                return False
+
+            pdu = encode_pdu_session_resource_setup_request(
+                amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                pdu_session_id=pdu_session_id,
+                nas_pdu=protected_nas,
+                transfer_bytes=n2_transfer,
+                sst=1,
+            )
+            peername = writer.get_extra_info("peername")
+            dst_ip = peername[0] if peername else "127.0.0.2"
+            await self.n2_server._send_pdu(
+                writer, pdu, dst_ip, "PDUSessionResourceSetupRequest", gnb_id=gnb_id
+            )
+            logger.info(
+                f"AMF: Sent NGAP PDUSessionResourceSetupRequest to gNB for AMF-UE-ID={ctx.amf_ue_ngap_id}, PDU-ID={pdu_session_id}"
+            )
+        else:
+            # If no N2 transfer (e.g. Reject), send via DownlinkNASTransport
+            await self.n2_server.send_downlink_nas_transport(
+                amf_ue_id=ctx.amf_ue_ngap_id,
+                nas_pdu=protected_nas,
+                gnb_id=getattr(ctx, "gnb_id", 1) or 1,
+            )
+
+        return True
+
+    async def handle_pdu_session_resource_setup_response(
+        self,
+        ctx: Any,
+        msg: Dict[str, Any],
+    ) -> None:
+        """Handle NGAP PDUSessionResourceSetupResponse from gNodeB."""
+        named_ies = msg.get("named_ies", {})
+        sessions = named_ies.get("sessions", [])
+
+        supi = getattr(ctx, "supi", "") or f"imsi-{ctx.amf_ue_ngap_id}"
+        for sess in sessions:
+            pdu_id = sess.get("pdu_session_id", 1)
+            transfer_bytes = sess.get("transfer_bytes") or sess.get("transfer")
+            if isinstance(transfer_bytes, tuple) and len(transfer_bytes) == 2:
+                # If tuple representation, extract raw APER bytes if stored
+                transfer_bytes = sess.get("transfer_raw", b"")
+
+            sess_info = self.sessions.get((supi, pdu_id), {})
+            sm_context_ref = sess_info.get("sm_context_ref")
+
+            if not sm_context_ref:
+                logger.warning(f"AMF: No sm_context_ref stored for ({supi}, {pdu_id}); using fallback")
+                sm_context_ref = "default"
+
+            # Call SMF POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify
+            parts = [
+                {
+                    "content_type": "application/json",
+                    "headers": {"Content-ID": "json"},
+                    "body": json.dumps({"n2SmInfoType": "PDU_RES_SETUP_RSP"}).encode("utf-8"),
+                },
+                {
+                    "content_type": "application/vnd.3gpp.ngap",
+                    "headers": {"Content-ID": "n2msg"},
+                    "body": transfer_bytes if isinstance(transfer_bytes, (bytes, bytearray)) else b"",
+                },
+            ]
+            body, content_type_hdr = build_multipart_related(parts)
+            url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify"
+            headers = {"Content-Type": content_type_hdr}
+
+            try:
+                client = await self._get_http_client()
+                async with client.post(url, data=body, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                    logger.info(f"AMF: SMF modify context returned status {resp.status}")
+            except Exception as e:
+                logger.warning(f"AMF failed to call SMF modify context at {url}: {e}")
+
+    async def stop(self) -> None:
+        """Close HTTP client."""
+        if self._http_client and not self._http_client.closed:
+            await self._http_client.close()
+            self._http_client = None

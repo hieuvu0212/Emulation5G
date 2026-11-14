@@ -24,11 +24,15 @@ from emu5g.pfcp.codec import (
     PFCP_ASSOCIATION_SETUP_RESP,
     PFCP_HEARTBEAT_RESP,
     PFCP_SESSION_ESTABLISHMENT_RESP,
+    PFCP_SESSION_MODIFICATION_RESP,
+    PFCP_SESSION_DELETION_RESP,
     PFCP_UDP_PORT,
     decode_pfcp,
     encode_association_setup_request,
     encode_heartbeat_request,
     encode_session_establishment_request,
+    encode_session_modification_request,
+    encode_session_deletion_request,
     find_sub_ie,
     get_header_info,
     get_ies,
@@ -409,3 +413,80 @@ class SmfN4Client:
             ue_ip,
         )
         return session_info
+
+    async def modify_session_dl_far(
+        self,
+        cp_seid: int,
+        up_seid: int,
+        gnb_teid_dl: int,
+        gnb_ip: str = "127.0.0.2",
+        far_id: int = 2,
+        apply_action_forw: bool = True,
+    ) -> Dict[str, Any]:
+        """Send PFCP Session Modification Request to update DL FAR with gNB TEID."""
+        update_far = {
+            "far_id": far_id,
+            "apply_action": {"FORW": 1} if apply_action_forw else {"BUFF": 1},
+            "update_forwarding_parameters": {
+                "destination_interface": INTERFACE_ACCESS,
+                "outer_header_creation": {
+                    "teid": gnb_teid_dl,
+                    "ipv4": gnb_ip,
+                },
+            },
+        }
+
+        def _build(seq: int) -> bytes:
+            return encode_session_modification_request(
+                seq_num=seq,
+                seid=up_seid,
+                node_id=self.node_id,
+                update_far_list=[update_far],
+            )
+
+        resp_msg = await self._send_with_retry(_build, "PFCP Session Modification Request")
+        hdr = get_header_info(resp_msg)
+        if hdr["msg_type"] != PFCP_SESSION_MODIFICATION_RESP:
+            raise RuntimeError(f"Unexpected PFCP response type: {hdr['msg_type']}")
+
+        ies = get_ies(resp_msg)
+        cause_val = None
+        for item in ies:
+            if item["type"] == IE_CAUSE:
+                cause_val = item["data"].get_val()
+
+        if cause_val != CAUSE_REQUEST_ACCEPTED:
+            raise RuntimeError(f"PFCP Session Modification rejected with cause: {cause_val}")
+
+        if cp_seid in self.sessions:
+            self.sessions[cp_seid]["gnb_teid_dl"] = gnb_teid_dl
+            self.sessions[cp_seid]["gnb_ip"] = gnb_ip
+
+        logger.info(
+            "PFCP Session modified: CP_SEID=0x%016x, UP_SEID=0x%016x, gNB_TEID=0x%08x",
+            cp_seid,
+            up_seid,
+            gnb_teid_dl,
+        )
+        return {"cp_seid": cp_seid, "up_seid": up_seid, "gnb_teid_dl": gnb_teid_dl}
+
+    async def delete_session(
+        self,
+        cp_seid: int,
+        up_seid: int,
+    ) -> None:
+        """Send PFCP Session Deletion Request to remove session context on UPF."""
+        def _build(seq: int) -> bytes:
+            return encode_session_deletion_request(
+                seq_num=seq,
+                seid=up_seid,
+                node_id=self.node_id,
+            )
+
+        resp_msg = await self._send_with_retry(_build, "PFCP Session Deletion Request")
+        hdr = get_header_info(resp_msg)
+        if hdr["msg_type"] != PFCP_SESSION_DELETION_RESP:
+            raise RuntimeError(f"Unexpected PFCP response type: {hdr['msg_type']}")
+
+        self.sessions.pop(cp_seid, None)
+        logger.info("PFCP Session deleted: CP_SEID=0x%016x, UP_SEID=0x%016x", cp_seid, up_seid)

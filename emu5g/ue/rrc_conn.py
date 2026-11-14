@@ -102,6 +102,7 @@ class UeRrcConnController:
         self.c_rnti: Optional[int] = None
         self.srb1_pdcp: Optional[PdcpEntity] = None
         self.srb2_pdcp: Optional[PdcpEntity] = None
+        self.pdu_manager: Optional[Any] = None
 
         self._t300_timer_handle: Optional[Any] = None
         self._wait_timer_handle: Optional[Any] = None
@@ -844,6 +845,12 @@ class UeRrcConnController:
                 enable_rx_ciphering=True,
             )
             logger.info(f"UE {self.ue_id}: Initialized SRB2 PDCP entity (bearer=1, count=0)")
+
+        # Setup DRB1 if requested
+        drb_ids = decoded.get("drb_ids", [])
+        if 1 in drb_ids:
+            if getattr(self, "pdu_manager", None):
+                self.pdu_manager.configure_drb1(pdu_session_id=1, drb_id=1, k_gnb=getattr(self, "k_gnb", None))
 
         # 2. Transmit RRCReconfigurationComplete over SRB1 (TS 38.331 §5.3.5.3)
         comp_rrc = encode_rrc_reconfiguration_complete(tx_id=tx_id)

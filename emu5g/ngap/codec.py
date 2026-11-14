@@ -11,6 +11,8 @@ Provides thread-safe encoding and decoding for:
 """
 
 import logging
+import socket
+import struct
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -878,3 +880,356 @@ def encode_initial_context_setup_response(
     with _ASN1_LOCK:
         PDU_DESC.set_val(pdu_dict)
         return PDU_DESC.to_aper()
+
+
+
+def encode_pdu_session_resource_setup_request_transfer(
+    ul_teid: int,
+    upf_ip: str = "127.0.0.7",
+    dl_mbps: int = 100,
+    ul_mbps: int = 50,
+    five_qi: int = 9,
+    qfi: int = 1,
+) -> bytes:
+    """Encode PDUSessionResourceSetupRequestTransfer APER bytes (TS 38.413 §9.3.4.1)."""
+    ip_int = int.from_bytes(socket.inet_aton(upf_ip), "big")
+    teid_bytes = struct.pack(">I", ul_teid)
+
+    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupRequestTransfer
+    ies = [
+        {
+            "id": C.id_PDUSessionAggregateMaximumBitRate.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionAggregateMaximumBitRate",
+                {
+                    "pDUSessionAggregateMaximumBitRateDL": dl_mbps * 1_000_000,
+                    "pDUSessionAggregateMaximumBitRateUL": ul_mbps * 1_000_000,
+                },
+            ),
+        },
+        {
+            "id": C.id_UL_NGU_UP_TNLInformation.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UPTransportLayerInformation",
+                (
+                    "gTPTunnel",
+                    {
+                        "transportLayerAddress": (ip_int, 32),
+                        "gTP-TEID": teid_bytes,
+                    },
+                ),
+            ),
+        },
+        {
+            "id": C.id_PDUSessionType.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionType", "ipv4"),
+        },
+        {
+            "id": C.id_QosFlowSetupRequestList.get_val(),
+            "criticality": "reject",
+            "value": (
+                "QosFlowSetupRequestList",
+                [
+                    {
+                        "qosFlowIdentifier": qfi,
+                        "qosFlowLevelQosParameters": {
+                            "qosCharacteristics": (
+                                "nonDynamic5QI",
+                                {"fiveQI": five_qi},
+                            ),
+                            "allocationAndRetentionPriority": {
+                                "priorityLevelARP": 8,
+                                "pre-emptionCapability": "shall-not-trigger-pre-emption",
+                                "pre-emptionVulnerability": "not-pre-emptable",
+                            },
+                        },
+                    }
+                ],
+            ),
+        },
+    ]
+
+    with _ASN1_LOCK:
+        transfer.set_val({"protocolIEs": ies})
+        return transfer.to_aper()
+
+
+def decode_pdu_session_resource_setup_request_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDUSessionResourceSetupRequestTransfer APER bytes."""
+    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupRequestTransfer
+    with _ASN1_LOCK:
+        transfer.from_aper(raw_bytes)
+        val = transfer.get_val()
+
+    ies = val.get("protocolIEs", [])
+    ul_teid = 0
+    upf_ip = "127.0.0.7"
+    five_qi = 9
+    qfi = 1
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_UL_NGU_UP_TNLInformation.get_val():
+            if vdata and vdata[0] == "gTPTunnel":
+                gtp = vdata[1]
+                tla = gtp.get("transportLayerAddress", (0, 32))[0]
+                upf_ip = socket.inet_ntoa(tla.to_bytes(4, "big"))
+                ul_teid = struct.unpack(">I", gtp.get("gTP-TEID", b"\x00\x00\x00\x00"))[0]
+        elif iid == C.id_QosFlowSetupRequestList.get_val():
+            if vdata and isinstance(vdata, list) and len(vdata) > 0:
+                first_flow = vdata[0]
+                qfi = first_flow.get("qosFlowIdentifier", 1)
+                qos_params = first_flow.get("qosFlowLevelQosParameters", {})
+                qos_char = qos_params.get("qosCharacteristics", ())
+                if qos_char and qos_char[0] == "nonDynamic5QI":
+                    five_qi = qos_char[1].get("fiveQI", 9)
+
+    return {
+        "ul_teid": ul_teid,
+        "upf_ip": upf_ip,
+        "qfi": qfi,
+        "five_qi": five_qi,
+    }
+
+
+def encode_pdu_session_resource_setup_response_transfer(
+    dl_teid: int,
+    gnb_ip: str = "127.0.0.2",
+    qfi: int = 1,
+) -> bytes:
+    """Encode PDUSessionResourceSetupResponseTransfer APER bytes (TS 38.413 §9.3.4.2)."""
+    ip_int = int.from_bytes(socket.inet_aton(gnb_ip), "big")
+    teid_bytes = struct.pack(">I", dl_teid)
+
+    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupResponseTransfer
+    val = {
+        "dLQosFlowPerTNLInformation": {
+            "uPTransportLayerInformation": (
+                "gTPTunnel",
+                {
+                    "transportLayerAddress": (ip_int, 32),
+                    "gTP-TEID": teid_bytes,
+                },
+            ),
+            "associatedQosFlowList": [{"qosFlowIdentifier": qfi}],
+        }
+    }
+
+    with _ASN1_LOCK:
+        transfer.set_val(val)
+        return transfer.to_aper()
+
+
+def decode_pdu_session_resource_setup_response_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDUSessionResourceSetupResponseTransfer APER bytes."""
+    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupResponseTransfer
+    with _ASN1_LOCK:
+        transfer.from_aper(raw_bytes)
+        val = transfer.get_val()
+
+    dl_info = val.get("dLQosFlowPerTNLInformation", {})
+    uptnl = dl_info.get("uPTransportLayerInformation", ())
+    dl_teid = 0
+    gnb_ip = "127.0.0.2"
+    if uptnl and uptnl[0] == "gTPTunnel":
+        gtp = uptnl[1]
+        tla = gtp.get("transportLayerAddress", (0, 32))[0]
+        gnb_ip = socket.inet_ntoa(tla.to_bytes(4, "big"))
+        dl_teid = struct.unpack(">I", gtp.get("gTP-TEID", b"\x00\x00\x00\x00"))[0]
+
+    flows = dl_info.get("associatedQosFlowList", [])
+    qfi = flows[0].get("qosFlowIdentifier", 1) if flows else 1
+
+    return {
+        "dl_teid": dl_teid,
+        "gnb_ip": gnb_ip,
+        "qfi": qfi,
+    }
+
+
+def encode_pdu_session_resource_setup_request(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: bytes,
+    nas_pdu: Optional[bytes] = None,
+    sst: int = 1,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceSetupRequest APER bytes (TS 38.413 §9.2.1.1)."""
+    item: Dict[str, Any] = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceSetupRequestTransfer": transfer_bytes,
+        "s-NSSAI": {"sST": bytes([sst & 0xFF])},
+    }
+    if nas_pdu:
+        item["pDUSessionNAS-PDU"] = nas_pdu
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceSetupListSUReq.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionResourceSetupListSUReq", [item]),
+        },
+    ]
+
+    pdu_dict = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_PDUSessionResourceSetup.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceSetupRequest",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_setup_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceSetupRequest APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "initiatingMessage":
+        raise ValueError(f"Expected initiatingMessage, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_PDUSessionResourceSetupListSUReq.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceSetupRequestTransfer"),
+                    "nas_pdu": s.get("pDUSessionNAS-PDU"),
+                    "sst": s.get("s-NSSAI", {}).get("sST", b"\x01")[0],
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "sessions": sessions,
+    }
+
+
+def encode_pdu_session_resource_setup_response(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: bytes,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceSetupResponse APER bytes (TS 38.413 §9.2.1.2)."""
+    item = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceSetupResponseTransfer": transfer_bytes,
+    }
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceSetupListSURes.get_val(),
+            "criticality": "ignore",
+            "value": ("PDUSessionResourceSetupListSURes", [item]),
+        },
+    ]
+
+    pdu_dict = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_PDUSessionResourceSetup.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceSetupResponse",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_setup_response(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceSetupResponse APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "successfulOutcome":
+        raise ValueError(f"Expected successfulOutcome, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_PDUSessionResourceSetupListSURes.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceSetupResponseTransfer"),
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "sessions": sessions,
+    }

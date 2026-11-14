@@ -1,0 +1,432 @@
+"""SMF SBI HTTP Server implementing Nsmf_PDUSession (3GPP TS 29.502 / TS 23.502).
+
+Manages PDU Session contexts:
+- POST /nsmf-pdusession/v1/sm-contexts: PDU Session Establishment
+- POST /nsmf-pdusession/v1/sm-contexts/{ref}/modify: PDU Session Modification (gNB DL TEID update)
+- POST /nsmf-pdusession/v1/sm-contexts/{ref}/release: PDU Session Release
+"""
+
+import asyncio
+import json
+import logging
+from typing import Any, Callable, Dict, Optional, Set
+import uuid
+
+import aiohttp
+from aiohttp import web
+
+from emu5g.common.multipart import build_multipart_related, parse_multipart_related
+from emu5g.common.sbi import make_problem_details
+from emu5g.common.trace import make_trace_event
+from emu5g.nas.fgsm import (
+    CAUSE_INSUFFICIENT_RESOURCES,
+    CAUSE_MISSING_OR_UNKNOWN_DNN,
+    build_pdu_session_establishment_accept,
+    build_pdu_session_establishment_reject,
+    decode_pdu_session_establishment_request,
+)
+from emu5g.ngap.codec import (
+    decode_pdu_session_resource_setup_response_transfer,
+    encode_pdu_session_resource_setup_request_transfer,
+)
+from emu5g.pcf.policy import make_sm_policy_decision
+from emu5g.smf.ip_pool import IpPool
+from emu5g.smf.n4 import SmfN4Client
+from emu5g.smf.session import SmSessionContext
+
+logger = logging.getLogger(__name__)
+
+SMF_DEFAULT_IP = "127.0.0.4"
+SMF_DEFAULT_PORT = 80
+MAX_MULTIPART_PARTS = 5
+MAX_PART_SIZE = 1024 * 1024  # 1 MiB
+
+
+class SmfServer:
+    """SMF SBI HTTP Server implementing Nsmf_PDUSession services."""
+
+    def __init__(
+        self,
+        host: str = SMF_DEFAULT_IP,
+        port: int = SMF_DEFAULT_PORT,
+        ip_pool: Optional[IpPool] = None,
+        n4_client: Optional[SmfN4Client] = None,
+        amf_url: str = "http://127.0.0.5:80",
+        pcf_url: Optional[str] = "http://127.0.0.9:80",
+        clock: Optional[Any] = None,
+        run_id: Optional[str] = None,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        amf_callback: Optional[Callable[[str, bytes, Optional[bytes], int], Any]] = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.ip_pool = ip_pool or IpPool()
+        self.n4_client = n4_client
+        self.amf_url = amf_url
+        self.pcf_url = pcf_url
+        self.clock = clock
+        self.run_id = run_id or str(uuid.uuid4())
+        self.trace_callback = trace_callback
+        self.amf_callback = amf_callback
+
+        self.allowed_dnns: Set[str] = {"internet"}
+        self.supported_s_nssais: Set[int] = {1}
+        self.sessions: Dict[str, SmSessionContext] = {}
+
+        self.app = web.Application()
+        self.runner: Optional[web.AppRunner] = None
+        self.site: Optional[web.TCPSite] = None
+        self._http_client: Optional[aiohttp.ClientSession] = None
+
+        self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts", self._handle_create_sm_context)
+        self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify", self._handle_modify_sm_context)
+        self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/release", self._handle_release_sm_context)
+
+    async def _get_http_client(self) -> aiohttp.ClientSession:
+        if self._http_client is None or self._http_client.closed:
+            self._http_client = aiohttp.ClientSession()
+        return self._http_client
+
+    def _now_ms(self) -> int:
+        if self.clock:
+            return self.clock.now_ms()
+        import time
+        return int(time.time() * 1000)
+
+    def _emit_trace(self, name: str, raw_bytes: bytes, dst: str, proto: str = "http") -> None:
+        if not self.trace_callback:
+            return
+        ev = make_trace_event(
+            run_id=self.run_id,
+            ts_sim_ms=self._now_ms(),
+            src="SMF",
+            dst=dst,
+            kind="msg",
+            name=name,
+            proto=proto,
+            iface="SBI",
+            raw_hex=raw_bytes.hex(),
+            plain_hex=raw_bytes.hex(),
+        )
+        try:
+            self.trace_callback(ev)
+        except Exception as exc:
+            logger.warning("SMF trace error: %s", exc)
+
+    async def _send_n1_n2_transfer(
+        self,
+        supi: str,
+        pdu_session_id: int,
+        n1_msg: bytes,
+        n2_transfer: Optional[bytes] = None,
+    ) -> bool:
+        """Forward N1/N2 message transfer to AMF (TS 29.518 §5.2.2.3)."""
+        if self.amf_callback:
+            try:
+                res = self.amf_callback(supi, n1_msg, n2_transfer, pdu_session_id)
+                if asyncio.iscoroutine(res):
+                    await res
+                return True
+            except Exception as e:
+                logger.warning(f"SMF direct AMF callback failed: {e}")
+
+        # HTTP SBI call to AMF
+        req_json: Dict[str, Any] = {
+            "n1MessageContainer": {
+                "n1MessageClass": "SM",
+                "n1MessageContent": {"contentId": "n1msg"},
+            }
+        }
+        parts = [
+            {"content_type": "application/json", "headers": {"Content-ID": "json"}, "body": json.dumps(req_json).encode("utf-8")},
+            {"content_type": "application/vnd.3gpp.5gnas", "headers": {"Content-ID": "n1msg"}, "body": n1_msg},
+        ]
+
+        if n2_transfer is not None:
+            req_json["n2InfoContainer"] = {
+                "n2InformationClass": "SM",
+                "smInfo": {
+                    "pduSessionId": pdu_session_id,
+                    "n2InfoContent": {
+                        "ngapIeType": "PDU_RES_SETUP_REQ",
+                        "ngapData": {"contentId": "n2msg"},
+                    },
+                },
+            }
+            parts.append(
+                {"content_type": "application/vnd.3gpp.ngap", "headers": {"Content-ID": "n2msg"}, "body": n2_transfer}
+            )
+
+        body, content_type_hdr = build_multipart_related(parts)
+        url = f"{self.amf_url}/namf-comm/v1/ue-contexts/{supi}/n1-n2-messages"
+        headers = {"Content-Type": content_type_hdr}
+
+        try:
+            client = await self._get_http_client()
+            async with client.post(url, data=body, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                return resp.status in (200, 202, 204)
+        except Exception as e:
+            logger.warning(f"SMF failed to call AMF N1N2MessageTransfer at {url}: {e}")
+            return False
+
+    async def _handle_create_sm_context(self, request: web.Request) -> web.Response:
+        """Handle POST /nsmf-pdusession/v1/sm-contexts per TS 29.502 §5.2.2.2."""
+        content_type = request.headers.get("Content-Type", "")
+        raw_body = await request.read()
+
+        if "multipart/related" not in content_type:
+            prob = make_problem_details(400, "INVALID_CONTENT_TYPE", "Expected multipart/related")
+            return web.json_response(prob, status=400)
+
+        try:
+            parts = parse_multipart_related(content_type, raw_body)
+        except Exception as e:
+            prob = make_problem_details(400, "MALFORMED_MULTIPART", str(e))
+            return web.json_response(prob, status=400)
+
+        if len(parts) > MAX_MULTIPART_PARTS:
+            prob = make_problem_details(400, "TOO_MANY_PARTS", f"Exceeds max parts {MAX_MULTIPART_PARTS}")
+            return web.json_response(prob, status=400)
+
+        for p in parts:
+            if len(p["body"]) > MAX_PART_SIZE:
+                prob = make_problem_details(400, "PART_TOO_LARGE", f"Part size {len(p['body'])} exceeds {MAX_PART_SIZE}")
+                return web.json_response(prob, status=400)
+
+        # Extract JSON metadata
+        json_part = next((p for p in parts if "application/json" in p["content_type"]), None)
+        if not json_part:
+            prob = make_problem_details(400, "MANDATORY_IE_MISSING", "Missing JSON metadata part")
+            return web.json_response(prob, status=400)
+
+        try:
+            sm_data = json.loads(json_part["body"].decode("utf-8"))
+        except Exception:
+            prob = make_problem_details(400, "INVALID_JSON", "Malformed JSON body")
+            return web.json_response(prob, status=400)
+
+        supi = sm_data.get("supi", "")
+        pdu_session_id = sm_data.get("pduSessionId")
+        dnn = sm_data.get("dnn", "internet")
+        s_nssai_data = sm_data.get("sNssai", {})
+        s_nssai = s_nssai_data.get("sst", 1) if isinstance(s_nssai_data, dict) else 1
+
+        # Validation: PDU Session ID in range 1..15 (TS 24.501 §9.11.4.10)
+        if pdu_session_id is None or pdu_session_id < 1 or pdu_session_id > 15:
+            prob = make_problem_details(400, "INVALID_PDU_SESSION_ID", "pduSessionId must be in range 1..15")
+            return web.json_response(prob, status=400)
+
+        # Extract N1 SM message
+        n1_part = next((p for p in parts if p.get("content_id") == "n1msg" or "5gnas" in p["content_type"]), None)
+        if not n1_part:
+            prob = make_problem_details(400, "MANDATORY_IE_MISSING", "Missing N1 SM message part with content-id 'n1msg'")
+            return web.json_response(prob, status=400)
+
+        n1_msg = n1_part["body"]
+        try:
+            req_sm = decode_pdu_session_establishment_request(n1_msg)
+            pti = req_sm.get("pti", 1)
+        except Exception:
+            pti = 1
+
+        sm_context_ref = str(uuid.uuid4())
+
+        # Check DNN
+        if dnn not in self.allowed_dnns:
+            logger.warning(f"SMF: Rejecting unknown DNN '{dnn}' for SUPI {supi} (#27)")
+            rej_pdu = build_pdu_session_establishment_reject(
+                pdu_session_id=pdu_session_id,
+                pti=pti,
+                cause_value=CAUSE_MISSING_OR_UNKNOWN_DNN,
+            )
+            await self._send_n1_n2_transfer(supi=supi, pdu_session_id=pdu_session_id, n1_msg=rej_pdu, n2_transfer=None)
+            headers = {"Location": f"/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}"}
+            return web.json_response({"cause": "DNN_NOT_SUPPORTED", "smContextRef": sm_context_ref}, status=201, headers=headers)
+
+        # Allocate UE IPv4
+        try:
+            ue_ip = self.ip_pool.allocate(supi)
+        except Exception as exc:
+            logger.warning(f"SMF: IP pool exhausted for SUPI {supi}: {exc} (#26)")
+            rej_pdu = build_pdu_session_establishment_reject(
+                pdu_session_id=pdu_session_id,
+                pti=pti,
+                cause_value=CAUSE_INSUFFICIENT_RESOURCES,
+            )
+            await self._send_n1_n2_transfer(supi=supi, pdu_session_id=pdu_session_id, n1_msg=rej_pdu, n2_transfer=None)
+            headers = {"Location": f"/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}"}
+            return web.json_response({"cause": "INSUFFICIENT_RESOURCES", "smContextRef": sm_context_ref}, status=201, headers=headers)
+
+        # Get PCF Policy Decision (5QI 9, Session-AMBR DL 100M, UL 50M, ARP 8)
+        pcf_decision = make_sm_policy_decision(supi=supi, pdu_session_id=pdu_session_id, dnn=dnn)
+        five_qi = 9
+        dl_mbps = 100
+        ul_mbps = 50
+
+        # PFCP Session Establishment on UPF
+        up_seid = 0
+        cp_seid = 0
+        allocated_teid = 0
+        upf_ip = "127.0.0.7"
+        if self.n4_client:
+            try:
+                pfcp_res = await self.n4_client.establish_session(ue_ip=ue_ip, dnn=dnn, qfi=1)
+                up_seid = pfcp_res["up_seid"]
+                cp_seid = pfcp_res["cp_seid"]
+                allocated_teid = pfcp_res["allocated_teid"]
+                upf_ip = pfcp_res.get("upf_ip", upf_ip)
+            except Exception as e:
+                logger.error(f"SMF failed to establish PFCP session with UPF: {e}")
+                self.ip_pool.release(ue_ip)
+                prob = make_problem_details(500, "UPF_SESSION_FAILED", str(e))
+                return web.json_response(prob, status=500)
+
+        # Encode N1 PDU Session Establishment Accept (5GSM)
+        accept_nas = build_pdu_session_establishment_accept(
+            pdu_session_id=pdu_session_id,
+            pti=pti,
+            pdu_address_ipv4=ue_ip,
+            dnn=dnn,
+            s_nssai=s_nssai,
+            session_ambr_dl_kbps=dl_mbps * 1000,
+            session_ambr_ul_kbps=ul_mbps * 1000,
+            qfi=1,
+        )
+
+        # Encode N2 PDUSessionResourceSetupRequestTransfer (APER)
+        n2_transfer = encode_pdu_session_resource_setup_request_transfer(
+            ul_teid=allocated_teid,
+            upf_ip=upf_ip,
+            dl_mbps=dl_mbps,
+            ul_mbps=ul_mbps,
+            five_qi=five_qi,
+            qfi=1,
+        )
+
+        # Save session context
+        session = SmSessionContext(
+            sm_context_ref=sm_context_ref,
+            supi=supi,
+            pdu_session_id=pdu_session_id,
+            dnn=dnn,
+            s_nssai=s_nssai,
+            ue_ip=ue_ip,
+            upf_teid_ul=allocated_teid,
+            upf_ip=upf_ip,
+            up_seid=up_seid,
+            cp_seid=cp_seid,
+            qfi=1,
+            five_qi=five_qi,
+            dl_mbps=dl_mbps,
+            ul_mbps=ul_mbps,
+            state="ESTABLISHED",
+        )
+        self.sessions[sm_context_ref] = session
+
+        # Forward N1/N2 to AMF
+        await self._send_n1_n2_transfer(
+            supi=supi,
+            pdu_session_id=pdu_session_id,
+            n1_msg=accept_nas,
+            n2_transfer=n2_transfer,
+        )
+
+        headers = {"Location": f"/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}"}
+        resp_data = {
+            "pduSessionId": pdu_session_id,
+            "smContextRef": sm_context_ref,
+            "ueIp": ue_ip,
+        }
+        return web.json_response(resp_data, status=201, headers=headers)
+
+    async def _handle_modify_sm_context(self, request: web.Request) -> web.Response:
+        """Handle POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify."""
+        sm_context_ref = request.match_info.get("sm_context_ref", "")
+        session = self.sessions.get(sm_context_ref)
+        if not session:
+            prob = make_problem_details(404, "CONTEXT_NOT_FOUND", f"SM Context {sm_context_ref} not found")
+            return web.json_response(prob, status=404)
+
+        content_type = request.headers.get("Content-Type", "")
+        raw_body = await request.read()
+
+        n2_transfer_bytes = None
+        if "multipart/related" in content_type:
+            parts = parse_multipart_related(content_type, raw_body)
+            n2_part = next((p for p in parts if "ngap" in p["content_type"] or p.get("content_id") == "n2msg"), None)
+            if n2_part:
+                n2_transfer_bytes = n2_part["body"]
+        else:
+            try:
+                data = json.loads(raw_body.decode("utf-8"))
+                hex_str = data.get("n2SmInfoHex")
+                if hex_str:
+                    n2_transfer_bytes = bytes.fromhex(hex_str)
+            except Exception:
+                pass
+
+        if not n2_transfer_bytes:
+            # Check if raw body is binary transfer
+            if len(raw_body) > 0 and not raw_body.startswith(b"{"):
+                n2_transfer_bytes = raw_body
+
+        if n2_transfer_bytes:
+            try:
+                decoded_resp = decode_pdu_session_resource_setup_response_transfer(n2_transfer_bytes)
+                gnb_teid = decoded_resp.get("dl_teid", 0)
+                gnb_ip = decoded_resp.get("gnb_ip", "127.0.0.2")
+
+                session.gnb_teid_dl = gnb_teid
+                session.gnb_ip = gnb_ip
+                session.state = "ACTIVE"
+
+                if self.n4_client and session.cp_seid and session.up_seid:
+                    await self.n4_client.modify_session_dl_far(
+                        cp_seid=session.cp_seid,
+                        up_seid=session.up_seid,
+                        gnb_teid_dl=gnb_teid,
+                        gnb_ip=gnb_ip,
+                        apply_action_forw=True,
+                    )
+            except Exception as e:
+                logger.warning(f"SMF failed to parse N2 ResponseTransfer: {e}")
+
+        return web.Response(status=204)
+
+    async def _handle_release_sm_context(self, request: web.Request) -> web.Response:
+        """Handle POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/release."""
+        sm_context_ref = request.match_info.get("sm_context_ref", "")
+        session = self.sessions.get(sm_context_ref)
+        if not session:
+            prob = make_problem_details(404, "CONTEXT_NOT_FOUND", f"SM Context {sm_context_ref} not found")
+            return web.json_response(prob, status=404)
+
+        if self.n4_client and session.cp_seid and session.up_seid:
+            try:
+                await self.n4_client.delete_session(session.cp_seid, session.up_seid)
+            except Exception as e:
+                logger.warning(f"SMF failed to delete PFCP session on UPF: {e}")
+
+        if session.ue_ip:
+            self.ip_pool.release(session.ue_ip)
+
+        session.state = "RELEASED"
+        return web.Response(status=204)
+
+    async def start(self) -> None:
+        """Start the SMF HTTP SBI server."""
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, self.host, self.port)
+        await self.site.start()
+        logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
+
+    async def stop(self) -> None:
+        """Stop the SMF HTTP SBI server."""
+        if self._http_client and not self._http_client.closed:
+            await self._http_client.close()
+            self._http_client = None
+        if self.runner:
+            await self.runner.cleanup()
+            self.runner = None
+            self.site = None

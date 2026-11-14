@@ -86,6 +86,7 @@ class AmfN2Server:
         self.sbi_real_timeout_s = sbi_real_timeout_s
         self.registration_controller = AmfRegistrationController(clock=clock, trace_callback=trace_callback)
         self.registration_controller.retransmit_callback = self._on_retransmit_registration_accept
+        self.pdu_controller: Optional[Any] = None
         self.auth = auth or AmfAuthController(
             clock=clock,
             run_id=self.run_id,
@@ -388,6 +389,9 @@ class AmfN2Server:
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x43:
                         logger.info(f"AMF: Received Registration Complete for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}")
                         self.registration_controller.handle_registration_complete(ctx)
+                    elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x67:
+                        if self.pdu_controller:
+                            asyncio.create_task(self.pdu_controller.handle_ul_nas_transport(ctx, plain_pdu))
                 else:
                     ctx.nas_ul_count += 1
                     ctx.nas_messages_received.append(nas_pdu)
@@ -458,6 +462,17 @@ class AmfN2Server:
                 logger.warning(
                     f"AMF: Received UERadioCapabilityInfoIndication for unknown AMF-UE-NGAP-ID={amf_ue_id}"
                 )
+            return None, None, None
+
+        elif msg_name == "PDUSessionResourceSetupResponse":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(
+                f"AMF: Received PDUSessionResourceSetupResponse for AMF-UE-NGAP-ID={amf_ue_id}, RAN-UE-NGAP-ID={ran_ue_id}"
+            )
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx and self.pdu_controller:
+                asyncio.create_task(self.pdu_controller.handle_pdu_session_resource_setup_response(ctx, msg))
             return None, None, None
 
         return None, None, None

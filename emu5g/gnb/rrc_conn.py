@@ -27,7 +27,7 @@ from emu5g.rrc.nr_rrc_ccch import (
     encode_rrc_reject,
     encode_rrc_setup,
 )
-from emu5g.crypto.kdf import derive_k_rrc_enc, derive_k_rrc_int
+from emu5g.crypto.kdf import derive_k_rrc_enc, derive_k_rrc_int, derive_k_up_enc, derive_k_up_int
 from emu5g.ngap.codec import encode_ue_radio_access_capability_information
 from emu5g.rrc.nr_rrc_dcch import (
     decode_rrc_security_mode_complete,
@@ -570,10 +570,14 @@ class GnbRrcConnController:
         tx_id: int = 1,
         srb_id: int = 2,
         dedicated_nas_list: Optional[List[bytes]] = None,
+        drb_id: Optional[int] = None,
+        pdu_session_id: Optional[int] = None,
+        qfi_list: Optional[List[int]] = None,
     ) -> bytes:
         """Transmit RRCReconfiguration over SRB1 (DL-DCCH) (TS 38.331 §5.3.5).
         
-        Configures SRB2 (BEARER = 1, COUNT = 0) and delivers dedicated NAS messages (e.g. Registration Accept).
+        Configures SRB2 (BEARER = 1, COUNT = 0) and delivers dedicated NAS messages (e.g. Registration Accept),
+        and optionally DRB1 (BEARER = 2) for active PDU sessions.
         """
         ctx = self.ue_contexts.get(c_rnti)
         if not ctx:
@@ -592,8 +596,6 @@ class GnbRrcConnController:
         # Setup SRB2 PDCP entity on gNB
         if srb_id == 2 and "srb2_pdcp" not in ctx:
             srb2_pdcp = PdcpEntity(rb_id=2, is_srb=True, entity_side="gnb")
-            # BEARER = SRB ID - 1 = 1 per TS 38.323 §5.9
-            # Initial COUNT = 0
             srb2_pdcp.set_security(
                 key_int=ctx.get("k_rrc_int"),
                 key_enc=ctx.get("k_rrc_enc"),
@@ -604,10 +606,23 @@ class GnbRrcConnController:
             )
             ctx["srb2_pdcp"] = srb2_pdcp
 
+        # Setup DRB1 PDCP entity on gNB
+        if drb_id is not None and "drb1_pdcp" not in ctx:
+            drb1_pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            k_gnb = ctx.get("k_gnb")
+            if k_gnb:
+                k_up_enc = derive_k_up_enc(k_gnb)
+                k_up_int = derive_k_up_int(k_gnb)
+                drb1_pdcp.configure_keys(k_enc=k_up_enc, k_int=k_up_int, cipher_algo=2, integ_algo=2)
+            ctx["drb1_pdcp"] = drb1_pdcp
+
         reconf_rrc = encode_rrc_reconfiguration(
             tx_id=tx_id,
             srb_id=srb_id,
             dedicated_nas_list=dedicated_nas_list,
+            drb_id=drb_id,
+            pdu_session_id=pdu_session_id,
+            qfi_list=qfi_list,
         )
         pdcp_pdu = srb1_pdcp.send(reconf_rrc)
 
@@ -940,6 +955,17 @@ class GnbRrcConnController:
                                 f"gNB {self.cell_id}: no running event loop for N2 InitialContextSetupResponse"
                             )
                             coro.close()
+
+                if getattr(self, "pdu_controller", None):
+                    coro_pdu = self.pdu_controller.handle_rrc_reconfiguration_complete(c_rnti)
+                    loop = getattr(self.n2_client, "_loop", None) if self.n2_client else None
+                    if loop and loop.is_running():
+                        asyncio.run_coroutine_threadsafe(coro_pdu, loop)
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(coro_pdu)
+                        except RuntimeError:
+                            pass
 
                 return {
                     "status": "OK",

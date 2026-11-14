@@ -118,6 +118,7 @@ class UeNas:
         self.allowed_nssai: Optional[List[Dict[str, Any]]] = None
         self.t3512_minutes: Optional[int] = None
         self.last_registration_reject_cause: Optional[int] = None
+        self.on_dl_sm_callback: Optional[Callable[[bytes], None]] = None
         if loop is None:
             try:
                 loop = asyncio.get_running_loop()
@@ -678,6 +679,18 @@ class UeNas:
             self._cancel_t3520()
             self.state = "5GMM-DEREGISTERED"
             self.last_registration_reject_cause = cause
+            return None
+
+        # -------------------------------------------------------------
+        # 5. DL NAS Transport (0x68) (TS 24.501 §8.2.11)
+        # -------------------------------------------------------------
+        elif msg_type == 0x68:
+            logger.info(f"UE {self.ue_id}: Received DL NAS Transport ({len(raw_bytes)} bytes)")
+            if getattr(self, "on_dl_sm_callback", None):
+                try:
+                    self.on_dl_sm_callback(raw_bytes)
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: on_dl_sm_callback error: {e}")
             return None
 
         else:
