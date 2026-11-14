@@ -28,6 +28,11 @@ from emu5g.nas.fgsm import (
 )
 from emu5g.protocols.pdcp import PdcpEntity
 from emu5g.protocols.sdap import SdapEntity
+from emu5g.ue.ip import (
+    IP_PROTO_ICMP,
+    build_icmp_echo_request,
+    build_ipv4_packet,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -290,3 +295,61 @@ class UePduManager:
             default_drb=True,
         )
         logger.info(f"UE: Configured DRB{drb_id} (PDCP & SDAP) for PDU Session {pdu_session_id}")
+
+    def send_ip_packet(
+        self,
+        pdu_session_id: int,
+        ip_bytes: bytes,
+        qfi: int = 1,
+    ) -> bytes:
+        """Transmit an IP packet over DRB1 via SDAP and PDCP layers."""
+        session = self.sessions.get(pdu_session_id)
+        if not session or not session.sdap_entity or not session.pdcp_entity:
+            raise RuntimeError(f"PDU Session {pdu_session_id} DRB1 not configured")
+
+        # 1. SDAP Encapsulation (UL header with QFI)
+        sdap_pdu = session.sdap_entity.process_ul(ip_bytes, qfi=qfi)
+        # 2. PDCP Encapsulation (SN, integrity, ciphering)
+        pdcp_pdu = session.pdcp_entity.send(sdap_pdu)
+        return pdcp_pdu
+
+    def receive_drb_packet(
+        self,
+        pdu_session_id: int,
+        drb_pdu: bytes,
+    ) -> Tuple[int, bytes]:
+        """Receive and decapsulate a packet from DRB1 through PDCP and SDAP layers."""
+        session = self.sessions.get(pdu_session_id)
+        if not session or not session.sdap_entity or not session.pdcp_entity:
+            raise RuntimeError(f"PDU Session {pdu_session_id} DRB1 not configured")
+
+        # 1. PDCP Decapsulation
+        sdap_pdu = session.pdcp_entity.receive(drb_pdu)
+        # 2. SDAP Decapsulation
+        qfi, ip_packet = session.sdap_entity.process_dl(sdap_pdu)
+        return qfi, ip_packet
+
+    def send_ping(
+        self,
+        pdu_session_id: int = 1,
+        dst_ip: str = "8.8.8.8",
+        ident: int = 1,
+        seq: int = 1,
+        payload: bytes = b"Emu5GPingTest",
+    ) -> Tuple[bytes, bytes]:
+        """Build and transmit an ICMP Echo Request over DRB1."""
+        session = self.sessions.get(pdu_session_id)
+        if not session or not session.ue_ip:
+            raise RuntimeError(f"PDU Session {pdu_session_id} does not have an allocated IP")
+
+        icmp_req = build_icmp_echo_request(ident=ident, seq=seq, payload=payload)
+        ip_pkt = build_ipv4_packet(
+            src_ip=session.ue_ip,
+            dst_ip=dst_ip,
+            proto=IP_PROTO_ICMP,
+            payload=icmp_req,
+            ident=ident,
+        )
+        drb_pdu = self.send_ip_packet(pdu_session_id=pdu_session_id, ip_bytes=ip_pkt, qfi=session.qfi)
+        return ip_pkt, drb_pdu
+

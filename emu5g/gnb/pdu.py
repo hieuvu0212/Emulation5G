@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import uuid
 
 from emu5g.common.ids import IdAllocator
+from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
 from emu5g.ngap.codec import (
     decode_pdu_session_resource_setup_request_transfer,
     encode_pdu_session_resource_modify_response,
@@ -19,6 +20,8 @@ from emu5g.ngap.codec import (
     encode_pdu_session_resource_setup_response,
     encode_pdu_session_resource_setup_response_transfer,
 )
+from emu5g.protocols.pdcp import PdcpEntity
+from emu5g.protocols.sdap import SdapEntity
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,8 @@ class GnbPduController:
                     logger.warning(f"gNB: Error decoding RequestTransfer bytes: {e}")
 
             dl_teid = self.teid_allocator.allocate()
+            pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            sdap = SdapEntity(pdu_session_id=pdu_id, drb_id=1, has_ul_header=True, has_dl_header=False)
             sess_entry = {
                 "pdu_session_id": pdu_id,
                 "drb_id": 1,
@@ -100,6 +105,8 @@ class GnbPduController:
                 "qfi": qfi,
                 "amf_ue_id": amf_ue_id,
                 "ran_ue_id": ran_ue_id,
+                "pdcp_entity": pdcp,
+                "sdap_entity": sdap,
             }
             self.pending_setups[c_rnti].append(sess_entry)
             self.tunnels[c_rnti][pdu_id] = sess_entry
@@ -264,3 +271,36 @@ class GnbPduController:
                 logger.info(
                     f"gNB: Sent NGAP PDUSessionResourceReleaseResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
                 )
+
+    def handle_ul_drb_packet(self, c_rnti: int, pdu_session_id: int, drb_pdu: bytes) -> Tuple[int, bytes]:
+        """Decapsulate an uplink DRB1 packet through gNB PDCP and SDAP layers."""
+        tun = self.tunnels.get(c_rnti, {}).get(pdu_session_id)
+        if not tun:
+            raise KeyError(f"No tunnel found for C-RNTI 0x{c_rnti:04x}, PDU ID {pdu_session_id}")
+        pdcp = tun.get("pdcp_entity")
+        if pdcp is None:
+            pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            tun["pdcp_entity"] = pdcp
+        sdap = tun.get("sdap_entity")
+        if sdap is None:
+            sdap = SdapEntity(pdu_session_id=pdu_session_id, drb_id=1, has_ul_header=True, has_dl_header=False)
+            tun["sdap_entity"] = sdap
+        sdap_pdu = pdcp.receive(drb_pdu)
+        qfi, ip_packet = sdap.process_ul_rx(sdap_pdu)
+        return qfi, ip_packet
+
+    def build_dl_drb_packet(self, c_rnti: int, pdu_session_id: int, ip_packet: bytes, qfi: int = 1) -> bytes:
+        """Encapsulate a downlink packet through gNB SDAP and PDCP for DRB1 transmission."""
+        tun = self.tunnels.get(c_rnti, {}).get(pdu_session_id)
+        if not tun:
+            raise KeyError(f"No tunnel found for C-RNTI 0x{c_rnti:04x}, PDU ID {pdu_session_id}")
+        pdcp = tun.get("pdcp_entity")
+        if pdcp is None:
+            pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            tun["pdcp_entity"] = pdcp
+        sdap = tun.get("sdap_entity")
+        if sdap is None:
+            sdap = SdapEntity(pdu_session_id=pdu_session_id, drb_id=1, has_ul_header=True, has_dl_header=False)
+            tun["sdap_entity"] = sdap
+        sdu = sdap.process_dl_tx(ip_packet, qfi=qfi)
+        return pdcp.send(sdu)

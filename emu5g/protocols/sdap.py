@@ -41,3 +41,18 @@ class SdapEntity:
         hdr = pdu[0]
         qfi = hdr & SDAP_QFI_MASK
         return qfi, pdu[1:]
+
+    def process_ul_rx(self, pdu: bytes) -> Tuple[int, bytes]:
+        """Decapsulate UL PDU at gNB receiver, extracting QFI and SDU (TS 37.324 §6.2.2.3)."""
+        if not self.has_ul_header or len(pdu) == 0:
+            return 1, pdu
+        hdr = pdu[0]
+        qfi = hdr & SDAP_QFI_MASK
+        return qfi, pdu[1:]
+
+    def process_dl_tx(self, sdu: bytes, qfi: int = 1) -> bytes:
+        """Encapsulate DL SDU at gNB transmitter with DL header if configured (TS 37.324 §6.2.2.2)."""
+        if not self.has_dl_header:
+            return sdu
+        hdr = bytes([SDAP_DC_DATA | (qfi & SDAP_QFI_MASK)])
+        return hdr + sdu
