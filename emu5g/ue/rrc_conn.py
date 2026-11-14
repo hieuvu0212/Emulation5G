@@ -1321,19 +1321,28 @@ class UeRrcConnController:
         neighbor_measurements: Optional[List[Dict[str, Any]]] = None,
         serving_rsrq_db: Optional[float] = None,
         serving_sinr_db: Optional[float] = None,
+        eutra_neighbor_measurements: Optional[List[Dict[str, Any]]] = None,
+        scell_measurements: Optional[List[Dict[str, Any]]] = None,
         current_time_ms: Optional[int] = None,
     ) -> Optional[bytes]:
-        """Update L3-filtered measurements and evaluate Event A3 (TS 38.331 §5.5.3, §5.5.4.4).
+        """Update L3-filtered measurements and evaluate 3GPP Measurement Events (TS 38.331 §5.5.3, §5.5.4).
         
-        L3 filtering (TS 38.331 §5.5.3.2):
-            F_n = (1 - a) * F_{n-1} + a * M_n, where a = (1/2)^(k/4) = 0.5 (for k=4).
-        Event A3 entering condition (TS 38.331 §5.5.4.4):
-            M_n - Hys > M_p + Off
-        When entering condition holds continuously for TTT (320 ms), triggers MeasurementReport.
-        If condition is interrupted before TTT expires, TTT timer is reset.
+        Supported events:
+        - Event A1: Serving becomes better than threshold (M_s - Hys > Thresh).
+        - Event A2: Serving becomes worse than threshold (M_s + Hys < Thresh).
+        - Event A3: Neighbour becomes offset better than SpCell (M_n - Hys > M_p + Off).
+        - Event A4: Neighbour becomes better than threshold (M_n - Hys > Thresh).
+        - Event A5: SpCell becomes worse than Thresh1 and Neighbour better than Thresh2.
+        - Event A6: Neighbour becomes offset better than SCell (M_n - Hys > M_scell + Off).
+        - Event B1: Inter-RAT neighbour becomes better than threshold (M_eutra - Hys > Thresh).
+        - Event B2: PCell becomes worse than Thresh1 and Inter-RAT neighbour better than Thresh2.
         """
         if neighbor_measurements is None:
             neighbor_measurements = []
+        if eutra_neighbor_measurements is None:
+            eutra_neighbor_measurements = []
+        if scell_measurements is None:
+            scell_measurements = []
 
         now_ms = current_time_ms if current_time_ms is not None else (self.clock.now_ms() if self.clock else 0)
 
@@ -1361,29 +1370,55 @@ class UeRrcConnController:
                 "sinr_db": neigh.get("sinr_db"),
             })
 
-        # 2. Evaluate Event A3 condition
-        a3_offset_db = 2.0
-        hysteresis_db = 1.0
-        ttt_ms = 320
+        filtered_eutra = []
+        for neigh in eutra_neighbor_measurements:
+            n_pci = neigh.get("pci", 0)
+            n_raw_rsrp = float(neigh.get("rsrp_dbm", -140.0))
+            if n_pci not in self.filtered_rsrp:
+                self.filtered_rsrp[n_pci] = n_raw_rsrp
+            else:
+                self.filtered_rsrp[n_pci] = (1.0 - a) * self.filtered_rsrp[n_pci] + a * n_raw_rsrp
+            m_n = self.filtered_rsrp[n_pci]
+            filtered_eutra.append({
+                "pci": n_pci,
+                "rsrp_dbm": m_n,
+                "rsrq_db": neigh.get("rsrq_db"),
+                "sinr_db": neigh.get("sinr_db"),
+            })
+
+        filtered_scells = []
+        for sc in scell_measurements:
+            sc_pci = sc.get("pci", 0)
+            sc_raw_rsrp = float(sc.get("rsrp_dbm", -140.0))
+            if sc_pci not in self.filtered_rsrp:
+                self.filtered_rsrp[sc_pci] = sc_raw_rsrp
+            else:
+                self.filtered_rsrp[sc_pci] = (1.0 - a) * self.filtered_rsrp[sc_pci] + a * sc_raw_rsrp
+            filtered_scells.append({
+                "pci": sc_pci,
+                "rsrp_dbm": self.filtered_rsrp[sc_pci],
+            })
+
+        # 2. Parse active event config from meas_config
+        event_name = "eventA3"
+        event_dict: Dict[str, Any] = {}
         meas_id = 1
+        ttt_ms = 320
 
         if self.meas_config:
             rep_list = self.meas_config.get("reportConfigToAddModList", [])
             for rep in rep_list:
                 rc = rep.get("reportConfig", ())
-                if rc and rc[0] == "reportConfigNR":
-                    rt = rc[1].get("reportType", ())
+                if rc:
+                    rc_dict = rc[1]
+                    rt = rc_dict.get("reportType", ())
                     if rt and rt[0] == "eventTriggered":
                         ev = rt[1].get("eventId", ())
-                        if ev and ev[0] == "eventA3":
-                            a3_dict = ev[1]
-                            a3_off = a3_dict.get("a3-Offset", ())
-                            if a3_off:
-                                a3_offset_db = float(a3_off[1])
-                            hys_val = a3_dict.get("hysteresis", 2)
-                            hysteresis_db = float(hys_val) / 2.0
-                            ttt_str = a3_dict.get("timeToTrigger", "ms320")
-                            if ttt_str.startswith("ms"):
+                        if ev:
+                            event_name = ev[0]
+                            event_dict = ev[1]
+                            ttt_str = event_dict.get("timeToTrigger", "ms320")
+                            if isinstance(ttt_str, str) and ttt_str.startswith("ms"):
                                 try:
                                     ttt_ms = int(ttt_str[2:])
                                 except ValueError:
@@ -1392,39 +1427,92 @@ class UeRrcConnController:
             if meas_id_list:
                 meas_id = meas_id_list[0].get("measId", 1)
 
-        triggering_neighbors = [
-            n for n in filtered_neighbors
-            if (n["rsrp_dbm"] - hysteresis_db) > (m_p + a3_offset_db)
-        ]
+        # 3. Evaluate event condition
+        hys_db = float(event_dict.get("hysteresis", 2)) / 2.0
+        condition_met = False
+        triggering_nr_neighbors: List[Dict[str, Any]] = []
+        triggering_eutra_neighbors: List[Dict[str, Any]] = []
 
-        if triggering_neighbors:
+        if event_name == "eventA1":
+            thresh = float(event_dict.get("a1-Threshold", ("rsrp", 76))[1]) - 156.0
+            condition_met = (m_p - hys_db) > thresh
+
+        elif event_name == "eventA2":
+            thresh = float(event_dict.get("a2-Threshold", ("rsrp", 61))[1]) - 156.0
+            condition_met = (m_p + hys_db) < thresh
+
+        elif event_name == "eventA3":
+            off = float(event_dict.get("a3-Offset", ("rsrp", 2))[1])
+            triggering_nr_neighbors = [
+                n for n in filtered_neighbors
+                if (n["rsrp_dbm"] - hys_db) > (m_p + off)
+            ]
+            condition_met = len(triggering_nr_neighbors) > 0
+
+        elif event_name == "eventA4":
+            thresh = float(event_dict.get("a4-Threshold", ("rsrp", 81))[1]) - 156.0
+            triggering_nr_neighbors = [
+                n for n in filtered_neighbors
+                if (n["rsrp_dbm"] - hys_db) > thresh
+            ]
+            condition_met = len(triggering_nr_neighbors) > 0
+
+        elif event_name == "eventA5":
+            thresh1 = float(event_dict.get("a5-Threshold1", ("rsrp", 66))[1]) - 156.0
+            thresh2 = float(event_dict.get("a5-Threshold2", ("rsrp", 81))[1]) - 156.0
+            triggering_nr_neighbors = [
+                n for n in filtered_neighbors
+                if (n["rsrp_dbm"] - hys_db) > thresh2
+            ]
+            condition_met = (m_p + hys_db < thresh1) and (len(triggering_nr_neighbors) > 0)
+
+        elif event_name == "eventA6":
+            off = float(event_dict.get("a6-Offset", ("rsrp", 2))[1])
+            m_scell = filtered_scells[0]["rsrp_dbm"] if filtered_scells else m_p
+            triggering_nr_neighbors = [
+                n for n in filtered_neighbors
+                if (n["rsrp_dbm"] - hys_db) > (m_scell + off)
+            ]
+            condition_met = len(triggering_nr_neighbors) > 0
+
+        elif event_name == "eventB1":
+            thresh = float(event_dict.get("b1-ThresholdEUTRA", ("rsrp", 60))[1]) - 140.0
+            triggering_eutra_neighbors = [
+                n for n in filtered_eutra
+                if (n["rsrp_dbm"] - hys_db) > thresh
+            ]
+            condition_met = len(triggering_eutra_neighbors) > 0
+
+        elif event_name == "eventB2":
+            thresh1 = float(event_dict.get("b2-Threshold1", ("rsrp", 66))[1]) - 156.0
+            thresh2 = float(event_dict.get("b2-Threshold2EUTRA", ("rsrp", 60))[1]) - 140.0
+            triggering_eutra_neighbors = [
+                n for n in filtered_eutra
+                if (n["rsrp_dbm"] - hys_db) > thresh2
+            ]
+            condition_met = (m_p + hys_db < thresh1) and (len(triggering_eutra_neighbors) > 0)
+
+        # 4. Handle entering timestamp and Time-to-Trigger
+        if condition_met:
             if self.a3_entering_timestamp is None:
                 self.a3_entering_timestamp = now_ms
-                logger.info(
-                    f"UE {self.ue_id}: Event A3 entering condition met at t={now_ms} ms "
-                    f"(Mp={m_p:.1f}, Mn={[n['rsrp_dbm'] for n in triggering_neighbors]}, "
-                    f"Off={a3_offset_db}, Hys={hysteresis_db})"
-                )
+                logger.info(f"UE {self.ue_id}: {event_name} entering condition met at t={now_ms} ms")
             if now_ms - self.a3_entering_timestamp >= ttt_ms:
-                logger.info(
-                    f"UE {self.ue_id}: Event A3 triggered after TTT={ttt_ms} ms at t={now_ms} ms! "
-                    f"Sending MeasurementReport"
-                )
+                logger.info(f"UE {self.ue_id}: {event_name} triggered after TTT={ttt_ms} ms at t={now_ms} ms!")
                 report_bytes = self._send_measurement_report(
                     meas_id=meas_id,
                     serv_pci=serving_pci,
                     serv_rsrp_dbm=m_p,
                     serv_rsrq_db=serving_rsrq_db,
                     serv_sinr_db=serving_sinr_db,
-                    triggering_neighbors=triggering_neighbors,
+                    triggering_neighbors=triggering_nr_neighbors,
+                    triggering_eutra_neighbors=triggering_eutra_neighbors,
                 )
                 self.a3_entering_timestamp = now_ms + 1000000
                 return report_bytes
         else:
             if self.a3_entering_timestamp is not None:
-                logger.info(
-                    f"UE {self.ue_id}: Event A3 condition interrupted at t={now_ms} ms; resetting TTT timer"
-                )
+                logger.info(f"UE {self.ue_id}: {event_name} condition interrupted at t={now_ms} ms; resetting timer")
                 self.a3_entering_timestamp = None
 
         return None
@@ -1436,7 +1524,8 @@ class UeRrcConnController:
         serv_rsrp_dbm: float,
         serv_rsrq_db: Optional[float],
         serv_sinr_db: Optional[float],
-        triggering_neighbors: List[Dict[str, Any]],
+        triggering_neighbors: Optional[List[Dict[str, Any]]] = None,
+        triggering_eutra_neighbors: Optional[List[Dict[str, Any]]] = None,
     ) -> bytes:
         """Encode and transmit MeasurementReport over SRB1/SRB2 with PDCP security (TS 38.331 §5.5.5)."""
         rrc_pdu = encode_measurement_report(
@@ -1446,6 +1535,7 @@ class UeRrcConnController:
             serv_rsrq_db=serv_rsrq_db,
             serv_sinr_db=serv_sinr_db,
             neigh_meas_list=triggering_neighbors,
+            eutra_neigh_meas_list=triggering_eutra_neighbors,
         )
 
         target_pdcp = self.srb1_pdcp
@@ -1469,6 +1559,7 @@ class UeRrcConnController:
             "serv_pci": serv_pci,
             "serv_rsrp_dbm": serv_rsrp_dbm,
             "neigh_meas_list": triggering_neighbors,
+            "eutra_neigh_meas_list": triggering_eutra_neighbors,
             "ts_sim_ms": self.clock.now_ms() if self.clock else 0,
         })
         return rrc_pdu

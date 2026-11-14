@@ -1127,8 +1127,12 @@ def build_meas_config(
     report_config_id: int = 1,
     ssb_frequency: int = 640000,
     ssb_subcarrier_spacing: str = "kHz30",
+    carrier_freq_eutra: int = 1800,
     event_type: str = "eventA3",
     a3_offset_db: int = 2,
+    offset_db: Optional[int] = None,
+    thresh1_dbm: float = -80.0,
+    thresh2_dbm: float = -75.0,
     hysteresis_db: float = 1.0,
     time_to_trigger: str = "ms320",
     filter_coefficient_rsrp: str = "fc4",
@@ -1138,71 +1142,198 @@ def build_meas_config(
     report_interval: str = "ms1024",
     report_amount: str = "r1",
 ) -> Dict[str, Any]:
-    """Build a standard 3GPP MeasConfig dictionary for RRCReconfiguration (TS 38.331 §5.5, §6.2.2)."""
+    """Build a standard 3GPP MeasConfig dictionary for RRCReconfiguration (TS 38.331 §5.5, §6.2.2).
+    
+    Supports:
+    - Intra-NR events: eventA1, eventA2, eventA3, eventA4, eventA5, eventA6.
+    - Inter-RAT events: eventB1, eventB2 (with measObjectEUTRA and reportConfigInterRAT).
+    """
     filt = {
         "filterCoefficientRSRP": filter_coefficient_rsrp,
         "filterCoefficientRSRQ": filter_coefficient_rsrq,
         "filterCoefficientRS-SINR": filter_coefficient_sinr,
     }
 
-    event_id_val = (
-        "eventA3",
-        {
-            "a3-Offset": ("rsrp", a3_offset_db),
-            "reportOnLeave": False,
-            "hysteresis": int(round(hysteresis_db * 2)),
-            "timeToTrigger": time_to_trigger,
-            "useAllowedCellList": False,
-        },
-    )
+    def _rsrp_range(v: float) -> int:
+        return max(0, min(127, int(round(v + 156))))
+
+    def _rsrp_range_eutra(v: float) -> int:
+        return max(0, min(97, int(round(v + 140))))
+
+    eff_offset = offset_db if offset_db is not None else a3_offset_db
+    hys_int = int(round(hysteresis_db * 2))
+    is_inter_rat = event_type in ("eventB1", "eventB2")
+
+    if event_type == "eventA1":
+        event_id_val = (
+            "eventA1",
+            {
+                "a1-Threshold": ("rsrp", _rsrp_range(thresh1_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+            },
+        )
+    elif event_type == "eventA2":
+        event_id_val = (
+            "eventA2",
+            {
+                "a2-Threshold": ("rsrp", _rsrp_range(thresh1_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+            },
+        )
+    elif event_type == "eventA3":
+        event_id_val = (
+            "eventA3",
+            {
+                "a3-Offset": ("rsrp", eff_offset),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+                "useAllowedCellList": False,
+            },
+        )
+    elif event_type == "eventA4":
+        event_id_val = (
+            "eventA4",
+            {
+                "a4-Threshold": ("rsrp", _rsrp_range(thresh1_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+                "useAllowedCellList": False,
+            },
+        )
+    elif event_type == "eventA5":
+        event_id_val = (
+            "eventA5",
+            {
+                "a5-Threshold1": ("rsrp", _rsrp_range(thresh1_dbm)),
+                "a5-Threshold2": ("rsrp", _rsrp_range(thresh2_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+                "useAllowedCellList": False,
+            },
+        )
+    elif event_type == "eventA6":
+        event_id_val = (
+            "eventA6",
+            {
+                "a6-Offset": ("rsrp", eff_offset),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+                "useAllowedCellList": False,
+            },
+        )
+    elif event_type == "eventB1":
+        event_id_val = (
+            "eventB1",
+            {
+                "b1-ThresholdEUTRA": ("rsrp", _rsrp_range_eutra(thresh1_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+            },
+        )
+    elif event_type == "eventB2":
+        event_id_val = (
+            "eventB2",
+            {
+                "b2-Threshold1": ("rsrp", _rsrp_range(thresh1_dbm)),
+                "b2-Threshold2EUTRA": ("rsrp", _rsrp_range_eutra(thresh2_dbm)),
+                "reportOnLeave": False,
+                "hysteresis": hys_int,
+                "timeToTrigger": time_to_trigger,
+            },
+        )
+    else:
+        raise ValueError(f"Unsupported event_type: {event_type}")
+
+    if is_inter_rat:
+        meas_obj_val = (
+            "measObjectEUTRA",
+            {
+                "carrierFreq": carrier_freq_eutra,
+                "allowedMeasBandwidth": "mbw50",
+                "eutra-PresenceAntennaPort1": True,
+                "widebandRSRQ-Meas": False,
+            },
+        )
+        report_cfg_val = (
+            "reportConfigInterRAT",
+            {
+                "reportType": (
+                    "eventTriggered",
+                    {
+                        "eventId": event_id_val,
+                        "rsType": "ssb",
+                        "reportInterval": report_interval,
+                        "reportAmount": report_amount,
+                        "reportQuantity": {
+                            "rsrp": True,
+                            "rsrq": True,
+                            "sinr": True,
+                        },
+                        "maxReportCells": max_report_cells,
+                    },
+                )
+            },
+        )
+    else:
+        meas_obj_val = (
+            "measObjectNR",
+            {
+                "ssbFrequency": ssb_frequency,
+                "ssbSubcarrierSpacing": ssb_subcarrier_spacing,
+                "referenceSignalConfig": {},
+                "quantityConfigIndex": 1,
+                "offsetMO": {
+                    "rsrpOffsetSSB": "dB0",
+                    "rsrqOffsetSSB": "dB0",
+                    "sinrOffsetSSB": "dB0",
+                    "rsrpOffsetCSI-RS": "dB0",
+                    "rsrqOffsetCSI-RS": "dB0",
+                    "sinrOffsetCSI-RS": "dB0",
+                },
+            },
+        )
+        report_cfg_val = (
+            "reportConfigNR",
+            {
+                "reportType": (
+                    "eventTriggered",
+                    {
+                        "eventId": event_id_val,
+                        "rsType": "ssb",
+                        "reportInterval": report_interval,
+                        "reportAmount": report_amount,
+                        "reportQuantityCell": {
+                            "rsrp": True,
+                            "rsrq": True,
+                            "sinr": True,
+                        },
+                        "maxReportCells": max_report_cells,
+                        "includeBeamMeasurements": False,
+                    },
+                )
+            },
+        )
 
     return {
         "measObjectToAddModList": [
             {
                 "measObjectId": meas_object_id,
-                "measObject": (
-                    "measObjectNR",
-                    {
-                        "ssbFrequency": ssb_frequency,
-                        "ssbSubcarrierSpacing": ssb_subcarrier_spacing,
-                        "referenceSignalConfig": {},
-                        "quantityConfigIndex": 1,
-                        "offsetMO": {
-                            "rsrpOffsetSSB": "dB0",
-                            "rsrqOffsetSSB": "dB0",
-                            "sinrOffsetSSB": "dB0",
-                            "rsrpOffsetCSI-RS": "dB0",
-                            "rsrqOffsetCSI-RS": "dB0",
-                            "sinrOffsetCSI-RS": "dB0",
-                        },
-                    },
-                ),
+                "measObject": meas_obj_val,
             }
         ],
         "reportConfigToAddModList": [
             {
                 "reportConfigId": report_config_id,
-                "reportConfig": (
-                    "reportConfigNR",
-                    {
-                        "reportType": (
-                            "eventTriggered",
-                            {
-                                "eventId": event_id_val,
-                                "rsType": "ssb",
-                                "reportInterval": report_interval,
-                                "reportAmount": report_amount,
-                                "reportQuantityCell": {
-                                    "rsrp": True,
-                                    "rsrq": True,
-                                    "sinr": True,
-                                },
-                                "maxReportCells": max_report_cells,
-                                "includeBeamMeasurements": False,
-                            },
-                        )
-                    },
-                ),
+                "reportConfig": report_cfg_val,
             }
         ],
         "measIdToAddModList": [
@@ -1232,6 +1363,7 @@ def encode_measurement_report(
     serv_rsrq_db: Optional[float] = None,
     serv_sinr_db: Optional[float] = None,
     neigh_meas_list: Optional[List[Dict[str, Any]]] = None,
+    eutra_neigh_meas_list: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """Encode MeasurementReport into UL-DCCH-Message UPER bytes (TS 38.331 §5.5.5, §6.2.2)."""
     def _rsrp_range(v: float) -> int:
@@ -1242,6 +1374,9 @@ def encode_measurement_report(
 
     def _sinr_range(v: float) -> int:
         return max(0, min(127, int(round((v + 23) * 2))))
+
+    def _rsrp_range_eutra(v: float) -> int:
+        return max(0, min(97, int(round(v + 140))))
 
     serv_cell_results: Dict[str, Any] = {
         "rsrp": _rsrp_range(serv_rsrp_dbm),
@@ -1272,7 +1407,22 @@ def encode_measurement_report(
         ],
     }
 
-    if neigh_meas_list:
+    if eutra_neigh_meas_list:
+        nr_eutra = []
+        for n in eutra_neigh_meas_list:
+            n_pci = n.get("pci", 100)
+            n_rsrp = n.get("rsrp_dbm", -80.0)
+            n_cell_res: Dict[str, Any] = {
+                "rsrp": _rsrp_range_eutra(n_rsrp),
+                "rsrq": max(0, min(34, int(round((n.get("rsrq_db", -10.0) + 19.5) * 2)))) if n.get("rsrq_db") is not None else 20,
+                "sinr": max(0, min(127, int(round((n.get("sinr_db", 15.0) + 23) * 2)))) if n.get("sinr_db") is not None else 45,
+            }
+            nr_eutra.append({
+                "eutra-PhysCellId": n_pci,
+                "measResult": n_cell_res,
+            })
+        meas_results["measResultNeighCells"] = ("measResultListEUTRA", nr_eutra)
+    elif neigh_meas_list:
         nr_neighs = []
         for n in neigh_meas_list:
             n_pci = n.get("pci", 2)
@@ -1297,7 +1447,6 @@ def encode_measurement_report(
                     }
                 },
             })
-
         meas_results["measResultNeighCells"] = ("measResultListNR", nr_neighs)
 
     val = {
@@ -1363,23 +1512,34 @@ def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
         }
 
     neigh_cells: List[Dict[str, Any]] = []
+    eutra_cells: List[Dict[str, Any]] = []
     neigh_choice = meas_results.get("measResultNeighCells")
-    if neigh_choice and neigh_choice[0] == "measResultListNR":
-        for n in neigh_choice[1]:
-            pci = n.get("physCellId", 0)
-            ssb_cell = n.get("measResult", {}).get("cellResults", {}).get("resultsSSB-Cell", {})
-            neigh_cells.append({
-                "pci": pci,
-                "rsrp_dbm": (ssb_cell.get("rsrp", 0) - 156.0) if "rsrp" in ssb_cell else None,
-                "rsrq_db": ((ssb_cell.get("rsrq", 0) / 2.0) - 43.0) if "rsrq" in ssb_cell else None,
-                "sinr_db": ((ssb_cell.get("sinr", 0) / 2.0) - 23.0) if "sinr" in ssb_cell else None,
-            })
+    if neigh_choice:
+        if neigh_choice[0] == "measResultListNR":
+            for n in neigh_choice[1]:
+                pci = n.get("physCellId", 0)
+                ssb_cell = n.get("measResult", {}).get("cellResults", {}).get("resultsSSB-Cell", {})
+                neigh_cells.append({
+                    "pci": pci,
+                    "rsrp_dbm": (ssb_cell.get("rsrp", 0) - 156.0) if "rsrp" in ssb_cell else None,
+                    "rsrq_db": ((ssb_cell.get("rsrq", 0) / 2.0) - 43.0) if "rsrq" in ssb_cell else None,
+                    "sinr_db": ((ssb_cell.get("sinr", 0) / 2.0) - 23.0) if "sinr" in ssb_cell else None,
+                })
+        elif neigh_choice[0] == "measResultListEUTRA":
+            for n in neigh_choice[1]:
+                pci = n.get("eutra-PhysCellId", 0)
+                mr = n.get("measResult", {})
+                eutra_cells.append({
+                    "pci": pci,
+                    "rsrp_dbm": (mr.get("rsrp", 0) - 140.0) if "rsrp" in mr else None,
+                    "rsrq_db": ((mr.get("rsrq", 0) / 2.0) - 19.5) if "rsrq" in mr else None,
+                    "sinr_db": ((mr.get("sinr", 0) / 2.0) - 23.0) if "sinr" in mr else None,
+                })
 
     return {
         "message_type": "measurementReport",
         "meas_id": meas_id,
         "serv_cell": serv_cell_info,
         "neigh_cells": neigh_cells,
+        "eutra_cells": eutra_cells,
     }
-
-
