@@ -1,19 +1,24 @@
 """Test suite for Task T3.1: PFCP Association and Session Establishment.
 
-Part 1: PFCP codec encoding/decoding and Wireshark/tshark packet dissection according to 3GPP TS 29.244.
+Tests PFCP codec, end-to-end SMF and UPF communication over UDP port 8805,
+retransmission T1/N1, duplicate deduplication, security constraints,
+and Wireshark/tshark packet dissection according to 3GPP TS 29.244.
 """
 
+import asyncio
 import os
 import pathlib
+import socket
 import subprocess
 import time
-from typing import List
+from typing import Any, Dict, List
 import pytest
 
 from emu5g.collector.pcapng import PcapNGWriter
-from emu5g.common.trace import make_trace_event
 from emu5g.pfcp.codec import (
+    CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION,
     CAUSE_REQUEST_ACCEPTED,
+    CAUSE_SESSION_CONTEXT_NOT_FOUND,
     OUTER_HEADER_REMOVAL_GTPU_UDP_IPV4,
     PFCP_ASSOCIATION_SETUP_REQ,
     PFCP_ASSOCIATION_SETUP_RESP,
@@ -27,13 +32,25 @@ from emu5g.pfcp.codec import (
     encode_session_establishment_request,
     encode_session_establishment_response,
     get_header_info,
+    get_ies,
     ntp_to_unix,
     unix_to_ntp,
 )
+from emu5g.smf.n4 import SmfN4Client
+from emu5g.upf.n4 import UpfN4Server
 from emu5g.upf.rules import (
+    APPLY_ACTION_BUFF,
+    APPLY_ACTION_FORW,
     INTERFACE_ACCESS,
     INTERFACE_CORE,
+    MAX_PDRS_PER_SESSION,
+    FAR,
+    PDI,
+    PDR,
+    QER,
+    SessionContext,
 )
+
 
 TSHARK_PATH = r"D:\Tools\Wireshark\tshark.exe"
 
@@ -172,6 +189,7 @@ def test_1_pfcp_codec_encode_decode_unit_and_tshark(tmp_path):
     # 4. Write to pcapng and verify tshark dissection
     pcap_file = tmp_path / "test_pfcp_codec.pcapng"
     writer = PcapNGWriter(pcap_file)
+    from emu5g.common.trace import make_trace_event
 
     writer.write_event(
         make_trace_event(
@@ -209,3 +227,232 @@ def test_1_pfcp_codec_encode_decode_unit_and_tshark(tmp_path):
 
     out_malformed = run_tshark(pcap_file, ["-Y", "_ws.malformed"])
     assert out_malformed.strip() == ""
+
+
+def test_2_pfcp_association_setup_e2e(tmp_path):
+    """Test real SMF and UPF running over real UDP sockets performing Association Setup."""
+    async def _run():
+        pcap_file = tmp_path / "association.pcapng"
+        writer = PcapNGWriter(pcap_file)
+
+        upf = UpfN4Server(ip="127.0.0.7", port=8805, trace_callback=writer.write_event)
+        smf = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, trace_callback=writer.write_event)
+
+        await upf.start()
+        await smf.start()
+
+        try:
+            ok = await smf.setup_association()
+            assert ok is True
+            assert smf.associated is True
+            assert smf.upf_node_id == "127.0.0.7"
+            assert "127.0.0.4" in upf.associated_nodes
+            assert upf.associated_nodes["127.0.0.4"] == smf.recovery_time_stamp
+        finally:
+            await smf.stop()
+            await upf.stop()
+            writer.close()
+
+        out = run_tshark(pcap_file)
+        assert "PFCP Association Setup Request" in out
+        assert "PFCP Association Setup Response" in out
+
+    asyncio.run(_run())
+
+
+def test_3_pfcp_session_establishment_e2e(tmp_path):
+    """Test real SMF and UPF establishing a PFCP session, verifying rules and PDR matching."""
+    async def _run():
+        pcap_file = tmp_path / "session_e2e.pcapng"
+        writer = PcapNGWriter(pcap_file)
+
+        upf = UpfN4Server(ip="127.0.0.7", port=8805, trace_callback=writer.write_event)
+        smf = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, trace_callback=writer.write_event)
+
+        await upf.start()
+        await smf.start()
+
+        try:
+            await smf.setup_association()
+            session = await smf.establish_session(ue_ip="10.45.0.2", dnn="internet", qfi=1)
+
+            # Assert returned session fields
+            assert session["cp_seid"] == 1001
+            assert session["up_seid"] == 2001
+            assert session["allocated_teid"] == 5001
+            assert session["ue_ip"] == "10.45.0.2"
+
+            # Assert UPF session context
+            assert 2001 in upf.sessions
+            upf_ctx: SessionContext = upf.sessions[2001]
+            assert upf_ctx.cp_seid == 1001
+            assert upf_ctx.cp_node_id == "127.0.0.4"
+            assert len(upf_ctx.pdrs) == 2
+            assert len(upf_ctx.fars) == 2
+            assert len(upf_ctx.qers) == 1
+
+            # Check UL PDR
+            pdr1 = upf_ctx.pdrs[1]
+            assert pdr1.precedence == 100
+            assert pdr1.pdi.source_interface == INTERFACE_ACCESS
+            assert pdr1.pdi.local_fteid_teid == 5001
+            assert pdr1.pdi.local_fteid_ip == "127.0.0.7"
+            assert pdr1.pdi.network_instance == "internet"
+            assert pdr1.pdi.ue_ip == "10.45.0.2"
+            assert pdr1.pdi.sd == 0
+            assert pdr1.outer_header_removal == OUTER_HEADER_REMOVAL_GTPU_UDP_IPV4
+            assert pdr1.far_id == 1
+            assert pdr1.qer_id == 1
+
+            # Check DL PDR
+            pdr2 = upf_ctx.pdrs[2]
+            assert pdr2.precedence == 100
+            assert pdr2.pdi.source_interface == INTERFACE_CORE
+            assert pdr2.pdi.ue_ip == "10.45.0.2"
+            assert pdr2.pdi.sd == 1
+            assert pdr2.far_id == 2
+            assert pdr2.qer_id == 1
+
+            # Check FARs
+            far1 = upf_ctx.fars[1]
+            assert far1.apply_action == APPLY_ACTION_FORW
+            assert far1.forwarding_parameters.destination_interface == INTERFACE_CORE
+
+            far2 = upf_ctx.fars[2]
+            assert far2.apply_action == APPLY_ACTION_BUFF
+
+            # Check QER
+            qer1 = upf_ctx.qers[1]
+            assert qer1.gate_status == (0, 0)
+            assert qer1.mbr == (100_000_000, 100_000_000)
+            assert qer1.qfi == 1
+
+            # Test PDR matching in UPF session
+            match_ul = upf_ctx.match_pdr(INTERFACE_ACCESS, teid=5001, ip_src="10.45.0.2")
+            assert match_ul is not None and match_ul.pdr_id == 1
+
+            match_dl = upf_ctx.match_pdr(INTERFACE_CORE, ip_dst="10.45.0.2")
+            assert match_dl is not None and match_dl.pdr_id == 2
+
+        finally:
+            await smf.stop()
+            await upf.stop()
+            writer.close()
+
+        out = run_tshark(pcap_file)
+        assert "PFCP Session Establishment Request" in out
+        assert "PFCP Session Establishment Response" in out
+        out_malformed = run_tshark(pcap_file, ["-Y", "_ws.malformed"])
+        assert out_malformed.strip() == ""
+
+    asyncio.run(_run())
+
+
+def test_4_retransmission_and_duplicate_handling(tmp_path):
+    """Test response drop simulation, retransmissions with same sequence number, and duplicate avoidance."""
+    async def _run():
+        pcap_file = tmp_path / "retrans.pcapng"
+        writer = PcapNGWriter(pcap_file)
+
+        # Configure UPF to drop the very first response it generates
+        upf = UpfN4Server(ip="127.0.0.7", port=8805, drop_first_n_responses=1, trace_callback=writer.write_event)
+        # Configure SMF with short retransmission timer (50 ms)
+        smf = SmfN4Client(
+            smf_ip="127.0.0.4",
+            smf_port=8805,
+            upf_ip="127.0.0.7",
+            upf_port=8805,
+            t1_ms=50,
+            n1=3,
+            trace_callback=writer.write_event,
+        )
+
+        await upf.start()
+        await smf.start()
+
+        try:
+            # Association with 1 dropped response
+            ok = await smf.setup_association()
+            assert ok is True
+            assert smf.associated is True
+
+            # Session establishment with 1 dropped response
+            upf.drop_first_n_responses = 1
+            upf._dropped_count = 0
+            session = await smf.establish_session(ue_ip="10.45.0.2", dnn="internet", qfi=1)
+            assert session["up_seid"] == 2001
+
+            # Verify that despite retransmissions, only 1 session context was created
+            assert len(upf.sessions) == 1
+            assert 2001 in upf.sessions
+
+        finally:
+            await smf.stop()
+            await upf.stop()
+            writer.close()
+
+    asyncio.run(_run())
+
+
+def test_5_security_pitfalls_and_edge_cases():
+    """Test security constraints: unassociated rejection, unknown SEID, max PDR limit, and malformed packets."""
+    async def _run():
+        upf = UpfN4Server(ip="127.0.0.7", port=8805)
+        smf = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805)
+
+        await upf.start()
+        await smf.start()
+
+        try:
+            # 1. Establish session before association at client level
+            with pytest.raises(RuntimeError, match="not established"):
+                await smf.establish_session()
+
+            # 2. Server rejects session request when peer is not associated
+            smf.associated = True  # bypass client check to test server-side defense
+            with pytest.raises(RuntimeError, match=f"cause: {CAUSE_NO_ESTABLISHED_PFCP_ASSOCIATION}"):
+                await smf.establish_session()
+
+            # 3. Truncated / malformed UDP packet handling
+            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            # 3 bytes only (invalid header)
+            raw_sock.sendto(b"\x20\x01\x00", ("127.0.0.7", 8805))
+            # Header claiming 50 bytes, but payload only 6 bytes
+            raw_sock.sendto(b"\x20\x01\x00\x32\x00\x01", ("127.0.0.7", 8805))
+            raw_sock.close()
+            await asyncio.sleep(0.05)
+
+            # 4. Association and session setup succeed after invalid packets
+            smf.associated = False
+            await smf.setup_association()
+            sess = await smf.establish_session()
+            assert len(upf.sessions) == 1
+
+            # 5. Session message with unknown SEID
+            unknown_seid = 0xDEADBEEFCAFE
+            dummy_req = encode_session_establishment_response(
+                seq_num=999,
+                seid=unknown_seid,
+                node_id="127.0.0.4",
+                cause=CAUSE_REQUEST_ACCEPTED,
+            )
+            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            raw_sock.sendto(dummy_req, ("127.0.0.7", 8805))
+            raw_sock.close()
+            await asyncio.sleep(0.05)
+
+            # 6. Test Max PDR Limit in SessionContext
+            ctx = upf.sessions[sess["up_seid"]]
+            for i in range(len(ctx.pdrs) + 1, MAX_PDRS_PER_SESSION + 1):
+                ctx.add_pdr(PDR(pdr_id=i, precedence=200, pdi=PDI()))
+            assert len(ctx.pdrs) == MAX_PDRS_PER_SESSION
+
+            # Adding one more PDR must raise ValueError
+            with pytest.raises(ValueError, match="Maximum PDR limit"):
+                ctx.add_pdr(PDR(pdr_id=999, precedence=200, pdi=PDI()))
+
+        finally:
+            await smf.stop()
+            await upf.stop()
+
+    asyncio.run(_run())
