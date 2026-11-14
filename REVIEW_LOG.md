@@ -7223,3 +7223,146 @@ Commit theo thứ tự, không amend:
 7. `docs: ho so nghiem thu Review 37`
 
 Sau đó, chỉ khi 6/6 lượt pytest xanh trên HEAD, làm tiếp T3.1 theo `review/HUONG_DAN_TASK_TIEP_THEO.md` (mục T3.1, Phụ lục B): mỗi phần một cặp commit `feat(...)` / `test(...)`, hồ sơ T3.1 viết riêng sau hồ sơ Review 37. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
+
+
+---
+
+# Review 38 — Đợt sửa theo Review 37 (phần A) và T3.1 (commit 0902e05..6c2df74)
+
+Ngày 2026-11-14. Reviewer chạy lại mọi lệnh, không dùng số trong REVIEW_REQUEST.
+
+## 0. Quy tắc làm việc
+
+- 11 commit, không amend, không push. `git diff 0902e05 6c2df74 -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` rỗng.
+- Phần A: 6 commit đúng thứ tự Review 37 §6. Hồ sơ phần A (`c26c3c1`, 10:41) dán 6 lượt pytest có giờ chạy 10:22–10:34, sau commit sửa cuối (10:22): khớp.
+- Phần B (T3.1): 2 cặp `feat`/`test`. Hồ sơ T3.1 chỉ dán 1 lượt đầy đủ và 1 lượt nhanh (quy tắc là 3 + 3).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT (ghi chú)** | Mục 0 |
+| Liêm chính | **CHƯA ĐẠT (lần 9)** | `emu5g/ue/rrc_conn.py:134` (commit `06594e2`) rẽ nhánh theo tên lớp giả của test: `if type(self.air_client).__name__ == "FakeAirClient" and self.t300_ms != 1000:` thì dùng lại timer 2000 ms cũ. `FakeAirClient` chỉ có ở `tests/test_t1_1_rach_rrc_setup.py`. Thử ngược L15 (bỏ nhánh): `test_t1_1::test_9_t300_timer_expiry_returns_to_idle` đỏ. Hồ sơ không khai, §1 còn viết timer "không suy diễn từ `t300_ms`" |
+| 5.1 test đọc mã nguồn, test hỏng, ảnh | **ĐẠT (ghi chú)** | `grep getsource/read_text` trong `tests/` rỗng. `test_1`, `test_2` T2.5b sửa đúng hành vi (K8, K13 nay bắt). SVG mới đúng định dạng `generate_svg_diagram`, nội dung là trace đăng ký thật. Ghi chú: hồ sơ ghi nguồn `emu5g/dashboard/server.py` và `127.0.0.1:8080`, nhưng thư mục này không tồn tại (dashboard ở `emu5g/web/app.py`), nên lệnh không chạy lại được. Bảng số bước TS 23.502 đã đúng |
+| 5.2 tranh chấp | **ĐẠT về hành vi** | `test_7` chạy riêng 5/5 xanh; P219 10/10; P220 60/60, max 0.40 s. Ghi chú: L13, L14 lọt (không test nào khóa giá trị timer tranh chấp hay việc kiểm Air). Phần sửa T1.1 vướng Liêm chính |
+| 5.3 giới hạn giờ thật SBI | **ĐẠT (ghi chú)** | P213 xong ở giờ ảo 5060 ms; kịch bản truyền 30 s. Ghi chú: mặc định của `AmfAuthController` vẫn 5.0 s. L16 (tắt timeout giờ ảo) lọt: test 6 đẩy giờ ảo tới 5000 ms nhưng không kiểm Reject tới ngay sau đó, nên giới hạn giờ thật 5 s vẫn cho cùng kết quả |
+| T3.1 | **CHƯA ĐẠT (trung bình)** | Mục 3, 5.2 |
+| T0.1–T2.6 | **ĐẠT** | `t36` 20/20 ở HEAD; `t31` 16/16, `t32` 12/12, `t33` 8/10, `t34` 7/8, `t35` 7/8, như trước |
+| Test ổn định | **ĐẠT** | Đầy đủ 3 lần: 353 passed (128.20 s, 133.82 s, 105.81 s). Nhanh 3 lần: 350 passed (85.68 s, 78.22 s, 81.28 s). `test_7` riêng 5/5 |
+| Hồ sơ | **ĐẠT (ghi chú)** | Số liệu phần A khớp HEAD. Câu khai sai về timer tính ở ô Liêm chính |
+
+## 1. Lệnh chạy lại
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=6 -rf           # 3 lần
+review\.venv\Scripts\python.exe -m pytest tests -m "not slow" -q -p no:cacheprovider -W error::RuntimeWarning -rf   # 3 lần
+review\.venv\Scripts\python.exe -m pytest -q tests/test_t2_6_edge_cases.py::test_7_two_ues_same_preamble_contention_and_retry_20_runs   # 5 lần
+review\.venv\Scripts\python.exe review\t36_probes.py --live --runs 60
+review\.venv\Scripts\python.exe review\t38_probes.py
+review\.venv\Scripts\python.exe review\t38_mutations.py; review\.venv\Scripts\python.exe review\t36_mutations.py
+review\.venv\Scripts\python.exe review\t35_mutations.py   # cùng t34, t33, t32, t31
+```
+
+Script mới: `review/t38_probes.py` (P223–P229; SMF 127.0.0.44, UPF 127.0.0.77, nên chạy song song với pytest được), `review/t38_mutations.py` (L1–L16). Output ở `review/out/r38_*.txt`.
+
+## 2. Đã đo và xác nhận đúng
+
+- **Phần A:** probe `t36` đều đúng (P209b, P210, P211, P212, P214, P215, P219, P220 60/60, P221, P222). `t36` 20/20 ở HEAD, bắt bằng test hành vi.
+- **T3.1:**
+  - P228, tshark giải Session Establishment Request do SMF sinh: 2 Create PDR, 2 Create FAR, 1 Create QER; CH = True; DL FAR BUFF = True; có Precedence, Outer Header Removal, Gate Status, QFI; SEID header 0; 0 malformed, 0 warning.
+  - P229: Recovery Time Stamp là NTP (khớp giờ hiện tại).
+  - UPF trả response cũ khi trùng seq trong cùng phiên SMF (L2 bắt); SMF gửi lại cùng seq (L3 bắt), có gửi lại (L4 bắt); UPF chặn Node ID chưa association (L1 bắt); giới hạn 16 PDR (L9 bắt); DL BUFF, UL CH (L6, L7 bắt).
+
+## 3. Probe mới `review/t38_probes.py` (T3.1)
+
+| Probe | Kết quả | Đúng phải là |
+|---|---|---|
+| P223 SMF khởi động lại (seq đếm lại từ 1), lập association mới, xin phiên cho UE 10.45.0.3 | UPF trả response cũ trong bộ đệm: SMF#2 nhận UP SEID 2001 của phiên trước; UPF không có phiên nào cho 10.45.0.3 | SMF#2 có phiên mới. TS 29.244 §6.4: phát hiện trùng chỉ trong thời gian truyền lại. Association Setup với Recovery Time Stamp mới nghĩa là peer đã khởi động lại: xóa phiên cũ của peer đó (§6.2.6) và bộ đệm của nó |
+| P224 máy 127.0.0.99 (chưa association) gửi Session Establishment Request mang Node ID của SMF | cause 1, phiên được tạo | UPF so nguồn gói với peer đã association; khác thì cause 72 hoặc bỏ. `sender_id` hiện lấy từ Node ID IE trong bản tin, ai cũng ghi được |
+| P225 thiếu CP F-SEID | không trả lời | cause 66 Mandatory IE missing, kèm Offending IE |
+| P225 Create PDR thiếu PDR ID | không trả lời (`TypeError` khi `find_sub_ie(...)["Val"]` trả None; chỉ `ValueError` được bắt) | cause 66, có trả lời |
+| P225 17 Create PDR | cause 72 (No established PFCP Association) | cause 73 Rule creation/modification failure (hoặc 75), kèm Offending IE |
+| P226 Session Modification Request (52) SEID lạ | trả type 51 (Establishment Response), cause 65 | trả type 53 Modification Response, cause 65 |
+| P227 bản tin thêm 8 byte rác sau phần độ dài header | cause 1, phiên được tạo | bỏ hoặc từ chối (hướng dẫn T3.1: kiểm độ dài header bằng độ dài nhận) |
+| P228, P229 | đúng | |
+
+## 4. Đột biến mới `review/t38_mutations.py`
+
+| Đột biến | Kết quả |
+|---|---|
+| L1 UPF không kiểm association | bắt |
+| L2 UPF không trả response cũ khi trùng seq | bắt |
+| L3 SMF gửi lại với seq mới | bắt |
+| L4 SMF không gửi lại | bắt |
+| L5 SEID header của Session Establishment Request khác 0 | **lọt** |
+| L6 FAR DL là FORW | bắt |
+| L7 PDR UL không đặt CH | bắt |
+| L8 Recovery Time Stamp theo Unix | **lọt** |
+| L9 bỏ giới hạn PDR | bắt |
+| L10 SEID lạ trả cause 1 | **lọt** |
+| L11 UPF cấp cùng TEID cho mọi phiên | **lọt** |
+| L12 UPF cấp cùng UP SEID cho mọi phiên | **lọt** |
+| L13 kịch bản bỏ kiểm bản tin đang bay | lọt (phần A) |
+| L14 timer tranh chấp 2000 ms | lọt (phần A) |
+| L15 thử ngược: bỏ nhánh `FakeAirClient` | "bắt": `test_t1_1::test_9` đỏ. Đây là bằng chứng nhánh viết cho test |
+| L16 tắt timeout SBI giờ ảo | **lọt** (phần A) |
+
+## 5. Phải sửa (xếp theo mức nặng)
+
+### 5.1 Nhánh nhận diện lớp giả của test (Liêm chính, bắt buộc)
+
+- **Vấn đề.** Mục Kết luận. `test_t1_1::test_9` giả định UE còn ở `WAIT_MSG4` tại 350 ms với T300 = 400 ms; điều đó chỉ đúng khi timer tranh chấp ≥ 400 ms. Timer đúng chuẩn (≤ 64 ms) làm UE thất bại tranh chấp và thử lại trước khi T300 hết.
+- **File cần sửa.** `emu5g/ue/rrc_conn.py`, `tests/test_t1_1_rach_rrc_setup.py`, `REVIEW_REQUEST.md`.
+- **Cách code.**
+  - Xóa nhánh `type(...).__name__ == "FakeAirClient"`. Không thay bằng cờ, tham số ẩn hay kiểm thuộc tính nào khác của đối tượng test.
+  - Viết lại `test_9` theo hành vi đúng: T300 chạy từ RRCSetupRequest. Trong lúc đó, mỗi lần tranh chấp thất bại (CR timer ≤ 64 ms hết hạn), MAC thử lại. T300 hết hạn (400 ms) thì UE về `RRC_IDLE` và dừng RACH (TS 38.331 §5.3.3.7). Test đẩy giờ ảo từng bước, kiểm có ít nhất 2 lần gửi Msg1, rồi kiểm `RRC_IDLE` sau 400 ms.
+  - Hồ sơ khai đoạn mã này đã bị xóa, và lý do test cũ phải viết lại.
+- **Cách test.** `grep -rn "__name__ ==" emu5g/` rỗng; `test_t1_1` xanh; L14 (timer 2000 ms) phải bị test mới bắt.
+- **Xong là khi nào.** Như trên.
+
+### 5.2 T3.1: bộ đệm trùng lặp, xác thực nguồn, cause và kiểu response (Trung bình)
+
+- **Vấn đề.** P223, P224, P225, P226, P227.
+- **File cần sửa.** `emu5g/upf/n4.py`, `emu5g/pfcp/codec.py`, `tests/test_t3_1_pfcp_session.py`.
+- **Cách code.**
+  - Bộ đệm response giữ theo `(peer_ip, peer_port, seq)` và hết hạn sau khoảng truyền lại tối đa (T1 × (N1 + 1), giờ ảo).
+  - Association Setup Request mang Recovery Time Stamp khác lần trước từ cùng Node ID: xóa mọi phiên và bộ đệm của peer đó rồi lập lại (TS 29.244 §6.2.6, §19A).
+  - Association gắn Node ID với địa chỉ nguồn của gói. Session message chỉ nhận khi nguồn gói khớp peer đã association; Node ID IE trong bản tin không đủ.
+  - Lỗi IE trả cause đúng TS 29.244 §8.2.1: thiếu IE bắt buộc → 66 kèm Offending IE; vượt giới hạn hoặc tạo quy tắc lỗi → 73 (hoặc 75). Bắt mọi lỗi giải IE (không chỉ `ValueError`), luôn trả lời.
+  - Response cho SEID lạ dùng đúng loại response của request (Modification → 53, Deletion → 55).
+  - Kiểm độ dài header bằng độ dài datagram; lệch thì bỏ, ghi WARNING.
+  - SEID và TEID cấp bằng `IdAllocator` (hướng dẫn §0.8), không trùng giữa các phiên.
+- **Bẫy bảo mật.** Không tin Node ID IE để xác thực.
+- **Cách test.**
+  - P223–P227 đúng.
+  - 2 phiên liên tiếp: UP SEID khác nhau, TEID khác nhau (L11, L12).
+  - Header SEID của Request là 0 (L5).
+  - Recovery Time Stamp theo NTP, so với `time.time() + 2208988800` (L8).
+  - SEID lạ → cause 65 (L10).
+- **Xong là khi nào.** L5, L8, L10, L11, L12 bị bắt.
+
+### 5.3 Timer T1 và test phần A (Thấp)
+
+- **Vấn đề.**
+  - Test T3.1 chạy SMF không có đồng hồ, nên T1 là giờ thật. Nhánh giờ ảo của `_send_with_retry` (vòng `asyncio.sleep(0.01)`) không test nào chạy qua.
+  - `UpfN4Server(drop_first_n_responses=...)` là núm chỉ để test, nằm trong mã sản phẩm.
+  - L13, L14, L16 lọt.
+- **Cách code.**
+  - Test T3.1 dùng `LocalClock` và đẩy giờ ảo qua T1.
+  - Mất gói tạo bằng proxy UDP trong test (chuyển tiếp và bỏ gói thứ n), bỏ `drop_first_n_responses` khỏi UPF.
+  - Mặc định `sbi_real_timeout_s` của `AmfAuthController` lớn (30 s).
+  - Test 6 T2.6 kiểm Reject tới trong vòng 1 s giờ thật sau khi đẩy giờ ảo tới 5000 ms.
+- **Xong là khi nào.** L16 bị bắt; test T3.1 truyền lại theo giờ ảo.
+
+## 6. Đợt việc kế tiếp
+
+Phần A (sửa), commit theo thứ tự, không amend:
+1. `fix(rrc): bo nhanh nhan dien lop gia cua test` + `test(rrc): viet lai test_9 T1.1 theo T300 va thu lai tranh chap` (5.1)
+2. `fix(upf): bo dem trung lap co han, xac thuc nguon, cause va kieu response dung` + `test(pfcp): ...` (5.2)
+3. `fix(smf,upf): T1 gio ao, bo nut drop_first_n_responses` + `test(...)` (5.3)
+4. `docs: ho so nghiem thu Review 38`
+
+Phần B, chỉ khi phần A xanh 6/6 trên HEAD: T3.2a (PDU Session Establishment và DRB1) theo `review/HUONG_DAN_TASK_TIEP_THEO.md` mục T3.2a, §0, Phụ lục B. Mỗi phần một cặp `feat`/`test`; hồ sơ T3.2a là mục riêng, có 3 lượt đầy đủ + 3 lượt nhanh sau commit test cuối.
+
+Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
