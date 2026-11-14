@@ -532,6 +532,7 @@ def test_10_scenario_pauses_clock_when_air_has_messages_in_flight(monkeypatch):
 
         air_in_flight_tested = False
         ticks_during_flight = -1
+        hold_task = None
 
         async def _hold_in_flight():
             nonlocal active_in_flight, ticks_during_flight
@@ -542,16 +543,18 @@ def test_10_scenario_pauses_clock_when_air_has_messages_in_flight(monkeypatch):
             active_in_flight = False
 
         def _trace(event):
-            nonlocal air_in_flight_tested
+            nonlocal air_in_flight_tested, hold_task
             if event.get("name") == "InitialUEMessage" and not air_in_flight_tested:
                 air_in_flight_tested = True
-                asyncio.create_task(_hold_in_flight())
+                hold_task = asyncio.create_task(_hold_in_flight())
 
         res = await run_registration_scenario(
             clock=clock,
             trace_callback=_trace,
             timeout_s=6.0,
         )
+        if hold_task:
+            await hold_task
         assert res["status"] == "SUCCESS"
         assert air_in_flight_tested is True, "Test must have triggered the in-flight check"
         assert ticks_during_flight == 0, (
