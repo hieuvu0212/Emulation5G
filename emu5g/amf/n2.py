@@ -343,17 +343,19 @@ class AmfN2Server:
                             pass
                         ctx.paging_timer_handle = None
 
+                    rx_count = 0
                     if nas_pdu[1] in (1, 2) and ctx.nas_sec_ctx:
                         try:
                             plain_sr, rx_count, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(nas_pdu, direction=0)
                             ctx.nas_ul_count = max(ctx.nas_ul_count, rx_count + 1)
+                            ctx.last_rx_ul_count = rx_count
                         except Exception as e:
                             logger.warning(f"AMF: Service Request integrity failed: {e}")
                             return
 
                     from emu5g.crypto.kdf import derive_k_gnb
                     k_amf = ctx.k_amf
-                    ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=ctx.nas_ul_count, access_type=1)
+                    ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
 
                     from emu5g.nas.fgmm import encode_service_accept
                     plain_acc = encode_service_accept()

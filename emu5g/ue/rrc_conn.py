@@ -692,6 +692,7 @@ class UeRrcConnController:
                     sec_hdr_type=1,  # SEC_HDR_INTEGRITY (TS 24.501 §4.4.4.2)
                     direction=0,     # NAS_DIR_UPLINK
                 )
+                self.nas.last_tx_ul_count = self.nas.nas_sec_ctx.ul_count - 1
             else:
                 nas_pdu = plain_sr
         else:
