@@ -453,29 +453,50 @@ def test_9_t300_timer_expiry_returns_to_idle():
         ue_id="UE#1",
         clock=clock,
         pci=1,
-        t300_ms=400,  # 400 ms T300
+        t300_ms=400,  # 400 ms T300 per TS 38.331 §5.3.3.7
         seed=555,
         air_client=fake_air,
         trace_callback=trace_events.append,
     )
 
-    # Step 1: Start RACH
+    # Step 1: Start RACH -> Msg1 sent, state WAIT_RAR
     ue.start_connection()
     assert ue.state == STATE_WAIT_RAR
+    msg1_count_initial = len([m for m in fake_air.sent if m.get("msg_type") == "PRACH_MSG1"])
+    assert msg1_count_initial == 1
 
-    # Step 2: Receive RAR at t=10 ms -> sends Msg3, starts T300 (expiry at 10 + 400 = 410 ms)
-    clock.on_tick(10)
+    # Step 2: Receive RAR at t=5 ms (within 10 ms RAR window) -> sends Msg3, starts T300 (expiry at 5 + 400 = 405 ms)
+    # Contention Resolution Timer is 64 ms (expiry at 5 + 64 = 69 ms)
+    clock.on_tick(5)
     ue.handle_incoming_message({"msg_type": "RAR_MSG2", "tc_rnti": 100})
     assert ue.state == STATE_WAIT_MSG4
 
-    # Advance clock to t=350 ms: T300 has not expired yet
-    clock.on_tick(350)
+    # At t=50 ms: CR timer (69 ms) has not expired yet; UE is still WAIT_MSG4 and Msg1 count is 1
+    clock.on_tick(50)
     assert ue.state == STATE_WAIT_MSG4
+    assert len([m for m in fake_air.sent if m.get("msg_type") == "PRACH_MSG1"]) == 1
 
-    # Advance clock past t=410 ms -> T300 expires
+    # Step 3: Advance clock past contention resolution timeout (69 ms) to t=100 ms.
+    # Without Msg4 arriving, the 64 ms CR timer expires at t=69 ms.
+    # MAC initiates backoff and retries RACH (transmits Msg1 again).
+    # If CR timer is improperly prolonged (e.g. 1400 ms in mutation L14), no retry happens by t=100 ms.
+    clock.on_tick(100)
+    msg1_retries = [m for m in fake_air.sent if m.get("msg_type") == "PRACH_MSG1"]
+    assert len(msg1_retries) >= 2, f"Expected at least 2 PRACH Msg1 transmissions due to CR retry, got {len(msg1_retries)}"
+
+    # Advance clock further: MAC may continue retrying during T300
+    clock.on_tick(250)
+    assert ue.state != STATE_RRC_CONNECTED
+
+    # Step 4: Advance clock past T300 expiry (410 ms) -> t=420 ms
     clock.on_tick(420)
     assert ue.state == STATE_RRC_IDLE, f"UE must return to RRC_IDLE upon T300 expiry, got {ue.state}"
     assert ue.rach_controller.state == "IDLE", f"RACH controller must be reset to IDLE upon T300 expiry, got {ue.rach_controller.state}"
+
+    # Verify no more RACH transmissions occur after T300 expiry
+    count_at_expiry = len([m for m in fake_air.sent if m.get("msg_type") == "PRACH_MSG1"])
+    clock.on_tick(600)
+    assert len([m for m in fake_air.sent if m.get("msg_type") == "PRACH_MSG1"]) == count_at_expiry
 
     # Verify RRC_IDLE state event was emitted
     idle_events = [ev for ev in trace_events if ev.get("kind") == "state" and ev.get("state") == "RRC_IDLE"]
