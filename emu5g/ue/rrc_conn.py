@@ -67,6 +67,7 @@ from emu5g.ue.capability import build_ue_capability_containers
 logger = logging.getLogger(__name__)
 
 STATE_RRC_IDLE = "RRC_IDLE"
+STATE_RRC_INACTIVE = "RRC_INACTIVE"
 STATE_WAIT_RAR = "WAIT_RAR"
 STATE_WAIT_MSG4 = "WAIT_MSG4"
 STATE_RRC_CONNECTED = "RRC_CONNECTED"
@@ -346,7 +347,7 @@ class UeRrcConnController:
 
             if ue_s_tmsi is not None and ue_s_tmsi in paged_tmsis:
                 logger.info(f"UE {self.ue_id}: Paged on PCCH for 5G-S-TMSI 0x{ue_s_tmsi:012x}; initiating mt-Access")
-                if self.state in (STATE_IDLE, "RRC_IDLE", STATE_INACTIVE, "RRC_INACTIVE"):
+                if self.state in (STATE_RRC_IDLE, "RRC_IDLE", STATE_RRC_INACTIVE, "RRC_INACTIVE"):
                     self.start_connection(establishment_cause="mt-Access")
             return
 
