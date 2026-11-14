@@ -130,13 +130,9 @@ class UpfN4Server:
         self.sessions: Dict[int, SessionContext] = {}  # UP SEID -> SessionContext
         self.sessions_by_cp_seid: Dict[Tuple[str, int], int] = {}  # (cp_node_id, cp_seid) -> UP SEID
         self.retrans_cache: Dict[Tuple[str, int, int], Tuple[bytes, float]] = {}  # (peer_ip, peer_port, seq_num) -> (cached_bytes, expire_ts_ms)
-        self.t1_ms: int = 1000
-        self.n1: int = 2
         self.cache_timeout_ms: int = 700
 
-        # Identifiers allocation counters
-        self._next_up_seid = 2001
-        self._next_teid = 5001
+        # Identifiers allocators (TS 29.244 §5.2)
         self.up_seid_allocator = IdAllocator("up_seid", start=2001, max_val=(1 << 64) - 1)
         self.teid_allocator = IdAllocator("teid", start=5001, max_val=(1 << 32) - 1)
 
@@ -281,6 +277,20 @@ class UpfN4Server:
                         cause=CAUSE_SESSION_CONTEXT_NOT_FOUND,
                     )
                     self._send(resp_bytes, addr, "PFCP Session Establishment Response (Context Not Found)")
+            elif msg_type == PFCP_SESSION_DELETION_REQ:
+                sess = self.sessions.pop(seid, None)
+                if sess:
+                    self.sessions_by_cp_seid.pop((sess.cp_node_id, sess.cp_seid), None)
+                    self.up_seid_allocator.release(sess.up_seid)
+                    if sess.allocated_teid:
+                        self.teid_allocator.release(sess.allocated_teid)
+                resp_bytes = encode_session_deletion_response(
+                    seq_num=seq_num,
+                    seid=sess.cp_seid if sess else 0,
+                    node_id=self.node_id,
+                    cause=CAUSE_REQUEST_ACCEPTED,
+                )
+                self._send(resp_bytes, addr, "PFCP Session Deletion Response")
         else:
             logger.warning("UPF received unhandled PFCP message type %d from %s", msg_type, addr)
 
@@ -330,6 +340,9 @@ class UpfN4Server:
                 sess = self.sessions.pop(sid, None)
                 if sess:
                     self.sessions_by_cp_seid.pop((sess.cp_node_id, sess.cp_seid), None)
+                    self.up_seid_allocator.release(sess.up_seid)
+                    if sess.allocated_teid:
+                        self.teid_allocator.release(sess.allocated_teid)
             cache_to_del = [k for k in list(self.retrans_cache.keys()) if k[0] == peer_ip]
             for k in cache_to_del:
                 del self.retrans_cache[k]
@@ -456,16 +469,9 @@ class UpfN4Server:
             self._send(resp_bytes, addr, "PFCP Session Establishment Response (Rule Creation Failure)")
             return
 
-        # Allocate UP SEID and TEID
-        up_seid = self._next_up_seid
-        self._next_up_seid += 1
-        allocated_teid = self._next_teid
-        self._next_teid += 1
-        try:
-            self.up_seid_allocator.allocate()
-            self.teid_allocator.allocate()
-        except Exception:
-            pass
+        # Allocate UP SEID and TEID using IdAllocator
+        up_seid = self.up_seid_allocator.allocate()
+        allocated_teid = self.teid_allocator.allocate()
 
         session = SessionContext(
             up_seid=up_seid,
@@ -589,6 +595,8 @@ class UpfN4Server:
                 session.add_qer(qer)
 
         except MandatoryIeMissingError as exc:
+            self.up_seid_allocator.release(up_seid)
+            self.teid_allocator.release(allocated_teid)
             logger.warning("Session Establishment failed (mandatory IE missing): %s", exc)
             resp_bytes = encode_session_establishment_response(
                 seq_num=seq_num,
@@ -600,6 +608,8 @@ class UpfN4Server:
             self._send(resp_bytes, addr, "PFCP Session Establishment Response (Mandatory IE Missing)")
             return
         except Exception as exc:
+            self.up_seid_allocator.release(up_seid)
+            self.teid_allocator.release(allocated_teid)
             logger.warning("Session Establishment failed: %s", exc)
             resp_bytes = encode_session_establishment_response(
                 seq_num=seq_num,
