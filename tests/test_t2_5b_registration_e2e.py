@@ -138,10 +138,22 @@ def test_1_codecs_accept_complete_reconfig():
     # 6. UeNas state transition on Registration Accept (catches K13)
     from emu5g.ue.nas import UeNas
     from emu5g.ue.usim import Usim
+    from emu5g.nas.security import NasSecurityContext, NAS_DIR_DOWNLINK, SEC_HDR_INTEGRITY_CIPHERED
     ue_nas = UeNas(usim=Usim(supi="imsi-001010000000001", subscribers_path="data/subscribers.yaml"))
-    assert ue_nas.state != "5GMM-REGISTERED"
+    k_amf = b"\x11" * 32
+    amf_sec = NasSecurityContext(k_amf=k_amf, ciph_algo=2, integ_algo=2)
+    ue_nas.nas_sec_ctx = NasSecurityContext(k_amf=k_amf, ciph_algo=2, integ_algo=2)
+    ue_nas.nas_security_active = True
+
+    # Plaintext Accept when security is active must be discarded (TS 24.501 §4.4.4.2)
+    assert ue_nas.state == "5GMM-DEREGISTERED"
     ue_nas.handle_dl_nas(accept_bytes)
-    assert ue_nas.state == "5GMM-REGISTERED", "UeNas must transition to 5GMM-REGISTERED upon Registration Accept (catches K13)"
+    assert ue_nas.state == "5GMM-DEREGISTERED", "UeNas must discard unprotected Registration Accept when security is active"
+
+    # Protected Accept must transition UE to 5GMM-REGISTERED (catches K13)
+    prot_accept = amf_sec.protect_nas_pdu(accept_bytes, sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED, direction=NAS_DIR_DOWNLINK)
+    ue_nas.handle_dl_nas(prot_accept)
+    assert ue_nas.state == "5GMM-REGISTERED", "UeNas must transition to 5GMM-REGISTERED upon protected Registration Accept (catches K13)"
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +190,8 @@ def test_2_security_pitfalls_tmsi_and_plaintext_accept():
 
     nas_received = []
     class MockNas:
+        def __init__(self):
+            self.state = "5GMM-DEREGISTERED"
         def handle_dl_nas(self, p):
             nas_received.append(p)
     ue.nas = MockNas()
