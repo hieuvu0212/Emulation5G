@@ -3,7 +3,7 @@
 Wraps pycrate PCCH-Message ASN.1 definitions for Paging.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 import threading
 
 from pycrate_asn1dir import RRCNR
@@ -13,18 +13,20 @@ _PCCH = RRCNR.NR_RRC_Definitions.PCCH_Message
 
 
 def encode_rrc_paging(
-    s_tmsi_list: List[int],
+    s_tmsi_list: Union[int, List[int]],
     access_type: Optional[str] = None,
 ) -> bytes:
     """Encode RRC Paging message into PCCH-Message UPER bytes (TS 38.331 §6.2.2).
 
     Args:
-        s_tmsi_list: List of 48-bit 5G-S-TMSI integers to page.
+        s_tmsi_list: Single 48-bit 5G-S-TMSI integer or list of integers to page.
         access_type: Optional access type ("non3GPP" or None). Default is 3GPP access.
 
     Returns:
         UPER encoded bytes of PCCH-Message.
     """
+    if isinstance(s_tmsi_list, int):
+        s_tmsi_list = [s_tmsi_list]
     records = []
     for stmsi in s_tmsi_list:
         rec: Dict[str, Any] = {
@@ -93,5 +95,7 @@ def decode_rrc_paging(raw_bytes: bytes) -> Dict[str, Any]:
 
     return {
         "records": extracted,
+        "paging_records": [r["s_tmsi"] for r in extracted if "s_tmsi" in r],
+        "s_tmsi_list": [r["s_tmsi"] for r in extracted if "s_tmsi" in r],
         "raw_val": val,
     }
