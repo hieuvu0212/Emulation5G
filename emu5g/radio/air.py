@@ -260,6 +260,18 @@ class AirProcess:
             self._accept_thread.join(timeout=1.0)
         logger.info("AirProcess stopped")
 
+    def has_messages_in_flight(self) -> bool:
+        """Check if any message is currently queued or in transit in AirProcess."""
+        with self._lock:
+            # 1. Any message queued for transmission to any entity
+            if any(not q.empty() for q in list(self._send_queues.values())):
+                return True
+            # 2. Any active PRACH occasion waiting for gNB to respond with RAR
+            for key in self._prach_records:
+                if key not in self._rar_cache:
+                    return True
+            return False
+
     def _accept_loop(self) -> None:
         while self._running:
             try:

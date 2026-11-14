@@ -223,11 +223,10 @@ async def run_registration_scenario(
                     return {"status": "SUCCESS"}
 
                 await asyncio.sleep(0.02)
-                # Virtual clock advances only when no RACH messages are in flight (Review 29 §4.1)
-                in_flight = any(
-                    getattr(u, "state", None) in ("WAIT_RAR", "WAIT_MSG4")
-                    for u in ue_rrcs
-                )
+                # Virtual clock advances when no messages are in flight on Air (Review 37 §5.2)
+                air_in_flight = air_proc.has_messages_in_flight() if air_proc is not None else False
+                wait_rar = any(getattr(getattr(u, "rach_controller", None), "state", None) == "WAIT_RAR" for u in ue_rrcs)
+                in_flight = air_in_flight or wait_rar
                 if not in_flight:
                     if hasattr(clock, "on_tick"):
                         clock.on_tick(clock.now_ms() + 20)

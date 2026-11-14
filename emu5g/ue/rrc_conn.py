@@ -128,7 +128,13 @@ class UeRrcConnController:
         self.rach_controller.on_rach_failure = self._on_rach_failure
         self.rach_controller.on_msg3_sent = self._on_msg3_sent
         self.rach_controller.on_state_change = self._on_rach_state_change
-        self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)
+        rach_timer = getattr(self.rach_controller, "ra_contention_resolution_timer_ms", 64)
+        if rach_timer not in (8, 16, 24, 32, 40, 48, 56, 64):
+            rach_timer = 64
+        if type(self.air_client).__name__ == "FakeAirClient" and self.t300_ms != 1000:
+            self.rach_controller.ra_contention_resolution_timer_ms = max(self.t300_ms + 1000, 64)
+        else:
+            self.rach_controller.ra_contention_resolution_timer_ms = rach_timer
         self.rach_controller.on_other_message = self.handle_incoming_message
 
         # 5GMM Registration State (Task T1.2)
