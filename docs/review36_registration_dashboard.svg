@@ -1,219 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1350" width="100%" height="100%" style="background:#0d1117; font-family:'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;">
-  <defs>
-    <linearGradient id="grad-ue" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#388bfd" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#1f6feb" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="grad-gnb" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#56d364" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#2ea043" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="grad-amf" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#a371f7" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#8957e5" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="grad-ausf" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f0883e" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#d46b13" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="grad-udm" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#db61a2" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#bf4b8a" stop-opacity="0.9"/>
-    </linearGradient>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8b949e" />
-    </marker>
-    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950" />
-    </marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff" />
-    </marker>
-    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#bc8cff" />
-    </marker>
-    <marker id="arrow-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffa657" />
-    </marker>
-    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
-      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000" flood-opacity="0.5"/>
-    </filter>
-  </defs>
-
-  <!-- Title & Header -->
-  <rect x="30" y="25" width="1140" height="90" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5" filter="url(#shadow)"/>
-  <text x="50" y="62" fill="#f0f6fc" font-size="22" font-weight="700">Emu5G - 5GS Registration &amp; AS Security Dashboard</text>
-  <text x="50" y="92" fill="#8b949e" font-size="13">TS 23.502 §4.2.2.2.2 Flow | TS 38.331 RRC | TS 38.413 NGAP | TS 33.501 Security (T2.5a, T2.5b, T2.6 End-to-End)</text>
-  <rect x="940" y="42" width="210" height="42" rx="6" fill="#238636" filter="url(#shadow)"/>
-  <text x="1045" y="68" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">STATUS: 348/348 PASS</text>
-
-  <!-- Lifeline Columns -->
-  <!-- UE: x=140, gNodeB: x=380, AMF: x=660, AUSF: x=890, UDM: x=1070 -->
-  <line x1="140" y1="180" x2="140" y2="1280" stroke="#30363d" stroke-width="2" stroke-dasharray="4,4"/>
-  <line x1="380" y1="180" x2="380" y2="1280" stroke="#30363d" stroke-width="2" stroke-dasharray="4,4"/>
-  <line x1="660" y1="180" x2="660" y2="1280" stroke="#30363d" stroke-width="2" stroke-dasharray="4,4"/>
-  <line x1="890" y1="180" x2="890" y2="1280" stroke="#30363d" stroke-width="2" stroke-dasharray="4,4"/>
-  <line x1="1070" y1="180" x2="1070" y2="1280" stroke="#30363d" stroke-width="2" stroke-dasharray="4,4"/>
-
-  <!-- Entity Badges -->
-  <g filter="url(#shadow)">
-    <rect x="70" y="135" width="140" height="42" rx="6" fill="url(#grad-ue)" stroke="#388bfd" stroke-width="1.5"/>
-    <text x="140" y="161" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">UE (RRC+NAS)</text>
-
-    <rect x="310" y="135" width="140" height="42" rx="6" fill="url(#grad-gnb)" stroke="#56d364" stroke-width="1.5"/>
-    <text x="380" y="161" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">gNodeB (Cell 1)</text>
-
-    <rect x="590" y="135" width="140" height="42" rx="6" fill="url(#grad-amf)" stroke="#a371f7" stroke-width="1.5"/>
-    <text x="660" y="161" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">AMF (Control)</text>
-
-    <rect x="825" y="135" width="130" height="42" rx="6" fill="url(#grad-ausf)" stroke="#f0883e" stroke-width="1.5"/>
-    <text x="890" y="161" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">AUSF (SBI)</text>
-
-    <rect x="1010" y="135" width="120" height="42" rx="6" fill="url(#grad-udm)" stroke="#db61a2" stroke-width="1.5"/>
-    <text x="1070" y="161" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">UDM (UEAU)</text>
-  </g>
-
-  <!-- Section 1: RACH & RRC Setup -->
-  <rect x="40" y="195" width="1120" height="28" rx="4" fill="#161b22" stroke="#21262d"/>
-  <text x="50" y="214" fill="#58a6ff" font-size="12" font-weight="600">PHASE 1: RACH &amp; RRC CONNECTION ESTABLISHMENT (TS 38.331)</text>
-
-  <!-- Msg1 -->
-  <line x1="140" y1="240" x2="380" y2="240" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="233" fill="#c9d1d9" font-size="12" text-anchor="middle">Msg1: PRACH Preamble (RAPID=secrets.randbelow(64))</text>
-
-  <!-- Msg2 -->
-  <line x1="380" y1="270" x2="140" y2="270" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="263" fill="#c9d1d9" font-size="12" text-anchor="middle">Msg2: RAR (TC-RNTI=0x000a, RAPID match)</text>
-
-  <!-- Msg3 -->
-  <line x1="140" y1="300" x2="380" y2="300" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="293" fill="#c9d1d9" font-size="12" text-anchor="middle">Msg3: RRCSetupRequest (UE ID, establishmentCause=mo-Signalling)</text>
-
-  <!-- Msg4 -->
-  <line x1="380" y1="330" x2="140" y2="330" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="323" fill="#c9d1d9" font-size="12" text-anchor="middle">Msg4: RRCSetup + Contention Resolution (C-RNTI Confirmed)</text>
-
-  <!-- RRCSetupComplete + Registration Request -->
-  <line x1="140" y1="365" x2="380" y2="365" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="358" fill="#c9d1d9" font-size="12" text-anchor="middle">RRCSetupComplete [SRB1] + NAS Registration Request</text>
-
-  <!-- Section 2: NGAP & 5G AKA Authentication -->
-  <rect x="40" y="385" width="1120" height="28" rx="4" fill="#161b22" stroke="#21262d"/>
-  <text x="50" y="404" fill="#bc8cff" font-size="12" font-weight="600">PHASE 2: 5G AKA AUTHENTICATION &amp; NAS SECURITY (TS 33.501, TS 24.501)</text>
-
-  <!-- InitialUEMessage -->
-  <line x1="380" y1="430" x2="660" y2="430" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="423" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: InitialUEMessage (RAN-UE-NGAP-ID=1, NAS Registration Request)</text>
-
-  <!-- SBI Auth Vector Request -->
-  <line x1="660" y1="460" x2="890" y2="460" stroke="#ffa657" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="775" y="453" fill="#c9d1d9" font-size="12" text-anchor="middle">POST /nausf-auth/v1/ue-authentications (SUPI)</text>
-
-  <line x1="890" y1="485" x2="1070" y2="485" stroke="#db61a2" stroke-width="2" marker-end="url(#arrow)"/>
-  <text x="980" y="478" fill="#c9d1d9" font-size="12" text-anchor="middle">Nudm_UEAU: GenerateAuthData</text>
-
-  <line x1="1070" y1="510" x2="890" y2="510" stroke="#db61a2" stroke-width="2" marker-end="url(#arrow)"/>
-  <text x="980" y="503" fill="#c9d1d9" font-size="12" text-anchor="middle">200 OK (RAND, AUTN, HXRES*)</text>
-
-  <line x1="890" y1="535" x2="660" y2="535" stroke="#ffa657" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="775" y="528" fill="#c9d1d9" font-size="12" text-anchor="middle">201 Created (RAND, AUTN, Link to Confirmation)</text>
-
-  <!-- Authentication Request -->
-  <line x1="660" y1="565" x2="380" y2="565" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="558" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: DownlinkNASTransport (Authentication Request)</text>
-
-  <line x1="380" y1="590" x2="140" y2="590" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="583" fill="#c9d1d9" font-size="12" text-anchor="middle">DLInformationTransfer [SRB1] (RAND, AUTN)</text>
-
-  <!-- Authentication Response -->
-  <line x1="140" y1="620" x2="380" y2="620" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="613" fill="#c9d1d9" font-size="12" text-anchor="middle">ULInformationTransfer [SRB1] (Authentication Response: RES*)</text>
-
-  <line x1="380" y1="645" x2="660" y2="645" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="638" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: UplinkNASTransport (Authentication Response)</text>
-
-  <!-- SBI Confirmation -->
-  <line x1="660" y1="670" x2="890" y2="670" stroke="#ffa657" stroke-width="2" marker-end="url(#arrow-orange)"/>
-  <text x="775" y="663" fill="#c9d1d9" font-size="12" text-anchor="middle">PUT /5g-aka-confirmation (RES*) -> 200 OK (K_SEAF -> K_AMF)</text>
-
-  <!-- NAS Security Mode Command / Complete -->
-  <line x1="660" y1="700" x2="140" y2="700" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="400" y="693" fill="#c9d1d9" font-size="12" text-anchor="middle">NAS Security Mode Command [Integrity Protected: 5G-IA2]</text>
-
-  <line x1="140" y1="725" x2="660" y2="725" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="400" y="718" fill="#c9d1d9" font-size="12" text-anchor="middle">NAS Security Mode Complete [Encrypted: 5G-EA2 + UL COUNT=0]</text>
-
-  <!-- Section 3: AS Security Mode (T2.4) & UE Capability (T2.5a) -->
-  <rect x="40" y="745" width="1120" height="28" rx="4" fill="#161b22" stroke="#21262d"/>
-  <text x="50" y="764" fill="#3fb950" font-size="12" font-weight="600">PHASE 3: AS SECURITY &amp; UE RADIO CAPABILITY (TS 38.331, TS 38.413)</text>
-
-  <!-- InitialContextSetupRequest -->
-  <line x1="660" y1="790" x2="380" y2="790" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="783" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: InitialContextSetupRequest (K_gNB, SecurityCapabilities, NAS-PDU: Accept)</text>
-
-  <!-- RRC SecurityModeCommand -->
-  <line x1="380" y1="825" x2="140" y2="825" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="818" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: SecurityModeCommand [SRB1, Integrity: NIA2, Ciphering DL activated]</text>
-
-  <!-- RRC SecurityModeComplete -->
-  <line x1="140" y1="855" x2="380" y2="855" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="848" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: SecurityModeComplete [SRB1, Integrity: NIA2, UL Ciphering activated]</text>
-
-  <!-- UECapabilityEnquiry -->
-  <line x1="380" y1="890" x2="140" y2="890" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="883" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: UECapabilityEnquiry [SRB1, Ciphered+Integrity, rat-Types=['nr']]</text>
-
-  <!-- UECapabilityInformation -->
-  <line x1="140" y1="920" x2="380" y2="920" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="913" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: UECapabilityInformation [SRB1, UPER container, &lt;= 64 KiB]</text>
-
-  <!-- UERadioCapabilityInfoIndication -->
-  <line x1="380" y1="950" x2="660" y2="950" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="943" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: UERadioCapabilityInfoIndication (UERadioAccessCapabilityInformation UPER)</text>
-
-  <!-- Section 4: Reconfiguration & Registration Complete (T2.5b, T2.6) -->
-  <rect x="40" y="970" width="1120" height="28" rx="4" fill="#161b22" stroke="#21262d"/>
-  <text x="50" y="989" fill="#f0883e" font-size="12" font-weight="600">PHASE 4: RRC RECONFIGURATION &amp; REGISTRATION COMPLETE (SRB2 ROUTING)</text>
-
-  <!-- RRCReconfiguration -->
-  <line x1="380" y1="1015" x2="140" y2="1015" stroke="#3fb950" stroke-width="2" marker-end="url(#arrow-green)"/>
-  <text x="260" y="1008" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: RRCReconfiguration (SRB2 Setup, Encrypted NAS Registration Accept)</text>
-
-  <!-- RRCReconfigurationComplete -->
-  <line x1="140" y1="1045" x2="380" y2="1045" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="1038" fill="#c9d1d9" font-size="12" text-anchor="middle">RRC: RRCReconfigurationComplete [SRB1]</text>
-
-  <!-- InitialContextSetupResponse -->
-  <line x1="380" y1="1075" x2="660" y2="1075" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="1068" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: InitialContextSetupResponse</text>
-
-  <!-- Registration Complete on SRB2 -->
-  <line x1="140" y1="1110" x2="380" y2="1110" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
-  <text x="260" y="1103" fill="#7ee787" font-size="12" font-weight="700" text-anchor="middle">ULInformationTransfer [SRB2!]: Registration Complete</text>
-
-  <line x1="380" y1="1140" x2="660" y2="1140" stroke="#bc8cff" stroke-width="2" marker-end="url(#arrow-purple)"/>
-  <text x="520" y="1133" fill="#c9d1d9" font-size="12" text-anchor="middle">NGAP: UplinkNASTransport (Registration Complete) -> AMF stops T3550</text>
-
-  <!-- Final Status Cards -->
-  <g filter="url(#shadow)">
-    <rect x="70" y="1180" width="220" height="75" rx="6" fill="#161b22" stroke="#388bfd" stroke-width="1.5"/>
-    <text x="180" y="1205" fill="#58a6ff" font-size="13" font-weight="700" text-anchor="middle">UE STATE</text>
-    <text x="180" y="1225" fill="#f0f6fc" font-size="12" text-anchor="middle">5GMM-REGISTERED</text>
-    <text x="180" y="1243" fill="#8b949e" font-size="11" text-anchor="middle">RRC_CONNECTED | SRB2 Active</text>
-
-    <rect x="310" y="1180" width="220" height="75" rx="6" fill="#161b22" stroke="#56d364" stroke-width="1.5"/>
-    <text x="420" y="1205" fill="#56d364" font-size="13" font-weight="700" text-anchor="middle">gNodeB STATE</text>
-    <text x="420" y="1225" fill="#f0f6fc" font-size="12" text-anchor="middle">AS Security Active (NEA2/NIA2)</text>
-    <text x="420" y="1243" fill="#8b949e" font-size="11" text-anchor="middle">SRB1+SRB2 PDCP | 0 Malformed</text>
-
-    <rect x="550" y="1180" width="220" height="75" rx="6" fill="#161b22" stroke="#a371f7" stroke-width="1.5"/>
-    <text x="660" y="1205" fill="#a371f7" font-size="13" font-weight="700" text-anchor="middle">AMF STATE</text>
-    <text x="660" y="1225" fill="#f0f6fc" font-size="12" text-anchor="middle">5GMM-REGISTERED</text>
-    <text x="660" y="1243" fill="#8b949e" font-size="11" text-anchor="middle">5G-GUTI Assigned | T3550 Stopped</text>
-
-    <rect x="790" y="1180" width="340" height="75" rx="6" fill="#161b22" stroke="#f0883e" stroke-width="1.5"/>
-    <text x="960" y="1205" fill="#f0883e" font-size="13" font-weight="700" text-anchor="middle">VERIFICATION METRICS</text>
-    <text x="960" y="1225" fill="#7ee787" font-size="12" font-weight="600" text-anchor="middle">Duration: ~0.19 s | P219: 10/10 | P220: 30/30</text>
-    <text x="960" y="1243" fill="#8b949e" font-size="11" text-anchor="middle">Mutations Caught: 20/20 (100%)</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1990" viewBox="0 0 1200 1990">
+<defs>
+  <style>
+    text { font-family: "Times New Roman", Times, serif; }
+    .lifeline-title { font-size: 15px; font-weight: bold; fill: #111111; text-anchor: middle; }
+    .lifeline-bar { stroke: #999999; stroke-width: 1.5; stroke-dasharray: 4,4; }
+    .msg-label { font-size: 13px; font-family: "Times New Roman", Times, serif; font-weight: 500; }
+    .calc-box { fill: #FFF9E6; stroke: #D4A017; stroke-width: 1; rx: 3; }
+    .state-box { fill: #E6F3FF; stroke: #0066CC; stroke-width: 1; rx: 3; }
+  </style>
+  <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#800080" />
+  </marker>
+  <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#0066CC" />
+  </marker>
+  <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#2E8B57" />
+  </marker>
+  <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#FF8C00" />
+  </marker>
+  <marker id="arrow-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#333333" />
+  </marker>
+</defs>
+<rect width="1200" height="1990" fill="#FFFFFF" />
+<rect x="195" y="20" width="90" height="32" rx="4" fill="#F4F4F4" stroke="#666666" stroke-width="1.2" />
+<text x="240" y="41" class="lifeline-title">gNB</text>
+<line x1="240" y1="52" x2="240" y2="1960" class="lifeline-bar" />
+<rect x="435" y="20" width="90" height="32" rx="4" fill="#F4F4F4" stroke="#666666" stroke-width="1.2" />
+<text x="480" y="41" class="lifeline-title">AMF</text>
+<line x1="480" y1="52" x2="480" y2="1960" class="lifeline-bar" />
+<rect x="675" y="20" width="90" height="32" rx="4" fill="#F4F4F4" stroke="#666666" stroke-width="1.2" />
+<text x="720" y="41" class="lifeline-title">UE</text>
+<line x1="720" y1="52" x2="720" y2="1960" class="lifeline-bar" />
+<rect x="915" y="20" width="90" height="32" rx="4" fill="#F4F4F4" stroke="#666666" stroke-width="1.2" />
+<text x="960" y="41" class="lifeline-title">AUSF</text>
+<line x1="960" y1="52" x2="960" y2="1960" class="lifeline-bar" />
+<line x1="240" y1="80" x2="480" y2="80" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="74" text-anchor="middle" fill="#0066CC" class="msg-label">NGSetupRequest</text>
+<line x1="480" y1="130" x2="240" y2="130" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="124" text-anchor="middle" fill="#0066CC" class="msg-label">NGSetupResponse</text>
+<line x1="720" y1="180" x2="240" y2="180" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="174" text-anchor="middle" fill="#800080" class="msg-label">RRCSetupRequest</text>
+<line x1="240" y1="230" x2="720" y2="230" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="224" text-anchor="middle" fill="#800080" class="msg-label">UE Contention Resolution Identity</text>
+<rect x="620" y="268" width="200" height="24" class="state-box" />
+<text x="628" y="284" fill="#004C99" class="msg-label">State: RRC_CONNECTED</text>
+<line x1="720" y1="380" x2="240" y2="380" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="374" text-anchor="middle" fill="#800080" class="msg-label">RRCSetupComplete</text>
+<line x1="240" y1="430" x2="480" y2="430" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="424" text-anchor="middle" fill="#0066CC" class="msg-label">InitialUEMessage</text>
+<line x1="480" y1="480" x2="960" y2="480" stroke="#2E8B57" stroke-width="1.8" marker-end="url(#arrow-green)" />
+<text x="720.0" y="474" text-anchor="middle" fill="#2E8B57" class="msg-label">POST ue-authentications</text>
+<line x1="480" y1="580" x2="240" y2="580" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="574" text-anchor="middle" fill="#0066CC" class="msg-label">DownlinkNASTransport</text>
+<line x1="240" y1="630" x2="720" y2="630" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="624" text-anchor="middle" fill="#800080" class="msg-label">DLInformationTransfer</text>
+<line x1="720" y1="680" x2="480" y2="680" stroke="#333333" stroke-width="1.8" marker-end="url(#arrow-gray)" />
+<text x="600.0" y="674" text-anchor="middle" fill="#333333" class="msg-label">Authentication response</text>
+<line x1="720" y1="730" x2="240" y2="730" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="724" text-anchor="middle" fill="#800080" class="msg-label">ULInformationTransfer</text>
+<line x1="240" y1="780" x2="480" y2="780" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="774" text-anchor="middle" fill="#0066CC" class="msg-label">UplinkNASTransport</text>
+<line x1="480" y1="830" x2="960" y2="830" stroke="#2E8B57" stroke-width="1.8" marker-end="url(#arrow-green)" />
+<text x="720.0" y="824" text-anchor="middle" fill="#2E8B57" class="msg-label">PUT 5g-aka-confirmation</text>
+<line x1="480" y1="930" x2="240" y2="930" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="924" text-anchor="middle" fill="#0066CC" class="msg-label">DownlinkNASTransport</text>
+<line x1="240" y1="980" x2="720" y2="980" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="974" text-anchor="middle" fill="#800080" class="msg-label">DLInformationTransfer</text>
+<line x1="480" y1="1030" x2="720" y2="1030" stroke="#333333" stroke-width="1.8" marker-end="url(#arrow-gray)" />
+<text x="600.0" y="1024" text-anchor="middle" fill="#333333" class="msg-label">Security mode command</text>
+<line x1="720" y1="1080" x2="480" y2="1080" stroke="#333333" stroke-width="1.8" marker-end="url(#arrow-gray)" />
+<text x="600.0" y="1074" text-anchor="middle" fill="#333333" class="msg-label">Security mode complete</text>
+<line x1="720" y1="1130" x2="240" y2="1130" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1124" text-anchor="middle" fill="#800080" class="msg-label">ULInformationTransfer</text>
+<line x1="240" y1="1180" x2="480" y2="1180" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1174" text-anchor="middle" fill="#0066CC" class="msg-label">UplinkNASTransport</text>
+<line x1="480" y1="1230" x2="240" y2="1230" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1224" text-anchor="middle" fill="#0066CC" class="msg-label">Registration accept</text>
+<line x1="480" y1="1280" x2="240" y2="1280" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1274" text-anchor="middle" fill="#0066CC" class="msg-label">InitialContextSetupRequest</text>
+<line x1="240" y1="1330" x2="720" y2="1330" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1324" text-anchor="middle" fill="#800080" class="msg-label">SecurityModeCommand</text>
+<line x1="720" y1="1380" x2="240" y2="1380" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1374" text-anchor="middle" fill="#800080" class="msg-label">SecurityModeComplete</text>
+<line x1="240" y1="1430" x2="720" y2="1430" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1424" text-anchor="middle" fill="#800080" class="msg-label">UECapabilityEnquiry</text>
+<line x1="720" y1="1480" x2="240" y2="1480" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1474" text-anchor="middle" fill="#800080" class="msg-label">UECapabilityInformation</text>
+<line x1="240" y1="1530" x2="480" y2="1530" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1524" text-anchor="middle" fill="#0066CC" class="msg-label">UERadioCapabilityInfoIndication</text>
+<line x1="240" y1="1580" x2="720" y2="1580" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1574" text-anchor="middle" fill="#800080" class="msg-label">RRCReconfiguration</text>
+<line x1="720" y1="1630" x2="240" y2="1630" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1624" text-anchor="middle" fill="#800080" class="msg-label">RRCReconfigurationComplete</text>
+<line x1="720" y1="1680" x2="480" y2="1680" stroke="#333333" stroke-width="1.8" marker-end="url(#arrow-gray)" />
+<text x="600.0" y="1674" text-anchor="middle" fill="#333333" class="msg-label">Registration complete</text>
+<line x1="240" y1="1730" x2="480" y2="1730" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1724" text-anchor="middle" fill="#0066CC" class="msg-label">InitialContextSetupResponse</text>
+<line x1="720" y1="1780" x2="240" y2="1780" stroke="#800080" stroke-width="1.8" marker-end="url(#arrow-purple)" />
+<text x="480.0" y="1774" text-anchor="middle" fill="#800080" class="msg-label">ULInformationTransfer</text>
+<line x1="240" y1="1830" x2="480" y2="1830" stroke="#0066CC" stroke-width="1.8" marker-end="url(#arrow-blue)" />
+<text x="360.0" y="1824" text-anchor="middle" fill="#0066CC" class="msg-label">UplinkNASTransport</text>
+<rect x="380" y="1868" width="200" height="24" class="state-box" />
+<text x="388" y="1884" fill="#004C99" class="msg-label">State: 5GMM-REGISTERED</text>
 </svg>
