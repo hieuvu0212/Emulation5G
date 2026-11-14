@@ -2030,9 +2030,9 @@ def decode_path_switch_request(raw_bytes: bytes) -> Dict[str, Any]:
         vdata = val_tuple[1]
 
         if iid == C.id_RAN_UE_NGAP_ID.get_val():
-            res["ran_ue_ngap_id"] = vdata
+            res["ran_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
         elif iid == C.id_AMF_UE_NGAP_ID.get_val():
-            res["amf_ue_ngap_id"] = vdata
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
         elif iid == C.id_PDUSessionResourceToBeSwitchedDLList.get_val():
             sessions = []
             for item in vdata:
@@ -2041,9 +2041,14 @@ def decode_path_switch_request(raw_bytes: bytes) -> Dict[str, Any]:
                 target_dl_ip = ""
                 target_dl_teid = b""
                 if trans_raw:
-                    transfer = NGAP.NGAP_IEs.PathSwitchRequestTransfer
-                    transfer.from_aper(trans_raw)
-                    tval = transfer.get_val()
+                    if isinstance(trans_raw, tuple) and len(trans_raw) == 2:
+                        tval = trans_raw[1]
+                    elif isinstance(trans_raw, (bytes, bytearray)):
+                        transfer = NGAP.NGAP_IEs.PathSwitchRequestTransfer
+                        transfer.from_aper(trans_raw)
+                        tval = transfer.get_val()
+                    else:
+                        tval = {}
                     tnl = tval.get("dL-NGU-UP-TNLInformation", (None, {}))[1]
                     t_addr = tnl.get("transportLayerAddress", (0, 32))[0]
                     target_dl_ip = socket.inet_ntoa(t_addr.to_bytes(4, "big"))
@@ -2180,9 +2185,14 @@ def decode_path_switch_request_ack(raw_bytes: bytes) -> Dict[str, Any]:
                 upf_ip = ""
                 upf_teid = b""
                 if trans_raw:
-                    transfer = NGAP.NGAP_IEs.PathSwitchRequestAcknowledgeTransfer
-                    transfer.from_aper(trans_raw)
-                    tval = transfer.get_val()
+                    if isinstance(trans_raw, tuple) and len(trans_raw) == 2:
+                        tval = trans_raw[1]
+                    elif isinstance(trans_raw, (bytes, bytearray)):
+                        transfer = NGAP.NGAP_IEs.PathSwitchRequestAcknowledgeTransfer
+                        transfer.from_aper(trans_raw)
+                        tval = transfer.get_val()
+                    else:
+                        tval = {}
                     tnl = tval.get("uL-NGU-UP-TNLInformation", (None, {}))[1]
                     t_addr = tnl.get("transportLayerAddress", (0, 32))[0]
                     upf_ip = socket.inet_ntoa(t_addr.to_bytes(4, "big"))

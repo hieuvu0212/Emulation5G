@@ -1518,8 +1518,8 @@ def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
     """Decode UL-DCCH-Message UPER bytes containing MeasurementReport (TS 38.331 §6.2.2)."""
     if not isinstance(raw_bytes, (bytes, bytearray)):
         raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
-    if len(raw_bytes) > 65536:
-        raise ValueError(f"UL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
+    if len(raw_bytes) > 8192:
+        raise ValueError(f"UL-DCCH MeasurementReport PDU size exceeds maximum limit: {len(raw_bytes)}")
 
     with _ASN1_LOCK:
         NR.UL_DCCH_Message.from_uper(raw_bytes)
