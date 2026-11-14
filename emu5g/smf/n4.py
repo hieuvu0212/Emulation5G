@@ -291,6 +291,8 @@ class SmfN4Client:
         ue_ip: str = "10.45.0.2",
         dnn: str = "internet",
         qfi: int = 1,
+        dl_mbps: int = 100,
+        ul_mbps: int = 100,
     ) -> Dict[str, Any]:
         """Perform PFCP Session Establishment procedure (TS 29.244 §7.5.2)."""
         if not self.associated:
@@ -351,7 +353,7 @@ class SmfN4Client:
                 "qer_id": 1,
                 "ul_gate": 0,
                 "dl_gate": 0,
-                "mbr": (100_000_000, 100_000_000),
+                "mbr": (ul_mbps * 1_000_000, dl_mbps * 1_000_000),
                 "qfi": qfi,
             }
         ]
@@ -469,6 +471,35 @@ class SmfN4Client:
             gnb_teid_dl,
         )
         return {"cp_seid": cp_seid, "up_seid": up_seid, "gnb_teid_dl": gnb_teid_dl}
+
+    async def modify_session_qer(
+        self,
+        cp_seid: int,
+        up_seid: int,
+        dl_mbps: int = 200,
+        ul_mbps: int = 100,
+        qer_id: int = 1,
+    ) -> Dict[str, Any]:
+        """Send PFCP Session Modification Request to update QER MBR on UPF."""
+        update_qer = {
+            "qer_id": qer_id,
+            "mbr": (ul_mbps * 1_000_000, dl_mbps * 1_000_000),
+        }
+
+        def _build(seq: int) -> bytes:
+            return encode_session_modification_request(
+                seq_num=seq,
+                seid=up_seid,
+                node_id=self.node_id,
+                update_qer_list=[update_qer],
+            )
+
+        resp_msg = await self._send_with_retry(_build, "PFCP Session Modification Request (QER)")
+        hdr = get_header_info(resp_msg)
+        if hdr["msg_type"] != PFCP_SESSION_MODIFICATION_RESP:
+            raise RuntimeError(f"Unexpected PFCP response type: {hdr['msg_type']}")
+
+        return {"cp_seid": cp_seid, "up_seid": up_seid, "dl_mbps": dl_mbps, "ul_mbps": ul_mbps}
 
     async def delete_session(
         self,

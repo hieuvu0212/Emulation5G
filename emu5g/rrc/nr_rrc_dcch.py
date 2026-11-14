@@ -616,6 +616,7 @@ def encode_rrc_reconfiguration(
     drb_id: Optional[int] = None,
     pdu_session_id: Optional[int] = None,
     qfi_list: Optional[List[int]] = None,
+    drb_to_release_list: Optional[List[int]] = None,
 ) -> bytes:
     """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
     
@@ -626,6 +627,7 @@ def encode_rrc_reconfiguration(
         drb_id: DRB identity to add/modify (e.g. 1 for DRB1).
         pdu_session_id: PDU session ID associated with SDAP config (default 1).
         qfi_list: Mapped QoS flows for SDAP config (default [1]).
+        drb_to_release_list: List of DRB identities to release (e.g. [1]).
     """
     if tx_id < 0 or tx_id > 3:
         raise ValueError(f"tx_id must be in range 0..3, got {tx_id}")
@@ -636,6 +638,8 @@ def encode_rrc_reconfiguration(
     rbc: Dict[str, Any] = {}
     if srb_id:
         rbc["srb-ToAddModList"] = [{"srb-Identity": srb_id}]
+    if drb_to_release_list:
+        rbc["drb-ToReleaseList"] = drb_to_release_list
     if drb_id:
         rbc["drb-ToAddModList"] = [
             {
@@ -714,6 +718,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
 
     srbs = []
     drbs = []
+    drbs_to_release = []
     sdap_configs = []
     nas_list = []
     if crit and crit[0] == "rrcReconfiguration":
@@ -727,6 +732,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
                 cn_assoc = item.get("cnAssociation", ())
                 if cn_assoc and cn_assoc[0] == "sdap-Config":
                     sdap_configs.append(cn_assoc[1])
+            drbs_to_release = list(rbc.get("drb-ToReleaseList", []))
         if "nonCriticalExtension" in crit_dict:
             nce = crit_dict["nonCriticalExtension"]
             nas_list = nce.get("dedicatedNAS-MessageList", [])
@@ -736,6 +742,7 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
         "tx_id": tx_id,
         "srb_ids": srbs,
         "drb_ids": drbs,
+        "drb_to_release_list": drbs_to_release,
         "sdap_configs": sdap_configs,
         "dedicated_nas_list": nas_list,
     }

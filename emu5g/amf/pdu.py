@@ -24,8 +24,12 @@ from emu5g.nas.fgsm import (
     decode_ul_nas_transport,
 )
 from emu5g.ngap.codec import (
+    decode_pdu_session_resource_modify_response,
+    decode_pdu_session_resource_release_response,
     decode_pdu_session_resource_setup_response,
     encode_downlink_nas_transport,
+    encode_pdu_session_resource_modify_request,
+    encode_pdu_session_resource_release_command,
     encode_pdu_session_resource_setup_request,
 )
 
@@ -184,7 +188,7 @@ class AmfPduController:
             protected_nas = dl_nas_pdu
 
         if n2_transfer is not None:
-            # Send NGAP PDUSessionResourceSetupRequest to gNodeB
+            # Send NGAP message to gNodeB based on 5GSM message type
             gnb_id = getattr(ctx, "gnb_id", 1) or 1
             writer = self.n2_server.gnb_sessions.get(gnb_id)
             if not writer and self.n2_server.active_connections:
@@ -194,21 +198,44 @@ class AmfPduController:
                 logger.warning(f"AMF: No active gNB connection for gnb_id={gnb_id}")
                 return False
 
-            pdu = encode_pdu_session_resource_setup_request(
-                amf_ue_ngap_id=ctx.amf_ue_ngap_id,
-                ran_ue_ngap_id=ctx.ran_ue_ngap_id,
-                pdu_session_id=pdu_session_id,
-                nas_pdu=protected_nas,
-                transfer_bytes=n2_transfer,
-                sst=1,
-            )
             peername = writer.get_extra_info("peername") if hasattr(writer, "get_extra_info") else None
             dst_ip = peername[0] if peername else "127.0.0.2"
+
+            sm_type = n1_msg[3] if len(n1_msg) >= 4 else 0
+            if sm_type == 0xCB:  # Modification Command
+                pdu = encode_pdu_session_resource_modify_request(
+                    amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                    ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                    pdu_session_id=pdu_session_id,
+                    transfer_bytes=n2_transfer,
+                    nas_pdu=protected_nas,
+                )
+                pdu_name = "PDUSessionResourceModifyRequest"
+            elif sm_type == 0xD3:  # Release Command
+                pdu = encode_pdu_session_resource_release_command(
+                    amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                    ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                    pdu_session_id=pdu_session_id,
+                    transfer_bytes=n2_transfer,
+                    nas_pdu=protected_nas,
+                )
+                pdu_name = "PDUSessionResourceReleaseCommand"
+            else:  # Establishment Accept
+                pdu = encode_pdu_session_resource_setup_request(
+                    amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                    ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                    pdu_session_id=pdu_session_id,
+                    nas_pdu=protected_nas,
+                    transfer_bytes=n2_transfer,
+                    sst=1,
+                )
+                pdu_name = "PDUSessionResourceSetupRequest"
+
             await self.n2_server._send_pdu(
-                writer, pdu, dst_ip, "PDUSessionResourceSetupRequest", gnb_id=gnb_id
+                writer, pdu, dst_ip, pdu_name, gnb_id=gnb_id
             )
             logger.info(
-                f"AMF: Sent NGAP PDUSessionResourceSetupRequest to gNB for AMF-UE-ID={ctx.amf_ue_ngap_id}, PDU-ID={pdu_session_id}"
+                f"AMF: Sent NGAP {pdu_name} to gNB for AMF-UE-ID={ctx.amf_ue_ngap_id}, PDU-ID={pdu_session_id}"
             )
         else:
             # If no N2 transfer (e.g. Reject), send via DownlinkNASTransport

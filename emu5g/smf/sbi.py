@@ -9,7 +9,7 @@ Manages PDU Session contexts:
 import asyncio
 import json
 import logging
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 import uuid
 
 import aiohttp
@@ -20,13 +20,20 @@ from emu5g.common.sbi import make_problem_details
 from emu5g.common.trace import make_trace_event
 from emu5g.nas.fgsm import (
     CAUSE_INSUFFICIENT_RESOURCES,
+    CAUSE_INVALID_PDU_SESSION_IDENTITY,
     CAUSE_MISSING_OR_UNKNOWN_DNN,
+    CAUSE_REGULAR_DEACTIVATION,
     build_pdu_session_establishment_accept,
     build_pdu_session_establishment_reject,
+    build_pdu_session_modification_command,
+    build_pdu_session_release_command,
+    build_pdu_session_release_reject,
     decode_pdu_session_establishment_request,
 )
 from emu5g.ngap.codec import (
     decode_pdu_session_resource_setup_response_transfer,
+    encode_pdu_session_resource_modify_request_transfer,
+    encode_pdu_session_resource_release_command_transfer,
     encode_pdu_session_resource_setup_request_transfer,
 )
 from emu5g.pcf.policy import make_sm_policy_decision
@@ -73,6 +80,10 @@ class SmfServer:
         self.supported_s_nssais: Set[int] = {1}
         self.sessions: Dict[str, SmSessionContext] = {}
 
+        self.t3591_timers: Dict[Tuple[str, int], Any] = {}
+        self.t3592_timers: Dict[Tuple[str, int], Any] = {}
+        self.t3592_retrans_count: Dict[Tuple[str, int], int] = {}
+
         self.app = web.Application()
         self.runner: Optional[web.AppRunner] = None
         self.site: Optional[web.TCPSite] = None
@@ -81,6 +92,186 @@ class SmfServer:
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts", self._handle_create_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify", self._handle_modify_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/release", self._handle_release_sm_context)
+
+    def find_session(self, supi: str, pdu_session_id: int) -> Optional[SmSessionContext]:
+        """Find session context matching supi and pdu_session_id."""
+        for s in self.sessions.values():
+            if getattr(s, "supi", None) == supi and getattr(s, "pdu_session_id", None) == pdu_session_id:
+                return s
+        return None
+
+    async def initiate_modification(
+        self,
+        supi: str,
+        pdu_session_id: int,
+        dl_mbps: int = 200,
+        ul_mbps: int = 100,
+    ) -> bool:
+        """SMF-initiated PDU Session Modification (TS 23.502 §4.3.3.2)."""
+        session = self.find_session(supi, pdu_session_id)
+        if not session:
+            logger.warning("SMF: Cannot modify non-existent session SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
+            return False
+
+        session.pending_dl_mbps = dl_mbps
+        session.pending_ul_mbps = ul_mbps
+
+        mod_cmd = build_pdu_session_modification_command(
+            pdu_session_id=pdu_session_id,
+            pti=1,
+            dl_mbps=dl_mbps,
+            ul_mbps=ul_mbps,
+            qfi=1,
+        )
+
+        n2_transfer = encode_pdu_session_resource_modify_request_transfer(
+            dl_mbps=dl_mbps,
+            ul_mbps=ul_mbps,
+        )
+
+        def _on_t3591_timeout():
+            logger.warning("SMF: T3591 expired for SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
+
+        if self.clock and hasattr(self.clock, "call_at"):
+            self.t3591_timers[(supi, pdu_session_id)] = self.clock.call_at(
+                self._now_ms() + 5000, _on_t3591_timeout
+            )
+
+        return await self._send_n1_n2_transfer(
+            supi=supi,
+            pdu_session_id=pdu_session_id,
+            n1_msg=mod_cmd,
+            n2_transfer=n2_transfer,
+        )
+
+    async def handle_pdu_session_modification_complete(
+        self,
+        supi: str,
+        pdu_session_id: int,
+    ) -> bool:
+        """Handle PDU Session Modification Complete from UE, update UPF QER."""
+        timer = self.t3591_timers.pop((supi, pdu_session_id), None)
+        if timer and hasattr(timer, "cancel"):
+            timer.cancel()
+
+        session = self.find_session(supi, pdu_session_id)
+        if not session:
+            return False
+
+        if hasattr(session, "pending_dl_mbps"):
+            session.dl_mbps = session.pending_dl_mbps
+            session.ul_mbps = session.pending_ul_mbps
+
+        if self.n4_client and session.cp_seid and session.up_seid:
+            try:
+                await self.n4_client.modify_session_qer(
+                    cp_seid=session.cp_seid,
+                    up_seid=session.up_seid,
+                    dl_mbps=session.dl_mbps,
+                    ul_mbps=session.ul_mbps,
+                )
+            except Exception as e:
+                logger.warning("SMF failed to update UPF QER on modification: %s", e)
+
+        session.state = "ACTIVE"
+        logger.info("SMF: PDU Session modified successfully for SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
+        return True
+
+    async def handle_ue_pdu_session_release_request(
+        self,
+        supi: str,
+        pdu_session_id: int,
+        cause: int = CAUSE_REGULAR_DEACTIVATION,
+    ) -> bool:
+        """Handle UE-initiated PDU Session Release (TS 23.502 §4.3.4.2)."""
+        session = self.find_session(supi, pdu_session_id)
+        if not session or getattr(session, "supi", None) != supi:
+            logger.warning("SMF: Release requested for unknown PDU Session ID %d -> Reject #43", pdu_session_id)
+            rej_nas = build_pdu_session_release_reject(
+                pdu_session_id=pdu_session_id,
+                pti=1,
+                cause=CAUSE_INVALID_PDU_SESSION_IDENTITY,
+            )
+            await self._send_n1_n2_transfer(
+                supi=supi,
+                pdu_session_id=pdu_session_id,
+                n1_msg=rej_nas,
+                n2_transfer=None,
+            )
+            return False
+
+        # Step 1: PFCP Session Deletion on UPF (TS 23.502 §4.3.4.2 step 3)
+        if self.n4_client and session.cp_seid and session.up_seid:
+            try:
+                await self.n4_client.delete_session(session.cp_seid, session.up_seid)
+            except Exception as e:
+                logger.warning("SMF failed to delete PFCP session on UPF: %s", e)
+
+        # Step 2: N1 Release Command + N2 PDUSessionResourceReleaseCommandTransfer (TS 23.502 §4.3.4.2 step 4)
+        rel_cmd = build_pdu_session_release_command(
+            pdu_session_id=pdu_session_id,
+            pti=1,
+            cause=cause,
+        )
+        n2_transfer = encode_pdu_session_resource_release_command_transfer()
+
+        # Step 3: Start T3592 (5000 ms) with up to 4 retransmissions (TS 24.501 §10.3)
+        self.t3592_retrans_count[(supi, pdu_session_id)] = 0
+
+        async def _retrans_t3592():
+            count = self.t3592_retrans_count.get((supi, pdu_session_id), 0)
+            if count < 4:
+                self.t3592_retrans_count[(supi, pdu_session_id)] = count + 1
+                logger.info("SMF: Retransmitting Release Command (attempt %d/4)", count + 1)
+                await self._send_n1_n2_transfer(supi, pdu_session_id, rel_cmd, n2_transfer)
+                if self.clock and hasattr(self.clock, "call_at"):
+                    self.t3592_timers[(supi, pdu_session_id)] = self.clock.call_at(
+                        self._now_ms() + 5000, lambda: asyncio.create_task(_retrans_t3592())
+                    )
+            else:
+                logger.warning("SMF: T3592 expired 4 times, releasing locally")
+                self.handle_pdu_session_release_complete(supi, pdu_session_id)
+
+        if self.clock and hasattr(self.clock, "call_at"):
+            self.t3592_timers[(supi, pdu_session_id)] = self.clock.call_at(
+                self._now_ms() + 5000, lambda: asyncio.create_task(_retrans_t3592())
+            )
+
+        await self._send_n1_n2_transfer(
+            supi=supi,
+            pdu_session_id=pdu_session_id,
+            n1_msg=rel_cmd,
+            n2_transfer=n2_transfer,
+        )
+        return True
+
+    def handle_pdu_session_release_complete(
+        self,
+        supi: str,
+        pdu_session_id: int,
+    ) -> bool:
+        """Handle PDU Session Release Complete from UE, release IP and remove context."""
+        timer = self.t3592_timers.pop((supi, pdu_session_id), None)
+        if timer and hasattr(timer, "cancel"):
+            timer.cancel()
+        self.t3592_retrans_count.pop((supi, pdu_session_id), None)
+
+        session = self.find_session(supi, pdu_session_id)
+        if not session:
+            return False
+
+        # Release IP back to pool
+        if session.ue_ip:
+            self.ip_pool.release(session.ue_ip)
+
+        session.state = "RELEASED"
+        # Remove from active sessions
+        for ref, s in list(self.sessions.items()):
+            if s is session:
+                del self.sessions[ref]
+
+        logger.info("SMF: PDU Session released completely for SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
+        return True
 
     async def _get_http_client(self) -> aiohttp.ClientSession:
         if self._http_client is None or self._http_client.closed:

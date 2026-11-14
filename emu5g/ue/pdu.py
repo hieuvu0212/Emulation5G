@@ -15,10 +15,16 @@ import uuid
 from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
 from emu5g.nas.fgsm import (
     build_pdu_session_establishment_request,
+    build_pdu_session_modification_complete,
+    build_pdu_session_release_complete,
+    build_pdu_session_release_request,
     build_ul_nas_transport,
     decode_dl_nas_transport,
     decode_pdu_session_establishment_accept,
     decode_pdu_session_establishment_reject,
+    decode_pdu_session_modification_command,
+    decode_pdu_session_release_command,
+    decode_pdu_session_release_reject,
 )
 from emu5g.protocols.pdcp import PdcpEntity
 from emu5g.protocols.sdap import SdapEntity
@@ -106,6 +112,44 @@ class UePduManager:
         )
         return protected_nas
 
+    def initiate_release(
+        self,
+        pdu_session_id: int = 1,
+        cause: int = 36,
+        pti: int = 1,
+    ) -> bytes:
+        """Initiate UE-requested PDU Session Release (TS 24.501 §6.4.3 / §8.3.12)."""
+        session = self.sessions.get(pdu_session_id)
+        dnn = session.dnn if session else "internet"
+        s_nssai = session.s_nssai if session else 1
+
+        rel_req = build_pdu_session_release_request(
+            pdu_session_id=pdu_session_id,
+            pti=pti,
+            cause=cause,
+        )
+
+        ul_nas = build_ul_nas_transport(
+            pdu_session_id=pdu_session_id,
+            payload_container=rel_req,
+            request_type=1,
+            dnn=dnn,
+            s_nssai=s_nssai,
+        )
+
+        protected_nas = self.ue_nas.send_protected_ul_nas(
+            plain_pdu=ul_nas,
+            sec_hdr_type=2,
+        )
+
+        if self.ue_rrc:
+            self.ue_rrc.send_ul_information_transfer(protected_nas)
+
+        logger.info(
+            f"UE: Initiated PDU Session Release for ID={pdu_session_id}, cause={cause}"
+        )
+        return protected_nas
+
     def handle_dl_nas_sm(self, raw_nas_bytes: bytes) -> Optional[UePduSession]:
         """Handle incoming DL NAS Transport message carrying 5GSM Accept or Reject."""
         try:
@@ -151,6 +195,66 @@ class UePduManager:
                 )
             except Exception as e:
                 logger.warning(f"UE: Failed to decode PDU Session Establishment Reject: {e}")
+
+        # PDU Session Modification Command (0xCB)
+        elif msg_type == 0xCB:
+            try:
+                mod_cmd = decode_pdu_session_modification_command(sm_pdu)
+                session.session_ambr = mod_cmd.get("session_ambr")
+                session.state = "ACTIVE"
+                logger.info(
+                    f"UE: PDU Session {pdu_session_id} modified QoS: {session.session_ambr}"
+                )
+                pti = mod_cmd.get("pti", 1)
+                cpl_pdu = build_pdu_session_modification_complete(pdu_session_id=pdu_session_id, pti=pti)
+                ul_nas = build_ul_nas_transport(
+                    pdu_session_id=pdu_session_id,
+                    payload_container=cpl_pdu,
+                    dnn=session.dnn,
+                    s_nssai=session.s_nssai,
+                )
+                prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
+                if self.ue_rrc:
+                    self.ue_rrc.send_ul_information_transfer(prot_nas)
+            except Exception as e:
+                logger.warning(f"UE: Failed to process PDU Session Modification Command: {e}")
+
+        # PDU Session Release Command (0xD3)
+        elif msg_type == 0xD3:
+            try:
+                rel_cmd = decode_pdu_session_release_command(sm_pdu)
+                session.state = "RELEASED"
+                session.drb_id = None
+                session.pdcp_entity = None
+                session.sdap_entity = None
+                logger.info(
+                    f"UE: PDU Session {pdu_session_id} released! Cause: {rel_cmd.get('cause')}"
+                )
+                pti = rel_cmd.get("pti", 1)
+                cpl_pdu = build_pdu_session_release_complete(pdu_session_id=pdu_session_id, pti=pti)
+                ul_nas = build_ul_nas_transport(
+                    pdu_session_id=pdu_session_id,
+                    payload_container=cpl_pdu,
+                    dnn=session.dnn,
+                    s_nssai=session.s_nssai,
+                )
+                prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
+                if self.ue_rrc:
+                    self.ue_rrc.send_ul_information_transfer(prot_nas)
+            except Exception as e:
+                logger.warning(f"UE: Failed to process PDU Session Release Command: {e}")
+
+        # PDU Session Release Reject (0xD2)
+        elif msg_type == 0xD2:
+            try:
+                rej = decode_pdu_session_release_reject(sm_pdu)
+                session.state = "RELEASE_REJECTED"
+                session.last_reject_cause = rej.get("cause")
+                logger.warning(
+                    f"UE: PDU Session {pdu_session_id} release rejected with cause: {session.last_reject_cause}"
+                )
+            except Exception as e:
+                logger.warning(f"UE: Failed to decode PDU Session Release Reject: {e}")
 
         return session
 

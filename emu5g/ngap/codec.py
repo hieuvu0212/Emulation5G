@@ -1233,3 +1233,430 @@ def decode_pdu_session_resource_setup_response(raw_bytes: bytes) -> Dict[str, An
         "ran_ue_ngap_id": ran_id,
         "sessions": sessions,
     }
+
+
+
+def encode_pdu_session_resource_release_command_transfer(
+    cause: str = "unspecified",
+) -> bytes:
+    """Encode PDUSessionResourceReleaseCommandTransfer APER bytes."""
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceReleaseCommandTransfer
+        transfer.set_val({"cause": ("radioNetwork", cause)})
+        return transfer.to_aper()
+
+
+def encode_pdu_session_resource_release_response_transfer() -> bytes:
+    """Encode PDUSessionResourceReleaseResponseTransfer APER bytes."""
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceReleaseResponseTransfer
+        transfer.set_val({})
+        return transfer.to_aper()
+
+
+def encode_pdu_session_resource_release_command(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: Optional[bytes] = None,
+    nas_pdu: Optional[bytes] = None,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceReleaseCommand APER bytes (TS 38.413 §9.2.1.3)."""
+    if transfer_bytes is None:
+        transfer_bytes = encode_pdu_session_resource_release_command_transfer()
+
+    item: Dict[str, Any] = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceReleaseCommandTransfer": transfer_bytes,
+    }
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceToReleaseListRelCmd.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionResourceToReleaseListRelCmd", [item]),
+        },
+    ]
+    if nas_pdu:
+        protocol_ies.append({
+            "id": C.id_NAS_PDU.get_val(),
+            "criticality": "ignore",
+            "value": ("NAS-PDU", nas_pdu),
+        })
+
+    pdu_dict = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_PDUSessionResourceRelease.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceReleaseCommand",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_release_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceReleaseCommand APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "initiatingMessage":
+        raise ValueError(f"Expected initiatingMessage, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    nas_pdu = None
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_NAS_PDU.get_val():
+            nas_pdu = vdata
+        elif iid == C.id_PDUSessionResourceToReleaseListRelCmd.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceReleaseCommandTransfer"),
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "nas_pdu": nas_pdu,
+        "sessions": sessions,
+    }
+
+
+def encode_pdu_session_resource_release_response(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: Optional[bytes] = None,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceReleaseResponse APER bytes (TS 38.413 §9.2.1.4)."""
+    if transfer_bytes is None:
+        transfer_bytes = encode_pdu_session_resource_release_response_transfer()
+
+    item = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceReleaseResponseTransfer": transfer_bytes,
+    }
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceReleasedListRelRes.get_val(),
+            "criticality": "ignore",
+            "value": ("PDUSessionResourceReleasedListRelRes", [item]),
+        },
+    ]
+
+    pdu_dict = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_PDUSessionResourceRelease.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceReleaseResponse",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_release_response(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceReleaseResponse APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "successfulOutcome":
+        raise ValueError(f"Expected successfulOutcome, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_PDUSessionResourceReleasedListRelRes.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceReleaseResponseTransfer"),
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "sessions": sessions,
+    }
+
+
+def encode_pdu_session_resource_modify_request_transfer(
+    dl_mbps: int = 200,
+    ul_mbps: int = 100,
+) -> bytes:
+    """Encode PDUSessionResourceModifyRequestTransfer APER bytes."""
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyRequestTransfer
+        transfer.set_val({
+            "protocolIEs": [
+                {
+                    "id": 130,  # id_PDUSessionAggregateMaximumBitRate
+                    "criticality": "reject",
+                    "value": (
+                        "PDUSessionAggregateMaximumBitRate",
+                        {
+                            "pDUSessionAggregateMaximumBitRateDL": dl_mbps * 1_000_000,
+                            "pDUSessionAggregateMaximumBitRateUL": ul_mbps * 1_000_000,
+                        },
+                    ),
+                }
+            ]
+        })
+        return transfer.to_aper()
+
+
+def encode_pdu_session_resource_modify_response_transfer() -> bytes:
+    """Encode PDUSessionResourceModifyResponseTransfer APER bytes."""
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyResponseTransfer
+        transfer.set_val({})
+        return transfer.to_aper()
+
+
+def encode_pdu_session_resource_modify_request(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: Optional[bytes] = None,
+    nas_pdu: Optional[bytes] = None,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceModifyRequest APER bytes (TS 38.413 §9.2.1.5)."""
+    if transfer_bytes is None:
+        transfer_bytes = encode_pdu_session_resource_modify_request_transfer()
+
+    item: Dict[str, Any] = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceModifyRequestTransfer": transfer_bytes,
+    }
+    if nas_pdu:
+        item["nAS-PDU"] = nas_pdu
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "reject",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceModifyListModReq.get_val(),
+            "criticality": "reject",
+            "value": ("PDUSessionResourceModifyListModReq", [item]),
+        },
+    ]
+
+    pdu_dict = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_PDUSessionResourceModify.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceModifyRequest",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_modify_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceModifyRequest APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "initiatingMessage":
+        raise ValueError(f"Expected initiatingMessage, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_PDUSessionResourceModifyListModReq.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceModifyRequestTransfer"),
+                    "nas_pdu": s.get("nAS-PDU"),
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "sessions": sessions,
+    }
+
+
+def encode_pdu_session_resource_modify_response(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    pdu_session_id: int,
+    transfer_bytes: Optional[bytes] = None,
+) -> bytes:
+    """Encode NGAP PDUSessionResourceModifyResponse APER bytes (TS 38.413 §9.2.1.6)."""
+    if transfer_bytes is None:
+        transfer_bytes = encode_pdu_session_resource_modify_response_transfer()
+
+    item = {
+        "pDUSessionID": pdu_session_id,
+        "pDUSessionResourceModifyResponseTransfer": transfer_bytes,
+    }
+
+    protocol_ies = [
+        {
+            "id": C.id_AMF_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id),
+        },
+        {
+            "id": C.id_RAN_UE_NGAP_ID.get_val(),
+            "criticality": "ignore",
+            "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id),
+        },
+        {
+            "id": C.id_PDUSessionResourceModifyListModRes.get_val(),
+            "criticality": "ignore",
+            "value": ("PDUSessionResourceModifyListModRes", [item]),
+        },
+    ]
+
+    pdu_dict = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_PDUSessionResourceModify.get_val(),
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceModifyResponse",
+                {"protocolIEs": protocol_ies},
+            ),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(pdu_dict)
+        return PDU_DESC.to_aper()
+
+
+def decode_pdu_session_resource_modify_response(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP PDUSessionResourceModifyResponse APER bytes."""
+    with _ASN1_LOCK:
+        PDU_DESC.from_aper(raw_bytes)
+        val = PDU_DESC.get_val()
+
+    msg_type, msg_val = val
+    if msg_type != "successfulOutcome":
+        raise ValueError(f"Expected successfulOutcome, got {msg_type}")
+
+    ies = msg_val["value"][1].get("protocolIEs", [])
+    amf_id = 0
+    ran_id = 0
+    sessions = []
+
+    for item in ies:
+        iid = item.get("id")
+        val_tuple = item.get("value", ())
+        if not val_tuple:
+            continue
+        vname, vdata = val_tuple
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            amf_id = vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            ran_id = vdata
+        elif iid == C.id_PDUSessionResourceModifyListModRes.get_val():
+            for s in vdata:
+                sessions.append({
+                    "pdu_session_id": s.get("pDUSessionID"),
+                    "transfer": s.get("pDUSessionResourceModifyResponseTransfer"),
+                })
+
+    return {
+        "procedure_code": msg_val.get("procedureCode"),
+        "amf_ue_ngap_id": amf_id,
+        "ran_ue_ngap_id": ran_id,
+        "sessions": sessions,
+    }

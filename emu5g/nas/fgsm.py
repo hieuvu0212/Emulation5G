@@ -28,6 +28,15 @@ MSG_TYPE_DL_NAS_TRANSPORT = 0x68  # DL NAS Transport (5GMM)
 MSG_TYPE_PDU_SESSION_ESTAB_REQ = 0xC1  # PDU Session Establishment Request (5GSM)
 MSG_TYPE_PDU_SESSION_ESTAB_ACC = 0xC2  # PDU Session Establishment Accept (5GSM)
 MSG_TYPE_PDU_SESSION_ESTAB_REJ = 0xC3  # PDU Session Establishment Reject (5GSM)
+MSG_TYPE_PDU_SESSION_MODIF_REQ = 0xC9  # PDU Session Modification Request (5GSM)
+MSG_TYPE_PDU_SESSION_MODIF_REJ = 0xCA  # PDU Session Modification Reject (5GSM)
+MSG_TYPE_PDU_SESSION_MODIF_CMD = 0xCB  # PDU Session Modification Command (5GSM)
+MSG_TYPE_PDU_SESSION_MODIF_CPL = 0xCC  # PDU Session Modification Complete (5GSM)
+MSG_TYPE_PDU_SESSION_MODIF_CMD_REJ = 0xCD  # PDU Session Modification Command Reject (5GSM)
+MSG_TYPE_PDU_SESSION_RELEASE_REQ = 0xD1  # PDU Session Release Request (5GSM)
+MSG_TYPE_PDU_SESSION_RELEASE_REJ = 0xD2  # PDU Session Release Reject (5GSM)
+MSG_TYPE_PDU_SESSION_RELEASE_CMD = 0xD3  # PDU Session Release Command (5GSM)
+MSG_TYPE_PDU_SESSION_RELEASE_CPL = 0xD4  # PDU Session Release Complete (5GSM)
 
 # Payload Container Types (TS 24.501 §9.11.3.40)
 PAYLOAD_CONTAINER_N1_SM_INFO = 0x01
@@ -43,6 +52,7 @@ CAUSE_UNKNOWN_PDU_SESSION_TYPE = 28
 CAUSE_USER_AUTHENTICATION_FAILED = 29
 CAUSE_REQUEST_REJECTED_UNSPECIFIED = 31
 CAUSE_SERVICE_OPTION_NOT_SUPPORTED = 32
+CAUSE_REGULAR_DEACTIVATION = 36  # #36
 CAUSE_INVALID_PDU_SESSION_IDENTITY = 43  # #43
 CAUSE_INVALID_PTI_VALUE = 81
 CAUSE_SEMANTIC_ERRORS_IN_PACKET_FILTER = 83
@@ -666,4 +676,222 @@ def decode_dl_nas_transport(raw_bytes: bytes) -> Dict[str, Any]:
         "payload_container": n1_sm_msg,
         "n1_sm_msg": n1_sm_msg,
         "pdu_session_id": pdu_session_id,
+    }
+
+
+def build_pdu_session_modification_command(
+    pdu_session_id: int,
+    pti: int = 1,
+    dl_mbps: int = 200,
+    ul_mbps: int = 100,
+    qfi: int = 1,
+) -> bytes:
+    """Build PDU Session Modification Command (TS 24.501 §8.3.9)."""
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in 1..15, got {pdu_session_id}")
+    buf = bytearray()
+    buf.append(EPD_5GS_SESSION_MGMT)
+    buf.append(pdu_session_id & 0x0F)
+    buf.append(pti & 0xFF)
+    buf.append(MSG_TYPE_PDU_SESSION_MODIF_CMD)
+    # Session-AMBR (IEI 0x2A, TLV)
+    ambr_val = build_session_ambr(dl_mbps=dl_mbps, ul_mbps=ul_mbps)
+    buf.append(IEI_SESSION_AMBR)
+    buf.append(len(ambr_val))
+    buf.extend(ambr_val)
+    # Authorized QoS Rules (IEI 0x7A, TLV-E)
+    buf.append(IEI_AUTHORIZED_QOS_RULES)
+    buf.extend(build_authorized_qos_rules(qfi=qfi))
+    return bytes(buf)
+
+
+def decode_pdu_session_modification_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Modification Command."""
+    if len(raw_bytes) < 4:
+        raise ValueError("PDU Session Modification Command too short")
+    epd = raw_bytes[0]
+    pdu_session_id = raw_bytes[1]
+    pti = raw_bytes[2]
+    msg_type = raw_bytes[3]
+    if epd != EPD_5GS_SESSION_MGMT or msg_type != MSG_TYPE_PDU_SESSION_MODIF_CMD:
+        raise ValueError(f"Invalid header for Modification Command: epd=0x{epd:02X}, type=0x{msg_type:02X}")
+    session_ambr = None
+    idx = 4
+    while idx < len(raw_bytes):
+        iei = raw_bytes[idx]
+        idx += 1
+        if iei == IEI_SESSION_AMBR:
+            length = raw_bytes[idx]
+            idx += 1
+            val_bytes = raw_bytes[idx : idx + length]
+            idx += length
+            if length >= 6:
+                dl_unit = val_bytes[0]
+                dl_val = struct.unpack(">H", val_bytes[1:3])[0]
+                ul_unit = val_bytes[3]
+                ul_val = struct.unpack(">H", val_bytes[4:6])[0]
+                session_ambr = {"dl_unit": dl_unit, "dl_val": dl_val, "ul_unit": ul_unit, "ul_val": ul_val}
+        elif iei == IEI_AUTHORIZED_QOS_RULES:
+            if idx + 2 <= len(raw_bytes):
+                length = struct.unpack(">H", raw_bytes[idx : idx + 2])[0]
+                idx += 2 + length
+        else:
+            if idx < len(raw_bytes):
+                length = raw_bytes[idx]
+                idx += 1 + length
+    return {
+        "pdu_session_id": pdu_session_id,
+        "pti": pti,
+        "msg_type": msg_type,
+        "session_ambr": session_ambr,
+    }
+
+
+def build_pdu_session_modification_complete(
+    pdu_session_id: int,
+    pti: int = 1,
+) -> bytes:
+    """Build PDU Session Modification Complete (TS 24.501 §8.3.10)."""
+    return bytes([
+        EPD_5GS_SESSION_MGMT,
+        pdu_session_id & 0x0F,
+        pti & 0xFF,
+        MSG_TYPE_PDU_SESSION_MODIF_CPL,
+    ])
+
+
+def decode_pdu_session_modification_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Modification Complete."""
+    if len(raw_bytes) < 4:
+        raise ValueError("PDU Session Modification Complete too short")
+    return {
+        "epd": raw_bytes[0],
+        "pdu_session_id": raw_bytes[1],
+        "pti": raw_bytes[2],
+        "msg_type": raw_bytes[3],
+    }
+
+
+def build_pdu_session_release_request(
+    pdu_session_id: int,
+    pti: int = 1,
+    cause: int = CAUSE_REGULAR_DEACTIVATION,
+) -> bytes:
+    """Build PDU Session Release Request (TS 24.501 §8.3.12)."""
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in 1..15, got {pdu_session_id}")
+    buf = bytearray()
+    buf.append(EPD_5GS_SESSION_MGMT)
+    buf.append(pdu_session_id & 0x0F)
+    buf.append(pti & 0xFF)
+    buf.append(MSG_TYPE_PDU_SESSION_RELEASE_REQ)
+    # 5GSM cause (IEI 0x59, TV: 1 octet IEI + 1 octet cause)
+    buf.append(IEI_5GSM_CAUSE)
+    buf.append(cause & 0xFF)
+    return bytes(buf)
+
+
+def decode_pdu_session_release_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Release Request."""
+    if len(raw_bytes) < 4:
+        raise ValueError("PDU Session Release Request too short")
+    epd = raw_bytes[0]
+    pdu_session_id = raw_bytes[1]
+    pti = raw_bytes[2]
+    msg_type = raw_bytes[3]
+    cause = None
+    if len(raw_bytes) >= 6 and raw_bytes[4] == IEI_5GSM_CAUSE:
+        cause = raw_bytes[5]
+    return {
+        "pdu_session_id": pdu_session_id,
+        "pti": pti,
+        "msg_type": msg_type,
+        "cause": cause,
+    }
+
+
+def build_pdu_session_release_command(
+    pdu_session_id: int,
+    pti: int = 1,
+    cause: int = CAUSE_REGULAR_DEACTIVATION,
+) -> bytes:
+    """Build PDU Session Release Command (TS 24.501 §8.3.14)."""
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in 1..15, got {pdu_session_id}")
+    buf = bytearray()
+    buf.append(EPD_5GS_SESSION_MGMT)
+    buf.append(pdu_session_id & 0x0F)
+    buf.append(pti & 0xFF)
+    buf.append(MSG_TYPE_PDU_SESSION_RELEASE_CMD)
+    buf.append(cause & 0xFF)
+    return bytes(buf)
+
+
+def decode_pdu_session_release_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Release Command."""
+    if len(raw_bytes) < 5:
+        raise ValueError("PDU Session Release Command too short")
+    epd = raw_bytes[0]
+    pdu_session_id = raw_bytes[1]
+    pti = raw_bytes[2]
+    msg_type = raw_bytes[3]
+    cause = raw_bytes[4]
+    return {
+        "pdu_session_id": pdu_session_id,
+        "pti": pti,
+        "msg_type": msg_type,
+        "cause": cause,
+    }
+
+
+def build_pdu_session_release_complete(
+    pdu_session_id: int,
+    pti: int = 1,
+) -> bytes:
+    """Build PDU Session Release Complete (TS 24.501 §8.3.15)."""
+    return bytes([
+        EPD_5GS_SESSION_MGMT,
+        pdu_session_id & 0x0F,
+        pti & 0xFF,
+        MSG_TYPE_PDU_SESSION_RELEASE_CPL,
+    ])
+
+
+def decode_pdu_session_release_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Release Complete."""
+    if len(raw_bytes) < 4:
+        raise ValueError("PDU Session Release Complete too short")
+    return {
+        "epd": raw_bytes[0],
+        "pdu_session_id": raw_bytes[1],
+        "pti": raw_bytes[2],
+        "msg_type": raw_bytes[3],
+    }
+
+
+def build_pdu_session_release_reject(
+    pdu_session_id: int,
+    pti: int = 1,
+    cause: int = CAUSE_INVALID_PDU_SESSION_IDENTITY,
+) -> bytes:
+    """Build PDU Session Release Reject (TS 24.501 §8.3.13)."""
+    buf = bytearray()
+    buf.append(EPD_5GS_SESSION_MGMT)
+    buf.append(pdu_session_id & 0x0F)
+    buf.append(pti & 0xFF)
+    buf.append(MSG_TYPE_PDU_SESSION_RELEASE_REJ)
+    buf.append(cause & 0xFF)
+    return bytes(buf)
+
+
+def decode_pdu_session_release_reject(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDU Session Release Reject."""
+    if len(raw_bytes) < 5:
+        raise ValueError("PDU Session Release Reject too short")
+    return {
+        "epd": raw_bytes[0],
+        "pdu_session_id": raw_bytes[1],
+        "pti": raw_bytes[2],
+        "msg_type": raw_bytes[3],
+        "cause": raw_bytes[4],
     }

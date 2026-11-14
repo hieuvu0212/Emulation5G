@@ -14,6 +14,8 @@ import uuid
 from emu5g.common.ids import IdAllocator
 from emu5g.ngap.codec import (
     decode_pdu_session_resource_setup_request_transfer,
+    encode_pdu_session_resource_modify_response,
+    encode_pdu_session_resource_release_response,
     encode_pdu_session_resource_setup_response,
     encode_pdu_session_resource_setup_response_transfer,
 )
@@ -46,6 +48,8 @@ class GnbPduController:
         self.tunnels: Dict[int, Dict[int, Dict[str, Any]]] = {}
         # Pending setups waiting for RRCReconfigurationComplete: c_rnti -> List of pending sessions
         self.pending_setups: Dict[int, List[Dict[str, Any]]] = {}
+        self.pending_modifies: Dict[int, List[Dict[str, Any]]] = {}
+        self.pending_releases: Dict[int, List[Dict[str, Any]]] = {}
 
     def handle_pdu_session_resource_setup_request(
         self,
@@ -119,13 +123,78 @@ class GnbPduController:
                 qfi_list=[1],
             )
 
-    async def handle_rrc_reconfiguration_complete(self, c_rnti: int) -> None:
-        """Handle RRCReconfigurationComplete from UE, send PDUSessionResourceSetupResponse to AMF."""
-        pending = self.pending_setups.pop(c_rnti, [])
-        if not pending:
-            return
+    def handle_pdu_session_resource_modify_request(
+        self,
+        c_rnti: int,
+        ngap_msg: Dict[str, Any],
+    ) -> None:
+        """Process NGAP PDUSessionResourceModifyRequest from AMF."""
+        named_ies = ngap_msg.get("named_ies", {})
+        amf_ue_id = named_ies.get("amf_ue_ngap_id")
+        ran_ue_id = named_ies.get("ran_ue_ngap_id")
+        sessions = named_ies.get("sessions", [])
 
-        for sess in pending:
+        if c_rnti not in self.pending_modifies:
+            self.pending_modifies[c_rnti] = []
+
+        nas_list = []
+        for sess in sessions:
+            pdu_id = sess.get("pdu_session_id", 1)
+            nas_pdu = sess.get("nas_pdu")
+            if nas_pdu:
+                nas_list.append(nas_pdu)
+            self.pending_modifies[c_rnti].append({
+                "pdu_session_id": pdu_id,
+                "amf_ue_id": amf_ue_id,
+                "ran_ue_id": ran_ue_id,
+            })
+
+        if self.rrc_conn:
+            self.rrc_conn.send_rrc_reconfiguration(
+                c_rnti=c_rnti,
+                tx_id=1,
+                srb_id=2,
+                dedicated_nas_list=nas_list,
+            )
+
+    def handle_pdu_session_resource_release_command(
+        self,
+        c_rnti: int,
+        ngap_msg: Dict[str, Any],
+    ) -> None:
+        """Process NGAP PDUSessionResourceReleaseCommand from AMF."""
+        named_ies = ngap_msg.get("named_ies", {})
+        amf_ue_id = named_ies.get("amf_ue_ngap_id")
+        ran_ue_id = named_ies.get("ran_ue_ngap_id")
+        sessions = named_ies.get("sessions", [])
+        nas_pdu = named_ies.get("nas_pdu")
+
+        if c_rnti not in self.pending_releases:
+            self.pending_releases[c_rnti] = []
+
+        nas_list = [nas_pdu] if nas_pdu else []
+        for sess in sessions:
+            pdu_id = sess.get("pdu_session_id", 1)
+            self.pending_releases[c_rnti].append({
+                "pdu_session_id": pdu_id,
+                "amf_ue_id": amf_ue_id,
+                "ran_ue_id": ran_ue_id,
+            })
+
+        if self.rrc_conn:
+            self.rrc_conn.send_rrc_reconfiguration(
+                c_rnti=c_rnti,
+                tx_id=1,
+                srb_id=2,
+                dedicated_nas_list=nas_list,
+                drb_to_release_list=[1],
+            )
+
+    async def handle_rrc_reconfiguration_complete(self, c_rnti: int) -> None:
+        """Handle RRCReconfigurationComplete from UE, send Response to AMF."""
+        # 1. Check pending setups
+        pending_setups = self.pending_setups.pop(c_rnti, [])
+        for sess in pending_setups:
             pdu_id = sess["pdu_session_id"]
             dl_teid = sess["dl_teid"]
             qfi = sess["qfi"]
@@ -149,4 +218,49 @@ class GnbPduController:
                 await self.n2_client._send_pdu(pdu, "PDUSessionResourceSetupResponse")
                 logger.info(
                     f"gNB: Sent NGAP PDUSessionResourceSetupResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}, DL_TEID=0x{dl_teid:08x}"
+                )
+
+        # 2. Check pending modifies
+        pending_modifies = self.pending_modifies.pop(c_rnti, [])
+        for sess in pending_modifies:
+            pdu_id = sess["pdu_session_id"]
+            if self.n2_client:
+                ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
+                amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
+
+                pdu = encode_pdu_session_resource_modify_response(
+                    amf_ue_ngap_id=amf_ue_id,
+                    ran_ue_ngap_id=ran_ue_id,
+                    pdu_session_id=pdu_id,
+                )
+                await self.n2_client._send_pdu(pdu, "PDUSessionResourceModifyResponse")
+                logger.info(
+                    f"gNB: Sent NGAP PDUSessionResourceModifyResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
+                )
+
+        # 3. Check pending releases
+        pending_releases = self.pending_releases.pop(c_rnti, [])
+        for sess in pending_releases:
+            pdu_id = sess["pdu_session_id"]
+            # Release TEID and tunnel resources
+            if c_rnti in self.tunnels and pdu_id in self.tunnels[c_rnti]:
+                tun = self.tunnels[c_rnti].pop(pdu_id)
+                dl_teid = tun.get("dl_teid")
+                if dl_teid:
+                    self.teid_allocator.release(dl_teid)
+            if c_rnti in self.tunnels and not self.tunnels[c_rnti]:
+                self.tunnels.pop(c_rnti, None)
+
+            if self.n2_client:
+                ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
+                amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
+
+                pdu = encode_pdu_session_resource_release_response(
+                    amf_ue_ngap_id=amf_ue_id,
+                    ran_ue_ngap_id=ran_ue_id,
+                    pdu_session_id=pdu_id,
+                )
+                await self.n2_client._send_pdu(pdu, "PDUSessionResourceReleaseResponse")
+                logger.info(
+                    f"gNB: Sent NGAP PDUSessionResourceReleaseResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
                 )
