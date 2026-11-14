@@ -85,7 +85,7 @@ class AmfAuthController:
         ciph_algo: int = NAS_ALG_128_NEA2,
         integ_algo: int = NAS_ALG_128_NIA2,
         allow_nea0: bool = True,
-        sbi_real_timeout_s: Optional[float] = None,
+        sbi_real_timeout_s: float = 30.0,
     ):
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
@@ -185,10 +185,10 @@ class AmfAuthController:
             )
 
             try:
-                if getattr(self, "sbi_real_timeout_s", None) is not None:
-                    timeout_client = aiohttp.ClientTimeout(total=self.sbi_real_timeout_s)
-                else:
-                    timeout_client = aiohttp.ClientTimeout(total=5.0)
+                timeout_val = getattr(self, "sbi_real_timeout_s", 30.0)
+                if timeout_val is None:
+                    timeout_val = 30.0
+                timeout_client = aiohttp.ClientTimeout(total=timeout_val)
 
                 async def _do_post(c=conn, target_url=url, to=timeout_client):
                     async with aiohttp.ClientSession(connector=c) as session:

@@ -111,7 +111,6 @@ class UpfN4Server:
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         recovery_time_stamp: Optional[int] = None,
-        drop_first_n_responses: int = 0,
     ) -> None:
         self.ip = ip
         self.port = port
@@ -119,8 +118,6 @@ class UpfN4Server:
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
-        self.drop_first_n_responses = drop_first_n_responses
-        self._dropped_count = 0
 
         # NTP timestamp of UPF startup
         self.recovery_time_stamp = (
@@ -193,12 +190,7 @@ class UpfN4Server:
             logger.warning("Failed to emit PFCP trace event: %s", exc)
 
     def _send(self, data: bytes, addr: Tuple[str, int], msg_name: str) -> None:
-        """Send datagram to destination address with optional drop simulation for testing."""
-        if self.drop_first_n_responses > 0 and self._dropped_count < self.drop_first_n_responses:
-            self._dropped_count += 1
-            logger.info("Simulating packet drop for %s to %s (drop #%d)", msg_name, addr, self._dropped_count)
-            return
-
+        """Send datagram to destination address."""
         if self.transport and not self.transport.is_closing():
             self.transport.sendto(data, addr)
             self._emit_trace(msg_name, data, addr)

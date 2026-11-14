@@ -68,7 +68,7 @@ class AmfN2Server:
         auto_smc: bool = True,
         auto_ics: bool = True,
         auto_accept: bool = False,
-        sbi_real_timeout_s: Optional[float] = None,
+        sbi_real_timeout_s: float = 30.0,
     ):
         self.ip = ip
         self.port = port
