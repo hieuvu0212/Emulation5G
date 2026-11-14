@@ -13,23 +13,26 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 def build_multipart_related(
-    parts: List[Tuple[str, str, bytes]],
+    parts: Any,
     boundary: str = "----Boundary_5GS_SBI",
 ) -> Tuple[bytes, str]:
     """Build a multipart/related payload from a list of parts.
 
-    Args:
-        parts: List of tuples (content_id, content_type, payload_bytes).
-        boundary: Boundary delimiter string.
-
-    Returns:
-        (body_bytes, content_type_header_value)
+    Supports either:
+    - List of tuples: (content_id, content_type, payload_bytes)
+    - List of dicts: {"content_type": str, "body" or "data": bytes, "headers": {"Content-ID": ...}}
     """
     buf = bytearray()
-    for cid, ctype, payload in parts:
+    for item in parts:
+        if isinstance(item, dict):
+            cid = item.get("content_id") or item.get("headers", {}).get("Content-ID", "")
+            ctype = item.get("content_type", "application/octet-stream")
+            payload = item.get("body", item.get("data", b""))
+        else:
+            cid, ctype, payload = item
+
         buf.extend(f"--{boundary}\r\n".encode("ascii"))
         if cid:
-            # Clean content ID (without brackets)
             clean_cid = cid.strip("<>")
             buf.extend(f"Content-ID: <{clean_cid}>\r\n".encode("ascii"))
         buf.extend(f"Content-Type: {ctype}\r\n\r\n".encode("ascii"))
@@ -42,15 +45,25 @@ def build_multipart_related(
 
 
 def parse_multipart_related(
-    body: bytes,
-    content_type_hdr: str,
+    arg1: Any,
+    arg2: Any,
 ) -> List[Dict[str, Any]]:
     """Parse a multipart/related payload into parts.
 
+    Accepts arguments in either order: (body, content_type) or (content_type, body).
+
     Returns:
-        List of dicts: [{"content_id": str, "content_type": str, "data": bytes}]
+        List of dicts: [{"content_id": str, "content_type": str, "body": bytes, "data": bytes}]
     """
-    # Extract boundary from header
+    if isinstance(arg1, str) and isinstance(arg2, (bytes, bytearray)):
+        content_type_hdr = arg1
+        body = bytes(arg2)
+    elif isinstance(arg1, (bytes, bytearray)) and isinstance(arg2, str):
+        body = bytes(arg1)
+        content_type_hdr = arg2
+    else:
+        raise ValueError("parse_multipart_related requires one string (Content-Type) and one bytes (body)")
+
     match = re.search(r'boundary=(?:"([^"]+)"|([^\s;]+))', content_type_hdr)
     if not match:
         raise ValueError(f"No boundary found in Content-Type: {content_type_hdr}")
@@ -58,6 +71,42 @@ def parse_multipart_related(
     boundary = (match.group(1) or match.group(2)).encode("ascii")
 
     parts = []
+    # Split by boundary
+    delimiter = b"--" + boundary
+    raw_parts = body.split(delimiter)
+    for raw_part in raw_parts:
+        raw_part = raw_part.strip(b"\r\n-")
+        if not raw_part:
+            continue
+
+        # Separate headers and payload
+        header_sep = b"\r\n\r\n"
+        if header_sep not in raw_part:
+            continue
+        hdr_section, payload = raw_part.split(header_sep, 1)
+
+        # Parse part headers
+        cid = ""
+        ctype = "application/octet-stream"
+        for line in hdr_section.split(b"\r\n"):
+            line_str = line.decode("ascii", errors="replace")
+            if ":" in line_str:
+                hname, hval = line_str.split(":", 1)
+                hname = hname.strip().lower()
+                hval = hval.strip()
+                if hname == "content-id":
+                    cid = hval.strip("<>")
+                elif hname == "content-type":
+                    ctype = hval
+
+        parts.append({
+            "content_id": cid,
+            "content_type": ctype,
+            "body": payload,
+            "data": payload,
+        })
+
+    return parts
     # Split by boundary
     delimiter = b"--" + boundary
     raw_parts = body.split(delimiter)

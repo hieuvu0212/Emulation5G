@@ -18,13 +18,15 @@ class IpPool:
         start_ip: str = "10.45.0.2",
         gateway_ip: str = "10.45.0.1",
         max_allocatable: Optional[int] = None,
+        network: Optional[str] = None,
     ) -> None:
-        self.network = ipaddress.IPv4Network(cidr, strict=False)
+        actual_cidr = network or cidr
+        self.network = ipaddress.IPv4Network(actual_cidr, strict=False)
         self.start_ip = ipaddress.IPv4Address(start_ip)
         self.gateway_ip = ipaddress.IPv4Address(gateway_ip)
         self.max_allocatable = max_allocatable
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._allocated: Set[ipaddress.IPv4Address] = set()
         # Reserve gateway and network/broadcast
         self._allocated.add(self.network.network_address)
@@ -33,7 +35,7 @@ class IpPool:
 
         self._next_ip = self.start_ip
 
-    def allocate(self) -> str:
+    def allocate(self, supi: Optional[str] = None) -> str:
         """Allocate a unique unused IPv4 address as a string.
 
         Raises:

@@ -103,7 +103,7 @@ class AmfPduController:
         if self.smf_callback:
             try:
                 res = self.smf_callback(supi, pdu_session_id, dnn, s_nssai, n1_msg)
-                if asyncio.iscoroutine(res):
+                if asyncio.iscoroutine(res) or isinstance(res, asyncio.Future):
                     await res
                 return
             except Exception as e:
@@ -202,7 +202,7 @@ class AmfPduController:
                 transfer_bytes=n2_transfer,
                 sst=1,
             )
-            peername = writer.get_extra_info("peername")
+            peername = writer.get_extra_info("peername") if hasattr(writer, "get_extra_info") else None
             dst_ip = peername[0] if peername else "127.0.0.2"
             await self.n2_server._send_pdu(
                 writer, pdu, dst_ip, "PDUSessionResourceSetupRequest", gnb_id=gnb_id

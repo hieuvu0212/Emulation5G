@@ -293,7 +293,18 @@ class UpfN4Server:
                         if far:
                             action_ie = find_sub_ie(ufar_data, 44)  # IE_APPLY_ACTION
                             if action_ie:
-                                far.apply_action = action_ie["Octet1"].get_val()
+                                oct1 = action_ie["Octet1"]
+                                act_val = 0
+                                if hasattr(oct1, "__getitem__"):
+                                    if oct1["DROP"].get_val():
+                                        act_val |= 1
+                                    if oct1["FORW"].get_val():
+                                        act_val |= 2
+                                    if oct1["BUFF"].get_val():
+                                        act_val |= 4
+                                else:
+                                    act_val = oct1.get_val() if hasattr(oct1, "get_val") else 2
+                                far.apply_action = act_val
                             ufp_ie = find_sub_ie(ufar_data, 11)  # IE_UPDATE_FORWARDING_PARAMETERS
                             if ufp_ie:
                                 dest_if_ie = find_sub_ie(ufp_ie, 42)

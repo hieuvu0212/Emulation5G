@@ -122,15 +122,15 @@ class UePduManager:
             session = UePduSession(pdu_session_id=pdu_session_id)
             self.sessions[pdu_session_id] = session
 
-        if not sm_pdu or len(sm_pdu) < 3:
+        if not sm_pdu or len(sm_pdu) < 4:
             return session
 
-        msg_type = sm_pdu[2]
+        msg_type = sm_pdu[3]
         # PDU Session Establishment Accept (0xC2)
         if msg_type == 0xC2:
             try:
                 acc = decode_pdu_session_establishment_accept(sm_pdu)
-                session.ue_ip = acc.get("pdu_address_ipv4")
+                session.ue_ip = acc.get("ue_ip") or acc.get("pdu_address_ipv4")
                 session.state = "ACTIVE"
                 session.qfi = 1
                 session.session_ambr = acc.get("session_ambr")
@@ -174,7 +174,7 @@ class UePduManager:
         if k_gnb:
             k_up_enc = derive_k_up_enc(k_gnb)
             k_up_int = derive_k_up_int(k_gnb)
-            pdcp.configure_keys(k_enc=k_up_enc, k_int=k_up_int, cipher_algo=2, integ_algo=2)
+            pdcp.set_security(key_int=k_up_int, key_enc=k_up_enc)
         session.pdcp_entity = pdcp
 
         # Setup SDAP entity

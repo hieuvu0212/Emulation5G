@@ -84,29 +84,41 @@ def ntp_to_unix(t: int) -> float:
 
 
 def find_sub_ie(seq: Any, ie_type: int) -> Optional[Any]:
-    """Find the Data part of a sub-IE by IE type inside a sequence of IEs."""
+    """Find the Data part of a sub-IE by IE type inside a sequence or list of IEs."""
     if seq is None:
         return None
     try:
         for elt in seq:
-            if hasattr(elt, "__getitem__") and "Type" in elt._by_name:
-                if elt["Type"].get_val() == ie_type:
-                    return elt["Data"]
+            if isinstance(elt, dict):
+                if elt.get("type") == ie_type:
+                    return elt["data"]
+            elif hasattr(elt, "__getitem__"):
+                try:
+                    if elt["Type"].get_val() == ie_type:
+                        return elt["Data"]
+                except Exception:
+                    pass
     except Exception:
         pass
     return None
 
 
 def find_all_sub_ies(seq: Any, ie_type: int) -> List[Any]:
-    """Find all Data parts of sub-IEs by IE type inside a sequence of IEs."""
+    """Find all Data parts of sub-IEs by IE type inside a sequence or list of IEs."""
     results = []
     if seq is None:
         return results
     try:
         for elt in seq:
-            if hasattr(elt, "__getitem__") and "Type" in elt._by_name:
-                if elt["Type"].get_val() == ie_type:
-                    results.append(elt["Data"])
+            if isinstance(elt, dict):
+                if elt.get("type") == ie_type:
+                    results.append(elt["data"])
+            elif hasattr(elt, "__getitem__"):
+                try:
+                    if elt["Type"].get_val() == ie_type:
+                        results.append(elt["Data"])
+                except Exception:
+                    pass
     except Exception:
         pass
     return results

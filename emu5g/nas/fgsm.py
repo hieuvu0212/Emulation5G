@@ -182,6 +182,9 @@ def build_pdu_session_establishment_request(
     - PDU session type (IEI 0x9-, half octet)
     - SSC mode (IEI 0xA-, half octet)
     """
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
+
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
     buf.append(pdu_session_id & 0xFF)
@@ -274,6 +277,9 @@ def build_pdu_session_establishment_accept(
     - DNN (IEI 0x25, TLV)
     - S-NSSAI (IEI 0x22, TLV)
     """
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
+
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
     buf.append(pdu_session_id & 0xFF)
@@ -406,7 +412,8 @@ def decode_pdu_session_establishment_accept(raw_bytes: bytes) -> Dict[str, Any]:
 def build_pdu_session_establishment_reject(
     pdu_session_id: int = 1,
     pti: int = 1,
-    cause: int = CAUSE_MISSING_OR_UNKNOWN_DNN,
+    cause: Optional[int] = None,
+    cause_value: Optional[int] = None,
 ) -> bytes:
     """Build PDU Session Establishment Reject (TS 24.501 §8.3.3).
 
@@ -417,12 +424,16 @@ def build_pdu_session_establishment_reject(
     - Message Type: 0xC3
     - 5GSM Cause: 1 octet (§9.11.4.2)
     """
+    actual_cause = cause if cause is not None else (cause_value if cause_value is not None else CAUSE_MISSING_OR_UNKNOWN_DNN)
+    if pdu_session_id < 1 or pdu_session_id > 15:
+        raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
+
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
     buf.append(pdu_session_id & 0xFF)
     buf.append(pti & 0xFF)
     buf.append(MSG_TYPE_PDU_SESSION_ESTAB_REJ)
-    buf.append(cause & 0xFF)
+    buf.append(actual_cause & 0xFF)
     return bytes(buf)
 
 
@@ -456,11 +467,13 @@ def decode_pdu_session_establishment_reject(raw_bytes: bytes) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def build_ul_nas_transport(
-    n1_sm_msg: bytes,
+    n1_sm_msg: Optional[bytes] = None,
     pdu_session_id: int = 1,
     request_type: int = REQ_TYPE_INITIAL_REQUEST,
     dnn: Optional[str] = "internet",
     sst: Optional[int] = 1,
+    payload_container: Optional[bytes] = None,
+    s_nssai: Optional[int] = None,
 ) -> bytes:
     """Build UL NAS Transport (TS 24.501 §8.2.10) carrying N1 SM message.
 
@@ -473,6 +486,9 @@ def build_ul_nas_transport(
     - S-NSSAI (IEI 0x22, Type 4, TLV)
     - DNN (IEI 0x25, Type 4, TLV)
     """
+    msg = payload_container if payload_container is not None else (n1_sm_msg or b"")
+    actual_sst = s_nssai if s_nssai is not None else sst
+
     buf = bytearray()
     # 5GMM Header (plain NAS header type 0; outer security wrapper applied by security layer)
     buf.append(EPD_5GS_MOBILITY_MGMT)
@@ -483,8 +499,8 @@ def build_ul_nas_transport(
     buf.append(PAYLOAD_CONTAINER_N1_SM_INFO & 0x0F)
 
     # Payload container (LV, length 2 octets)
-    buf.extend(struct.pack(">H", len(n1_sm_msg)))
-    buf.extend(n1_sm_msg)
+    buf.extend(struct.pack(">H", len(msg)))
+    buf.extend(msg)
 
     # PDU Session ID (IEI 0x12, TV: IEI 1 octet + value 1 octet)
     buf.append(IEI_PDU_SESSION_ID)
@@ -494,10 +510,10 @@ def build_ul_nas_transport(
     buf.append(0x80 | (request_type & 0x07))
 
     # S-NSSAI (IEI 0x22, TLV)
-    if sst is not None:
+    if actual_sst is not None:
         buf.append(IEI_S_NSSAI)
         buf.append(1)  # Length
-        buf.append(sst & 0xFF)
+        buf.append(actual_sst & 0xFF)
 
     # DNN (IEI 0x25, TLV)
     if dnn:
@@ -572,19 +588,23 @@ def decode_ul_nas_transport(raw_bytes: bytes) -> Dict[str, Any]:
         "sec_hdr": sec_hdr,
         "msg_type": msg_type,
         "payload_container_type": payload_container_type,
+        "payload_container": n1_sm_msg,
         "n1_sm_msg": n1_sm_msg,
         "pdu_session_id": pdu_session_id,
         "request_type": request_type,
         "sst": sst,
+        "s_nssai": sst,
         "dnn": dnn,
     }
 
 
 def build_dl_nas_transport(
-    n1_sm_msg: bytes,
+    n1_sm_msg: Optional[bytes] = None,
     pdu_session_id: int = 1,
+    payload_container: Optional[bytes] = None,
 ) -> bytes:
     """Build DL NAS Transport (TS 24.501 §8.2.11) carrying N1 SM message."""
+    msg = payload_container if payload_container is not None else (n1_sm_msg or b"")
     buf = bytearray()
     buf.append(EPD_5GS_MOBILITY_MGMT)
     buf.append(0x00)  # Plain NAS (will be ciphered/integrity protected by NAS security)
@@ -594,8 +614,8 @@ def build_dl_nas_transport(
     buf.append(PAYLOAD_CONTAINER_N1_SM_INFO & 0x0F)
 
     # Payload container (LV, 2 octets length)
-    buf.extend(struct.pack(">H", len(n1_sm_msg)))
-    buf.extend(n1_sm_msg)
+    buf.extend(struct.pack(">H", len(msg)))
+    buf.extend(msg)
 
     # PDU Session ID (IEI 0x12, TV)
     buf.append(IEI_PDU_SESSION_ID)
@@ -643,6 +663,7 @@ def decode_dl_nas_transport(raw_bytes: bytes) -> Dict[str, Any]:
         "sec_hdr": sec_hdr,
         "msg_type": msg_type,
         "payload_container_type": payload_container_type,
+        "payload_container": n1_sm_msg,
         "n1_sm_msg": n1_sm_msg,
         "pdu_session_id": pdu_session_id,
     }
