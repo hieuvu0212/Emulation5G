@@ -220,3 +220,4 @@ class AmfRegistrationController:
                 f"AMF: T3550 expired 5 times for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}; aborting registration procedure"
             )
             ctx.state = "5GMM-DEREGISTERED"
+            ctx.t3550_aborted = True

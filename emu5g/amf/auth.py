@@ -445,6 +445,8 @@ class AmfAuthController:
                     target.t3560_handle = self.clock.call_at(target.t3560_deadline_ms, self._on_t3560_expired)
             else:
                 logger.warning(f"AMF: T3560 expired 5th time for UE {target.supi or target.amf_ue_ngap_id}; aborting")
+                target.t3560_aborted = True
+                target.state = "5GMM-DEREGISTERED"
                 target.smc_pending = False
                 target.last_smc_plain = None
                 if target.pending_nas_sec_ctx is not None:

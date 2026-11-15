@@ -165,7 +165,11 @@ class UeRrcConnController:
         # 5GMM Registration State (Task T1.2)
         self._fgmm_state: str = "5GMM-DEREGISTERED"
         self._t3510_timer_handle: Optional[Any] = None
-        self.t3510_ms: int = 15000  # 15 s per TS 24.501 §10.2
+        self.t3510_ms: int = 15000
+        self.registration_attempt_counter: int = 0
+        self.t3517_ms: int = 15000
+        self._t3517_timer_handle: Optional[Any] = None
+        self.service_request_aborted: bool = False  # 15 s per TS 24.501 §10.2
         self.fiveg_guti: Optional[Dict[str, Any]] = None
 
         # AS Security State (Task T2.4 per TS 38.331 §5.3.4)
@@ -838,13 +842,14 @@ class UeRrcConnController:
         return rrc_pdu
 
     def _on_t3510_expired(self) -> None:
-        """Callback when T3510 expires (TS 24.501 §10.2)."""
-        logger.warning(f"UE {self.ue_id}: T3510 expired (15 s)")
+        """Callback when T3510 expires (TS 24.501 §5.5.1.2.6, §10.2)."""
+        logger.warning(f"UE {self.ue_id}: T3510 expired (attempt {self.registration_attempt_counter}/5)")
         self._t3510_timer_handle = None
+        now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
             ev_exp = make_trace_event(
                 run_id=self.run_id,
-                ts_sim_ms=self.clock.now_ms(),
+                ts_sim_ms=now_ms,
                 src=f"UE#{self.ue_id}",
                 dst=f"AMF",
                 iface="N1",
@@ -852,6 +857,24 @@ class UeRrcConnController:
                 kind="timer",
             )
             self.trace_callback(ev_exp)
+
+        if self.registration_attempt_counter < 5:
+            self.registration_attempt_counter += 1
+            if self.clock:
+                self._t3510_timer_handle = self.clock.call_at(
+                    now_ms + self.t3510_ms,
+                    self._on_t3510_expired,
+                )
+            if self.nas and getattr(self.nas, "last_reg_request_pdu", None):
+                self.send_ul_information_transfer(self.nas.last_reg_request_pdu)
+        else:
+            logger.warning(
+                f"UE {self.ue_id}: T3510 expired 5 times; aborting registration, transition to 5GMM-DEREGISTERED"
+            )
+            self.state = STATE_RRC_IDLE
+            if self.nas:
+                self.nas.state = "5GMM-DEREGISTERED"
+                self.nas.substate = "ATTEMPTING-REGISTRATION"
 
     def send_ul_information_transfer(self, nas_pdu: bytes) -> Optional[bytes]:
         """Transmit ULInformationTransfer over SRB1 (UL-DCCH) carrying dedicated NAS (TS 38.331 §5.3.7.3)."""
@@ -1909,3 +1932,50 @@ class UeRrcConnController:
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
         return rec_bytes
+
+    def _start_t3517(self) -> None:
+        """Start T3517 service request timer (TS 24.501 §5.6.1.5, 15 s)."""
+        self._cancel_t3517()
+        self.service_request_aborted = False
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.clock:
+            self._t3517_timer_handle = self.clock.call_at(
+                now_ms + self.t3517_ms,
+                self._on_t3517_expired,
+            )
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                name="T3517 started",
+                kind="timer",
+            ))
+
+    def _cancel_t3517(self) -> None:
+        """Cancel T3517 service request timer."""
+        if self._t3517_timer_handle is not None and self.clock:
+            try:
+                self.clock.cancel(self._t3517_timer_handle)
+            except Exception:
+                pass
+        self._t3517_timer_handle = None
+
+    def _on_t3517_expired(self) -> None:
+        """Callback when T3517 expires (TS 24.501 §5.6.1.5): abort service request, no retransmission."""
+        self._t3517_timer_handle = None
+        now_ms = self.clock.now_ms() if self.clock else 0
+        logger.warning(f"UE {self.ue_id}: Timer T3517 expired at t={now_ms} ms; aborting service request procedure")
+        self.service_request_aborted = True
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                name="T3517 expired",
+                kind="timer",
+            ))
