@@ -1753,3 +1753,60 @@ Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển t
 - **7. Xong là khi nào:**
   - File `tests/test_t6_1b_registration_reject_causes.py` đạt 4/4 passed.
   - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 422 passed).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T6.2a: Kiểm chứng Chi tiết Bộ đếm Thời gian và Cơ chế Phát lại (Timer Verification & Retransmission FSM)
+
+- **1. Mục tiêu:**
+  - Mô phỏng chính xác hành vi hết hạn timer và cơ chế phát lại theo đúng chuẩn 3GPP TS 24.501:
+    1. Timer $T_{3550}$ (AMF chờ Registration Complete từ UE):
+       - Chu kỳ $6\text{ s}$ SimClock (TS 24.501 §10.2).
+       - Khi hết hạn: AMF phát lại `Registration Accept` và khởi động lại $T_{3550}$.
+       - Phát lại tối đa 4 lần (tổng cộng 5 lần hết hạn $T_{3550}$).
+       - Tại lần hết hạn thứ 5: hủy bỏ thủ tục đăng ký theo TS 24.501 §5.5.1.2.7.
+    2. Timer $T_{3560}$ (AMF chờ Security Mode Complete từ UE):
+       - Chu kỳ $6\text{ s}$ SimClock.
+       - Khi hết hạn: AMF phát lại `Security Mode Command` (SMC) và khởi động lại $T_{3560}$.
+       - Phát lại tối đa 4 lần (tổng cộng 5 lần hết hạn $T_{3560}$).
+       - Tại lần hết hạn thứ 5: hủy bỏ thủ tục NAS Security theo TS 24.501 §5.4.1.5.
+    3. Timer $T_{3510}$ (UE chờ Registration Accept từ AMF):
+       - Chu kỳ $15\text{ s}$ SimClock (TS 24.501 §10.2).
+       - Quản lý qua `registration_attempt_counter`:
+         - Bắt đầu từ 1 khi gửi Registration Request.
+         - Khi $T_{3510}$ hết hạn và `attempt_counter < 5`: phát lại `Registration Request`, đặt lại $T_{3510}$.
+         - Khi đạt 5 lần thử (`attempt_counter == 5`): dừng thử, chuyển về `5GMM-DEREGISTERED.ATTEMPTING-REGISTRATION` theo TS 24.501 §5.5.1.2.6.
+    4. Timer $T_{3512}$ (UE Periodic Registration Timer):
+       - Timer chu kỳ dài ($54\text{ phút}$), khi hết hạn UE gửi NAS `Registration Request (Periodic Updating)`. Không có cơ chế phát lại của riêng $T_{3512}$.
+    5. Timer $T_{3517}$ (UE Service Request Timer):
+       - Chu kỳ $15\text{ s}$ SimClock.
+       - Khi UE gửi `Service Request`: khởi động $T_{3517}$.
+       - Khi hết hạn: hủy bỏ thủ tục Service Request ngay lập tức, không phát lại theo TS 24.501 §5.6.1.5.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/amf/registration.py`:
+    - Đảm bảo $T_{3550}$ phát lại đúng 4 lần và hủy bỏ ở lần thứ 5, đặt `ctx.t3550_aborted = True`.
+  - `emu5g/amf/auth.py`:
+    - Đảm bảo $T_{3560}$ phát lại đúng 4 lần và hủy bỏ ở lần thứ 5, đặt `ctx.t3560_aborted = True`.
+  - `emu5g/ue/rrc_conn.py`:
+    - Bổ sung `registration_attempt_counter` cho $T_{3510}$.
+    - Bổ sung timer $T_{3517}$ (`t3517_ms = 15000`, `_t3517_timer_handle`, `_start_t3517`, `_cancel_t3517`, `_on_t3517_expired`).
+  - `tests/test_t6_2a_timers_retransmission.py`:
+    - 5 ca kiểm thử chi tiết:
+      1. Timer $T_{3550}$: Phát lại đúng 4 lần Registration Accept (chu kỳ 6s) và hủy ở lần 5.
+      2. Timer $T_{3560}$: Phát lại đúng 4 lần Security Mode Command (chu kỳ 6s) và hủy ở lần 5.
+      3. Timer $T_{3510}$: UE phát lại Registration Request tới lần thử thứ 5 thì dừng, chuyển substate `ATTEMPTING-REGISTRATION`.
+      4. Timer $T_{3512}$: Hết hạn kích hoạt gửi Periodic Registration Request, không phát lại độc lập.
+      5. Timer $T_{3517}$: UE gửi Service Request, hết hạn 15s hủy ngay thủ tục, không phát lại.
+
+- **3. Cách code:**
+  - Điều khiển thời gian 100% bằng virtual clock `LocalClock` / `SimClock`, không dùng `time.sleep()`.
+
+- **4. Bẫy bảo mật & Bẫy dữ liệu:**
+  - Timer cancel: Khi nhận được bản tin hoàn tất tương ứng (Complete / Accept), phải hủy timer ngay lập tức để tránh phát lại thừa sau khi phiên đã chuyển trạng thái.
+  - Bộ đếm retransmission phải được reset về 0 khi thủ tục thành công.
+
+- **5. Xong là khi nào:**
+  - File `tests/test_t6_2a_timers_retransmission.py` đạt 5/5 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 427 passed).
