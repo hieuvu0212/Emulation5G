@@ -32,7 +32,6 @@ def run_walking_handover_scenario(
             cell_id="gnb1",
             pci=1,
             band="n41",
-            fc_ghz=2.55,
             pos=(0.0, 0.0),
             tx_power_dbm=46.0,
             cell_type="gnb",
@@ -41,7 +40,6 @@ def run_walking_handover_scenario(
             cell_id="gnb2",
             pci=2,
             band="n41",
-            fc_ghz=2.55,
             pos=(500.0, 0.0),
             tx_power_dbm=46.0,
             cell_type="gnb",
@@ -55,11 +53,11 @@ def run_walking_handover_scenario(
             pos=(50.0, 0.0),
             velocity=(5.0, 0.0),
             waypoints=[(50.0, 0.0), (250.0, 0.0), (450.0, 0.0)],
-            state="RRC_CONNECTED",
-            fgmm_state="5GMM-REGISTERED",
-            serving_cell=1,
-            rsrp_dbm=-75.0,
         )
+        ue.state = "RRC_CONNECTED"
+        ue.fgmm_state = "5GMM-REGISTERED"
+        ue.serving_cell = 1
+        ue.rsrp_dbm = -75.0
         world.ues["ue1"] = ue
 
     samples: List[Dict[str, Any]] = []
