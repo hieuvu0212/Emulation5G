@@ -275,11 +275,15 @@ def test_4_t3510_virtual_timer_lifecycle():
     clock.on_tick(15000)
     assert ue._t3510_timer_handle is not None
 
-    # Advance past 16000 ms (elapsed 15000 ms -> T3510 expires)
+    # Advance past 16000 ms (elapsed 15000 ms -> T3510 expires and restarts attempt 2 per TS 24.501 §5.5.1.2.6)
     clock.on_tick(16100)
-    assert ue._t3510_timer_handle is None
+    assert ue.registration_attempt_counter == 2
     exp_events = [e for e in events if e.get("name") == "T3510 expired"]
     assert len(exp_events) == 1
+
+    # Advance past attempt 5 expiry (t = 76100 ms) -> Aborts registration, timer stops
+    clock.on_tick(76100)
+    assert ue._t3510_timer_handle is None
 
 
 def test_5_defensive_oversized_and_malformed_ul_dcch():
