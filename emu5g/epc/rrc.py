@@ -1,0 +1,553 @@
+"""4G LTE Radio Resource Control (RRC) Codec per 3GPP TS 36.331.
+
+Provides encoding and decoding for:
+- Broadcast Channels:
+  - MIB (MasterInformationBlock on BCCH-BCH)
+  - SIB1 (SystemInformationBlockType1 on BCCH-DL-SCH)
+  - SystemInformation (SIB2, SIB3, SIB6, SIB7 on BCCH-DL-SCH)
+- RRC Connection Establishment:
+  - RRCConnectionRequest (Msg3 on UL-CCCH)
+  - RRCConnectionSetup (Msg4 on DL-CCCH)
+  - RRCConnectionSetupComplete (Msg5 on UL-DCCH carrying dedicatedInfoNAS)
+- Cell Selection Evaluation:
+  - S-criterion calculator per TS 36.304 §5.2.3.2.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+import pycrate_asn1dir.RRCLTE as rrc
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK as _ASN1_LOCK
+
+logger = logging.getLogger(__name__)
+R = rrc.EUTRA_RRC_Definitions
+
+
+def check_s_criterion(
+    q_rxlevmeas_dbm: float,
+    q_rxlevmin_dbm: float = -128.0,
+    p_compensation_db: float = 0.0,
+) -> Tuple[bool, float]:
+    """Calculate LTE Cell Selection S-criterion per 3GPP TS 36.304 §5.2.3.2.
+
+    Formula:
+        Srxlev = Qrxlevmeas - (Qrxlevmin + Qrxlevminoffset) - Pcompensation - Qoffsettemp
+    Simplified standard criterion:
+        Srxlev = Qrxlevmeas - Qrxlevmin - Pcompensation > 0
+
+    Args:
+        q_rxlevmeas_dbm: Measured cell RX level value (RSRP in dBm).
+        q_rxlevmin_dbm: Minimum required RX level in the cell (default -128 dBm).
+        p_compensation_db: max(P_EMAX - P_PowerClass, 0) in dB (default 0.0 dB).
+
+    Returns:
+        (is_suitable, s_rxlev_value)
+    """
+    s_rxlev = q_rxlevmeas_dbm - q_rxlevmin_dbm - p_compensation_db
+    is_suitable = s_rxlev > 0.0
+    return is_suitable, s_rxlev
+
+
+def build_mib(
+    dl_bandwidth: str = "n50",
+    phich_duration: str = "normal",
+    phich_resource: str = "one",
+    sfn: int = 16,
+) -> bytes:
+    """Encode LTE MIB (MasterInformationBlock) on BCCH-BCH per TS 36.331.
+
+    Returns:
+        UPER encoded bytes of BCCH-BCH-Message.
+    """
+    with _ASN1_LOCK:
+        msg = R.BCCH_BCH_Message
+        val = {
+            "message": {
+                "dl-Bandwidth": dl_bandwidth,
+                "phich-Config": {
+                    "phich-Duration": phich_duration,
+                    "phich-Resource": phich_resource,
+                },
+                "systemFrameNumber": (sfn & 0xFF, 8),
+                "schedulingInfoSIB1-BR-r13": 0,
+                "systemInfoUnchanged-BR-r15": False,
+                "partEARFCN-r17": ("spare", (0, 2)),
+                "spare": (0, 1),
+            }
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_mib(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE MIB from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.BCCH_BCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        mib = val.get("message", {})
+        sfn_val, _ = mib.get("systemFrameNumber", (0, 8))
+        return {
+            "dl_bandwidth": mib.get("dl-Bandwidth"),
+            "phich_duration": mib.get("phich-Config", {}).get("phich-Duration"),
+            "phich_resource": mib.get("phich-Config", {}).get("phich-Resource"),
+            "sfn": sfn_val,
+        }
+
+
+def build_sib1(
+    plmn: str = "00101",
+    tac: int = 1,
+    cell_id: int = 1,
+    q_rxlevmin: int = -128,
+    freq_band_indicator: int = 7,
+) -> bytes:
+    """Encode LTE SIB1 (SystemInformationBlockType1) on BCCH-DL-SCH per TS 36.331.
+
+    Args:
+        plmn: PLMN ID string (e.g. "00101" or "001001").
+        tac: 16-bit Tracking Area Code.
+        cell_id: 28-bit Cell Identity.
+        q_rxlevmin: Minimum required RX level in dBm (-140..-44, step 2 dB, encoded as val/2).
+        freq_band_indicator: E-UTRA operating band (1..64).
+
+    Returns:
+        UPER encoded bytes of BCCH-DL-SCH-Message.
+    """
+    mcc_digits = [int(d) for d in plmn[:3]]
+    mnc_digits = [int(d) for d in plmn[3:]]
+
+    # TS 36.331: q-RxLevMin INTEGER (-70..-22), value in dBm = IE value * 2
+    q_rxlevmin_ie = int(q_rxlevmin // 2)
+    q_rxlevmin_ie = max(-70, min(-22, q_rxlevmin_ie))
+
+    with _ASN1_LOCK:
+        msg = R.BCCH_DL_SCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "systemInformationBlockType1",
+                    {
+                        "cellAccessRelatedInfo": {
+                            "plmn-IdentityList": [
+                                {
+                                    "plmn-Identity": {
+                                        "mcc": mcc_digits,
+                                        "mnc": mnc_digits,
+                                    },
+                                    "cellReservedForOperatorUse": "notReserved",
+                                }
+                            ],
+                            "trackingAreaCode": (tac & 0xFFFF, 16),
+                            "cellIdentity": (cell_id & 0x0FFFFFFF, 28),
+                            "cellBarred": "notBarred",
+                            "intraFreqReselection": "allowed",
+                            "csg-Indication": False,
+                        },
+                        "cellSelectionInfo": {
+                            "q-RxLevMin": q_rxlevmin_ie,
+                        },
+                        "freqBandIndicator": freq_band_indicator,
+                        "schedulingInfoList": [
+                            {
+                                "si-Periodicity": "rf16",
+                                "sib-MappingInfo": ["sibType3", "sibType6", "sibType7"],
+                            }
+                        ],
+                        "si-WindowLength": "ms20",
+                        "systemInfoValueTag": 0,
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_sib1(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE SIB1 from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.BCCH_DL_SCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        sib1 = val["message"][1][1]
+        cari = sib1.get("cellAccessRelatedInfo", {})
+        plmn_info = cari.get("plmn-IdentityList", [{}])[0].get("plmn-Identity", {})
+        mcc = "".join(str(d) for d in plmn_info.get("mcc", []))
+        mnc = "".join(str(d) for d in plmn_info.get("mnc", []))
+        tac_val, _ = cari.get("trackingAreaCode", (0, 16))
+        cell_id_val, _ = cari.get("cellIdentity", (0, 28))
+        q_rxlevmin_ie = sib1.get("cellSelectionInfo", {}).get("q-RxLevMin", -64)
+        return {
+            "plmn": f"{mcc}{mnc}",
+            "tac": tac_val,
+            "cell_id": cell_id_val,
+            "q_rxlevmin_dbm": q_rxlevmin_ie * 2,
+            "freq_band_indicator": sib1.get("freqBandIndicator"),
+        }
+
+
+def build_system_information(
+    q_rxlevmin: int = -128,
+) -> bytes:
+    """Encode LTE SystemInformation (SIB2, SIB3, SIB6, SIB7) on BCCH-DL-SCH per TS 36.331.
+
+    Returns:
+        UPER encoded bytes of BCCH-DL-SCH-Message carrying SystemInformation.
+    """
+    q_rxlevmin_ie = int(q_rxlevmin // 2)
+    q_rxlevmin_ie = max(-70, min(-22, q_rxlevmin_ie))
+
+    with _ASN1_LOCK:
+        msg = R.BCCH_DL_SCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "systemInformation",
+                    {
+                        "criticalExtensions": (
+                            "systemInformation-r8",
+                            {
+                                "sib-TypeAndInfo": [
+                                    (
+                                        "sib2",
+                                        {
+                                            "radioResourceConfigCommon": {
+                                                "rach-ConfigCommon": {
+                                                    "preambleInfo": {
+                                                        "numberOfRA-Preambles": "n52"
+                                                    },
+                                                    "powerRampingParameters": {
+                                                        "powerRampingStep": "dB2",
+                                                        "preambleInitialReceivedTargetPower": "dBm-104",
+                                                    },
+                                                    "ra-SupervisionInfo": {
+                                                        "preambleTransMax": "n6",
+                                                        "ra-ResponseWindowSize": "sf10",
+                                                        "mac-ContentionResolutionTimer": "sf48",
+                                                    },
+                                                    "maxHARQ-Msg3Tx": 4,
+                                                },
+                                                "bcch-Config": {
+                                                    "modificationPeriodCoeff": "n2"
+                                                },
+                                                "pcch-Config": {
+                                                    "defaultPagingCycle": "rf128",
+                                                    "nB": "oneT",
+                                                },
+                                                "prach-Config": {
+                                                    "rootSequenceIndex": 22,
+                                                    "prach-ConfigInfo": {
+                                                        "prach-ConfigIndex": 3,
+                                                        "highSpeedFlag": False,
+                                                        "zeroCorrelationZoneConfig": 5,
+                                                        "prach-FreqOffset": 0,
+                                                    },
+                                                },
+                                                "pdsch-ConfigCommon": {
+                                                    "referenceSignalPower": 18,
+                                                    "p-b": 1,
+                                                },
+                                                "pusch-ConfigCommon": {
+                                                    "pusch-ConfigBasic": {
+                                                        "n-SB": 1,
+                                                        "hoppingMode": "interSubFrame",
+                                                        "pusch-HoppingOffset": 4,
+                                                        "enable64QAM": False,
+                                                    },
+                                                    "ul-ReferenceSignalsPUSCH": {
+                                                        "groupHoppingEnabled": False,
+                                                        "groupAssignmentPUSCH": 0,
+                                                        "sequenceHoppingEnabled": False,
+                                                        "cyclicShift": 0,
+                                                    },
+                                                },
+                                                "pucch-ConfigCommon": {
+                                                    "deltaPUCCH-Shift": "ds1",
+                                                    "nRB-CQI": 1,
+                                                    "nCS-AN": 0,
+                                                    "n1PUCCH-AN": 0,
+                                                },
+                                                "soundingRS-UL-ConfigCommon": ("release", 0),
+                                                "uplinkPowerControlCommon": {
+                                                    "p0-NominalPUSCH": -70,
+                                                    "alpha": "al1",
+                                                    "p0-NominalPUCCH": -96,
+                                                    "deltaFList-PUCCH": {
+                                                        "deltaF-PUCCH-Format1": "deltaF0",
+                                                        "deltaF-PUCCH-Format1b": "deltaF1",
+                                                        "deltaF-PUCCH-Format2": "deltaF0",
+                                                        "deltaF-PUCCH-Format2a": "deltaF0",
+                                                        "deltaF-PUCCH-Format2b": "deltaF0",
+                                                    },
+                                                    "deltaPreambleMsg3": 4,
+                                                },
+                                                "ul-CyclicPrefixLength": "len1",
+                                            },
+                                            "ue-TimersAndConstants": {
+                                                "t300": "ms200",
+                                                "t301": "ms200",
+                                                "t310": "ms1000",
+                                                "n310": "n1",
+                                                "t311": "ms1000",
+                                                "n311": "n1",
+                                            },
+                                            "freqInfo": {
+                                                "ul-Bandwidth": "n50",
+                                                "additionalSpectrumEmission": 1,
+                                            },
+                                            "timeAlignmentTimerCommon": "infinity",
+                                        },
+                                    ),
+                                    (
+                                        "sib3",
+                                        {
+                                            "cellReselectionInfoCommon": {
+                                                "q-Hyst": "dB0"
+                                            },
+                                            "cellReselectionServingFreqInfo": {
+                                                "s-NonIntraSearch": 10,
+                                                "threshServingLow": 6,
+                                                "cellReselectionPriority": 7,
+                                            },
+                                            "intraFreqCellReselectionInfo": {
+                                                "q-RxLevMin": q_rxlevmin_ie,
+                                                "s-IntraSearch": 10,
+                                                "presenceAntennaPort1": False,
+                                                "neighCellConfig": (0, 2),
+                                                "t-ReselectionEUTRA": 2,
+                                            },
+                                        },
+                                    ),
+                                    (
+                                        "sib6",
+                                        {
+                                            "t-ReselectionUTRA": 2,
+                                        },
+                                    ),
+                                    (
+                                        "sib7",
+                                        {
+                                            "t-ReselectionGERAN": 2,
+                                        },
+                                    ),
+                                ],
+                            },
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_system_information(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE SystemInformation from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.BCCH_DL_SCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        si = val["message"][1][1]["criticalExtensions"][1]
+        sib_list = si.get("sib-TypeAndInfo", [])
+        contained = [item[0] for item in sib_list]
+        return {
+            "contained_sibs": contained,
+            "sib_count": len(contained),
+        }
+
+
+def build_rrc_connection_request(
+    ue_identity: int = 0x123456789A,
+    establishment_cause: str = "mo-Signalling",
+) -> bytes:
+    """Encode RRCConnectionRequest (Msg3) on UL-CCCH per TS 36.331.
+
+    Args:
+        ue_identity: 40-bit random value.
+        establishment_cause: e.g. 'mo-Signalling', 'emergency', 'highPriorityAccess'.
+
+    Returns:
+        UPER encoded bytes of UL-CCCH-Message.
+    """
+    with _ASN1_LOCK:
+        msg = R.UL_CCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionRequest",
+                    {
+                        "criticalExtensions": (
+                            "rrcConnectionRequest-r8",
+                            {
+                                "ue-Identity": ("randomValue", (ue_identity & 0xFFFFFFFFFF, 40)),
+                                "establishmentCause": establishment_cause,
+                                "spare": (0, 1),
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_rrc_connection_request(raw: bytes) -> Dict[str, Any]:
+    """Decode RRCConnectionRequest from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.UL_CCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        req = val["message"][1][1]["criticalExtensions"][1]
+        ue_id_choice = req["ue-Identity"]
+        ue_id_val, _ = ue_id_choice[1]
+        return {
+            "ue_identity_type": ue_id_choice[0],
+            "ue_identity": ue_id_val,
+            "establishment_cause": req.get("establishmentCause"),
+        }
+
+
+def build_rrc_connection_setup(
+    rrc_transaction_identifier: int = 1,
+) -> bytes:
+    """Encode RRCConnectionSetup (Msg4) on DL-CCCH per TS 36.331.
+
+    Returns:
+        UPER encoded bytes of DL-CCCH-Message.
+    """
+    with _ASN1_LOCK:
+        msg = R.DL_CCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionSetup",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "rrcConnectionSetup-r8",
+                                {
+                                    "radioResourceConfigDedicated": {
+                                        "srb-ToAddModList": [
+                                            {
+                                                "srb-Identity": 1,
+                                                "rlc-Config": (
+                                                    "explicitValue",
+                                                    (
+                                                        "am",
+                                                        {
+                                                            "ul-AM-RLC": {
+                                                                "t-PollRetransmit": "ms45",
+                                                                "pollPDU": "pInfinity",
+                                                                "pollByte": "kBinfinity",
+                                                                "maxRetxThreshold": "t4",
+                                                            },
+                                                            "dl-AM-RLC": {
+                                                                "t-Reordering": "ms35",
+                                                                "t-StatusProhibit": "ms0",
+                                                            },
+                                                        },
+                                                    ),
+                                                ),
+                                                "logicalChannelConfig": (
+                                                    "explicitValue",
+                                                    {
+                                                        "ul-SpecificParameters": {
+                                                            "priority": 1,
+                                                            "prioritisedBitRate": "infinity",
+                                                            "bucketSizeDuration": "ms50",
+                                                            "logicalChannelGroup": 0,
+                                                        }
+                                                    },
+                                                ),
+                                            }
+                                        ]
+                                    }
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_rrc_connection_setup(raw: bytes) -> Dict[str, Any]:
+    """Decode RRCConnectionSetup from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.DL_CCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        setup = val["message"][1][1]
+        return {
+            "rrc_transaction_identifier": setup.get("rrc-TransactionIdentifier"),
+        }
+
+
+def build_rrc_connection_setup_complete(
+    rrc_transaction_identifier: int = 1,
+    nas_pdu: bytes = b"",
+    selected_plmn_identity: int = 1,
+) -> bytes:
+    """Encode RRCConnectionSetupComplete (Msg5) on UL-DCCH per TS 36.331.
+
+    Args:
+        rrc_transaction_identifier: 0..3.
+        nas_pdu: Dedicated NAS PDU bytes (e.g. Attach Request).
+        selected_plmn_identity: 1-based index into PLMN list.
+
+    Returns:
+        UPER encoded bytes of UL-DCCH-Message.
+    """
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionSetupComplete",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "rrcConnectionSetupComplete-r8",
+                                {
+                                    "selectedPLMN-Identity": selected_plmn_identity,
+                                    "dedicatedInfoNAS": nas_pdu,
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_rrc_connection_setup_complete(raw: bytes) -> Dict[str, Any]:
+    """Decode RRCConnectionSetupComplete from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        crit = val["message"][1][1]["criticalExtensions"]
+        # crit is ('c1', ('rrcConnectionSetupComplete-r8', {...}))
+        cmp_ie = crit[1][1]
+        return {
+            "rrc_transaction_identifier": val["message"][1][1].get("rrc-TransactionIdentifier"),
+            "selected_plmn_identity": cmp_ie.get("selectedPLMN-Identity"),
+            "dedicated_info_nas": bytes(cmp_ie.get("dedicatedInfoNAS", b"")),
+        }

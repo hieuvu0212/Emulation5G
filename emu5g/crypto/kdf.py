@@ -287,3 +287,98 @@ def derive_nh(k_amf: bytes, sync_input: bytes) -> bytes:
     if len(sync_input) != 32:
         raise ValueError(f"SYNC-input must be 32 bytes, got {len(sync_input)}")
     return kdf(k_amf, 0x6E, sync_input)
+
+
+# --- 4G EPS (TS 33.401 Annex A) Derivations ---
+
+def derive_k_asme(ck: bytes, ik: bytes, plmn_id: bytes, sqn_xor_ak: bytes) -> bytes:
+    """Derive K_ASME per 3GPP TS 33.401 Annex A.2.
+
+    FC = 0x10
+    P0 = PLMN ID (3 octets)
+    L0 = 3
+    P1 = SQN ^ AK (6 octets)
+    L1 = 6
+    Key = CK || IK (32 octets)
+    Returns 32-byte (256-bit) K_ASME.
+    """
+    if len(ck) != 16 or len(ik) != 16:
+        raise ValueError(f"CK and IK must be 16 bytes each, got CK={len(ck)}, IK={len(ik)}")
+    if len(plmn_id) != 3:
+        raise ValueError(f"PLMN ID must be 3 octets, got {len(plmn_id)}")
+    if len(sqn_xor_ak) != 6:
+        raise ValueError(f"SQN ^ AK must be 6 octets, got {len(sqn_xor_ak)}")
+    return kdf(ck + ik, 0x10, plmn_id, sqn_xor_ak)
+
+
+def derive_k_nas_enc_eps(k_asme: bytes, algorithm_id: int = 2) -> bytes:
+    """Derive K_NASenc for EPS per 3GPP TS 33.401 Annex A.7.
+
+    FC = 0x15
+    P0 = 0x01 (NAS-enc-alg)
+    P1 = algorithm_id (0x01: 128-EEA1, 0x02: 128-EEA2, 0x03: 128-EEA3)
+    Key = K_ASME
+    Returns least significant 128 bits (16 octets).
+    """
+    p0 = bytes([0x01])
+    p1 = bytes([algorithm_id])
+    out = kdf(k_asme, 0x15, p0, p1)
+    return out[-16:]
+
+
+def derive_k_nas_int_eps(k_asme: bytes, algorithm_id: int = 2) -> bytes:
+    """Derive K_NASint for EPS per 3GPP TS 33.401 Annex A.7.
+
+    FC = 0x15
+    P0 = 0x02 (NAS-int-alg)
+    P1 = algorithm_id (0x01: 128-EIA1, 0x02: 128-EIA2, 0x03: 128-EIA3)
+    Key = K_ASME
+    Returns least significant 128 bits (16 octets).
+    """
+    p0 = bytes([0x02])
+    p1 = bytes([algorithm_id])
+    out = kdf(k_asme, 0x15, p0, p1)
+    return out[-16:]
+
+
+def derive_k_enb(k_asme: bytes, nas_count: int = 0) -> bytes:
+    """Derive K_eNB per 3GPP TS 33.401 Annex A.3.
+
+    FC = 0x11
+    P0 = NAS COUNT (4 octets, big-endian)
+    L0 = 4
+    Key = K_ASME
+    Returns 32-byte (256-bit) K_eNB.
+    """
+    p0 = nas_count.to_bytes(4, "big")
+    return kdf(k_asme, 0x11, p0)
+
+
+def derive_nh_eps(k_asme: bytes, sync_input: bytes) -> bytes:
+    """Derive Next Hop (NH) for EPS per 3GPP TS 33.401 Annex A.4.
+
+    FC = 0x12
+    P0 = SYNC-input (32 octets)
+    L0 = 32
+    Key = K_ASME
+    Returns 32-byte (256-bit) NH.
+    """
+    if len(sync_input) != 32:
+        raise ValueError(f"SYNC-input must be 32 bytes, got {len(sync_input)}")
+    return kdf(k_asme, 0x12, sync_input)
+
+
+def derive_k_enb_star(k_enb_or_nh: bytes, pci: int, earfcn_dl: int) -> bytes:
+    """Derive K_eNB* per 3GPP TS 33.401 Annex A.5 (target eNB key for handover).
+
+    FC = 0x13
+    P0 = PCI (2 octets)
+    L0 = 2
+    P1 = EARFCN-DL (2 octets)
+    L1 = 2
+    Key = K_eNB or NH
+    Returns 32-byte (256-bit) K_eNB*.
+    """
+    p0 = pci.to_bytes(2, "big")
+    p1 = earfcn_dl.to_bytes(2, "big")
+    return kdf(k_enb_or_nh, 0x13, p0, p1)

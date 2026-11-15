@@ -1,14 +1,28 @@
 """4G LTE Home Subscriber Server (HSS) Network Function (TS 23.401 / TS 29.272 / TS 29.228).
 
-Task T7.1:
+Task T7.1 & T7.2a:
 - Binds to IP loopback 127.0.0.24.
 - Interfaces:
   - S6a / Cx: TCP 3868 (Diameter S6a towards MME, Diameter Cx towards IMS CSCF)
+- Generates EPS-AKA vector (RAND, AUTN, XRES, K_ASME) using Milenage & TS 33.401 Annex A.2.
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import struct
 from typing import Any, Dict, List, Optional, Tuple
+
+from emu5g.crypto.kdf import derive_k_asme
+from emu5g.crypto.milenage import milenage_generate_vector
+from emu5g.epc.diameter import (
+    DIAMETER_ERROR_USER_UNKNOWN,
+    DIAMETER_SUCCESS,
+    build_s6a_aia,
+    decode_s6a_air,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +45,109 @@ class HssNode:
         self._diameter_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+
+        # Subscriber database: imsi -> {"k": bytes, "opc": bytes, "sqn": int}
+        self.subscribers: Dict[str, Dict[str, Any]] = {}
+        # Pre-seed default test UE (IMSI 001010000000001)
+        self.register_subscriber(
+            imsi="001010000000001",
+            k=bytes.fromhex("00112233445566778899aabbccddeeff"),
+            opc=bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
+            sqn=32,
+        )
+
+    def register_subscriber(
+        self,
+        imsi: str,
+        k: bytes,
+        opc: bytes,
+        sqn: int = 32,
+    ) -> None:
+        """Register or update a subscriber profile in HSS database."""
+        self.subscribers[imsi] = {
+            "k": k,
+            "opc": opc,
+            "sqn": sqn,
+        }
+        logger.debug(f"HSS registered subscriber IMSI={imsi}, SQN={sqn}")
+
+    def generate_auth_vector(
+        self,
+        imsi: str,
+        plmn_id: bytes = b"\x00\xf1\x10",
+        rand: Optional[bytes] = None,
+    ) -> Tuple[bytes, bytes, bytes, bytes]:
+        """Generate EPS-AKA authentication vector (RAND, AUTN, XRES, K_ASME).
+
+        Formula:
+            (RAND, AUTN, XRES, CK, IK) = Milenage(K, OPc, SQN, AMF=0x8000)
+            SQN_xor_AK = AUTN[0:6]
+            K_ASME = KDF(CK || IK, FC=0x10, P0=PLMN_ID, P1=SQN_xor_AK)
+
+        Returns:
+            (rand, autn, xres, k_asme)
+        """
+        if imsi not in self.subscribers:
+            raise KeyError(f"Subscriber {imsi} unknown in HSS")
+
+        sub = self.subscribers[imsi]
+        k = sub["k"]
+        opc = sub["opc"]
+        sqn = sub["sqn"]
+
+        if rand is None:
+            rand = os.urandom(16)
+
+        # Milenage generate vector
+        rand_out, xres, ck, ik, autn = milenage_generate_vector(
+            opc=opc,
+            k=k,
+            sqn=sqn,
+            amf=b"\x80\x00",
+            rand=rand,
+        )
+
+        # TS 33.401 Annex A.2: P1 is SQN ^ AK which is the first 6 bytes of AUTN
+        sqn_xor_ak = autn[:6]
+        k_asme = derive_k_asme(ck, ik, plmn_id, sqn_xor_ak)
+
+        # Increment SQN for next authentication
+        sub["sqn"] += 32
+
+        return rand_out, autn, xres, k_asme
+
+    def handle_diameter_message(self, raw: bytes) -> bytes:
+        """Handle incoming Diameter S6a message and return response bytes."""
+        air_info = decode_s6a_air(raw)
+        imsi = air_info.get("imsi")
+        plmn_id = air_info.get("plmn_id") or b"\x00\xf1\x10"
+        hbid = air_info.get("hop_by_hop_id", 1)
+        eeid = air_info.get("end_to_end_id", 1)
+
+        if not imsi or imsi not in self.subscribers:
+            logger.warning(f"HSS: subscriber unknown or missing IMSI: {imsi}")
+            return build_s6a_aia(
+                imsi=imsi or "unknown",
+                rand=b"\x00" * 16,
+                autn=b"\x00" * 16,
+                xres=b"\x00" * 8,
+                kasme=b"\x00" * 32,
+                result_code=DIAMETER_ERROR_USER_UNKNOWN,
+                hbid=hbid,
+                eeid=eeid,
+            )
+
+        rand, autn, xres, kasme = self.generate_auth_vector(imsi=imsi, plmn_id=plmn_id)
+        return build_s6a_aia(
+            imsi=imsi,
+            rand=rand,
+            autn=autn,
+            xres=xres,
+            kasme=kasme,
+            result_code=DIAMETER_SUCCESS,
+            hbid=hbid,
+            eeid=eeid,
+        )
 
     async def start(self) -> None:
         """Start listening on HSS Diameter interface."""
@@ -64,3 +181,25 @@ class HssNode:
 
     async def _handle_diameter_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                # Read 4-byte Diameter header to determine length
+                hdr_bytes = await reader.read(4)
+                if not hdr_bytes or len(hdr_bytes) < 4:
+                    break
+                # Length is 3 bytes big-endian after version
+                msg_len = int.from_bytes(hdr_bytes[1:4], "big")
+                rest_len = msg_len - 4
+                rest_bytes = await reader.readexactly(rest_len)
+                full_pkt = hdr_bytes + rest_bytes
+
+                resp_bytes = self.handle_diameter_message(full_pkt)
+                writer.write(resp_bytes)
+                await writer.drain()
+        except asyncio.IncompleteReadError:
+            pass
+        except Exception as e:
+            logger.debug(f"HSS conn error: {e}")
+        finally:
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)

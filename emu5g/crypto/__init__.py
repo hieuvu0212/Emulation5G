@@ -1,4 +1,4 @@
-"""Emu5G crypto module (Milenage TS 35.206/208 & 3GPP KDF TS 33.220/33.501)."""
+"""Emu5G crypto module (Milenage TS 35.206/208 & 3GPP KDF TS 33.220/33.501/33.401)."""
 
 from emu5g.crypto.milenage import (
     compute_opc,
@@ -26,6 +26,12 @@ from emu5g.crypto.kdf import (
     derive_k_up_enc,
     derive_k_up_int,
     derive_k_gnb_star,
+    derive_k_asme,
+    derive_k_nas_enc_eps,
+    derive_k_nas_int_eps,
+    derive_k_enb,
+    derive_nh_eps,
+    derive_k_enb_star,
 )
 from emu5g.crypto.nia2 import compute_nia2, verify_nia2
 from emu5g.crypto.nea2 import compute_nea2
@@ -54,6 +60,12 @@ __all__ = [
     "derive_k_up_enc",
     "derive_k_up_int",
     "derive_k_gnb_star",
+    "derive_k_asme",
+    "derive_k_nas_enc_eps",
+    "derive_k_nas_int_eps",
+    "derive_k_enb",
+    "derive_nh_eps",
+    "derive_k_enb_star",
     "compute_nia2",
     "verify_nia2",
     "compute_nea2",

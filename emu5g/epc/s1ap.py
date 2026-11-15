@@ -1,0 +1,313 @@
+"""4G LTE S1 Application Protocol (S1AP) Codec per 3GPP TS 36.413.
+
+Provides thread-safe APER encoding and decoding for:
+- InitialUEMessage (InitiatingMessage, procedureCode 12, PPID 18)
+- DownlinkNASTransport (InitiatingMessage, procedureCode 11, PPID 18)
+- UplinkNASTransport (InitiatingMessage, procedureCode 13, PPID 18)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+import pycrate_asn1dir.S1AP as s1ap
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK as _ASN1_LOCK
+
+logger = logging.getLogger(__name__)
+
+PDU = s1ap.S1AP_PDU_Descriptions.S1AP_PDU
+C = s1ap.S1AP_Constants
+
+# S1AP Protocol Constants
+S1AP_PPID = 18
+
+PROC_INITIAL_UE_MESSAGE = 12
+PROC_DOWNLINK_NAS_TRANSPORT = 11
+PROC_UPLINK_NAS_TRANSPORT = 13
+
+ID_MME_UE_S1AP_ID = 0
+ID_ENB_UE_S1AP_ID = 8
+ID_NAS_PDU = 26
+ID_TAI = 67
+ID_EUTRAN_CGI = 100
+ID_RRC_ESTABLISHMENT_CAUSE = 134
+
+
+def plmn_to_bytes(mcc: str, mnc: str) -> bytes:
+    """Encode MCC and MNC to 3-byte 3GPP BCD format (TS 36.413 §9.2.3.8)."""
+    mcc_digits = [int(d) for d in str(mcc)]
+    mnc_digits = [int(d) for d in str(mnc)]
+    if len(mcc_digits) != 3:
+        raise ValueError(f"MCC must have exactly 3 digits, got {mcc}")
+    if len(mnc_digits) not in (2, 3):
+        raise ValueError(f"MNC must have 2 or 3 digits, got {mnc}")
+
+    d1, d2, d3 = mcc_digits[0], mcc_digits[1], mcc_digits[2]
+    if len(mnc_digits) == 2:
+        m1, m2 = mnc_digits[0], mnc_digits[1]
+        m3 = 0x0F
+    else:
+        m1, m2, m3 = mnc_digits[0], mnc_digits[1], mnc_digits[2]
+
+    b1 = (d2 << 4) | d1
+    b2 = (m3 << 4) | d3
+    b3 = (m2 << 4) | m1
+    return bytes([b1, b2, b3])
+
+
+def bytes_to_plmn(b: bytes) -> str:
+    """Decode 3-byte 3GPP BCD to MCC+MNC string."""
+    if len(b) != 3:
+        raise ValueError(f"PLMN bytes must be 3 octets, got {len(b)}")
+    d1 = b[0] & 0x0F
+    d2 = (b[0] >> 4) & 0x0F
+    d3 = b[1] & 0x0F
+    m3 = (b[1] >> 4) & 0x0F
+    m1 = b[2] & 0x0F
+    m2 = (b[2] >> 4) & 0x0F
+    mcc = f"{d1}{d2}{d3}"
+    mnc = f"{m1}{m2}" if m3 == 0x0F else f"{m1}{m2}{m3}"
+    return f"{mcc}{mnc}"
+
+
+def build_initial_ue_message(
+    enb_ue_s1ap_id: int,
+    nas_pdu: bytes,
+    plmn_id: bytes = b"\x00\xf1\x10",
+    tac: int = 1,
+    cell_id: int = 1,
+    rrc_cause: str = "mo-Signalling",
+) -> bytes:
+    """Encode S1AP InitialUEMessage (TS 36.413 §9.1.7.1).
+
+    Args:
+        enb_ue_s1ap_id: Integer (0..16777215).
+        nas_pdu: Raw NAS PDU bytes (e.g. Attach Request).
+        plmn_id: 3-octet PLMN ID.
+        tac: 16-bit Tracking Area Code.
+        cell_id: 28-bit Cell Identity.
+        rrc_cause: RRC establishment cause.
+
+    Returns:
+        APER encoded S1AP PDU bytes.
+    """
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_INITIAL_UE_MESSAGE,
+                "criticality": "ignore",
+                "value": (
+                    "InitialUEMessage",
+                    {
+                        "protocolIEs": [
+                            {
+                                "id": ID_ENB_UE_S1AP_ID,
+                                "criticality": "reject",
+                                "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id),
+                            },
+                            {
+                                "id": ID_NAS_PDU,
+                                "criticality": "reject",
+                                "value": ("NAS-PDU", nas_pdu),
+                            },
+                            {
+                                "id": ID_TAI,
+                                "criticality": "reject",
+                                "value": (
+                                    "TAI",
+                                    {
+                                        "pLMNidentity": plmn_id,
+                                        "tAC": tac.to_bytes(2, "big"),
+                                    },
+                                ),
+                            },
+                            {
+                                "id": ID_EUTRAN_CGI,
+                                "criticality": "ignore",
+                                "value": (
+                                    "EUTRAN-CGI",
+                                    {
+                                        "pLMNidentity": plmn_id,
+                                        "cell-ID": (cell_id & 0x0FFFFFFF, 28),
+                                    },
+                                ),
+                            },
+                            {
+                                "id": ID_RRC_ESTABLISHMENT_CAUSE,
+                                "criticality": "ignore",
+                                "value": ("RRC-Establishment-Cause", rrc_cause),
+                            },
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_downlink_nas_transport(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    nas_pdu: bytes,
+) -> bytes:
+    """Encode S1AP DownlinkNASTransport (TS 36.413 §9.1.7.2).
+
+    Args:
+        mme_ue_s1ap_id: Integer allocated by MME.
+        enb_ue_s1ap_id: Integer allocated by eNB.
+        nas_pdu: Raw NAS PDU bytes (e.g. Authentication Request, Security Mode Command).
+
+    Returns:
+        APER encoded S1AP PDU bytes.
+    """
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_DOWNLINK_NAS_TRANSPORT,
+                "criticality": "ignore",
+                "value": (
+                    "DownlinkNASTransport",
+                    {
+                        "protocolIEs": [
+                            {
+                                "id": ID_MME_UE_S1AP_ID,
+                                "criticality": "reject",
+                                "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id),
+                            },
+                            {
+                                "id": ID_ENB_UE_S1AP_ID,
+                                "criticality": "reject",
+                                "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id),
+                            },
+                            {
+                                "id": ID_NAS_PDU,
+                                "criticality": "reject",
+                                "value": ("NAS-PDU", nas_pdu),
+                            },
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_uplink_nas_transport(
+    enb_ue_s1ap_id: int,
+    mme_ue_s1ap_id: int,
+    nas_pdu: bytes,
+    plmn_id: bytes = b"\x00\xf1\x10",
+    tac: int = 1,
+    cell_id: int = 1,
+) -> bytes:
+    """Encode S1AP UplinkNASTransport (TS 36.413 §9.1.7.3).
+
+    Args:
+        enb_ue_s1ap_id: Integer allocated by eNB.
+        mme_ue_s1ap_id: Integer allocated by MME.
+        nas_pdu: Raw NAS PDU bytes (e.g. Authentication Response, Security Mode Complete).
+
+    Returns:
+        APER encoded S1AP PDU bytes.
+    """
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_UPLINK_NAS_TRANSPORT,
+                "criticality": "ignore",
+                "value": (
+                    "UplinkNASTransport",
+                    {
+                        "protocolIEs": [
+                            {
+                                "id": ID_MME_UE_S1AP_ID,
+                                "criticality": "reject",
+                                "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id),
+                            },
+                            {
+                                "id": ID_ENB_UE_S1AP_ID,
+                                "criticality": "reject",
+                                "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id),
+                            },
+                            {
+                                "id": ID_NAS_PDU,
+                                "criticality": "reject",
+                                "value": ("NAS-PDU", nas_pdu),
+                            },
+                            {
+                                "id": ID_EUTRAN_CGI,
+                                "criticality": "ignore",
+                                "value": (
+                                    "EUTRAN-CGI",
+                                    {
+                                        "pLMNidentity": plmn_id,
+                                        "cell-ID": (cell_id & 0x0FFFFFFF, 28),
+                                    },
+                                ),
+                            },
+                            {
+                                "id": ID_TAI,
+                                "criticality": "ignore",
+                                "value": (
+                                    "TAI",
+                                    {
+                                        "pLMNidentity": plmn_id,
+                                        "tAC": tac.to_bytes(2, "big"),
+                                    },
+                                ),
+                            },
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def decode_s1ap_pdu(raw: bytes) -> Dict[str, Any]:
+    """Decode S1AP PDU from APER bytes into a structured dict."""
+    with _ASN1_LOCK:
+        PDU.from_aper(raw)
+        val = PDU.get_val()
+
+    pdu_type, msg_body = val
+    proc_code = msg_body.get("procedureCode")
+    msg_name, msg_content = msg_body.get("value", (None, {}))
+    ies = msg_content.get("protocolIEs", []) if isinstance(msg_content, dict) else []
+
+    extracted_ies: Dict[int, Any] = {}
+    for ie in ies:
+        ie_id = ie.get("id")
+        ie_val = ie.get("value", (None, None))[1]
+        extracted_ies[ie_id] = ie_val
+
+    result: Dict[str, Any] = {
+        "pdu_type": pdu_type,
+        "procedure_code": proc_code,
+        "message_name": msg_name,
+        "ies": extracted_ies,
+        "enb_ue_s1ap_id": extracted_ies.get(ID_ENB_UE_S1AP_ID),
+        "mme_ue_s1ap_id": extracted_ies.get(ID_MME_UE_S1AP_ID),
+        "nas_pdu": bytes(extracted_ies[ID_NAS_PDU]) if ID_NAS_PDU in extracted_ies else None,
+        "rrc_establishment_cause": extracted_ies.get(ID_RRC_ESTABLISHMENT_CAUSE),
+    }
+
+    if ID_TAI in extracted_ies:
+        tai_info = extracted_ies[ID_TAI]
+        result["plmn"] = bytes_to_plmn(tai_info.get("pLMNidentity", b"\x00\xf1\x10"))
+        tac_bytes = tai_info.get("tAC", b"\x00\x00")
+        result["tac"] = int.from_bytes(tac_bytes, "big")
+
+    if ID_EUTRAN_CGI in extracted_ies:
+        cgi_info = extracted_ies[ID_EUTRAN_CGI]
+        cell_id_val, _ = cgi_info.get("cell-ID", (0, 28))
+        result["cell_id"] = cell_id_val
+
+    return result

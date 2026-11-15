@@ -1,0 +1,454 @@
+"""4G LTE Non-Access Stratum (NAS) Protocol Implementation per 3GPP TS 24.301.
+
+Provides codecs and security protection for EMM and ESM:
+- EMM Messages:
+  - Attach Request (Type 0x41) with embedded ESM PDN Connectivity Request
+  - Authentication Request (Type 0x52)
+  - Authentication Response (Type 0x53)
+  - Authentication Failure (Type 0x5c with optional AUTS)
+  - Authentication Reject (Type 0x54)
+  - Security Mode Command (Type 0x5d)
+  - Security Mode Complete (Type 0x5e)
+  - Security Mode Reject (Type 0x5f)
+  - Identity Request (Type 0x55)
+  - Identity Response (Type 0x56)
+- ESM Messages:
+  - PDN Connectivity Request (Type 0xd0)
+- NAS Security Layer (TS 24.301 §9):
+  - Integrity protection via 128-EIA2 (AES-CMAC)
+  - Ciphering via 128-EEA2 (AES-CTR)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+import pycrate_mobile.TS24301_EMM as emm
+import pycrate_mobile.TS24301_ESM as esm
+from emu5g.crypto.nea2 import compute_nea2
+from emu5g.crypto.nia2 import compute_nia2
+
+logger = logging.getLogger(__name__)
+
+# Protocol Discriminators (TS 24.007 §11.2.3.1.1)
+PROT_DISC_ESM = 2  # EPS session management
+PROT_DISC_EMM = 7  # EPS mobility management
+
+# Security Header Types (TS 24.301 §9.3.1)
+SEC_HDR_PLAIN = 0
+SEC_HDR_INTEGRITY = 1
+SEC_HDR_INTEGRITY_CIPHERED = 2
+SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT = 3
+SEC_HDR_INTEGRITY_CIPHERED_NEW_SECURITY_CONTEXT = 4
+
+# EMM Message Types
+MSG_ATTACH_REQUEST = 0x41
+MSG_ATTACH_ACCEPT = 0x42
+MSG_ATTACH_COMPLETE = 0x43
+MSG_ATTACH_REJECT = 0x44
+MSG_AUTHENTICATION_REQUEST = 0x52
+MSG_AUTHENTICATION_RESPONSE = 0x53
+MSG_AUTHENTICATION_REJECT = 0x54
+MSG_AUTHENTICATION_FAILURE = 0x5C
+MSG_IDENTITY_REQUEST = 0x55
+MSG_IDENTITY_RESPONSE = 0x56
+MSG_SECURITY_MODE_COMMAND = 0x5D
+MSG_SECURITY_MODE_COMPLETE = 0x5E
+MSG_SECURITY_MODE_REJECT = 0x5F
+
+# ESM Message Types
+MSG_PDN_CONNECTIVITY_REQUEST = 0xD0
+MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_REQUEST = 0xC1
+MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_ACCEPT = 0xC2
+
+# EMM Causes (TS 24.301 §Annex A)
+CAUSE_ILLEGAL_UE = 3
+CAUSE_ILLEGAL_ME = 6
+CAUSE_EPS_SERVICES_NOT_ALLOWED = 15
+CAUSE_MAC_FAILURE = 20
+CAUSE_SYNCH_FAILURE = 21
+CAUSE_SECURITY_MODE_REJECTED = 24
+
+
+def build_pdn_connectivity_request(
+    apn: str = "internet",
+    request_type: int = 1,
+    pdn_type: int = 1,  # 1 = IPv4, 2 = IPv6, 3 = IPv4v6
+    pti: int = 1,
+) -> bytes:
+    """Encode ESM PDN Connectivity Request (TS 24.301 §8.3.20)."""
+    req = esm.ESMPDNConnectivityRequest()
+    req["ESMHeader"]["EPSBearerId"].set_val(0)
+    req["ESMHeader"]["ProtDisc"].set_val(PROT_DISC_ESM)
+    req["ESMHeader"]["PTI"].set_val(pti)
+    req["ESMHeader"]["Type"].set_val(MSG_PDN_CONNECTIVITY_REQUEST)
+    req["PDNType"]["V"].set_val(pdn_type)
+    req["RequestType"]["V"].set_val(request_type)
+    return req.to_bytes()
+
+
+def decode_pdn_connectivity_request(raw: bytes) -> Dict[str, Any]:
+    """Decode ESM PDN Connectivity Request."""
+    req = esm.ESMPDNConnectivityRequest()
+    req.from_bytes(raw)
+    return {
+        "pti": req["ESMHeader"]["PTI"].get_val(),
+        "type": req["ESMHeader"]["Type"].get_val(),
+        "pdn_type": req["PDNType"]["V"].get_val(),
+        "request_type": req["RequestType"]["V"].get_val(),
+    }
+
+
+def build_attach_request(
+    imsi: str = "001010000000001",
+    eksi: int = 7,  # 7 = no key is available
+    esm_pdu: Optional[bytes] = None,
+    attach_type: int = 1,  # 1 = EPS attach
+) -> bytes:
+    """Encode EMM Attach Request (TS 24.301 §8.2.4) with embedded ESMContainer."""
+    if esm_pdu is None:
+        esm_pdu = build_pdn_connectivity_request()
+
+    req = emm.EMMAttachRequest()
+    req["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    req["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    req["EMMHeader"]["Type"].set_val(MSG_ATTACH_REQUEST)
+    req["NAS_KSI"]["V"].set_val(eksi)
+    req["EPSAttachType"]["V"].set_val(attach_type)
+
+    eps = emm.EPSID()
+    eps.encode(emm.IDTYPE_IMSI, imsi)
+    req["EPSID"]["V"].set_val(eps.to_bytes())
+    # Standard UE Network Capability: EEA0, EEA1, EEA2, EIA1, EIA2 supported
+    req["UENetCap"]["V"].set_val(b"\xf0\x70\x00\x00")
+    req["ESMContainer"]["V"].set_val(esm_pdu)
+
+    return req.to_bytes()
+
+
+def decode_attach_request(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Attach Request and extract embedded ESM container."""
+    req = emm.EMMAttachRequest()
+    req.from_bytes(raw)
+    eps = emm.EPSID()
+    eps.from_bytes(req["EPSID"]["EPSID"].to_bytes())
+    id_type, imsi = eps.decode()
+    esm_bytes = req["ESMContainer"]["V"].get_val()
+    ksi_val = req["NAS_KSI"].get_val()
+    eksi = ksi_val[0][1] if isinstance(ksi_val, list) and len(ksi_val) > 0 else 7
+
+    return {
+        "imsi": imsi,
+        "id_type": id_type,
+        "eksi": eksi,
+        "attach_type": req["EPSAttachType"]["V"].get_val(),
+        "esm_pdu": esm_bytes,
+    }
+
+
+def build_auth_request(
+    rand: bytes,
+    autn: bytes,
+    eksi: int = 1,
+) -> bytes:
+    """Encode EMM Authentication Request (TS 24.301 §8.2.7)."""
+    if len(rand) != 16 or len(autn) != 16:
+        raise ValueError("RAND and AUTN must be 16 bytes each")
+
+    req = emm.EMMAuthenticationRequest()
+    req["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    req["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    req["EMMHeader"]["Type"].set_val(MSG_AUTHENTICATION_REQUEST)
+    req["spare"].set_val(0)
+    req["NAS_KSI"]["V"].set_val(eksi & 0x07)
+    req["RAND"]["V"].set_val(rand)
+    req["AUTN"]["V"].set_val(autn)
+    return req.to_bytes()
+
+
+def decode_auth_request(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Authentication Request."""
+    req = emm.EMMAuthenticationRequest()
+    req.from_bytes(raw)
+    ksi_val = req["NAS_KSI"].get_val()
+    eksi = ksi_val[0][1] if isinstance(ksi_val, list) and len(ksi_val) > 0 else 0
+    autn_bytes = req["AUTN"]["AUTN"].to_bytes() if "AUTN" in req["AUTN"]._by_name else req["AUTN"]["V"].get_val()
+    return {
+        "eksi": eksi,
+        "rand": req["RAND"]["V"].get_val(),
+        "autn": autn_bytes,
+    }
+
+
+def build_auth_response(res: bytes) -> bytes:
+    """Encode EMM Authentication Response (TS 24.301 §8.2.8)."""
+    resp = emm.EMMAuthenticationResponse()
+    resp["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    resp["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    resp["EMMHeader"]["Type"].set_val(MSG_AUTHENTICATION_RESPONSE)
+    resp["RES"]["V"].set_val(res)
+    return resp.to_bytes()
+
+
+def decode_auth_response(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Authentication Response."""
+    resp = emm.EMMAuthenticationResponse()
+    resp.from_bytes(raw)
+    return {
+        "res": resp["RES"]["V"].get_val(),
+    }
+
+
+def build_auth_failure(
+    cause: int = CAUSE_MAC_FAILURE,
+    auts: Optional[bytes] = None,
+) -> bytes:
+    """Encode EMM Authentication Failure (TS 24.301 §8.2.5).
+
+    Args:
+        cause: 20 for MAC failure, 21 for Synch failure.
+        auts: 14-byte AUTS parameter (mandatory if cause is Synch failure).
+    """
+    fail = emm.EMMAuthenticationFailure()
+    fail["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    fail["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    fail["EMMHeader"]["Type"].set_val(MSG_AUTHENTICATION_FAILURE)
+    fail["EMMCause"]["V"].set_val(bytes([cause]))
+    if auts:
+        fail["AUTS"]["V"].set_val(auts)
+        fail["AUTS"].set_trans(False)
+    return fail.to_bytes()
+
+
+def decode_auth_failure(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Authentication Failure."""
+    fail = emm.EMMAuthenticationFailure()
+    fail.from_bytes(raw)
+    cause = fail["EMMCause"].get_val()[0]
+    auts = None
+    if fail["AUTS"].get_len() > 0:
+        auts = fail["AUTS"]["V"].get_val()
+    return {
+        "cause": cause,
+        "auts": auts,
+    }
+
+
+def build_auth_reject() -> bytes:
+    """Encode EMM Authentication Reject (TS 24.301 §8.2.6)."""
+    rej = emm.EMMAuthenticationReject()
+    rej["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    rej["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    rej["EMMHeader"]["Type"].set_val(MSG_AUTHENTICATION_REJECT)
+    return rej.to_bytes()
+
+
+def decode_auth_reject(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Authentication Reject."""
+    rej = emm.EMMAuthenticationReject()
+    rej.from_bytes(raw)
+    return {
+        "type": rej["EMMHeader"]["Type"].get_val(),
+    }
+
+
+def build_security_mode_command(
+    cipher_alg: int = 0,  # 0 = EEA0, 1 = 128-EEA1, 2 = 128-EEA2
+    integ_alg: int = 2,  # 1 = 128-EIA1, 2 = 128-EIA2
+    eksi: int = 1,
+    ue_sec_cap: bytes = b"\xf0\x70",
+) -> bytes:
+    """Encode plain EMM Security Mode Command (TS 24.301 §8.2.20)."""
+    cmd = emm.EMMSecurityModeCommand()
+    cmd["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    cmd["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    cmd["EMMHeader"]["Type"].set_val(MSG_SECURITY_MODE_COMMAND)
+    sec_algo_byte = ((cipher_alg & 0x07) << 4) | (integ_alg & 0x07)
+    cmd["NASSecAlgo"]["V"].set_val(bytes([sec_algo_byte]))
+    cmd["spare"].set_val(0)
+    cmd["NAS_KSI"]["V"].set_val(eksi & 0x07)
+    cmd["UESecCap"]["V"].set_val(ue_sec_cap)
+    return cmd.to_bytes()
+
+
+def decode_security_mode_command(raw: bytes) -> Dict[str, Any]:
+    """Decode plain EMM Security Mode Command."""
+    cmd = emm.EMMSecurityModeCommand()
+    cmd.from_bytes(raw)
+    algo_val = cmd["NASSecAlgo"].get_val()
+    if isinstance(algo_val, list) and len(algo_val) > 0 and len(algo_val[0]) >= 4:
+        cipher_alg = algo_val[0][1]
+        integ_alg = algo_val[0][3]
+    else:
+        cipher_alg = 0
+        integ_alg = 2
+
+    ksi_val = cmd["NAS_KSI"].get_val()
+    eksi = ksi_val[0][1] if isinstance(ksi_val, list) and len(ksi_val) > 0 else 0
+    ue_sec_cap = cmd["UESecCap"]["UESecCap"].to_bytes() if "UESecCap" in cmd["UESecCap"]._by_name else b""
+    return {
+        "cipher_alg": cipher_alg,
+        "integ_alg": integ_alg,
+        "eksi": eksi,
+        "ue_sec_cap": ue_sec_cap,
+    }
+
+
+def build_security_mode_complete() -> bytes:
+    """Encode plain EMM Security Mode Complete (TS 24.301 §8.2.21)."""
+    cmp_msg = emm.EMMSecurityModeComplete()
+    cmp_msg["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    cmp_msg["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    cmp_msg["EMMHeader"]["Type"].set_val(MSG_SECURITY_MODE_COMPLETE)
+    return cmp_msg.to_bytes()
+
+
+def decode_security_mode_complete(raw: bytes) -> Dict[str, Any]:
+    """Decode plain EMM Security Mode Complete."""
+    cmp_msg = emm.EMMSecurityModeComplete()
+    cmp_msg.from_bytes(raw)
+    return {
+        "type": cmp_msg["EMMHeader"]["Type"].get_val(),
+    }
+
+
+def build_security_mode_reject(cause: int = CAUSE_SECURITY_MODE_REJECTED) -> bytes:
+    """Encode plain EMM Security Mode Reject (TS 24.301 §8.2.22)."""
+    rej = emm.EMMSecurityModeReject()
+    rej["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    rej["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    rej["EMMHeader"]["Type"].set_val(MSG_SECURITY_MODE_REJECT)
+    rej["EMMCause"]["V"].set_val(bytes([cause]))
+    return rej.to_bytes()
+
+
+def decode_security_mode_reject(raw: bytes) -> Dict[str, Any]:
+    """Decode plain EMM Security Mode Reject."""
+    rej = emm.EMMSecurityModeReject()
+    rej.from_bytes(raw)
+    return {
+        "cause": rej["EMMCause"].get_val()[0],
+    }
+
+
+def build_identity_request(id_type: int = 1) -> bytes:
+    """Encode EMM Identity Request (TS 24.301 §8.2.18). 1 = IMSI."""
+    req = emm.EMMIdentityRequest()
+    req["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    req["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    req["EMMHeader"]["Type"].set_val(MSG_IDENTITY_REQUEST)
+    req["spare"].set_val(0)
+    req["IDType"]["V"].set_val(id_type & 0x07)
+    return req.to_bytes()
+
+
+def decode_identity_request(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Identity Request."""
+    req = emm.EMMIdentityRequest()
+    req.from_bytes(raw)
+    return {
+        "id_type": req["IDType"]["V"].get_val(),
+    }
+
+
+def build_identity_response(imsi: str = "001010000000001") -> bytes:
+    """Encode EMM Identity Response (TS 24.301 §8.2.19)."""
+    resp = emm.EMMIdentityResponse()
+    resp["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    resp["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    resp["EMMHeader"]["Type"].set_val(MSG_IDENTITY_RESPONSE)
+    eps = emm.EPSID()
+    eps.encode(emm.IDTYPE_IMSI, imsi)
+    resp["ID"]["V"].set_val(eps.to_bytes())
+    return resp.to_bytes()
+
+
+def decode_identity_response(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Identity Response."""
+    resp = emm.EMMIdentityResponse()
+    resp.from_bytes(raw)
+    if "ID" in resp["ID"]._by_name:
+        id_type, imsi = resp["ID"]["ID"].decode()
+    else:
+        eps = emm.EPSID()
+        eps.from_bytes(resp["ID"]["V"].get_val())
+        id_type, imsi = eps.decode()
+    return {
+        "id_type": id_type,
+        "imsi": imsi,
+    }
+
+
+# --- NAS Security Layer ---
+
+def wrap_nas_security(
+    plain_nas: bytes,
+    k_nas_int: bytes,
+    k_nas_enc: Optional[bytes] = None,
+    count: int = 0,
+    bearer: int = 0,
+    direction: int = 0,  # 0 = Uplink, 1 = Downlink
+    sec_hdr_type: int = SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
+    cipher_alg: int = 0,  # 0 = None, 2 = 128-EEA2
+    integ_alg: int = 2,  # 2 = 128-EIA2
+) -> bytes:
+    """Protect NAS message with integrity and optional ciphering per TS 24.301 §9.
+
+    Format:
+        Octet 1: Security header type (4b) | Protocol discriminator (4b: 0x07)
+        Octets 2-5: MAC (4B)
+        Octet 6: Sequence Number (SQN) (1B)
+        Octets 7..n: Plaintext or Ciphertext payload
+    """
+    sqn = count & 0xFF
+
+    # Cipher if requested
+    if k_nas_enc and cipher_alg == 2 and sec_hdr_type in (SEC_HDR_INTEGRITY_CIPHERED, SEC_HDR_INTEGRITY_CIPHERED_NEW_SECURITY_CONTEXT):
+        payload = compute_nea2(k_nas_enc, count, bearer, direction, plain_nas)
+    else:
+        payload = plain_nas
+
+    # Calculate MAC over SQN + payload
+    m = bytes([sqn]) + payload
+    mac_i = compute_nia2(k_nas_int, count, bearer, direction, m)
+
+    hdr_byte = ((sec_hdr_type & 0x0F) << 4) | PROT_DISC_EMM
+    return bytes([hdr_byte]) + mac_i + bytes([sqn]) + payload
+
+
+def unwrap_nas_security(
+    protected_nas: bytes,
+    k_nas_int: bytes,
+    k_nas_enc: Optional[bytes] = None,
+    count: int = 0,
+    bearer: int = 0,
+    direction: int = 0,
+    cipher_alg: int = 0,
+    integ_alg: int = 2,
+) -> Tuple[bool, bytes, int]:
+    """Unwrap protected NAS message and verify integrity.
+
+    Returns:
+        (is_valid_mac, plain_nas_bytes, sec_hdr_type)
+    """
+    if len(protected_nas) < 6:
+        raise ValueError(f"Protected NAS message too short: {len(protected_nas)} bytes")
+
+    sec_hdr_type = (protected_nas[0] >> 4) & 0x0F
+    rx_mac = protected_nas[1:5]
+    rx_sqn = protected_nas[5]
+    payload = protected_nas[6:]
+
+    # Verify MAC
+    m = bytes([rx_sqn]) + payload
+    expected_mac = compute_nia2(k_nas_int, count, bearer, direction, m)
+    is_valid = (rx_mac == expected_mac)
+
+    # Decipher if ciphered
+    if k_nas_enc and cipher_alg == 2 and sec_hdr_type in (SEC_HDR_INTEGRITY_CIPHERED, SEC_HDR_INTEGRITY_CIPHERED_NEW_SECURITY_CONTEXT):
+        plain_nas = compute_nea2(k_nas_enc, count, bearer, direction, payload)
+    else:
+        plain_nas = payload
+
+    return is_valid, plain_nas, sec_hdr_type

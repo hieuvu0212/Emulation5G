@@ -1,5 +1,6 @@
 """4G LTE Evolved Packet Core (EPC) and E-UTRAN Node Cluster (Story 7)."""
 
+from emu5g.epc import diameter, nas, rrc, s1ap
 from emu5g.epc.cluster import EpcCluster
 from emu5g.epc.enb import EnbNode
 from emu5g.epc.hss import HssNode
@@ -18,4 +19,8 @@ __all__ = [
     "HssNode",
     "PcrfNode",
     "PcscfNode",
+    "rrc",
+    "s1ap",
+    "diameter",
+    "nas",
 ]
