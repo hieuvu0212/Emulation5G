@@ -207,7 +207,7 @@ class ProcedureClassifier:
         {
             "name": "Initial Registration",
             "start_msgs": {"RegistrationRequest", "Registration Request", "NGAP InitialUEMessage"},
-            "end_msgs": {"RegistrationComplete", "Registration Complete"},
+            "end_msgs": {"RegistrationComplete", "Registration Complete", "RegistrationReject", "Registration reject"},
             "all_msgs": {
                 "RegistrationRequest", "Registration Request", "NGAP InitialUEMessage",
                 "AuthenticationRequest", "Authentication Request",
@@ -216,7 +216,7 @@ class ProcedureClassifier:
                 "SecurityModeComplete", "Security Mode Complete",
                 "InitialContextSetupRequest", "InitialContextSetupResponse",
                 "RegistrationAccept", "Registration Accept",
-                "RegistrationComplete", "Registration Complete",
+                "RegistrationComplete", "Registration Complete", "RegistrationReject", "Registration reject",
                 "UECapabilityEnquiry", "UECapabilityInformation",
                 "RRCReconfiguration", "RRCReconfigurationComplete",
             },

@@ -100,6 +100,8 @@ class AmfAuthController:
         self._t3560_handle: Optional[Any] = None
         self._active_ue_auth: Dict[int, AmfUeContext] = {}
         self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
+        self.reject_cause: Optional[int] = None
+        self.reject_rules: Dict[str, int] = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _emit_trace(self, wire_req: bytes, name: str, src_ep: Tuple[str, int], dst_ep: Tuple[str, int]) -> None:
@@ -920,3 +922,31 @@ class AmfAuthController:
             logger.warning(f"AMF: Discarding UL NAS PDU due to security error ({e.reason}): {e}")
             return None
 
+
+    async def send_registration_reject(
+        self,
+        ctx: AmfUeContext,
+        cause: int,
+        send_nas_callback: Callable[[bytes], Any],
+    ) -> bytes:
+        """Explicitly send 5GMM Registration Reject with specified cause (Task T6.1b)."""
+        ctx.state = "5GMM-DEREGISTERED"
+        rej_nas = build_registration_reject(cause=cause)
+        if self.trace_callback:
+            ev_rej = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                src="AMF",
+                dst=f"UE#{ctx.amf_ue_ngap_id}",
+                iface="N1",
+                proto="nas-5gs",
+                name="Registration reject",
+                kind="msg",
+                raw_hex=rej_nas.hex(),
+                plain_hex=rej_nas.hex(),
+            )
+            self.trace_callback(ev_rej)
+        res = send_nas_callback(rej_nas)
+        if asyncio.iscoroutine(res):
+            await res
+        return rej_nas

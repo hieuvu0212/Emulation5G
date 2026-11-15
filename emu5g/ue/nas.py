@@ -121,6 +121,10 @@ class UeNas:
         self.t3512_ms = t3512_ms
         self.t3512_handle: Optional[Any] = None
         self.last_registration_reject_cause: Optional[int] = None
+        self.substate: Optional[str] = None
+        self.forbidden_plmns: set = set()
+        self.fivegs_allowed: bool = True
+        self.n1_mode_disabled: bool = False
         self.on_dl_sm_callback: Optional[Callable[[bytes], None]] = None
         if loop is None:
             try:
@@ -681,8 +685,30 @@ class UeNas:
 
             logger.warning(f"UE {self.ue_id}: Received Registration Reject (cause={cause})! Setting state=5GMM-DEREGISTERED")
             self._cancel_t3520()
+            self._cancel_t3512()
             self.state = "5GMM-DEREGISTERED"
             self.last_registration_reject_cause = cause
+
+            # TS 24.501 §5.5.1.2.5: Detailed cause actions
+            if cause == 3:  # Illegal UE
+                self.substate = "NO-SUPI-OR-USIM"
+                if self.usim is not None:
+                    self.usim.is_valid = False
+            elif cause == 7:  # 5GS services not allowed
+                self.substate = "NO-SUPI-OR-USIM"
+                self.fivegs_allowed = False
+                if self.usim is not None:
+                    self.usim.is_valid = False
+            elif cause == 11:  # PLMN not allowed
+                self.substate = "PLMN-SEARCH"
+                plmn_str = f"{self.mcc}{self.mnc}"
+                self.forbidden_plmns.add(plmn_str)
+            elif cause == 27:  # N1 mode not allowed
+                self.substate = "N1-MODE-DISABLED"
+                self.n1_mode_disabled = True
+            else:
+                self.substate = "ATTEMPTING-REGISTRATION"
+
             return None
 
         # -------------------------------------------------------------
