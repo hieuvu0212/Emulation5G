@@ -2003,3 +2003,51 @@ Tshark on story3_pfcp.pcapng: 4 packets, 0 malformed
 Saved results to D:\InternViettel\Emu5G\story6_acceptance_results.json
 ```
 
+---
+
+### Thiết kế Kỹ thuật Task T7.1: Khởi tạo Cụm Tiến trình Mạng 4G LTE Độc lập (Independent 4G LTE Node Cluster)
+
+- **1. Mục tiêu:**
+  - Khởi tạo cụm 7 thực thể mạng 4G LTE độc lập phục vụ đối chiếu trực tiếp kiến trúc EPC với 5GC:
+    1. **eNB#1** (`127.0.0.20`): Trạm gốc LTE (E-UTRAN Node B).
+    2. **MME#1** (`127.0.0.21`): Thực thể quản lý tính di động (Mobility Management Entity).
+    3. **SGW** (`127.0.0.22`): Cổng phục vụ (Serving Gateway).
+    4. **PGW** (`127.0.0.23`): Cổng mạng dữ liệu gói (PDN Gateway).
+    5. **HSS** (`127.0.0.24`): Máy chủ thuê bao trung tâm (Home Subscriber Server).
+    6. **PCRF** (`127.0.0.25`): Thực thể chức năng chính sách và tính cước (Policy and Charging Rules Function).
+    7. **P-CSCF** (`127.0.0.26`): Máy chủ proxy điều khiển phiên cuộc gọi IMS (Proxy-Call Session Control Function).
+  - Khắc phục triệt để lỗi Windows Error 10048 (`WSAEADDRINUSE`): Mỗi thực thể bind vào một địa chỉ IP Loopback riêng biệt trong dải `127.0.0.20`..`127.0.0.26`, bảo đảm các socket UDP/TCP cùng số hiệu cổng (ví dụ UDP 2123 trên MME, SGW, PGW; UDP 2152 trên eNB, SGW, PGW; TCP 3868 trên HSS, PCRF) hoạt động đồng thời mà không xảy ra xung đột.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/epc/enb.py`: Thực thể `EnbNode` lắng nghe trên `127.0.0.20` (S1AP `TCP 36412`, S1-U `UDP 2152`, X2 `TCP 36422`, Uu `TCP 36401`).
+  - `emu5g/epc/mme.py`: Thực thể `MmeNode` lắng nghe trên `127.0.0.21` (S1AP `TCP 36412`, S11 `UDP 2123`, S6a `TCP 3868`).
+  - `emu5g/epc/sgw.py`: Thực thể `SgwNode` lắng nghe trên `127.0.0.22` (S11 `UDP 2123`, S1-U/S5-U `UDP 2152`).
+  - `emu5g/epc/pgw.py`: Thực thể `PgwNode` lắng nghe trên `127.0.0.23` (S5/S8-C `UDP 2123`, S5/S8-U `UDP 2152`, Gx `TCP 3868`).
+  - `emu5g/epc/hss.py`: Thực thể `HssNode` lắng nghe trên `127.0.0.24` (S6a/Cx `TCP 3868`).
+  - `emu5g/epc/pcrf.py`: Thực thể `PcrfNode` lắng nghe trên `127.0.0.25` (Gx `TCP 3868`, Rx `TCP 3869`).
+  - `emu5g/epc/pcscf.py`: Thực thể `PcscfNode` lắng nghe trên `127.0.0.26` (SIP `UDP 5060`, SIP `TCP 5060`, Rx/Cx `TCP 3868`).
+  - `emu5g/epc/cluster.py`: Lớp quản lý vòng đời cụm `EpcCluster` hỗ trợ khởi động và dừng toàn bộ 7 thực thể đồng thời, hỗ trợ async context manager.
+  - `emu5g/epc/__init__.py`: Export các lớp node và cluster.
+  - `tests/test_t7_1_4g_init.py`: Bộ kiểm thử khởi tạo cụm tiến trình 4G độc lập.
+
+- **3. Cách code:**
+  - Sử dụng `asyncio.start_server` cho các giao diện TCP (S1AP, X2AP, Diameter, SIP TCP) và `asyncio.DatagramProtocol` cho các giao diện UDP (GTP-U, GTPv2-C, SIP UDP).
+  - Quản lý đóng mở socket với timeout an toàn, dọn dẹp sạch sẽ tài nguyên sau khi dừng.
+
+- **4. Bẫy bảo mật:**
+  - Chỉ bind các địa chỉ IP Loopback nội bộ `127.0.0.x`, tuyệt đối không bind `0.0.0.0` (chống lộ socket ra ngoài mạng LAN/WAN).
+
+- **5. Bẫy dữ liệu và bẫy lỗi Windows Error 10048:**
+  - Trên Windows, việc nhiều tiến trình cùng bind vào cùng một IP với cùng một cổng gây lỗi `WSAEADDRINUSE`. Phân bổ mỗi thực thể một IP loopback riêng biệt giải quyết dứt điểm vấn đề này.
+  - Trong phương thức `stop()`, phải đóng toàn bộ server sockets và hủy các task lắng nghe để đảm bảo khởi động lại sạch sẽ (Clean Restart) mà không gặp lỗi cổng còn bận.
+
+- **6. Cách test:**
+  - Test 1 (Individual Node Socket Bindings): Khởi động từng node độc lập, xác minh socket mở thành công trên đúng IP và cổng quy định trong bảng phân bổ.
+  - Test 2 (Full Cluster Concurrent Startup): Khởi động đồng thời cả 7 thực thể qua `EpcCluster`, xác minh tất cả socket lắng nghe đồng thời không lỗi WSAEADDRINUSE.
+  - Test 3 (Clean Restart 5 Runs): Khởi động và dừng cụm 5 lần liên tiếp để đảm bảo không bị rò rỉ socket hoặc tài nguyên.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t7_1_4g_init.py` đạt 3/3 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 438 passed).
+
+
