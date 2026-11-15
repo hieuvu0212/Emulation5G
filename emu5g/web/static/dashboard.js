@@ -11,22 +11,19 @@
 
     function switchTab(tab) {
         currentTab = tab;
-        const btnMap = document.getElementById("tab-btn-map");
-        const btnSeq = document.getElementById("tab-btn-sequence");
-        const viewMap = document.getElementById("tab-content-map");
-        const viewSeq = document.getElementById("tab-content-sequence");
+        const tabs = ["map", "procedures", "sequence"];
+        tabs.forEach(t => {
+            const btn = document.getElementById(`tab-btn-${t}`);
+            const view = document.getElementById(`tab-content-${t}`);
+            if (btn) btn.classList.toggle("active", t === tab);
+            if (view) view.classList.toggle("active", t === tab);
+        });
 
-        if (tab === "map") {
-            if (btnMap) btnMap.classList.add("active");
-            if (btnSeq) btnSeq.classList.remove("active");
-            if (viewMap) viewMap.classList.add("active");
-            if (viewSeq) viewSeq.classList.remove("active");
-            if (window.simMap) window.simMap.resize();
-        } else {
-            if (btnMap) btnMap.classList.remove("active");
-            if (btnSeq) btnSeq.classList.add("active");
-            if (viewMap) viewMap.classList.remove("active");
-            if (viewSeq) viewSeq.classList.add("active");
+        if (tab === "map" && window.simMap) {
+            window.simMap.resize();
+        } else if (tab === "procedures" && window.procInspector) {
+            window.procInspector.fetchProcedures();
+        } else if (tab === "sequence") {
             renderDiagram();
         }
     }
@@ -1130,6 +1127,177 @@
     }
 
     // -------------------------------------------------------------------------
+    // PROCEDURE INSPECTOR (Task T9.3)
+    // -------------------------------------------------------------------------
+    class ProcedureInspector {
+        constructor() {
+            this.procedures = [];
+            this.activeProc = null;
+            this.activeMsg = null;
+            this.currentSubtab = "decode";
+            this.initListeners();
+        }
+
+        initListeners() {
+            const btnDecode = document.getElementById("btn-subtab-decode");
+            const btnExpl = document.getElementById("btn-subtab-expl");
+            const btnHex = document.getElementById("btn-subtab-hex");
+
+            if (btnDecode) btnDecode.addEventListener("click", () => this.switchSubtab("decode"));
+            if (btnExpl) btnExpl.addEventListener("click", () => this.switchSubtab("expl"));
+            if (btnHex) btnHex.addEventListener("click", () => this.switchSubtab("hex"));
+
+            const selectProcUe = document.getElementById("select-proc-ue");
+            if (selectProcUe) {
+                selectProcUe.addEventListener("change", (e) => {
+                    this.fetchProcedures(e.target.value);
+                });
+            }
+
+            const btnExportSvg = document.getElementById("btn-export-proc-svg");
+            if (btnExportSvg) {
+                btnExportSvg.addEventListener("click", () => {
+                    if (this.activeProc) {
+                        window.open(`/api/procedures/${this.activeProc.id}/svg`, "_blank");
+                    }
+                });
+            }
+
+            const btnExportPng = document.getElementById("btn-export-proc-png");
+            if (btnExportPng) {
+                btnExportPng.addEventListener("click", () => {
+                    if (this.activeProc) {
+                        window.open(`/api/procedures/${this.activeProc.id}/png`, "_blank");
+                    }
+                });
+            }
+        }
+
+        switchSubtab(subtab) {
+            this.currentSubtab = subtab;
+            ["decode", "expl", "hex"].forEach(name => {
+                const btn = document.getElementById(`btn-subtab-${name}`);
+                const view = document.getElementById(`proc-subview-${name}`);
+                if (btn) btn.classList.toggle("active", name === subtab);
+                if (view) view.classList.toggle("active", name === subtab);
+            });
+        }
+
+        fetchProcedures(ueId = null) {
+            let url = "/api/procedures";
+            if (ueId) url += `?ue_id=${encodeURIComponent(ueId)}`;
+            fetch(url)
+                .then(r => r.json())
+                .then(list => {
+                    this.procedures = list;
+                    this.renderProcedureList();
+                    if (list.length > 0 && !this.activeProc) {
+                        this.selectProcedure(list[0].id);
+                    }
+                })
+                .catch(err => console.error("Failed to fetch procedures:", err));
+        }
+
+        renderProcedureList() {
+            const container = document.getElementById("procedure-list");
+            if (!container) return;
+            if (!this.procedures || this.procedures.length === 0) {
+                container.innerHTML = '<p class="placeholder-text">Chưa ghi nhận thủ tục nào.</p>';
+                return;
+            }
+
+            container.innerHTML = "";
+            this.procedures.forEach(proc => {
+                const card = document.createElement("div");
+                card.className = "proc-card" + (this.activeProc && this.activeProc.id === proc.id ? " active" : "");
+                card.addEventListener("click", () => this.selectProcedure(proc.id));
+
+                const isSuccess = (proc.status === "SUCCESS");
+                const statusBadgeClass = isSuccess ? "proc-status-success" : "proc-status-progress";
+                const statusLabel = isSuccess ? "Thành công" : "Đang thực hiện";
+
+                card.innerHTML = `
+                    <div class="proc-card-title">${escapeHtml(proc.name)}</div>
+                    <div class="proc-card-meta">
+                        <span>UE: ${escapeHtml(proc.ue_id || 'Tất cả')}</span>
+                        <span class="proc-status-badge ${statusBadgeClass}">${statusLabel}</span>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        selectProcedure(procId) {
+            const proc = this.procedures.find(p => p.id === procId);
+            if (!proc) return;
+            this.activeProc = proc;
+            this.renderProcedureList();
+
+            const titleEl = document.getElementById("current-proc-title");
+            if (titleEl) {
+                titleEl.textContent = `Chi tiết Thủ tục: ${proc.name} (ID: ${proc.id})`;
+            }
+
+            const timeline = document.getElementById("proc-messages-timeline");
+            if (!timeline) return;
+
+            timeline.innerHTML = "";
+            (proc.events || []).forEach((ev, idx) => {
+                const item = document.createElement("div");
+                item.className = "proc-msg-item" + (idx === 0 ? " active" : "");
+                item.addEventListener("click", () => {
+                    const allItems = timeline.querySelectorAll(".proc-msg-item");
+                    allItems.forEach(el => el.classList.remove("active"));
+                    item.classList.add("active");
+                    this.inspectMessage(ev);
+                });
+
+                const ifaceColor = getIfaceColor(ev.interface);
+                item.innerHTML = `
+                    <span><b>${idx + 1}.</b> ${escapeHtml(ev.name || 'Msg')}</span>
+                    <span class="badge" style="background-color: ${ifaceColor}; color: #FFFFFF;">${escapeHtml(ev.interface || '-')}</span>
+                `;
+                timeline.appendChild(item);
+            });
+
+            if (proc.events && proc.events.length > 0) {
+                this.inspectMessage(proc.events[0]);
+            }
+        }
+
+        inspectMessage(ev) {
+            this.activeMsg = ev;
+            const seq = ev.seq !== undefined ? ev.seq : (events.indexOf(ev) >= 0 ? events.indexOf(ev) : 0);
+
+            fetch(`/api/events/${seq}/inspect`)
+                .then(r => r.json())
+                .then(data => {
+                    const decodeEl = document.getElementById("proc-decode-tree-view");
+                    const explEl = document.getElementById("proc-explanation-view");
+                    const hexEl = document.getElementById("proc-hex-dump-view");
+
+                    if (decodeEl) {
+                        decodeEl.textContent = JSON.stringify(data.decode_tree || ev.decode_tree || {}, null, 2);
+                    }
+                    if (explEl) {
+                        explEl.textContent = data.explanation_vi || ev.explanation || "Chưa có giải thích cho bản tin này.";
+                    }
+                    if (hexEl) {
+                        hexEl.textContent = data.hex_dump || ev.raw_hex || "-";
+                    }
+                })
+                .catch(() => {
+                    const decodeEl = document.getElementById("proc-decode-tree-view");
+                    const explEl = document.getElementById("proc-explanation-view");
+                    const hexEl = document.getElementById("proc-hex-dump-view");
+                    if (decodeEl) decodeEl.textContent = JSON.stringify(ev.decode_tree || {}, null, 2);
+                    if (explEl) explEl.textContent = ev.explanation || "-";
+                    if (hexEl) hexEl.textContent = ev.raw_hex || "-";
+                });
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // INITIALIZATION
     // -------------------------------------------------------------------------
     document.addEventListener("DOMContentLoaded", function() {
@@ -1137,8 +1305,13 @@
         const btnTabMap = document.getElementById("tab-btn-map");
         if (btnTabMap) btnTabMap.addEventListener("click", () => switchTab("map"));
 
+        const btnTabProc = document.getElementById("tab-btn-procedures");
+        if (btnTabProc) btnTabProc.addEventListener("click", () => switchTab("procedures"));
+
         const btnTabSeq = document.getElementById("tab-btn-sequence");
         if (btnTabSeq) btnTabSeq.addEventListener("click", () => switchTab("sequence"));
+
+        window.procInspector = new ProcedureInspector();
 
         // Global Step Button (Header)
         const btnStep = document.getElementById("btn-step");

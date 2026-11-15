@@ -12,6 +12,7 @@
             <h1>Emu5G Protocol Emulation & Real-time Visualization</h1>
             <div class="nav-tabs">
                 <button id="tab-btn-map" class="tab-btn active">Bản đồ Không gian (Simulation Map)</button>
+                <button id="tab-btn-procedures" class="tab-btn">Bảng Thủ tục (Procedure Inspector)</button>
                 <button id="tab-btn-sequence" class="tab-btn">Sơ đồ Tuần tự (Sequence Diagram)</button>
             </div>
         </div>
@@ -83,7 +84,58 @@
         </div>
     </div>
 
-    <!-- TAB 2: SEQUENCE DIAGRAM & INSPECTOR VIEW -->
+    <!-- TAB 2: PROCEDURE INSPECTOR VIEW -->
+    <div id="tab-content-procedures" class="tab-view">
+        <div class="procedure-container-layout">
+            <div class="proc-sidebar">
+                <div class="proc-filter-box">
+                    <label><b>Lọc theo UE:</b></label>
+                    <select id="select-proc-ue" class="ue-select">
+                        <option value="">-- Tất cả thuê bao --</option>
+                    </select>
+                </div>
+                <h3>Danh sách Thủ tục Mạng</h3>
+                <div id="procedure-list" class="procedure-list">
+                    <p class="placeholder-text">Chưa ghi nhận thủ tục nào.</p>
+                </div>
+            </div>
+            <div class="proc-main-panel">
+                <div class="proc-header">
+                    <h3 id="current-proc-title">Chi tiết Thủ tục: Chưa chọn</h3>
+                    <div class="proc-export-tools">
+                        <button id="btn-export-proc-svg" class="btn btn-secondary">Xuất SVG Thủ tục</button>
+                        <button id="btn-export-proc-png" class="btn btn-secondary">Xuất PNG Thủ tục</button>
+                    </div>
+                </div>
+                <div class="proc-body-split">
+                    <div class="proc-messages-column">
+                        <h4>Chuỗi Bản tin Trao đổi:</h4>
+                        <div id="proc-messages-timeline" class="proc-timeline">
+                            <p class="placeholder-text">Chọn một thủ tục ở danh sách bên trái.</p>
+                        </div>
+                    </div>
+                    <div class="proc-deep-inspector">
+                        <div class="inspector-tabs">
+                            <button id="btn-subtab-decode" class="subtab-btn active">Cây Giải mã (Decode Tree)</button>
+                            <button id="btn-subtab-expl" class="subtab-btn">Giải thích Tiếng Việt</button>
+                            <button id="btn-subtab-hex" class="subtab-btn">Bản ghi Hex (Hex Dump)</button>
+                        </div>
+                        <div id="proc-subview-decode" class="subtab-content active">
+                            <pre id="proc-decode-tree-view" class="code-box">Chọn một bản tin trong danh sách để xem cây giải mã phân tầng.</pre>
+                        </div>
+                        <div id="proc-subview-expl" class="subtab-content">
+                            <div id="proc-explanation-view" class="field-val explanation-box">Chọn một bản tin trong danh sách để tra cứu ý nghĩa tiếng Việt theo chuẩn 3GPP.</div>
+                        </div>
+                        <div id="proc-subview-hex" class="subtab-content">
+                            <pre id="proc-hex-dump-view" class="code-box hex-box">Chọn một bản tin trong danh sách để xem raw hex dump 16-byte kèm offset và ASCII.</pre>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB 3: SEQUENCE DIAGRAM & INSPECTOR VIEW -->
     <div id="tab-content-sequence" class="tab-view">
         <div class="main-container">
             <div class="diagram-panel" id="diagram-panel">

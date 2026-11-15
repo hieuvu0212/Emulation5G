@@ -29,6 +29,7 @@ import aiohttp
 from aiohttp import web
 
 from emu5g.dictionary.lookup import lookup, lookup_event
+from emu5g.web.inspector import ProcedureClassifier, enrich_decode_tree, format_hex_dump
 from emu5g.web.world import SimulationWorld
 
 logger = logging.getLogger(__name__)
@@ -461,6 +462,7 @@ class EmuWebApp:
             on_ue_position_changed=self._on_ue_position_changed,
             subscribers_file=subscribers_file,
         )
+        self.classifier = ProcedureClassifier()
 
         self.app = web.Application()
         self._setup_routes()
@@ -489,6 +491,11 @@ class EmuWebApp:
         self.app.router.add_post("/api/world/clock/pause", self.handle_api_clock_pause)
         self.app.router.add_post("/api/world/clock/step", self.handle_api_clock_step)
         self.app.router.add_get("/api/world/rsrp_map", self.handle_api_rsrp_map)
+        self.app.router.add_get("/api/procedures", self.handle_api_procedures)
+        self.app.router.add_get("/api/procedures/{id}", self.handle_api_procedure_detail)
+        self.app.router.add_get("/api/procedures/{id}/svg", self.handle_api_procedure_svg)
+        self.app.router.add_get("/api/procedures/{id}/png", self.handle_api_procedure_png)
+        self.app.router.add_get("/api/events/{seq}/inspect", self.handle_api_event_inspect)
         if STATIC_DIR.exists():
             self.app.router.add_static("/static", str(STATIC_DIR))
 
@@ -807,6 +814,99 @@ class EmuWebApp:
             return web.json_response(grid, status=200)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_procedures(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        with self._events_lock:
+            events_copy = list(self.events)
+        procs = self.classifier.classify_events(events_copy)
+        ue_id_filter = request.query.get("ue_id")
+        if ue_id_filter:
+            procs = [p for p in procs if p.ue_id == ue_id_filter or not p.ue_id]
+        return web.json_response([p.to_dict() for p in procs])
+
+    async def handle_api_procedure_detail(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        proc_id = request.match_info["id"]
+        with self._events_lock:
+            events_copy = list(self.events)
+        procs = self.classifier.classify_events(events_copy)
+        target = next((p for p in procs if p.id == proc_id), None)
+        if target is None:
+            return web.json_response({"error": f"Procedure '{proc_id}' not found"}, status=404)
+        return web.json_response(target.to_dict())
+
+    async def handle_api_procedure_svg(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        proc_id = request.match_info["id"]
+        with self._events_lock:
+            events_copy = list(self.events)
+        procs = self.classifier.classify_events(events_copy)
+        target = next((p for p in procs if p.id == proc_id), None)
+        if target is None:
+            return web.Response(text="Procedure not found", status=404)
+        svg_str = generate_svg_diagram(target.events, width=1000)
+        return web.Response(
+            text=svg_str,
+            content_type="image/svg+xml",
+            headers={"Content-Disposition": f'attachment; filename="{proc_id}_sequence.svg"'},
+        )
+
+    async def handle_api_procedure_png(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        proc_id = request.match_info["id"]
+        with self._events_lock:
+            events_copy = list(self.events)
+        procs = self.classifier.classify_events(events_copy)
+        target = next((p for p in procs if p.id == proc_id), None)
+        if target is None:
+            return web.Response(text="Procedure not found", status=404)
+        png_bytes = generate_png_diagram(target.events, width=1200, height=800)
+        return web.Response(
+            body=png_bytes,
+            content_type="image/png",
+            headers={"Content-Disposition": f'attachment; filename="{proc_id}_sequence.png"'},
+        )
+
+    async def handle_api_event_inspect(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        seq_str = request.match_info["seq"]
+        with self._events_lock:
+            events_copy = list(self.events)
+
+        target_ev = None
+        try:
+            seq_num = int(seq_str)
+            target_ev = next((e for e in events_copy if e.get("seq") == seq_num), None)
+        except ValueError:
+            pass
+
+        if target_ev is None:
+            try:
+                idx = int(seq_str)
+                if 0 <= idx < len(events_copy):
+                    target_ev = events_copy[idx]
+            except ValueError:
+                pass
+
+        if target_ev is None:
+            return web.json_response({"error": f"Event '{seq_str}' not found"}, status=404)
+
+        raw_hex_str = target_ev.get("raw_hex", "")
+        formatted_hex = format_hex_dump(raw_hex_str)
+        enriched = enrich_decode_tree(
+            tree=target_ev.get("decode_tree"),
+            msg_name=target_ev.get("name", ""),
+            interface=target_ev.get("interface", ""),
+            protocol=target_ev.get("protocol", ""),
+        )
+
+        return web.json_response({
+            "event": target_ev,
+            "hex_dump": formatted_hex,
+            "decode_tree": enriched["tree"],
+            "explanation_vi": enriched["explanation_vi"],
+        })
 
     def start(self) -> None:
         """Start web server in background thread."""

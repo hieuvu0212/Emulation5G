@@ -392,3 +392,195 @@ h1, h2, h3, h4 {
 .highlight-arrow {
     stroke-width: 3 !important;
 }
+
+
+/* Procedure Inspector Styles (Task T9.3) */
+.procedure-container-layout {
+    display: flex;
+    gap: 15px;
+    min-height: 650px;
+}
+
+.proc-sidebar {
+    flex: 1;
+    min-width: 280px;
+    max-width: 340px;
+    border: 1px solid #CCCCCC;
+    background: #FAFAFA;
+    padding: 12px;
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+}
+
+.proc-filter-box {
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #E0E0E0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.procedure-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.proc-card {
+    background: #FFFFFF;
+    border: 1px solid #DDDDDD;
+    border-left: 4px solid #0066CC;
+    border-radius: 3px;
+    padding: 10px 12px;
+    cursor: pointer;
+    transition: all 0.15s ease-in-out;
+}
+
+.proc-card:hover {
+    background: #F0F7FF;
+    border-color: #0066CC;
+}
+
+.proc-card.active {
+    background: #E6F0FA;
+    border-left: 4px solid #004C99;
+    box-shadow: 0 1px 3px rgba(0, 102, 204, 0.2);
+}
+
+.proc-card-title {
+    font-weight: bold;
+    font-size: 14px;
+    margin-bottom: 4px;
+    color: #111111;
+}
+
+.proc-card-meta {
+    font-size: 12px;
+    color: #666666;
+    display: flex;
+    justify-content: space-between;
+}
+
+.proc-status-badge {
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.proc-status-success {
+    background: #D4EDDA;
+    color: #155724;
+}
+
+.proc-status-progress {
+    background: #FFF3CD;
+    color: #856404;
+}
+
+.proc-main-panel {
+    flex: 3;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #CCCCCC;
+    background: #FFFFFF;
+    padding: 15px;
+    border-radius: 4px;
+}
+
+.proc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #EEEEEE;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+}
+
+.proc-body-split {
+    display: flex;
+    gap: 15px;
+    flex: 1;
+}
+
+.proc-messages-column {
+    flex: 1;
+    border-right: 1px solid #EEEEEE;
+    padding-right: 15px;
+    overflow-y: auto;
+    max-height: 600px;
+}
+
+.proc-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.proc-msg-item {
+    background: #FFFFFF;
+    border: 1px solid #DDDDDD;
+    padding: 8px 10px;
+    border-radius: 3px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+}
+
+.proc-msg-item:hover {
+    background: #F8F9FA;
+    border-color: #0066CC;
+}
+
+.proc-msg-item.active {
+    background: #E6F3FF;
+    border-color: #0066CC;
+    font-weight: bold;
+}
+
+.proc-deep-inspector {
+    flex: 2;
+    display: flex;
+    flex-direction: column;
+}
+
+.inspector-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid #CCCCCC;
+    padding-bottom: 4px;
+}
+
+.subtab-btn {
+    font-family: "Times New Roman", Times, serif;
+    font-size: 13px;
+    padding: 4px 12px;
+    cursor: pointer;
+    background: #F0F0F0;
+    border: 1px solid #CCCCCC;
+    border-radius: 3px;
+    color: #444444;
+}
+
+.subtab-btn.active {
+    background: #0066CC;
+    color: #FFFFFF;
+    border-color: #004C99;
+    font-weight: bold;
+}
+
+.subtab-content {
+    display: none;
+    flex: 1;
+}
+
+.subtab-content.active {
+    display: block;
+}
