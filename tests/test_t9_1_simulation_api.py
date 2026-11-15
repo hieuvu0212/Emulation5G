@@ -303,9 +303,10 @@ def test_6_rsrp_heatmap_and_ws_realtime_broadcast():
 
             # 2. Connect via WebSocket
             async with session.ws_connect(f"http://127.0.0.100:{port}/ws", headers=headers) as ws:
-                # Receive initial state
+                # Query initial world state via action
+                await ws.send_str(json.dumps({"action": "get_world"}))
                 init_msg = await ws.receive_json()
-                assert init_msg["type"] in ("world", "events")
+                assert init_msg["type"] == "world"
 
                 # Add a UE via REST
                 ue_data = {"id": "ue_stream", "supi": "imsi-001010000000002", "pos": [0.0, 0.0]}
