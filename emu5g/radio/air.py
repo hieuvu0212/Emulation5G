@@ -376,7 +376,7 @@ class AirProcess:
                 return
             msg["ue_id"] = sender_id
             self._handle_msg3(msg)
-        elif msg_type in ("MSG4_RRC_SETUP", "MSG4_RRC_REJECT", "MSG4_RRC_RESUME"):
+        elif msg_type in ("MSG4_RRC_SETUP", "MSG4_RRC_REJECT", "MSG4_RRC_RESUME", "MSG4_RRC_REESTABLISHMENT"):
             if sender_type not in ("gnb", "enb"):
                 logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
                 return
@@ -1016,6 +1016,7 @@ class UeRachController:
             "RAR_MSG2": "WAIT_RAR",
             "MSG4_RRC_SETUP": "WAIT_MSG4",
             "MSG4_RRC_RESUME": "WAIT_MSG4",
+            "MSG4_RRC_REESTABLISHMENT": "WAIT_MSG4",
             "MSG4_RRC_REJECT": "WAIT_MSG4",
         }.get(msg_type)
         if expected_state is not None and self.state != expected_state:
@@ -1091,7 +1092,7 @@ class UeRachController:
                         pass
                 on_fail("RRCReject", raw_sdu, msg.get("wait_time_s", 2))
 
-        elif msg_type in ("MSG4_RRC_SETUP", "MSG4_RRC_RESUME"):
+        elif msg_type in ("MSG4_RRC_SETUP", "MSG4_RRC_RESUME", "MSG4_RRC_REESTABLISHMENT"):
             rx_tc_rnti = msg.get("tc_rnti")
             with self._lock:
                 if self.state != "WAIT_MSG4":

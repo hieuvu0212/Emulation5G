@@ -276,6 +276,15 @@ class ProcedureClassifier:
                 "InitialContextSetupRequest", "InitialContextSetupResponse",
             },
         },
+        {
+            "name": "RRC Re-establishment",
+            "start_msgs": {"RRCReestablishmentRequest", "RadioLinkFailure"},
+            "end_msgs": {"RRCReestablishmentComplete"},
+            "all_msgs": {
+                "RadioLinkFailure", "T310_START", "T310_STOP",
+                "RRCReestablishmentRequest", "RRCReestablishment", "RRCReestablishmentComplete",
+            },
+        },
     ]
 
     def __init__(self) -> None:

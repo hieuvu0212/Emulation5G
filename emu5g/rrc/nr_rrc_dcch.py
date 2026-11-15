@@ -1586,3 +1586,189 @@ def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
         "neigh_cells": neigh_cells,
         "eutra_cells": eutra_cells,
     }
+
+
+def compute_short_mac_i(
+    k_rrc_int: bytes,
+    pci: int,
+    cell_id: int,
+    c_rnti: int,
+) -> int:
+    """Compute 16-bit shortMAC-I per 3GPP TS 38.331 §5.3.7.4 and TS 33.501.
+    
+    Calculated over VarShortMAC-Input {sourcePhysCellId, targetCellIdentity, source-c-RNTI}
+    with COUNT=0xFFFFFFFF, BEARER=0x1F, DIRECTION=1 using 128-NIA2.
+    Returns 16-bit integer (least significant 16 bits of MAC-I).
+    """
+    with _ASN1_LOCK:
+        v = RRCNR.NR_UE_Variables.VarShortMAC_Input
+        v.set_val({
+            "sourcePhysCellId": pci,
+            "targetCellIdentity": (cell_id, 36),
+            "source-c-RNTI": c_rnti,
+        })
+        enc_uper = v.to_uper()
+
+    mac_4 = compute_nia2(
+        key=k_rrc_int,
+        count=0xFFFFFFFF,
+        bearer=0x1F,
+        direction=1,
+        message=enc_uper,
+    )
+    return int.from_bytes(mac_4[-2:], "big")
+
+
+def verify_short_mac_i(
+    k_rrc_int: bytes,
+    pci: int,
+    cell_id: int,
+    c_rnti: int,
+    received_short_mac_i: int,
+) -> bool:
+    """Verify received shortMAC-I against expected value."""
+    if not k_rrc_int or len(k_rrc_int) != 16:
+        return False
+    expected = compute_short_mac_i(k_rrc_int, pci, cell_id, c_rnti)
+    return expected == received_short_mac_i
+
+
+def encode_rrc_reestablishment(
+    ncc: int = 0,
+    rrc_trans_id: int = 0,
+) -> bytes:
+    """Encode RRCReestablishment into DL-DCCH-Message UPER bytes (TS 38.331 §6.2.2).
+    
+    Args:
+        ncc: Next hop chaining count (0..7).
+        rrc_trans_id: RRC transaction identifier (0..3).
+        
+    Returns:
+        UPER-encoded DL-DCCH-Message bytes.
+    """
+    if not (0 <= ncc <= 7):
+        raise ValueError(f"ncc must be in range 0..7, got {ncc}")
+    if not (0 <= rrc_trans_id <= 3):
+        raise ValueError(f"rrc_trans_id must be in range 0..3, got {rrc_trans_id}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "rrcReestablishment",
+                {
+                    "rrc-TransactionIdentifier": rrc_trans_id,
+                    "criticalExtensions": (
+                        "rrcReestablishment",
+                        {
+                            "nextHopChainingCount": ncc,
+                        },
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(msg_dict)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_rrc_reestablishment(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing RRCReestablishment.
+    
+    Returns parsed dictionary with:
+    - message_type: 'rrcReestablishment'
+    - tx_id: integer transaction ID
+    - next_hop_chaining_count: integer NCC
+    """
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcReestablishment":
+        raise ValueError(f"Expected rrcReestablishment, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+    crit = body.get("criticalExtensions", ())
+    crit_body = crit[1] if (crit and len(crit) > 1 and isinstance(crit[1], dict)) else {}
+    ncc = crit_body.get("nextHopChainingCount", 0)
+
+    return {
+        "message_type": "rrcReestablishment",
+        "tx_id": tx_id,
+        "next_hop_chaining_count": ncc,
+    }
+
+
+def encode_rrc_reestablishment_complete(
+    rrc_trans_id: int = 0,
+) -> bytes:
+    """Encode RRCReestablishmentComplete into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2).
+    
+    Args:
+        rrc_trans_id: RRC transaction identifier (0..3).
+        
+    Returns:
+        UPER-encoded UL-DCCH-Message bytes.
+    """
+    if not (0 <= rrc_trans_id <= 3):
+        raise ValueError(f"rrc_trans_id must be in range 0..3, got {rrc_trans_id}")
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "rrcReestablishmentComplete",
+                {
+                    "rrc-TransactionIdentifier": rrc_trans_id,
+                    "criticalExtensions": (
+                        "rrcReestablishmentComplete",
+                        {},
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(msg_dict)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_rrc_reestablishment_complete(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing RRCReestablishmentComplete.
+    
+    Returns parsed dictionary with:
+    - message_type: 'rrcReestablishmentComplete'
+    - tx_id: integer transaction ID
+    """
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-DCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcReestablishmentComplete":
+        raise ValueError(f"Expected rrcReestablishmentComplete, got {c1_choice[0]}")
+
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 0)
+
+    return {
+        "message_type": "rrcReestablishmentComplete",
+        "tx_id": tx_id,
+    }

@@ -11,6 +11,9 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_rrc_resume_request,
     encode_rrc_resume_complete,
     compute_resume_mac_i,
+    decode_rrc_reestablishment,
+    encode_rrc_reestablishment_complete,
+    compute_short_mac_i,
 )
 """UE RRC Connection Controller (Task T1.1 per 3GPP TS 38.331 and TS 38.321).
 
@@ -40,6 +43,8 @@ from emu5g.radio.air import AirClient, BI_TABLE_MS, UeRachController
 from emu5g.rrc.nr_rrc_ccch import (
     decode_rrc_reject,
     decode_rrc_setup,
+    encode_rrc_reestablishment_request,
+    decode_rrc_reestablishment_request,
     encode_rrc_setup_request,
     generate_random_value_39,
     parse_mac_dl_sch_pdu,
@@ -190,6 +195,19 @@ class UeRrcConnController:
                     self.msin = digits[5:]
 
         # NAS layer (Task T2.2 / Review 20 §4.3)
+        # RLF and RRC Re-establishment (TS 38.331 §5.3.7, §5.3.10)
+        self.n310_counter: int = 0
+        self.n310_max: int = 20
+        self.n311_counter: int = 0
+        self.n311_max: int = 1
+        self.t310_ms: int = 2000
+        self.t301_ms: int = 1000
+        self._t310_timer_handle = None
+        self._t301_timer_handle = None
+        self.rlf_declared: bool = False
+        self.rlf_count: int = 0
+        self.reestablishment_context = None
+
         self.nas = nas
         if self.nas is None and self.usim is not None:
             from emu5g.ue.nas import UeNas
@@ -484,7 +502,7 @@ class UeRrcConnController:
                     return
 
         # Forward RACH messages to rach_controller
-        if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_RESUME", "MSG4_RRC_REJECT"):
+        if msg_type in ("RAR_MSG2", "MSG4_RRC_SETUP", "MSG4_RRC_RESUME", "MSG4_RRC_REJECT", "MSG4_RRC_REESTABLISHMENT"):
             self.rach_controller.handle_incoming_message(msg)
 
     def _on_rach_success(self, c_rnti: int, ccch_sdu: bytes) -> None:
@@ -545,6 +563,64 @@ class UeRrcConnController:
                 ))
 
             self.send_rrc_resume_complete(tx_id=res_decoded.get("tx_id", 1))
+            return
+
+        reestab_decoded = None
+        try:
+            reestab_decoded = decode_rrc_reestablishment(ccch_sdu)
+        except Exception:
+            pass
+
+        if reestab_decoded:
+            self._cancel_t300()
+            if self.clock and self._t301_timer_handle:
+                self.clock.cancel(self._t301_timer_handle)
+                self._t301_timer_handle = None
+
+            self.c_rnti = c_rnti
+            self.tc_rnti = c_rnti
+
+            # TS 38.331 §5.3.7.5: Derive new KgNB* and RRC/UP keys
+            ncc = reestab_decoded.get("next_hop_chaining_count", 0)
+            nr_arfcn = getattr(self, "nr_arfcn", 600000)
+            k_gnb_star = derive_k_gnb_star(self.k_gnb or b"\x00" * 32, self.pci, nr_arfcn)
+            self.k_gnb = k_gnb_star
+
+            self.k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
+            self.k_rrc_int = derive_k_rrc_int(k_gnb_star, 2)
+            self.k_up_enc = derive_k_up_enc(k_gnb_star, 2)
+            self.k_up_int = derive_k_up_int(k_gnb_star, 2)
+
+            self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
+            self.srb1_pdcp.set_security(
+                key_int=self.k_rrc_int,
+                key_enc=self.k_rrc_enc,
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            self.as_security_active = True
+            self.state = STATE_RRC_CONNECTED
+            self.rlf_declared = False
+            self.n310_counter = 0
+            self.reestablishment_context = None
+            logger.info(f"UE {self.ue_id}: RRC Connection re-established! C-RNTI=0x{self.c_rnti:04x}")
+
+            now_ms = self.clock.now_ms() if self.clock else 0
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="RRC_CONNECTED",
+                    kind="state",
+                    state="RRC_CONNECTED",
+                ))
+
+            self.send_rrc_reestablishment_complete(tx_id=reestab_decoded.get("tx_id", 0))
             return
 
         try:
@@ -1567,6 +1643,13 @@ class UeRrcConnController:
                 logger.info(f"UE {self.ue_id}: {event_name} condition interrupted at t={now_ms} ms; resetting timer")
                 self.a3_entering_timestamp = None
 
+        # Evaluate out-of-sync / in-sync for RLF monitoring (TS 38.133 / TS 38.331)
+        if self.state == STATE_RRC_CONNECTED:
+            if m_p < -125.0:
+                self.handle_out_of_sync()
+            else:
+                self.handle_in_sync()
+
         return None
 
     def _send_measurement_report(
@@ -1642,3 +1725,187 @@ class UeRrcConnController:
             logger.info(f"UE {self.ue_id}: New TAC {new_tac.hex()} not in TAI list; triggering Mobility Registration")
             return self.trigger_mobility_registration(new_tac)
         return None
+
+    def handle_out_of_sync(self) -> None:
+        """Handle out-of-sync indication from PHY (TS 38.331 §5.3.10)."""
+        if self.state != STATE_RRC_CONNECTED:
+            return
+        if self._t310_timer_handle is not None:
+            return
+        self.n310_counter += 1
+        if self.n310_counter >= self.n310_max:
+            logger.warning(
+                f"UE {self.ue_id}: Reached N310={self.n310_counter} out-of-sync indications; starting T310 ({self.t310_ms} ms)"
+            )
+            now_ms = self.clock.now_ms() if self.clock else 0
+            if self.clock:
+                self._t310_timer_handle = self.clock.call_at(
+                    now_ms + self.t310_ms,
+                    self._on_t310_expired,
+                )
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="T310_START",
+                    kind="event",
+                ))
+
+    def handle_in_sync(self) -> None:
+        """Handle in-sync indication from PHY (TS 38.331 §5.3.10)."""
+        if self.state != STATE_RRC_CONNECTED:
+            return
+        self.n310_counter = 0
+        if self._t310_timer_handle is not None:
+            self.n311_counter += 1
+            if self.n311_counter >= self.n311_max:
+                logger.info(
+                    f"UE {self.ue_id}: Received N311={self.n311_counter} in-sync indication; stopping T310"
+                )
+                if self.clock and self._t310_timer_handle:
+                    self.clock.cancel(self._t310_timer_handle)
+                self._t310_timer_handle = None
+                self.n311_counter = 0
+                now_ms = self.clock.now_ms() if self.clock else 0
+                if self.trace_callback:
+                    self.trace_callback(make_trace_event(
+                        run_id=self.run_id,
+                        ts_sim_ms=now_ms,
+                        src=f"UE#{self.ue_id}",
+                        dst=f"gNB#{self.pci}",
+                        iface="Uu",
+                        name="T310_STOP",
+                        kind="event",
+                    ))
+
+    def _on_t310_expired(self) -> None:
+        """Handle T310 expiry: declare Radio Link Failure and initiate re-establishment."""
+        self._t310_timer_handle = None
+        if self.state != STATE_RRC_CONNECTED:
+            return
+        self.rlf_declared = True
+        self.rlf_count += 1
+        now_ms = self.clock.now_ms() if self.clock else 0
+        logger.warning(
+            f"UE {self.ue_id}: Timer T310 expired at t={now_ms} ms! Declaring Radio Link Failure (RLF)."
+        )
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                name="RadioLinkFailure",
+                kind="event",
+                state="RLF",
+            ))
+        self.initiate_rrc_reestablishment()
+
+    def initiate_rrc_reestablishment(
+        self,
+        target_cell: Optional[int] = None,
+        target_pci: Optional[int] = None,
+        cause: str = "otherFailure",
+    ) -> bytes:
+        """Construct and transmit RRCReestablishmentRequest over UL-CCCH (TS 38.331 §5.3.7)."""
+        tgt_cell = target_cell or getattr(self, "cell_id", 1)
+        tgt_pci = target_pci or self.pci
+
+        short_mac_i = compute_short_mac_i(
+            k_rrc_int=self.k_rrc_int or b"\x00" * 16,
+            pci=self.pci,
+            cell_id=tgt_cell,
+            c_rnti=self.c_rnti or 0,
+        )
+        req_bytes = encode_rrc_reestablishment_request(
+            c_rnti=self.c_rnti or 0,
+            phys_cell_id=self.pci,
+            short_mac_i=short_mac_i,
+            cause=cause,
+        )
+        self.reestablishment_context = {
+            "source_c_rnti": self.c_rnti,
+            "source_pci": self.pci,
+            "target_cell_id": tgt_cell,
+            "target_pci": tgt_pci,
+            "short_mac_i": short_mac_i,
+        }
+        self.pci = tgt_pci
+        self.msg3_bytes = req_bytes
+        self.state = STATE_WAIT_MSG4
+        now_ms = self.clock.now_ms() if self.clock else 0
+
+        # Start T301 guard timer
+        if self.clock:
+            if self._t301_timer_handle:
+                self.clock.cancel(self._t301_timer_handle)
+            self._t301_timer_handle = self.clock.call_at(
+                now_ms + self.t301_ms,
+                self._on_t301_expired,
+            )
+
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{tgt_pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.ccch",
+                name="RRCReestablishmentRequest",
+                kind="msg",
+                raw_hex=req_bytes.hex(),
+            ))
+
+        if self.rach_controller:
+            self.rach_controller.pci = tgt_pci
+            self.rach_controller.start_rach(msg3_sdu=req_bytes)
+
+        return req_bytes
+
+    def _on_t301_expired(self) -> None:
+        """Handle T301 expiry: transition to RRC_IDLE."""
+        self._t301_timer_handle = None
+        if self.state == STATE_WAIT_MSG4 and self.reestablishment_context:
+            logger.warning(f"UE {self.ue_id}: Timer T301 expired during reestablishment; going to RRC_IDLE")
+            self.state = STATE_RRC_IDLE
+            self.reestablishment_context = None
+
+    def send_rrc_reestablishment_complete(self, tx_id: int = 0) -> bytes:
+        """Transmit RRCReestablishmentComplete over SRB1 (TS 38.331 §5.3.7)."""
+        rec_bytes = encode_rrc_reestablishment_complete(rrc_trans_id=tx_id)
+        if self.srb1_pdcp:
+            pdcp_pdu = self.srb1_pdcp.send(rec_bytes)
+        else:
+            pdcp_pdu = rec_bytes
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst=f"gNB#{self.pci}",
+                iface="Uu",
+                proto="nr-rrc",
+                channel="nr-rrc.ul.dcch",
+                name="RRCReestablishmentComplete",
+                kind="msg",
+                raw_hex=rec_bytes.hex(),
+            ))
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        return rec_bytes

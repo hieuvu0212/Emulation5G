@@ -451,3 +451,103 @@ def parse_mac_dl_sch_pdu(pdu: bytes) -> Tuple[Optional[bytes], Optional[bytes]]:
         else:
             break
     return ce, ccch_sdu
+
+
+def encode_rrc_reestablishment_request(
+    c_rnti: int,
+    phys_cell_id: int,
+    short_mac_i: int,
+    cause: str = "otherFailure",
+) -> bytes:
+    """Encode RRCReestablishmentRequest into UL-CCCH-Message UPER bytes (TS 38.331 §6.2.2).
+    
+    Args:
+        c_rnti: 16-bit integer C-RNTI used in the source cell.
+        phys_cell_id: Physical cell identity (0..1007) of the source cell.
+        short_mac_i: 16-bit integer ShortMAC-I computed over VarShortMAC-Input.
+        cause: ReestablishmentCause string ('reconfigurationFailure', 'handoverFailure', 'otherFailure').
+        
+    Returns:
+        6 bytes of UPER-encoded UL-CCCH-Message.
+    """
+    if not (0 <= c_rnti <= 0xFFFF):
+        raise ValueError(f"c_rnti must be 16-bit unsigned integer (0..65535), got {c_rnti}")
+    if not (0 <= phys_cell_id <= 1007):
+        raise ValueError(f"phys_cell_id must be in range 0..1007, got {phys_cell_id}")
+    if not (0 <= short_mac_i <= 0xFFFF):
+        raise ValueError(f"short_mac_i must be 16-bit unsigned integer (0..65535), got {short_mac_i}")
+
+    valid_causes = {"reconfigurationFailure", "handoverFailure", "otherFailure", "spare1"}
+    if cause not in valid_causes:
+        cause = "otherFailure"
+
+    msg_dict = {
+        "message": (
+            "c1",
+            (
+                "rrcReestablishmentRequest",
+                {
+                    "rrcReestablishmentRequest": {
+                        "ue-Identity": {
+                            "c-RNTI": c_rnti,
+                            "physCellId": phys_cell_id,
+                            "shortMAC-I": (short_mac_i, 16),
+                        },
+                        "reestablishmentCause": cause,
+                        "spare": (0, 1),
+                    }
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_CCCH_Message.set_val(msg_dict)
+        return NR.UL_CCCH_Message.to_uper()
+
+
+def decode_rrc_reestablishment_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-CCCH-Message UPER bytes containing RRCReestablishmentRequest.
+    
+    Returns parsed dictionary with:
+    - message_type: 'rrcReestablishmentRequest'
+    - c_rnti: integer C-RNTI
+    - phys_cell_id: integer PCI
+    - short_mac_i: integer ShortMAC-I
+    - reestablishment_cause: string enum
+    """
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024:
+        raise ValueError(f"UL-CCCH PDU size exceeds maximum limit (1024 bytes): {len(raw_bytes)}")
+
+    with _ASN1_LOCK:
+        NR.UL_CCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_CCCH_Message.get_val()
+
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"UL-CCCH-Message not c1 choice: {msg_choice}")
+
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "rrcReestablishmentRequest":
+        raise ValueError(f"Expected rrcReestablishmentRequest, got {c1_choice[0]}")
+
+    req_body = c1_choice[1].get("rrcReestablishmentRequest", {})
+    ue_id = req_body.get("ue-Identity", {})
+    c_rnti = ue_id.get("c-RNTI", 0)
+    pci = ue_id.get("physCellId", 0)
+    mac_i_val = ue_id.get("shortMAC-I")
+    if isinstance(mac_i_val, (tuple, list)):
+        short_mac_i = mac_i_val[0]
+    else:
+        short_mac_i = int(mac_i_val) if mac_i_val is not None else 0
+
+    cause = req_body.get("reestablishmentCause", "")
+    return {
+        "message_type": "rrcReestablishmentRequest",
+        "c_rnti": c_rnti,
+        "phys_cell_id": pci,
+        "short_mac_i": short_mac_i,
+        "reestablishment_cause": cause,
+    }
+

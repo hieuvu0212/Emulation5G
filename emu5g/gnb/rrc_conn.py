@@ -14,6 +14,9 @@ from emu5g.rrc.nr_rrc_dcch import (
     decode_rrc_resume,
     decode_rrc_resume_complete,
     verify_resume_mac_i,
+    encode_rrc_reestablishment,
+    decode_rrc_reestablishment_complete,
+    verify_short_mac_i,
 )
 """gNB RRC Connection and Contention Resolution Controller (Task T1.1 per TS 38.331 and TS 38.321).
 
@@ -41,6 +44,7 @@ from emu5g.rrc.nr_rrc_ccch import (
     build_contention_resolution_ce,
     build_mac_dl_sch_pdu,
     decode_rrc_setup_request,
+    decode_rrc_reestablishment_request,
     encode_rrc_reject,
     encode_rrc_setup,
 )
@@ -274,15 +278,20 @@ class GnbRrcConnController:
 
         decoded = None
         is_resume = False
+        is_reestablishment = False
         try:
             decoded = decode_rrc_setup_request(msg3_bytes)
         except Exception:
             try:
                 decoded = decode_rrc_resume_request(msg3_bytes)
                 is_resume = True
-            except Exception as e:
-                logger.warning(f"gNB {self.cell_id}: Failed to decode Msg3 UPER: {e}; discarding")
-                return None
+            except Exception:
+                try:
+                    decoded = decode_rrc_reestablishment_request(msg3_bytes)
+                    is_reestablishment = True
+                except Exception as e:
+                    logger.warning(f"gNB {self.cell_id}: Failed to decode Msg3 UPER: {e}; discarding")
+                    return None
 
         now_ms = self.clock.now_ms() if self.clock else 0
         tc_rnti = msg.get("tc_rnti")
@@ -330,6 +339,121 @@ class GnbRrcConnController:
                 "tc_rnti": tc_rnti,
                 "raw_hex": rej_bytes.hex(),
                 "wait_time_s": self.reject_wait_time_s,
+            }
+
+        if is_reestablishment:
+            source_c_rnti = decoded.get("c_rnti")
+            source_pci = decoded.get("phys_cell_id")
+            short_mac_i = decoded.get("short_mac_i")
+            cause = decoded.get("reestablishment_cause", "otherFailure")
+
+            ctx = self.ue_contexts.get(source_c_rnti)
+            if not ctx:
+                for c_cand, cand_ctx in self.ue_contexts.items():
+                    if cand_ctx.get("c_rnti") == source_c_rnti or cand_ctx.get("tc_rnti") == source_c_rnti:
+                        ctx = cand_ctx
+                        break
+
+            if not ctx:
+                logger.warning(
+                    f"gNB {self.cell_id}: Unknown C-RNTI 0x{source_c_rnti:04x} in RRCReestablishmentRequest; rejecting"
+                )
+                rej_bytes = encode_rrc_reject(wait_time_s=self.reject_wait_time_s)
+                return {
+                    "msg_type": "MSG4_RRC_REJECT",
+                    "source_id": self.cell_id,
+                    "cell_id": self.cell_id,
+                    "pci": self.pci,
+                    "tc_rnti": tc_rnti,
+                    "raw_hex": rej_bytes.hex(),
+                    "wait_time_s": self.reject_wait_time_s,
+                }
+
+            k_rrc_int = ctx.get("k_rrc_int", b"\x00" * 16)
+            valid_mac = verify_short_mac_i(k_rrc_int, source_pci, self.cell_id, source_c_rnti, short_mac_i)
+            if not valid_mac:
+                logger.warning(
+                    f"gNB {self.cell_id}: Invalid shortMAC-I 0x{short_mac_i:04x} for C-RNTI 0x{source_c_rnti:04x}; rejecting"
+                )
+                rej_bytes = encode_rrc_reject(wait_time_s=self.reject_wait_time_s)
+                return {
+                    "msg_type": "MSG4_RRC_REJECT",
+                    "source_id": self.cell_id,
+                    "cell_id": self.cell_id,
+                    "pci": self.pci,
+                    "tc_rnti": tc_rnti,
+                    "raw_hex": rej_bytes.hex(),
+                    "wait_time_s": self.reject_wait_time_s,
+                }
+
+            ce_bytes = build_contention_resolution_ce(msg3_bytes)
+            ncc = (ctx.get("ncc", 0) + 1) % 8
+            ctx["ncc"] = ncc
+            reestab_bytes = encode_rrc_reestablishment(ncc=ncc, rrc_trans_id=0)
+            mac_dl_sch = build_mac_dl_sch_pdu(ce_bytes, reestab_bytes)
+
+            nr_arfcn = getattr(self, "nr_arfcn", 600000)
+            k_gnb_star = derive_k_gnb_star(ctx.get("k_gnb", b"\x00" * 32), self.pci, nr_arfcn)
+            ctx["k_gnb"] = k_gnb_star
+            ctx["k_rrc_enc"] = derive_k_rrc_enc(k_gnb_star, 2)
+            ctx["k_rrc_int"] = derive_k_rrc_int(k_gnb_star, 2)
+            ctx["k_up_enc"] = derive_k_up_enc(k_gnb_star, 2)
+            ctx["k_up_int"] = derive_k_up_int(k_gnb_star, 2)
+
+            srb1_pdcp = ctx.get("srb1_pdcp")
+            if srb1_pdcp:
+                srb1_pdcp.set_security(
+                    key_int=ctx["k_rrc_int"],
+                    key_enc=ctx["k_rrc_enc"],
+                    enable_integrity=True,
+                    enable_ciphering=True,
+                    enable_tx_ciphering=True,
+                    enable_rx_ciphering=True,
+                )
+
+            new_c_rnti = tc_rnti
+            ctx["c_rnti"] = new_c_rnti
+            ctx["tc_rnti"] = tc_rnti
+            ctx["state"] = "RRC_CONNECTED"
+            ctx["reestablishment_in_progress"] = True
+
+            if source_c_rnti != new_c_rnti and source_c_rnti in self.ue_contexts:
+                self.ue_contexts.pop(source_c_rnti, None)
+            self.ue_contexts[new_c_rnti] = ctx
+
+            if self.trace_callback:
+                ev_res = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"gNB#{self.pci}",
+                    dst=f"UE#{ctx.get('ue_id')}",
+                    iface="Uu",
+                    proto="nr-rrc",
+                    channel="nr-rrc.dl.dcch",
+                    name="RRCReestablishment",
+                    kind="msg",
+                    raw_hex=reestab_bytes.hex(),
+                    tc_rnti=tc_rnti,
+                )
+                self.trace_callback(ev_res)
+
+            logger.info(
+                f"gNB {self.cell_id}: RRCReestablishment sent to UE {ctx.get('ue_id')} (old C-RNTI=0x{source_c_rnti:04x}, new C-RNTI=0x{new_c_rnti:04x}, NCC={ncc})"
+            )
+
+            return {
+                "msg_type": "MSG4_RRC_REESTABLISHMENT",
+                "source_id": self.cell_id,
+                "cell_id": self.cell_id,
+                "pci": self.pci,
+                "tc_rnti": tc_rnti,
+                "raw_hex": reestab_bytes.hex(),
+                "mac_pdu": mac_dl_sch.hex(),
+                "mac_ce": {
+                    "type": "UE_CONTENTION_RESOLUTION_IDENTITY",
+                    "raw_hex": ce_bytes.hex(),
+                },
+                "contention_resolution_id": ce_bytes.hex(),
             }
 
         if is_resume:
@@ -1069,6 +1193,22 @@ class GnbRrcConnController:
                 "status": "OK",
                 "c_rnti": c_rnti,
                 "message_type": "rrcResumeComplete",
+            }
+        except Exception:
+            pass
+
+        # 1c. Try decoding as RRCReestablishmentComplete
+        try:
+            decoded_rec = decode_rrc_reestablishment_complete(rrc_bytes)
+            logger.info(f"gNB {self.cell_id}: Received RRCReestablishmentComplete from C-RNTI=0x{c_rnti:04x}")
+            ctx["rrc_state"] = "RRC_CONNECTED"
+            ctx["state"] = "RRC_CONNECTED"
+            ctx["reestablishment_completed"] = True
+            ctx["reestablishment_in_progress"] = False
+            return {
+                "status": "OK",
+                "c_rnti": c_rnti,
+                "message_type": "rrcReestablishmentComplete",
             }
         except Exception:
             pass
