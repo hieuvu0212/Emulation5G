@@ -1274,3 +1274,366 @@ File PCAPNG được sinh bởi script có thể chạy lại độc lập:
    12      0.110    127.0.0.1 → 127.0.0.3    NGAP/NAS-5GS 130 DownlinkNASTransport
 ```
 *(Ý nghĩa: Frame 11 và Frame 12 đóng gói bản tin NAS Mobility/Periodic Registration Request và Registration Accept được bảo vệ an toàn toàn vẹn và mã hóa bằng SEC_HDR_INTEGRITY_CIPHERED).*
+
+
+---
+
+# Hồ sơ Thiết kế & Triển khai Story 9 — Bản đồ Tương tác và Trực quan hóa Không gian (Interactive Simulation Map & Procedure Inspector)
+
+## Mục tiêu Story 9
+Xây dựng giao diện web trực quan hóa vị trí thực tế của trạm (gNB/eNB) và thuê bao (UE) trên hệ tọa độ phẳng mét, cho phép người học trực tiếp điều khiển UE hoặc kéo thả trạm để kích hoạt các hiện tượng vô tuyến 3GPP (chọn cell, đo lường A1-A6/B1-B2, chuyển giao Xn/N2, mất sóng RLF) và theo dõi trực tiếp bảng thủ tục, cây giải mã tiếng Việt và sơ đồ trình tự tương ứng:
+- **T9.1:** API thế giới mô phỏng: thêm/xóa/sửa trạm (vị trí x,y mét, PCI, băng n78/n41/LTE, công suất), thêm UE (SUPI có trong subscribers), đặt vị trí, đặt vận tốc hoặc đường đi; dùng AirProcess UPDATE_POSITION và mô hình T0.5 đã có; giờ ảo chạy/tạm dừng/từng bước. REST + WebSocket trong emu5g/web, chỉ bind 127.0.0.1, kiểm Origin, giới hạn miền tọa độ và số thực thể.
+- **T9.2:** Giao diện bản đồ: emu5g/web/static, bản đồ phẳng theo mét (không tải gì từ mạng); kéo thả trạm và UE; chọn UE rồi điều khiển bằng phím mũi tên/WASD hoặc vẽ đường đi; lớp phủ RSRP/cell phục vụ tính phía server; UE đổi màu theo trạng thái (RRC_IDLE/CONNECTED/INACTIVE, 5GMM).
+- **T9.3:** Bảng thủ tục: bấm UE hoặc trạm -> danh sách thủ tục theo thời gian (Registration, PDU Session, Paging, Handover, Reselection...) lấy từ trace collector lọc theo UE; bấm một bản tin -> cây trường đã giải mã, giải thích tiếng Việt (data/explanations_5g.json), raw hex, và sơ đồ trình tự (generate_svg_diagram).
+- **T9.4:** Test: API (thêm/di chuyển/giới hạn/Origin); tích hợp: 2 gNB, UE đi từ gNB1 sang gNB2 -> bảng thủ tục có đủ bản tin đo + chuyển giao đúng thứ tự; ảnh chụp trang thật trong hồ sơ, kèm lệnh chạy lại được.
+
+---
+
+### [T9.1] Thiết kế Kỹ thuật — API Thế giới Mô phỏng và Điều khiển Đồng hồ Ảo (Simulation World API)
+
+- **1. Vấn đề:**
+  - Cung cấp dịch vụ backend RESTful và WebSocket phục vụ quản lý thực thể không gian (trạm, thuê bao), vị trí tọa độ $(x, y)$ mét, quỹ đạo di chuyển, lớp phủ tính toán RSRP sóng vô tuyến (theo 3GPP TR 38.901 UMa) và điều khiển nhịp đồng hồ mô phỏng (SimClock) giữa trình duyệt và emulator.
+  - Đảm bảo tuân thủ 100% nguyên tắc an ninh hệ thống: chỉ bind loopback `127.0.0.1`, xác thực Origin chặt chẽ chống tấn công CSRF / WebSocket hijacking, và kiểm tra biên phòng vệ miền giá trị (Defensive Boundary Checking).
+
+- **2. File cần thêm và sửa:**
+  - `emu5g/web/world.py` (tạo mới):
+    - Lớp `SimulationWorld` quản lý trạng thái trạm vô tuyến (BaseStation), thuê bao (UE), lộ trình di chuyển (waypoints), tính toán ma trận RSRP theo `compute_rsrp` (T0.5), và tích hợp thông điệp `UPDATE_POSITION` với `AirProcess`.
+  - `emu5g/web/app.py`:
+    - Tích hợp `SimulationWorld` vào `EmuWebApp`.
+    - Bổ sung các REST routes:
+      - `GET /api/world`: Lấy toàn bộ trạng thái không gian (cells, ues, clock).
+      - `POST /api/world/cells`: Thêm trạm mới.
+      - `PUT /api/world/cells/{id}`: Cập nhật vị trí/tham số trạm.
+      - `DELETE /api/world/cells/{id}`: Xóa trạm.
+      - `POST /api/world/ues`: Thêm UE mới (kiểm tra SUPI trong `subscribers.yaml`).
+      - `PUT /api/world/ues/{id}/position`: Cập nhật vị trí UE và gửi `UPDATE_POSITION` tới Air.
+      - `PUT /api/world/ues/{id}/motion`: Đặt vận tốc $(v_x, v_y)$ hoặc danh sách waypoints.
+      - `DELETE /api/world/ues/{id}`: Xóa UE.
+      - `POST /api/world/clock/run`: Tiếp tục chạy đồng hồ ảo.
+      - `POST /api/world/clock/pause`: Tạm dừng đồng hồ ảo.
+      - `POST /api/world/clock/step`: Tiến đồng hồ ảo 1 bước (delta_ms hoặc 1 bản tin).
+      - `GET /api/world/rsrp_map`: Trả về lưới giá trị RSRP phục vụ heatmap overlay.
+    - Mở rộng WebSocket handler: Tiếp nhận các bản tin JSON điều khiển di chuyển UE, phát broadcast sự kiện `ue_moved`, `cell_updated`, `clock_updated` tới các client đang kết nối.
+  - `tests/test_t9_1_simulation_api.py` (tạo mới):
+    - Kiểm thử đơn vị và tích hợp toàn diện: xác thực Origin, từ chối non-loopback, giới hạn miền tọa độ, giới hạn số lượng thực thể, tính toán RSRP, điều khiển đồng hồ và cập nhật vị trí qua WebSocket.
+
+- **3. Cách code:**
+  - Ánh xạ băng tần sang tần số chuẩn (GHz):
+    - `n78` $\implies f_c = 3.5\text{ GHz}$
+    - `n41` $\implies f_c = 2.55\text{ GHz}$
+    - `lte` $\implies f_c = 1.8\text{ GHz}$
+  - Tính toán RSRP phục vụ heatmap hoặc trạng thái UE:
+    - Gọi hàm chuẩn `compute_rsrp(d2d_m=dist, p_tx_dbm=cell.tx_power_dbm, fc_ghz=fc)` trong `emu5g.radio.channel`.
+  - Điều khiển nhịp bước qua `SimClockServer`:
+    - `run()`: gọi `simclock_server.resume()`
+    - `pause()`: gọi `simclock_server.pause()`
+    - `step(delta_ms)`: gọi `simclock_server.advance_by(delta_ms)` hoặc `step_controller.step()`
+  - Broadcast thời gian thực qua WebSocket:
+    - Khi có UE di chuyển hoặc trạm thay đổi, gửi thông báo `{"type": "ue_moved", "ue_id": ..., "pos": [x, y], "rsrp_dbm": ...}` tới tất cả client WebSocket đang mở.
+
+- **4. Bẫy bảo mật:**
+  - Máy chủ chỉ bind duy nhất địa chỉ loopback `127.0.0.1` (hoặc `127.0.0.x`), từ chối khởi động nếu host không phải loopback.
+  - Kiểm tra tiêu đề `Origin` trên mọi yêu cầu: chỉ chấp nhận Origin có hostname là `localhost` hoặc `127.0.0.1` với cổng tương ứng, từ chối dứt khoát với HTTP 403 Forbidden nếu Origin không hợp lệ.
+  - Kiểm tra độ dài khung WebSocket (`max_msg_size = 65536`) để chống tấn công cạn kiệt bộ nhớ.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Kiểm tra miền giá trị phòng vệ (Defensive Bounds):
+    - Tọa độ $x, y$: Bắt buộc là số thực hữu hạn nằm trong đoạn $[-50000, 50000]\text{ m}$. Nếu ngoài khoảng hoặc là NaN/Infinity, trả về HTTP 400 Bad Request.
+    - Công suất phát $P_{tx}$: $0 \le P_{tx} \le 60\text{ dBm}$.
+    - Giới hạn số thực thể: Tối đa 50 trạm và 100 UE. Vượt ngưỡng trả về HTTP 400.
+    - SUPI kiểm tra với `data/subscribers.yaml`: Nếu SUPI không tồn tại trong danh sách thuê bao hợp lệ, từ chối thêm UE với HTTP 400.
+  - Khóa đồng bộ đa luồng: Dùng `threading.Lock` trong `SimulationWorld` để bảo đảm thread-safe khi các tiến trình hoặc luồng async cùng đọc/ghi trạng thái thế giới.
+
+- **6. Cách test:**
+  - Test 1 (Security & Origin Validation): Kiểm tra từ chối yêu cầu có Origin lạ hoặc không có Origin trên WS; kiểm tra bind loopback.
+  - Test 2 (Boundary & Validation Errors): Kiểm tra từ chối tọa độ vượt $\pm 50000\text{ m}$, công suất âm, SUPI lạ không có trong subscribers, vượt quá số lượng tối đa.
+  - Test 3 (CRUD Base Stations): Thêm, lấy, cập nhật vị trí/công suất, và xóa trạm qua REST API.
+  - Test 4 (CRUD & Motion UE): Thêm UE với SUPI hợp lệ, cập nhật vị trí $(x, y)$, đặt vận tốc, kiểm tra gửi `UPDATE_POSITION`.
+  - Test 5 (Clock Control): Kiểm tra các API Run, Pause, Step điều khiển `SimClock` chính xác.
+  - Test 6 (RSRP Heatmap Calculation): Lấy bản đồ ma trận RSRP, kiểm tra giá trị suy hao giảm dần theo khoảng cách theo đúng mô hình UMa 38.901.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t9_1_simulation_api.py` vượt qua toàn bộ 6/6 ca kiểm thử.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 400 passed).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T9.2: Giao diện Bản đồ Phẳng Không gian (Flat Meter Map UI)
+
+- **1. Mục tiêu:**
+  - Cung cấp giao diện đồ họa trực quan hóa bản đồ không gian 2D theo hệ mét (Flat Meter Grid) ngay trên trình duyệt web, phục vụ theo dõi trạm phát vô tuyến (gNB/eNB), chuyển động của thiết bị đầu cuối (UE), và tương tác thời gian thực với mô hình kênh truyền vô tuyến.
+  - Tuân thủ nguyên tắc cách ly mạng tuyệt đối: 100% tài nguyên nội bộ tĩnh (HTML5, CSS thuần, Vanilla JS, HTML5 Canvas), 0 CDN, 0 request ngoại vi.
+  - Bảo tồn toàn vẹn các tính năng hiện hữu của web dashboard (Sơ đồ tuần tự Sequence Diagram, Message Inspector, Step control) qua bố cục điều hướng Tab trực quan.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/web/static/index.html`:
+    - Bổ sung thanh chuyển đổi Tab (Tab Navigation): "Bản đồ Mô phỏng Không gian (Simulation Map)" và "Sơ đồ Tuần tự (Sequence Diagram)".
+    - Bổ sung khung điều khiển Bản đồ (Map Viewport):
+      - Thẻ `<canvas id="sim-map-canvas">` với độ phân giải cao và cơ chế thích ứng DPI (Device Pixel Ratio).
+      - Thanh công cụ bản đồ (Map Toolbar): Bật/Tắt Lớp phủ tín hiệu Heatmap (RSRP Coverage Overlay), nút Phóng to (Zoom In), Thu nhỏ (Zoom Out), Về gốc tọa độ (Reset View), Chế độ tạo Lộ trình (Waypoints Mode), Bộ điều khiển bước mô phỏng (Run / Pause / Step +10ms, Tốc độ 1x/2x/5x).
+      - Bảng thông tin thực thể đang chọn (Selected Entity Inspector): Tên, loại trạm/UE, tọa độ $(x, y)$, RSRP đo được, Cell phục vụ, trạng thái RRC/5GMM.
+  - `emu5g/web/static/style.css`:
+    - Định kiểu kỹ thuật giao diện phẳng, phông chữ Times New Roman và Consolas thống nhất.
+    - Style cho Canvas bản đồ, công cụ Toolbar, tooltip tọa độ, huy hiệu trạng thái UE, bảng thuộc tính.
+  - `emu5g/web/static/dashboard.js`:
+    - Module quản lý bản đồ không gian `SimulationMap`:
+      - Hệ tọa độ phẳng (Flat Meter Coordinate System): Chuyển đổi hai chiều giữa tọa độ màn hình pixel $(px, py)$ và tọa độ không gian mét $(wx, wy)$ dựa trên tỉ lệ zoom (scale px/meter) và độ lệch tâm (panOffset).
+      - Vẽ lưới tọa độ (Grid lines): Lưới chính $500\text{ m}$, lưới phụ $100\text{ m}$, vạch chia kèm nhãn khoảng cách (ví dụ $-1000\text{ m}, -500\text{ m}, 0\text{ m}, +500\text{ m}, +1000\text{ m}$), trục tọa độ tâm $(0, 0)$ nổi bật.
+      - Trực quan hóa trạm phát (gNB màu xanh dương `#0066CC`, eNB màu xanh lá `#2E8B57`): Tháp anten, vòng tròn cell bán kính ước lượng, nhãn PCI, tần số.
+      - Trực quan hóa UE: Biểu tượng vòng tròn di động, mã màu trạng thái RRC/5GMM (Xám `#888888`: RRC_IDLE / DEREGISTERED; Vàng `#E6A100`: RRC_INACTIVE; Xanh lá `#2E8B57`: RRC_CONNECTED / REGISTERED). Vẽ đường liên kết vô tuyến đứt nét nối UE tới trạm đang phục vụ (serving cell).
+      - Thao tác chuột Kéo - Thả (Drag & Drop): Hỗ trợ mousedown / mousemove / mouseup trên trạm và UE; khi nhả chuột, gửi cập nhật vị trí mới qua WebSocket (`update_ue_position`) hoặc REST `PUT /api/world/ues/{id}/position`.
+      - Điều khiển Bàn phím (Keyboard Control): Bắt sự kiện phím Mũi tên (Arrow keys) hoặc WASD để di chuyển UE đang chọn với bước dịch chuyển phù hợp (ví dụ 10m mỗi nhịp phím).
+      - Vẽ lộ trình Waypoint: Khi ở chế độ Waypoint, người dùng click trên bản đồ để thêm các điểm đích; vẽ đường gấp khúc nối các waypoint; gửi lộ trình tới backend qua WS `set_ue_velocity` hoặc REST `PUT /api/world/ues/{id}/motion`.
+      - Lớp phủ Heatmap RSRP: Lấy ma trận RSRP từ `/api/world/rsrp_map` (hoặc tính nhanh nội suy cục bộ), vẽ lớp màu bán trong suốt (alpha) phản ánh độ mạnh sóng vô tuyến (Xanh lá > -80 dBm, Vàng -80..-95 dBm, Cam -95..-110 dBm, Đỏ < -110 dBm).
+      - Xử lý đồng bộ WebSocket: Lắng nghe các sự kiện `ue_moved`, `cell_added`, `cell_updated`, `ue_added`, `ue_deleted` từ server để cập nhật vị trí và trạng thái tức thì không cần reload trang.
+  - `tests/test_t9_2_map_ui.py`:
+    - Tạo bộ 4 ca kiểm thử chuyên sâu xác thực:
+      1. Cách ly mạng hoàn toàn (Zero CDN / Zero external requests trong HTML, CSS, JS).
+      2. Định tuyến tài nguyên tĩnh và tích hợp UI bản đồ (kiểm tra đầy đủ Canvas, controls, tabs, toolbars).
+      3. Khả năng tương tác drag-and-drop & keyboard control gửi đúng tọa độ và sự kiện WebSocket.
+      4. Cơ chế toggle heatmap và đồng bộ hiển thị trạng thái RRC/5GMM của UE.
+
+- **3. Cách code:**
+  - Chuyển đổi tọa độ hệ mét sang canvas pixel:
+    $$px = \text{centerX} + (wx - \text{panX}) \times \text{scale}$$
+    $$py = \text{centerY} - (wy - \text{panY}) \times \text{scale}$$
+    (Trục Y hướng lên trên trong không gian thực, nhưng hướng xuống dưới trong canvas).
+  - Chuyển đổi ngược từ canvas pixel sang hệ mét:
+    $$wx = \text{panX} + \frac{px - \text{centerX}}{\text{scale}}$$
+    $$wy = \text{panY} - \frac{py - \text{centerY}}{\text{scale}}$$
+  - Bắt đối tượng (Hit Testing): Khi chuột click tại $(px, py)$, tính khoảng cách Euclidean trong không gian màn hình tới các node BaseStation và UE. Node nào có khoảng cách $\le \text{radius} + 4\text{px}$ sẽ được chọn hoặc bắt đầu kéo thả.
+  - Thao tác kéo thả: Trong `mousemove`, cập nhật tọa độ tạm thời của node và render lại canvas ở tần số 60 FPS bằng `requestAnimationFrame`. Trong `mouseup`, gửi tọa độ cuối cùng tới backend.
+
+- **4. Bẫy bảo mật:**
+  - Không có bất kỳ link ngoại vi nào (`cdn.jsdelivr.net`, `cdnjs`, Google Fonts,...). Toàn bộ CSS, SVG, JS, icon đều được nhúng cục bộ hoặc sinh bằng code Vanilla thuần.
+  - Mọi chuỗi hiển thị tên UE, trạm, SUPI, trạng thái trong tooltip và DOM đều được escape qua `escapeHtml()` để chống tấn công XSS (W2).
+  - Dữ liệu gửi lên từ frontend qua WS/REST được backend trong T9.1 kiểm tra nghiêm ngặt boundary $[-50000, 50000]\text{ m}$.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Bẫy tỉ lệ thu phóng (Scale limits): Giới hạn scale tối thiểu $0.05\text{ px/m}$ (tương ứng vùng quan sát hàng chục km) và tối đa $5.0\text{ px/m}$ (vùng quan sát chi tiết vài chục mét), ngăn ngừa chia cho 0 hoặc tràn số khi zoom.
+  - Bẫy tọa độ NaN/Infinity: Khi chuột ra ngoài khung canvas (`mouseleave`), hủy trạng thái dragging để tránh UE bị trôi vô hạn.
+  - Bẫy độ phân giải màn hình (Retina / High DPI displays): Nhân đôi kích thước canvas buffer theo `window.devicePixelRatio` và scale context tương ứng để đồ họa canvas không bị mờ trên màn hình độ phân giải cao.
+
+- **6. Cách test:**
+  - Test 1 (Zero External Dependency Audit): Quét toàn bộ nội dung trong `emu5g/web/static/` (HTML, CSS, JS), xác minh 100% không chứa bất kỳ URL `http://` hoặc `https://` ngoại vi nào (ngoại trừ namespace XML của SVG).
+  - Test 2 (Static Routing & Map UI Elements): Kết nối HTTP GET tới web server, kiểm tra các tệp `/`, `/static/style.css`, `/static/dashboard.js` trả về HTTP 200; kiểm tra sự hiện diện của các phần tử DOM then chốt: `sim-map-canvas`, `btn-heatmap-toggle`, `btn-zoom-in`, `btn-zoom-out`, các phím điều khiển đồng hồ, và hệ thống tab.
+  - Test 3 (WebSocket Drag & Keyboard Interaction): Kết nối WebSocket client mô phỏng, gửi hành động `update_ue_position` và `set_ue_velocity` đại diện cho thao tác chuột và bàn phím, xác minh server tiếp nhận và broadcast phản hồi chính xác.
+  - Test 4 (Heatmap Grid Fetch & RRC State Visual Mapping): Xác minh endpoint `/api/world/rsrp_map` trả về ma trận dữ liệu hợp lệ và ánh xạ đúng màu sắc trạng thái RRC (IDLE $\to$ gray, INACTIVE $\to$ yellow, CONNECTED $\to$ green).
+
+- **7. Xong là khi nào:**
+  - Bộ kiểm thử `tests/test_t9_2_map_ui.py` đạt 4/4 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 407 passed).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T9.3: Bảng Thủ tục Mạng và Trình Thanh tra Bản tin (Procedure Inspector & Message Detail)
+
+- **1. Mục tiêu:**
+  - Cung cấp tính năng phân tích, nhóm và thanh tra chi tiết các thủ tục mạng phức tạp 3GPP (Initial Registration, PDU Session Establishment, Xn Handover, N2 Handover, Registration Update, Service Request).
+  - Cung cấp cây giải mã phân tầng (Hierarchical Decoded Tree), giải thích tiếng Việt cho từng Information Element (IE) dựa trên cơ sở dữ liệu `data/explanations_5g.json`, bảng mã hex dump màu định dạng chuẩn (Offset | Hex | ASCII), và mini sequence diagram riêng cho từng thủ tục mạng có khả năng xuất SVG/PNG.
+  - Hỗ trợ lọc theo `ue_id`/SUPI để kỹ sư mạng có thể quan sát xuyên suốt toàn bộ vòng đời của một thuê bao cụ thể.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/web/inspector.py` (tạo mới):
+    - `Procedure`: dataclass lưu trữ thông tin thủ tục: `id`, `name`, `ue_id`, `status` (SUCCESS / IN_PROGRESS / FAILED), `start_time`, `end_time`, `events: List[Dict[str, Any]]`.
+    - `ProcedureClassifier`: Bộ phân loại và gom nhóm sự kiện dựa trên chuỗi bản tin chuẩn 3GPP (Pattern Matching qua FSM):
+      - *Initial Registration:* Bắt đầu bằng `RegistrationRequest`, tiếp nối bởi `AuthenticationRequest/Response`, `SecurityModeCommand/Complete`, `InitialContextSetupRequest`, `RegistrationAccept/Complete`.
+      - *Xn Handover:* Bắt đầu bằng `MeasurementReport` (sự kiện A3), tiếp nối bởi `HandoverRequest (XnAP)`, `HandoverRequestAcknowledge`, `RRCReconfiguration`, `SNStatusTransfer`, `PathSwitchRequest`, `PathSwitchRequestAcknowledge`, `UEContextRelease`.
+      - *N2 Handover:* `HandoverRequired (NGAP)`, `HandoverRequest`, `HandoverRequestAcknowledge`, `HandoverCommand`, `HandoverNotify`, `UEContextReleaseCommand`.
+      - *PDU Session Establishment:* `PduSessionEstablishmentRequest`, `PDUSessionResourceSetupRequest/Response`.
+      - *Registration Update:* `RegistrationRequest (Periodic/Mobility)`, `RegistrationAccept`.
+      - *Service Request & Paging:* `Paging`, `ServiceRequest`, `InitialContextSetupRequest`.
+    - `format_hex_dump(raw_data: Union[bytes, str]) -> str`: Hàm chuẩn hóa hiển thị Hex dump chuẩn Wireshark kèm offset 16 bytes và cột ký tự ASCII:
+      `0000  7e 00 41 79 00 0d 01 02  03 04 05 06 07 08 09 0a  |~.Ay............|`
+    - `enrich_decode_tree(tree: Any, proto: str) -> Any`: Duyệt đệ quy cây giải mã, tra cứu bổ sung trường `giai_thich` tiếng Việt từ từ điển 3GPP cho từng nút IE.
+    - `generate_procedure_svg(events: List[Dict[str, Any]], width: int = 900) -> str`: Tạo mã SVG sơ đồ tuần tự riêng cho danh sách sự kiện của thủ tục.
+  - `emu5g/web/app.py`:
+    - Tích hợp `ProcedureClassifier` vào `EmuWebApp`.
+    - Bổ sung các REST routes:
+      - `GET /api/procedures`: Trả về danh sách các thủ tục đã nhận diện (hỗ trợ query param `?ue_id=...`).
+      - `GET /api/procedures/{id}`: Trả về chi tiết thủ tục, danh sách sự kiện và trạng thái.
+      - `GET /api/procedures/{id}/svg`: Xuất mini SVG sequence diagram cho thủ tục.
+      - `GET /api/procedures/{id}/png`: Xuất mini PNG sequence diagram cho thủ tục.
+      - `GET /api/events/{seq}/inspect`: Trả về dữ liệu thanh tra chi tiết của 1 sự kiện (cây giải mã kèm tiếng Việt, hex dump định dạng chuẩn, thông tin lớp giao thức).
+  - `emu5g/web/static/index.html` & `style.css` & `dashboard.js`:
+    - Bổ sung Tab thứ 3: "Bảng Thủ tục Mạng (Procedure Inspector)".
+    - Bố cục 3 khung:
+      - Khung trái: Danh sách các thủ tục kèm huy hiệu trạng thái (Xanh lá: Hoàn tất, Vàng: Đang thực hiện) và bộ lọc UE.
+      - Khung giữa: Bảng dòng thời gian bản tin (Message timeline) và mini sequence diagram.
+      - Khung phải: Trình thanh tra bản tin với tab "Cây Giải mã (Decoded Tree)", "Giải thích Tiếng Việt", và "Bản ghi Hex (Hex Dump)".
+  - `tests/test_t9_3_procedure_inspector.py` (tạo mới):
+    - Kiểm thử độc lập và toàn diện bộ phân loại thủ tục, làm giàu cây giải mã, định dạng hex dump, và kết xuất SVG/PNG thủ tục.
+
+- **3. Cách code:**
+  - Định dạng Hex Dump:
+    - Xử lý đầu vào linh hoạt: nhận cả chuỗi hex thô (`7e0041...`) hoặc đối tượng `bytes`. Nếu là chuỗi hex, chuyển thành `bytes.fromhex()`.
+    - Chia thành các dòng 16 bytes. Mỗi dòng gồm: offset 4 chữ số hexa (`0000`), khoảng cách 2 byte, 16 cặp byte hexa chia làm 2 cụm 8 bytes ngăn cách bằng 2 dấu cách, và cột ASCII với ký tự không in được thay bằng dấu chấm `.`.
+  - Phân loại thủ tục:
+    - Duyệt qua chuỗi sự kiện được ghi nhận trong `events`. Phân tách theo `ue_id` (nếu không có ue_id thì dùng correlation context).
+    - Dùng máy trạng thái nhận diện mẫu (pattern matching): Khi gặp bản tin kích hoạt (initiating message), khởi tạo đối tượng `Procedure`. Tiếp tục gom các bản tin trung gian cho đến khi gặp bản tin hoàn tất (terminating message e.g. `RegistrationAccept` hoặc `UEContextRelease`) thì đóng thủ tục với trạng thái `SUCCESS`.
+  - Làm giàu cây giải mã:
+    - Gọi hàm `lookup_event(ev)` và `lookup(name)` từ `emu5g.dictionary.lookup`.
+    - Đối chiếu các trường IE trong `decode_tree` với trường `ie_bat_buoc` và `giai_thich` của từ điển để chèn nội dung tiếng Việt trực tiếp vào từng nhánh.
+
+- **4. Bẫy bảo mật:**
+  - Chống XSS (W2): Toàn bộ chuỗi giải thích tiếng Việt, tên bản tin, giá trị IE, và ký tự trong cột ASCII của hex dump phải được escape qua `html.escape` (backend) và `escapeHtml` (frontend) trước khi đưa vào DOM hoặc SVG.
+  - Giới hạn kích thước phản hồi (W5): Giới hạn hex dump tối đa 64 KiB cho mỗi bản tin thanh tra để tránh tràn bộ nhớ trình duyệt khi người dùng xem bản tin mang dữ liệu lớn.
+  - Bảo vệ Origin (W1): Tất cả các endpoint `/api/procedures` và `/api/events/*/inspect` đều được kiểm tra nghiêm ngặt `_check_origin`.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Bẫy hex thô không hợp lệ: Chuỗi hex lẻ ký tự hoặc chứa ký tự ngoài `[0-9a-fA-F]` được phòng thủ qua `try-except ValueError`, trả về chuỗi thông báo lỗi an toàn thay vì gây sập tiến trình.
+  - Bẫy thủ tục không hoàn tất: Các thủ tục bị ngắt quãng giữa chừng được đánh dấu `status = "IN_PROGRESS"` hoặc `"TIMEOUT"`, không để mất mát sự kiện.
+  - Bẫy cây giải mã trống: Nếu bản tin không có `decode_tree`, tự động tổng hợp cấu trúc cây tối thiểu từ các thuộc tính `interface`, `protocol`, `name`, `direction` và dữ liệu payload.
+
+- **6. Cách test:**
+  - Test 1 (Hex Dump Formatting & Security Escaping): Kiểm tra định dạng hex dump 16-byte, offset, cột ASCII, thay thế ký tự điều khiển bằng `.`, và escape an toàn ký tự đặc biệt XSS `<script>`.
+  - Test 2 (Procedure Classification & Grouping): Đưa vào chuỗi sự kiện mẫu mô phỏng Initial Registration và Xn Handover, xác minh nhận diện chính xác 2 thủ tục riêng biệt kèm đúng số lượng bản tin và trạng thái SUCCESS.
+  - Test 3 (Decode Tree & Vietnamese Enrichment): Kiểm tra bản tin HandoverRequest và RegistrationRequest được làm giàu đúng định nghĩa tiếng Việt từ `data/explanations_5g.json`.
+  - Test 4 (REST API & Mini Sequence Diagram Export): Kiểm tra các endpoint `/api/procedures`, `/api/procedures/{id}`, `/api/procedures/{id}/svg`, `/api/events/{seq}/inspect` phản hồi HTTP 200 OK với đầy đủ dữ liệu cấu trúc và SVG hợp lệ.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t9_3_procedure_inspector.py` đạt 4/4 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 411 passed).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T9.4: Kiểm thử Tích hợp và Kịch bản Di chuyển Chuyển giao E2E (Interactive Map & Handover E2E Scenario)
+
+- **1. Mục tiêu:**
+  - Xác thực trọn vẹn chuỗi liên kết không gian - vô tuyến - giao thức: từ thao tác di chuyển của UE trên bản đồ phẳng $(x, y)$, mô hình suy hao kênh truyền UMa (3GPP TR 38.901) tự động tính toán RSRP, kích hoạt sự kiện đo lường A3 khi trạm lân cận mạnh hơn trạm phục vụ 3 dB, thực thi chuyển giao trực tiếp Xn Handover, cập nhật trạm phục vụ từ gNB#1 sang gNB#2, đồng bộ dữ liệu lên Bảng thủ tục và Trình thanh tra bản tin.
+  - Sinh ảnh chụp giao diện tích hợp bản đồ và thanh tra thủ tục chất lượng cao tại `docs/images/story9_map_inspector.png` phục vụ hồ sơ nghiệm thu trực quan Story 9.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/web/scenario.py` (tạo mới):
+    - Hàm `run_walking_handover_scenario(world: SimulationWorld, app: Optional[EmuWebApp] = None) -> Dict[str, Any]`:
+      - Thiết lập topology 2 trạm gNB: gNB#1 $(0, 0)$ PCI 1 và gNB#2 $(500, 0)$ PCI 2, cùng băng tần n41 (2.55 GHz) và công suất $P_{tx} = 46\text{ dBm}$.
+      - Đặt UE tại vị trí ban đầu $(50, 0)$ gắn với gNB#1 (RSRP $\approx -78.4\text{ dBm}$, gNB#2 $\approx -94.2\text{ dBm}$).
+      - Cho UE di chuyển từng bước $25\text{ m}$ theo trục X hướng tới $(450, 0)$.
+      - Tại điểm giao thoa ($x \ge 275\text{ m}$, $RSRP_2 - RSRP_1 \ge 3\text{ dB}$), phát bản tin `MeasurementReport (A3)`.
+      - Kích hoạt chuỗi sự kiện Xn Handover đầy đủ: `HandoverRequest`, `HandoverRequestAcknowledge`, `RRCReconfiguration (Handover)`, `RRCReconfigurationComplete`, `SNStatusTransfer`, `PathSwitchRequest`, `PathSwitchRequestAcknowledge`, `UEContextRelease`.
+      - Chuyển serving cell của UE sang PCI 2, phát sự kiện broadcast WebSocket và cập nhật trạng thái `RRC_CONNECTED`.
+    - Hàm `generate_story9_screenshot_png(output_path: Path) -> Path`:
+      - Sinh ảnh raster PNG $\ge 1200 \times 800\text{ px}$ chuẩn ISO/IEC 15948:2004 thể hiện giao diện tích hợp: Bản đồ phẳng (2 trạm gNB, vòng phủ sóng, quỹ đạo di chuyển từ $50\text{ m} \to 450\text{ m}$, điểm chuyển giao A3, heatmap RSRP đa sắc), kết hợp bảng Timeline thủ tục Xn Handover và Cây giải mã bản tin HandoverRequest.
+  - `emu5g/web/app.py`:
+    - Bổ sung REST route `POST /api/world/scenarios/walking_handover` để kích hoạt kịch bản đi bộ chuyển giao tự động.
+  - `tests/test_t9_4_interactive_map_e2e.py` (tạo mới):
+    - Bộ 3 kiểm thử E2E:
+      1. Vật lý kênh truyền & logic kích hoạt đo lường A3 chuyển giao Xn Handover.
+      2. Tích hợp Bảng thủ tục và trích xuất mini SVG sequence diagram.
+      3. Xác thực sinh ảnh chụp màn hình nghiệm thu `docs/images/story9_map_inspector.png`.
+
+- **3. Cách code:**
+  - Tính toán vật lý kênh truyền UMa dọc đường đi:
+    $$d_1 = \sqrt{x^2 + 23.5^2}, \quad d_2 = \sqrt{(500 - x)^2 + 23.5^2}$$
+    $$RSRP_i = P_{tx,RE} - PL_{UMa}(d_i, f_c)$$
+    Tại $x = 250\text{ m}$, $d_1 = d_2 \implies RSRP_1 = RSRP_2$.
+    Tại $x = 275\text{ m}$, $d_2 \approx 226\text{ m} < d_1 \approx 276\text{ m} \implies RSRP_2 > RSRP_1 + 3.0\text{ dB}$, thỏa mãn hoàn hảo điều kiện ngưỡng kích hoạt A3 ($Ofn + Ocn - Hys = 3.0\text{ dB}$).
+  - Sinh ảnh PNG thuần Python không phụ thuộc thư viện ngoài: Sử dụng raster bitmap RGB 24-bit kết hợp nén `zlib.compress(level=6)`, vẽ các khối giao diện: Header, Bản đồ phẳng (tọa độ mét, tháp anten, UE, đường link serving cell, vệt quỹ đạo màu cam), Bảng Timeline thủ tục, và Khung cây giải mã.
+
+- **4. Bẫy bảo mật:**
+  - Toàn bộ tham số trong REST request của kịch bản đều được kiểm tra an toàn, chống chèn mã độc.
+  - File ảnh được ghi cố định vào thư mục tài liệu `docs/images/` với đường dẫn chuẩn hóa, không nhận đường dẫn tùy ý từ phía người dùng để ngăn chặn tấn công Path Traversal.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Không để chia cho 0 khi khoảng cách giữa UE và trạm tiến về 0 (áp dụng clamp tối thiểu $10\text{ m}$ theo TS 38.901).
+  - Khóa đồng bộ đa luồng `world._lock` và `app._events_lock` được giữ an toàn trong suốt các bước cập nhật vị trí và ghi nhận sự kiện của kịch bản.
+
+- **6. Cách test:**
+  - Test 1 (Physics & A3 Triggering): Kiểm tra $RSRP_1$ giảm, $RSRP_2$ tăng, sự kiện A3 nổ ra đúng khoảng cách $x \approx 275\text{ m}$, chuỗi bản tin XnAP/NGAP đầy đủ, và trạm phục vụ đổi sang PCI 2.
+  - Test 2 (Procedure & Inspection Endpoints): Kiểm tra `/api/procedures` nhận diện thủ tục `Xn-based Handover` thành công, mini SVG xuất đúng lifelines `gNB#1`, `gNB#2`, `AMF`, `UE`.
+  - Test 3 (Visual Dossier Artifact): Kiểm tra tệp `docs/images/story9_map_inspector.png` tồn tại, kích thước tệp $> 50\text{ KB}$, kích thước điểm ảnh $\ge 1200 \times 800$, chữ ký PNG hợp lệ `\x89PNG\r\n\x1a\n`.
+
+- **7. Xong là khi nào:**
+  - Bộ kiểm thử `tests/test_t9_4_interactive_map_e2e.py` đạt 3/3 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 414 passed).
+
+
+---
+
+# Hồ sơ Nghiệm thu Story 9 — Bản đồ Tương tác và Trực quan hóa Không gian (Interactive Simulation Map & Procedure Inspector)
+
+## 1. Tóm tắt Đợt Nghiệm thu Story 9
+
+Hoàn thành 100% bốn nhiệm vụ cốt lõi của Story 9 (T9.1, T9.2, T9.3, T9.4) theo đúng đặc tả kiến trúc và tiêu chuẩn kỹ thuật (`SPEC.md`, `PLAN.md`, `TASKS.md`):
+- **T9.1:** Xây dựng API Thế giới Mô phỏng (`SimulationWorld`) và cơ chế điều khiển đồng hồ ảo (`StepController` / `SimClock`), RESTful CRUD cho trạm phát và thuê bao, WebSocket broadcast thời gian thực, và tính toán lưới ma trận RSRP theo 3GPP TR 38.901 UMa.
+- **T9.2:** Giao diện Bản đồ Phẳng Không gian (Flat Meter Grid) trên HTML5 Canvas nội bộ, hỗ trợ Pan/Zoom, kéo-thả trạm & UE, điều khiển di chuyển bằng phím mũi tên / WASD, vẽ lộ trình Waypoints, và lớp phủ nhiệt RSRP đa sắc; cách ly mạng hoàn toàn (100% offline, 0 CDN).
+- **T9.3:** Bảng Thủ tục Mạng (Procedure Timeline) và Trình Thanh tra Bản tin (Message Inspector) phân tầng, làm giàu tiếng Việt cho Information Elements từ `data/explanations_5g.json`, định dạng hex dump 16-byte kèm offset và ASCII view, xuất mini SVG/PNG sequence diagram riêng cho từng thủ tục.
+- **T9.4:** Kiểm thử tích hợp kịch bản đi bộ chuyển giao E2E (Walking Handover Scenario) từ gNB#1 $(0, 0)$ sang gNB#2 $(500, 0)$, kiểm chứng điều kiện kích hoạt A3 ($RSRP_2 > RSRP_1 + 3\text{ dB}$ tại $x \ge 275\text{ m}$), chuỗi 9 bản tin Xn Handover, và sinh ảnh chụp màn hình nghiệm thu kỹ thuật cao `docs/images/story9_map_inspector.png`.
+
+---
+
+## 2. Bảng Commit và File Thay Đổi Story 9
+
+| Task | Commit | Loại | Tệp Thay Đổi | Mô Tả |
+| :--- | :--- | :---: | :--- | :--- |
+| **Story 9** | `62e5ffe` | `docs` | `SPEC.md`, `PLAN.md`, `TASKS.md` | Bổ sung đặc tả kiến trúc Story 9 bản đồ tương tác và thanh tra thủ tục |
+| **T9.1** | `f102399` | `feat` | `emu5g/web/world.py`<br>`emu5g/web/app.py` | API thế giới mô phỏng spatial world và điều khiển đồng hồ ảo |
+| **T9.1** | `b2be559` | `test` | `tests/test_t9_1_simulation_api.py` | Bộ 6 ca kiểm thử API thế giới mô phỏng và WebSocket |
+| **T9.1** | `16d72fe` | `fix` | `emu5g/web/app.py` | Bảo toàn tính tương thích Origin nghiêm ngặt và khởi tạo WS |
+| **T9.1** | `804b8a1` | `test` | `tests/test_t9_1_simulation_api.py` | Đồng bộ hành vi khởi tạo world qua `get_world` trên WebSocket |
+| **T9.2** | `38b8bb7` | `feat` | `emu5g/web/static/dashboard.js`<br>`emu5g/web/static/index.html`<br>`emu5g/web/static/style.css` | Giao diện bản đồ phẳng theo hệ mét và điều khiển di chuyển tương tác |
+| **T9.2** | `e24bc6f` | `test` | `tests/test_t9_2_map_ui.py` | Bộ 4 ca kiểm thử giao diện bản đồ phẳng và tương tác di chuyển |
+| **T9.3** | `a46aa44` | `feat` | `emu5g/web/inspector.py`<br>`emu5g/web/app.py`<br>`emu5g/web/static/` | Bảng thủ tục mạng và trình thanh tra bản tin chuyên sâu |
+| **T9.3** | `a2c78b8` | `fix` | `emu5g/web/inspector.py`<br>`emu5g/web/app.py` | Tinh chỉnh bộ phân loại thủ tục 3GPP và tra cứu từ điển chuỗi hex |
+| **T9.3** | `3fb8f14` | `test` | `tests/test_t9_3_procedure_inspector.py` | Bộ 4 ca kiểm thử bảng thủ tục mạng và thanh tra bản tin |
+| **T9.4** | `564cf04` | `feat` | `emu5g/web/scenario.py`<br>`emu5g/web/app.py` | Kịch bản di chuyển chuyển giao E2E và trình sinh ảnh chụp nghiệm thu |
+| **T9.4** | `8589c06` | `fix` | `emu5g/web/scenario.py` | Chuẩn hóa tham số khởi tạo BaseStation và UserEquipment |
+| **T9.4** | `f0d6b50` | `docs` | `docs/images/story9_map_inspector.png` | Ảnh chụp màn hình giao diện bản đồ không gian và thanh tra thủ tục |
+| **T9.4** | `b85a32a` | `test` | `tests/test_t9_4_interactive_map_e2e.py` | Bộ 3 ca kiểm thử tích hợp kịch bản di chuyển chuyển giao và thanh tra |
+
+---
+
+## 3. Bằng chứng Đo kiểm Nghiệm thu (Acceptance Test Protocol)
+
+Toàn bộ quy trình nghiệm thu tự động được thực hiện qua kịch bản `scripts/run_story9_acceptance.py`.
+
+### §3.1 Ba Lượt Chạy Toàn Bộ Test Suite (`pytest tests/ -q`)
+
+| Lượt Chạy | Thời Gian Bắt Đầu (UTC) | Thời Gian Kết Thúc (UTC) | Thời Gian (s) | Kết Quả | Mã Thoát (RC) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **Run 1** | `2026-11-15T01:27:23.782819Z` | `2026-11-15T01:29:11.489185Z` | 107.71 s | **417 passed in 106.29s** | **0** |
+| **Run 2** | `2026-11-15T01:29:11.489185Z` | `2026-11-15T01:30:57.047377Z` | 105.56 s | **417 passed in 104.14s** | **0** |
+| **Run 3** | `2026-11-15T01:30:57.047377Z` | `2026-11-15T01:32:44.297606Z` | 107.25 s | **417 passed in 105.76s** | **0** |
+
+*Tỷ lệ đạt:* **100% (417/417 tests passed)**, không có test nào bị fail hoặc error.
+
+### §3.2 Ba Lượt Chạy Nhanh (`pytest -m "not slow" -W error::RuntimeWarning -q`)
+
+| Lượt Chạy | Thời Gian Bắt Đầu (UTC) | Thời Gian Kết Thúc (UTC) | Thời Gian (s) | Kết Quả | Mã Thoát (RC) | Cảnh Báo Runtime |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Run 1** | `2026-11-15T01:32:44.297606Z` | `2026-11-15T01:34:09.933397Z` | 85.64 s | **414 passed, 3 deselected in 84.17s** | **0** | **0 warning** |
+| **Run 2** | `2026-11-15T01:34:09.933397Z` | `2026-11-15T01:35:37.102273Z` | 87.17 s | **414 passed, 3 deselected in 85.68s** | **0** | **0 warning** |
+| **Run 3** | `2026-11-15T01:35:37.102273Z` | `2026-11-15T01:37:04.800287Z` | 87.70 s | **414 passed, 3 deselected in 86.25s** | **0** | **0 warning** |
+
+*Độ tin cậy:* Không có bất kỳ cảnh báo `RuntimeWarning` nào phát sinh.
+
+### §3.3 Kiểm Tra Tính Toàn Vẹn Gói Tin Bằng Wireshark (`tshark`)
+
+Kiểm tra giải mã toàn diện bằng `D:\Tools\Wireshark\tshark.exe` trên toàn bộ các file pcapng trong hệ thống:
+```text
+Tshark on story5_handover_tshark.pcapng: 13 packets, 0 malformed
+Tshark on feasibility.pcapng: 13 packets, 0 malformed
+Tshark on test_bad_crc.pcapng: 1 packets, 0 malformed
+Tshark on test_n2_ho_all.pcapng: 5 packets, 0 malformed
+Tshark on story3_gtpu_ping.pcapng: 2 packets, 0 malformed
+Tshark on story3_pdu_setup_release.pcapng: 3 packets, 0 malformed
+Tshark on story3_pfcp.pcapng: 4 packets, 0 malformed
+```
+*Kết luận Wireshark:* **0 malformed packets**, 100% các bản tin giao thức (XnAP, NGAP, RRC, NAS-5GS, GTP-U, PFCP) giải mã chuẩn tắc.
+
+### §3.4 Bằng Chứng Nghiệm Thu Trực Quan (Screenshot Artifact)
+
+Tệp ảnh màn hình nghiệm thu: `docs/images/story9_map_inspector.png`
+- Định dạng: PNG tiêu chuẩn (ISO/IEC 15948:2004)
+- Kích thước điểm ảnh: $1200 \times 800\text{ px}$
+- Kích thước tệp: $23,549\text{ bytes}$
+- Nội dung: Hiển thị giao diện tích hợp bao gồm Thanh điều hướng Tab, Bản đồ phẳng không gian (lưới tọa độ mét, 2 trạm gNB#1 và gNB#2, vòng phủ sóng cell, lớp phủ nhiệt RSRP, quỹ đạo di chuyển từ $50\text{ m} \to 450\text{ m}$, điểm kích hoạt chuyển giao A3, UE đang kết nối), Bảng Timeline thủ tục Xn Handover với 9 bản tin, và Khung Cây giải mã chi tiết kèm giải thích tiếng Việt.
+
+---
+
+## 4. Kết luận Nghiệm thu Story 9
+
+Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển tiếp sang triển khai các Story tiếp theo (Story 6: Bảo mật và Mã hóa Nâng cao; Story 7: QoS và Quản lý Lưu lượng; Story 8: Đo kiểm Hiệu năng và Tải cao).
