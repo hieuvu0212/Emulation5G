@@ -94,27 +94,31 @@ class HssNode:
         k = sub["k"]
         opc = sub["opc"]
         sqn = sub["sqn"]
+        sqn_bytes = sqn.to_bytes(6, "big") if isinstance(sqn, int) else sqn
 
         if rand is None:
             rand = os.urandom(16)
 
         # Milenage generate vector
-        rand_out, xres, ck, ik, autn = milenage_generate_vector(
-            opc=opc,
+        vec = milenage_generate_vector(
             k=k,
-            sqn=sqn,
-            amf=b"\x80\x00",
+            opc=opc,
             rand=rand,
+            sqn=sqn_bytes,
+            amf=b"\x80\x00",
         )
+        xres = vec["f2"]
+        ck = vec["f3"]
+        ik = vec["f4"]
+        autn = vec["autn"]
+        sqn_xor_ak = vec["sqn_xor_ak"]
 
-        # TS 33.401 Annex A.2: P1 is SQN ^ AK which is the first 6 bytes of AUTN
-        sqn_xor_ak = autn[:6]
         k_asme = derive_k_asme(ck, ik, plmn_id, sqn_xor_ak)
 
         # Increment SQN for next authentication
         sub["sqn"] += 32
 
-        return rand_out, autn, xres, k_asme
+        return rand, autn, xres, k_asme
 
     def handle_diameter_message(self, raw: bytes) -> bytes:
         """Handle incoming Diameter S6a message and return response bytes."""
