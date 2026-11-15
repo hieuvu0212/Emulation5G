@@ -739,15 +739,6 @@ class GnbRrcConnController:
         ctx["capability_enquiry_pending"] = True
         ctx["capability_enquiry_tx_id"] = tx_id
 
-        self._send_over_air({
-            "msg_type": "DL_DCCH_MESSAGE",
-            "ue_id": ctx.get("ue_id"),
-            "c_rnti": c_rnti,
-            "pci": self.pci,
-            "channel": "nr-rrc.dl.dcch",
-            "pdcp_pdu": pdcp_pdu.hex(),
-        })
-
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
             ev = make_trace_event(
@@ -764,6 +755,15 @@ class GnbRrcConnController:
                 plain_hex=enquiry_rrc.hex(),
             )
             self.trace_callback(ev)
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
 
         logger.info(
             f"gNB {self.cell_id}: Sent UECapabilityEnquiry to C-RNTI=0x{c_rnti:04x} (tx_id={tx_id}, rat_types={rat_types})"
@@ -875,15 +875,6 @@ class GnbRrcConnController:
         ctx["reconfiguration_pending"] = True
         ctx["reconfiguration_tx_id"] = tx_id
 
-        self._send_over_air({
-            "msg_type": "DL_DCCH_MESSAGE",
-            "ue_id": ctx.get("ue_id"),
-            "c_rnti": c_rnti,
-            "pci": self.pci,
-            "channel": "nr-rrc.dl.dcch",
-            "pdcp_pdu": pdcp_pdu.hex(),
-        })
-
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
             ev = make_trace_event(
@@ -900,6 +891,15 @@ class GnbRrcConnController:
                 plain_hex=reconf_rrc.hex(),
             )
             self.trace_callback(ev)
+
+        self._send_over_air({
+            "msg_type": "DL_DCCH_MESSAGE",
+            "ue_id": ctx.get("ue_id"),
+            "c_rnti": c_rnti,
+            "pci": self.pci,
+            "channel": "nr-rrc.dl.dcch",
+            "pdcp_pdu": pdcp_pdu.hex(),
+        })
 
         logger.info(
             f"gNB {self.cell_id}: Sent RRCReconfiguration to C-RNTI=0x{c_rnti:04x} "
