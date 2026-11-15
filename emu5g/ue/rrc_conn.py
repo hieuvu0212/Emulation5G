@@ -744,27 +744,31 @@ class UeRrcConnController:
         # 1. Transition 5GMM state to REGISTERED-INITIATED
         self.fgmm_state = "5GMM-REGISTERED-INITIATED"
 
-        # 2. Start T3510 timer (15 s virtual time, TS 24.501 §10.2)
-        if self._t3510_timer_handle is not None:
-            try:
-                self.clock.cancel(self._t3510_timer_handle)
-            except Exception:
-                pass
-        self._t3510_timer_handle = self.clock.call_at(
-            now_ms + self.t3510_ms,
-            self._on_t3510_expired,
-        )
-        if self.trace_callback:
-            ev_t3510 = make_trace_event(
-                run_id=self.run_id,
-                ts_sim_ms=now_ms,
-                src=f"UE#{self.ue_id}",
-                dst=f"gNB#{self.pci}",
-                iface="Uu",
-                name="T3510 started",
-                kind="timer",
+        # 2. Start T3510 / T3517 timer (15 s virtual time, TS 24.501 §10.2)
+        if self.establishment_cause == "mt-Access":
+            self._start_t3517()
+        else:
+            self.registration_attempt_counter = 1
+            if self._t3510_timer_handle is not None:
+                try:
+                    self.clock.cancel(self._t3510_timer_handle)
+                except Exception:
+                    pass
+            self._t3510_timer_handle = self.clock.call_at(
+                now_ms + self.t3510_ms,
+                self._on_t3510_expired,
             )
-            self.trace_callback(ev_t3510)
+            if self.trace_callback:
+                ev_t3510 = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst=f"gNB#{self.pci}",
+                    iface="Uu",
+                    name="T3510 started",
+                    kind="timer",
+                )
+                self.trace_callback(ev_t3510)
 
         # 3. Build NAS PDU (Registration Request or Service Request for mt-Access)
         if self.establishment_cause == "mt-Access":
@@ -783,15 +787,16 @@ class UeRrcConnController:
                 nas_pdu = plain_sr
         else:
             nas_pdu = build_registration_request(
-            mcc=self.mcc,
-            mnc=self.mnc,
-            msin=self.msin,
-            ngksi=7,
-            follow_on_req=True,
-            suci_protection=self.suci_protection,
-            hnpk_id=self.hnpk_id,
-            hn_pub_bytes=self.hn_pub_bytes,
-        )
+                mcc=self.mcc,
+                mnc=self.mnc,
+                msin=self.msin,
+                ngksi=7,
+                follow_on_req=True,
+                suci_protection=self.suci_protection,
+                hnpk_id=self.hnpk_id,
+                hn_pub_bytes=self.hn_pub_bytes,
+            )
+        self.nas_pdu_bytes = nas_pdu
         if self.nas is not None and hasattr(self.nas, "record_registration_request"):
             self.nas.record_registration_request(nas_pdu)
 
@@ -865,8 +870,13 @@ class UeRrcConnController:
                     now_ms + self.t3510_ms,
                     self._on_t3510_expired,
                 )
-            if self.nas and getattr(self.nas, "last_reg_request_pdu", None):
-                self.send_ul_information_transfer(self.nas.last_reg_request_pdu)
+            nas_pdu = (
+                getattr(self.nas, "last_reg_request_pdu", None)
+                if self.nas
+                else getattr(self, "nas_pdu_bytes", None)
+            ) or getattr(self, "nas_pdu_bytes", None)
+            if nas_pdu:
+                self.send_ul_information_transfer(nas_pdu)
         else:
             logger.warning(
                 f"UE {self.ue_id}: T3510 expired 5 times; aborting registration, transition to 5GMM-DEREGISTERED"

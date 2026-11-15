@@ -99,19 +99,9 @@ class AmfRegistrationController:
         ctx.t3550_retransmission_count = 0
 
         # Start T3550 timer (TS 24.501 §10.2: 6 seconds)
+        self.start_t3550(ctx)
+
         now_ms = self.clock.now_ms() if self.clock else 0
-        if ctx.t3550_handle is not None and self.clock:
-            try:
-                self.clock.cancel(ctx.t3550_handle)
-            except Exception:
-                pass
-
-        if self.clock:
-            ctx.t3550_handle = self.clock.call_at(
-                now_ms + self.t3550_ms,
-                lambda: self._on_t3550_expired(ctx),
-            )
-
         if self.trace_callback:
             ev = make_trace_event(
                 run_id=run_id or "registration",
@@ -221,3 +211,22 @@ class AmfRegistrationController:
             )
             ctx.state = "5GMM-DEREGISTERED"
             ctx.t3550_aborted = True
+
+    def start_t3550(self, ctx: AmfUeContext) -> None:
+        """Start or restart T3550 timer (TS 24.501 §10.2: 6 seconds)."""
+        self.cancel_t3550(ctx)
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.clock:
+            ctx.t3550_handle = self.clock.call_at(
+                now_ms + self.t3550_ms,
+                lambda: self._on_t3550_expired(ctx),
+            )
+
+    def cancel_t3550(self, ctx: AmfUeContext) -> None:
+        """Cancel T3550 timer."""
+        if ctx.t3550_handle is not None and self.clock:
+            try:
+                self.clock.cancel(ctx.t3550_handle)
+            except Exception:
+                pass
+            ctx.t3550_handle = None

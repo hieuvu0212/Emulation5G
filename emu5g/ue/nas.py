@@ -747,6 +747,7 @@ class UeNas:
 
     def _on_t3512_expired(self) -> None:
         """Handle T3512 expiry: trigger Periodic Registration Updating (TS 24.501 §5.5.1.2)."""
+        self.t3512_handle = None
         logger.info(f"UE {self.ue_id}: Timer T3512 expired ({self.t3512_ms} ms), triggering Periodic Registration")
         self.initiate_periodic_registration()
 
