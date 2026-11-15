@@ -1,0 +1,81 @@
+"""4G LTE Policy and Charging Rules Function (PCRF) Network Function (TS 23.203 / TS 29.212 / TS 29.214).
+
+Task T7.1:
+- Binds to IP loopback 127.0.0.25.
+- Interfaces:
+  - Gx: TCP 3868 (Diameter Gx towards PGW)
+  - Rx: TCP 3869 (Diameter Rx towards P-CSCF)
+"""
+
+import asyncio
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+
+class PcrfNode:
+    """4G Policy and Charging Rules Function (PCRF)."""
+
+    DEFAULT_IP = "127.0.0.25"
+
+    def __init__(
+        self,
+        ip: str = DEFAULT_IP,
+        gx_port: int = 3868,
+        rx_port: int = 3869,
+        pcrf_id: int = 1,
+    ) -> None:
+        self.ip = ip
+        self.gx_port = gx_port
+        self.rx_port = rx_port
+        self.pcrf_id = pcrf_id
+
+        self._gx_server: Optional[asyncio.Server] = None
+        self._rx_server: Optional[asyncio.Server] = None
+        self.is_running: bool = False
+        self.active_connections: List[asyncio.StreamWriter] = []
+
+    async def start(self) -> None:
+        """Start listening on PCRF Diameter interfaces."""
+        if self.is_running:
+            return
+
+        self._gx_server = await asyncio.start_server(
+            self._handle_gx_conn, host=self.ip, port=self.gx_port
+        )
+        self._rx_server = await asyncio.start_server(
+            self._handle_rx_conn, host=self.ip, port=self.rx_port
+        )
+        self.is_running = True
+        logger.info(f"PCRF#{self.pcrf_id} started on {self.ip} (Gx:{self.gx_port}, Rx:{self.rx_port})")
+
+    async def stop(self) -> None:
+        """Gracefully stop PCRF servers."""
+        self.is_running = False
+
+        for w in self.active_connections:
+            try:
+                w.close()
+                await w.wait_closed()
+            except Exception:
+                pass
+        self.active_connections.clear()
+
+        if self._gx_server:
+            self._gx_server.close()
+            await self._gx_server.wait_closed()
+            self._gx_server = None
+
+        if self._rx_server:
+            self._rx_server.close()
+            await self._rx_server.wait_closed()
+            self._rx_server = None
+
+        logger.info(f"PCRF#{self.pcrf_id} stopped")
+
+    async def _handle_gx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.active_connections.append(writer)
+
+    async def _handle_rx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.active_connections.append(writer)
