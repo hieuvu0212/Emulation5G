@@ -1,9 +1,783 @@
-// Emu5G Real-time Sequence Diagram Dashboard Client (Task T0.3b)
+// Emu5G Real-time Dashboard & Simulation Map (Tasks T0.3b & T9.2)
 (function() {
     let ws = null;
     let events = [];
     const SVG_NS = "http://www.w3.org/2000/svg";
 
+    // -------------------------------------------------------------------------
+    // TAB MANAGEMENT
+    // -------------------------------------------------------------------------
+    let currentTab = "map";
+
+    function switchTab(tab) {
+        currentTab = tab;
+        const btnMap = document.getElementById("tab-btn-map");
+        const btnSeq = document.getElementById("tab-btn-sequence");
+        const viewMap = document.getElementById("tab-content-map");
+        const viewSeq = document.getElementById("tab-content-sequence");
+
+        if (tab === "map") {
+            if (btnMap) btnMap.classList.add("active");
+            if (btnSeq) btnSeq.classList.remove("active");
+            if (viewMap) viewMap.classList.add("active");
+            if (viewSeq) viewSeq.classList.remove("active");
+            if (window.simMap) window.simMap.resize();
+        } else {
+            if (btnMap) btnMap.classList.remove("active");
+            if (btnSeq) btnSeq.classList.add("active");
+            if (viewMap) viewMap.classList.remove("active");
+            if (viewSeq) viewSeq.classList.add("active");
+            renderDiagram();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SIMULATION MAP (Flat Meter Grid, Drag & Drop, Keyboard, Heatmap)
+    // -------------------------------------------------------------------------
+    class SimulationMap {
+        constructor(canvasId) {
+            this.canvas = document.getElementById(canvasId);
+            if (!this.canvas) return;
+            this.ctx = this.canvas.getContext("2d");
+
+            this.cells = {};
+            this.ues = {};
+            this.selectedEntity = null; // {type: 'cell'|'ue', id: string}
+            this.activeUeId = null;
+
+            // Coordinate transformation: center of canvas is (panX, panY) in meters
+            this.panX = 0.0;
+            this.panY = 0.0;
+            this.scale = 0.8; // pixels per meter (default: 100m = 80px)
+            this.minScale = 0.05;
+            this.maxScale = 5.0;
+
+            this.showHeatmap = false;
+            this.heatmapData = null;
+            this.waypointMode = false;
+
+            this.isDragging = false;
+            this.isPanning = false;
+            this.dragTarget = null;
+            this.dragStartScreen = [0, 0];
+            this.dragStartWorld = [0, 0];
+
+            this.initListeners();
+            this.resize();
+        }
+
+        resize() {
+            if (!this.canvas) return;
+            const container = this.canvas.parentElement;
+            const rect = container ? container.getBoundingClientRect() : { width: 1200, height: 650 };
+            const dpr = window.devicePixelRatio || 1;
+            const w = Math.max(600, Math.floor(rect.width));
+            const h = Math.max(400, Math.floor(rect.height || 650));
+
+            this.canvas.width = w * dpr;
+            this.canvas.height = h * dpr;
+            this.canvas.style.width = w + "px";
+            this.canvas.style.height = h + "px";
+
+            this.ctx.resetTransform ? this.ctx.resetTransform() : this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+            this.ctx.scale(dpr, dpr);
+            this.viewWidth = w;
+            this.viewHeight = h;
+            this.requestRender();
+        }
+
+        worldToScreen(wx, wy) {
+            const sx = this.viewWidth / 2 + (wx - this.panX) * this.scale;
+            const sy = this.viewHeight / 2 - (wy - this.panY) * this.scale;
+            return [sx, sy];
+        }
+
+        screenToWorld(sx, sy) {
+            const wx = this.panX + (sx - this.viewWidth / 2) / this.scale;
+            const wy = this.panY - (sy - this.viewHeight / 2) / this.scale;
+            return [wx, wy];
+        }
+
+        requestRender() {
+            if (!this._renderPending) {
+                this._renderPending = true;
+                window.requestAnimationFrame(() => {
+                    this._renderPending = false;
+                    this.render();
+                });
+            }
+        }
+
+        render() {
+            if (!this.ctx) return;
+            const ctx = this.ctx;
+            const w = this.viewWidth;
+            const h = this.viewHeight;
+
+            // 1. Clear background
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, w, h);
+
+            // 2. Draw Heatmap (if active)
+            if (this.showHeatmap && this.heatmapData && this.heatmapData.grid) {
+                this.renderHeatmap(ctx);
+            }
+
+            // 3. Draw Flat Meter Grid
+            this.renderGrid(ctx, w, h);
+
+            // 4. Draw Serving Cell Connections (Dashed line)
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = "#0066CC";
+            ctx.lineWidth = 1.5;
+            Object.values(this.ues).forEach(ue => {
+                if (ue.serving_cell !== null && ue.serving_cell !== undefined) {
+                    const cell = Object.values(this.cells).find(c => c.pci === ue.serving_cell);
+                    if (cell) {
+                        const [ueX, ueY] = this.worldToScreen(ue.pos[0], ue.pos[1]);
+                        const [cellX, cellY] = this.worldToScreen(cell.pos[0], cell.pos[1]);
+                        ctx.beginPath();
+                        ctx.moveTo(ueX, ueY);
+                        ctx.lineTo(cellX, cellY);
+                        ctx.stroke();
+                    }
+                }
+            });
+            ctx.restore();
+
+            // 5. Draw Waypoint Trajectories
+            ctx.save();
+            Object.values(this.ues).forEach(ue => {
+                if (ue.waypoints && ue.waypoints.length > 0) {
+                    ctx.strokeStyle = "#FF8C00";
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([6, 3]);
+                    ctx.beginPath();
+                    const [startSx, startSy] = this.worldToScreen(ue.pos[0], ue.pos[1]);
+                    ctx.moveTo(startSx, startSy);
+                    ue.waypoints.forEach(wp => {
+                        const [wx, wy] = this.worldToScreen(wp[0], wp[1]);
+                        ctx.lineTo(wx, wy);
+                    });
+                    ctx.stroke();
+
+                    // Waypoint markers
+                    ctx.setLineDash([]);
+                    ue.waypoints.forEach((wp, idx) => {
+                        const [wx, wy] = this.worldToScreen(wp[0], wp[1]);
+                        ctx.fillStyle = "#FF8C00";
+                        ctx.beginPath();
+                        ctx.arc(wx, wy, 4, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.font = "10px Consolas, monospace";
+                        ctx.fillStyle = "#7A5200";
+                        ctx.fillText(`WP${idx + 1}`, wx + 6, wy - 4);
+                    });
+                }
+            });
+            ctx.restore();
+
+            // 6. Draw Base Stations (gNB / eNB)
+            Object.values(this.cells).forEach(cell => {
+                const [cx, cy] = this.worldToScreen(cell.pos[0], cell.pos[1]);
+                const isGnb = (cell.cell_type || "gnb").toLowerCase() === "gnb";
+                const baseColor = isGnb ? "#0066CC" : "#2E8B57";
+
+                // Cell coverage ring (dashed)
+                ctx.save();
+                ctx.strokeStyle = baseColor;
+                ctx.lineWidth = 1;
+                ctx.setLineDash([2, 4]);
+                ctx.beginPath();
+                ctx.arc(cx, cy, Math.max(20, 250 * this.scale), 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+
+                // Tower Icon
+                ctx.save();
+                ctx.fillStyle = baseColor;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = "#FFFFFF";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Tower antenna symbol
+                ctx.fillStyle = "#FFFFFF";
+                ctx.font = "bold 11px sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("📡", cx, cy);
+
+                // Label
+                ctx.font = "bold 12px 'Times New Roman', serif";
+                ctx.fillStyle = "#111111";
+                const label = `${cell.id.toUpperCase()} (PCI: ${cell.pci}, ${cell.band})`;
+                ctx.fillText(label, cx, cy - 20);
+
+                if (this.selectedEntity && this.selectedEntity.type === "cell" && this.selectedEntity.id === cell.id) {
+                    ctx.strokeStyle = "#FF8C00";
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            });
+
+            // 7. Draw UEs
+            Object.values(this.ues).forEach(ue => {
+                const [ux, uy] = this.worldToScreen(ue.pos[0], ue.pos[1]);
+                let ueColor = "#888888"; // IDLE
+                const st = (ue.state || "").toUpperCase();
+                const mm = (ue.fgmm_state || "").toUpperCase();
+                if (st === "RRC_CONNECTED" || mm.includes("REGISTERED")) {
+                    ueColor = "#2E8B57"; // Connected / Registered (Green)
+                } else if (st === "RRC_INACTIVE") {
+                    ueColor = "#E6A100"; // Inactive (Yellow)
+                }
+
+                ctx.save();
+                ctx.fillStyle = ueColor;
+                ctx.beginPath();
+                ctx.arc(ux, uy, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = "#FFFFFF";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Highlight if selected or active
+                const isSelected = (this.selectedEntity && this.selectedEntity.type === "ue" && this.selectedEntity.id === ue.id)
+                    || (this.activeUeId === ue.id);
+                if (isSelected) {
+                    ctx.strokeStyle = "#0066CC";
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(ux, uy, 14, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // Label
+                ctx.font = "bold 11px 'Times New Roman', serif";
+                ctx.fillStyle = "#222222";
+                ctx.textAlign = "center";
+                ctx.fillText(`${ue.id} (${ue.rsrp_dbm ? ue.rsrp_dbm.toFixed(1) : '-'} dBm)`, ux, uy + 20);
+                ctx.restore();
+            });
+        }
+
+        renderGrid(ctx, w, h) {
+            ctx.save();
+            ctx.lineWidth = 0.5;
+
+            // Choose grid step based on scale
+            let step = 100; // meters
+            if (this.scale < 0.2) step = 500;
+            if (this.scale < 0.08) step = 1000;
+
+            const [minWorldX, maxWorldY] = this.screenToWorld(0, 0);
+            const [maxWorldX, minWorldY] = this.screenToWorld(w, h);
+
+            const startX = Math.floor(minWorldX / step) * step;
+            const endX = Math.ceil(maxWorldX / step) * step;
+            const startY = Math.floor(minWorldY / step) * step;
+            const endY = Math.ceil(maxWorldY / step) * step;
+
+            // Vertical lines
+            for (let wx = startX; wx <= endX; wx += step) {
+                const [sx] = this.worldToScreen(wx, 0);
+                const isAxis = (wx === 0);
+                ctx.strokeStyle = isAxis ? "#888888" : "#E8E8E8";
+                ctx.lineWidth = isAxis ? 1.5 : 0.5;
+                ctx.beginPath();
+                ctx.moveTo(sx, 0);
+                ctx.lineTo(sx, h);
+                ctx.stroke();
+
+                // Label
+                if (wx % (step * 2) === 0 || isAxis) {
+                    ctx.font = "10px Consolas, monospace";
+                    ctx.fillStyle = isAxis ? "#000000" : "#888888";
+                    ctx.fillText(`${wx}m`, sx + 3, h - 8);
+                }
+            }
+
+            // Horizontal lines
+            for (let wy = startY; wy <= endY; wy += step) {
+                const [, sy] = this.worldToScreen(0, wy);
+                const isAxis = (wy === 0);
+                ctx.strokeStyle = isAxis ? "#888888" : "#E8E8E8";
+                ctx.lineWidth = isAxis ? 1.5 : 0.5;
+                ctx.beginPath();
+                ctx.moveTo(0, sy);
+                ctx.lineTo(w, sy);
+                ctx.stroke();
+
+                if (wy % (step * 2) === 0 || isAxis) {
+                    ctx.font = "10px Consolas, monospace";
+                    ctx.fillStyle = isAxis ? "#000000" : "#888888";
+                    ctx.fillText(`${wy}m`, 5, sy - 3);
+                }
+            }
+
+            // Origin marker (0, 0)
+            const [ox, oy] = this.worldToScreen(0, 0);
+            if (ox >= 0 && ox <= w && oy >= 0 && oy <= h) {
+                ctx.fillStyle = "#CC0000";
+                ctx.beginPath();
+                ctx.arc(ox, oy, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.font = "bold 11px Consolas, monospace";
+                ctx.fillText(" (0,0)m", ox + 4, oy - 4);
+            }
+
+            ctx.restore();
+        }
+
+        renderHeatmap(ctx) {
+            const data = this.heatmapData;
+            if (!data.grid || !data.xs || !data.ys) return;
+
+            const xs = data.xs;
+            const ys = data.ys;
+            const step = data.step_m;
+
+            ctx.save();
+            for (let i = 0; i < ys.length; i++) {
+                const wy = ys[i];
+                for (let j = 0; j < xs.length; j++) {
+                    const wx = xs[j];
+                    const rsrp = data.grid[i][j];
+
+                    // Color based on RSRP
+                    let r, g, b, a = 0.28;
+                    if (rsrp >= -80.0) {
+                        r = 46; g = 139; b = 87; // Strong (Green)
+                    } else if (rsrp >= -95.0) {
+                        r = 212; g = 160; b = 23; // Good (Yellow-Gold)
+                    } else if (rsrp >= -110.0) {
+                        r = 255; g = 140; b = 0; // Fair (Orange)
+                    } else {
+                        r = 220; g = 20; b = 60; // Weak / Edge (Red)
+                    }
+
+                    const [sx1, sy1] = this.worldToScreen(wx - step / 2, wy + step / 2);
+                    const [sx2, sy2] = this.worldToScreen(wx + step / 2, wy - step / 2);
+                    const bw = Math.abs(sx2 - sx1);
+                    const bh = Math.abs(sy2 - sy1);
+
+                    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a})`;
+                    ctx.fillRect(sx1, sy1, bw, bh);
+                }
+            }
+            ctx.restore();
+        }
+
+        findEntityAt(sx, sy) {
+            // Hit test: checks UEs first (smaller, clickable), then Cells
+            for (const ue of Object.values(this.ues)) {
+                const [ux, uy] = this.worldToScreen(ue.pos[0], ue.pos[1]);
+                const dist = Math.hypot(sx - ux, sy - uy);
+                if (dist <= 15) {
+                    return { type: "ue", entity: ue };
+                }
+            }
+            for (const cell of Object.values(this.cells)) {
+                const [cx, cy] = this.worldToScreen(cell.pos[0], cell.pos[1]);
+                const dist = Math.hypot(sx - cx, sy - cy);
+                if (dist <= 20) {
+                    return { type: "cell", entity: cell };
+                }
+            }
+            return null;
+        }
+
+        initListeners() {
+            const canvas = this.canvas;
+            if (!canvas) return;
+
+            window.addEventListener("resize", () => this.resize());
+
+            // 1. Mouse Wheel Zoom
+            canvas.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                const rect = canvas.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                const [wxBefore, wyBefore] = this.screenToWorld(sx, sy);
+
+                const zoomFactor = e.deltaY < 0 ? 1.15 : 0.87;
+                this.scale = Math.max(this.minScale, Math.min(this.maxScale, this.scale * zoomFactor));
+
+                // Maintain anchor point under mouse
+                const [wxAfter, wyAfter] = this.screenToWorld(sx, sy);
+                this.panX += (wxBefore - wxAfter);
+                this.panY += (wyBefore - wyAfter);
+
+                this.requestRender();
+            }, { passive: false });
+
+            // 2. Mouse Down
+            canvas.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return; // Only left-click
+                const rect = canvas.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                const [wx, wy] = this.screenToWorld(sx, sy);
+
+                // Waypoint mode check
+                if (this.waypointMode && this.activeUeId && this.ues[this.activeUeId]) {
+                    const ue = this.ues[this.activeUeId];
+                    if (!ue.waypoints) ue.waypoints = [];
+                    ue.waypoints.push([Math.round(wx), Math.round(wy)]);
+                    this.updateUeMotionToServer(ue.id, ue.velocity || [0, 0], ue.waypoints);
+                    this.updateEntityInspector();
+                    this.requestRender();
+                    return;
+                }
+
+                const hit = this.findEntityAt(sx, sy);
+                if (hit) {
+                    this.isDragging = true;
+                    this.dragTarget = hit;
+                    this.selectedEntity = { type: hit.type, id: hit.entity.id };
+                    if (hit.type === "ue") {
+                        this.setActiveUe(hit.entity.id);
+                    }
+                    this.updateEntityInspector();
+                } else {
+                    this.isPanning = true;
+                    this.dragStartScreen = [sx, sy];
+                    this.dragStartWorld = [this.panX, this.panY];
+                }
+                this.requestRender();
+            });
+
+            // 3. Mouse Move
+            canvas.addEventListener("mousemove", (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                const [wx, wy] = this.screenToWorld(sx, sy);
+
+                // Update coordinate toolbar badge
+                const coordBadge = document.getElementById("cursor-coords");
+                if (coordBadge) {
+                    coordBadge.textContent = `Tọa độ: X=${Math.round(wx)} m, Y=${Math.round(wy)} m`;
+                }
+
+                if (this.isDragging && this.dragTarget) {
+                    const target = this.dragTarget.entity;
+                    target.pos = [Math.round(wx), Math.round(wy)];
+                    this.updateEntityInspector();
+                    this.requestRender();
+                } else if (this.isPanning) {
+                    const dx = (sx - this.dragStartScreen[0]) / this.scale;
+                    const dy = (sy - this.dragStartScreen[1]) / this.scale;
+                    this.panX = this.dragStartWorld[0] - dx;
+                    this.panY = this.dragStartWorld[1] + dy;
+                    this.requestRender();
+                }
+            });
+
+            // 4. Mouse Up & Leave
+            const endDragOrPan = () => {
+                if (this.isDragging && this.dragTarget) {
+                    const hit = this.dragTarget;
+                    const target = hit.entity;
+                    if (hit.type === "ue") {
+                        this.updateUePositionToServer(target.id, target.pos[0], target.pos[1]);
+                    } else if (hit.type === "cell") {
+                        this.updateCellPositionToServer(target.id, target.pos[0], target.pos[1]);
+                    }
+                }
+                this.isDragging = false;
+                this.isPanning = false;
+                this.dragTarget = null;
+            };
+
+            canvas.addEventListener("mouseup", endDragOrPan);
+            canvas.addEventListener("mouseleave", endDragOrPan);
+
+            // 5. Keyboard Navigation (Arrows & WASD)
+            window.addEventListener("keydown", (e) => {
+                if (currentTab !== "map" || !this.activeUeId) return;
+                const ue = this.ues[this.activeUeId];
+                if (!ue) return;
+
+                let dx = 0, dy = 0;
+                const step = 10; // 10 meters per keystroke
+                if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") dy += step;
+                else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") dy -= step;
+                else if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") dx -= step;
+                else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") dx += step;
+                else return;
+
+                e.preventDefault();
+                ue.pos = [ue.pos[0] + dx, ue.pos[1] + dy];
+                this.updateUePositionToServer(ue.id, ue.pos[0], ue.pos[1]);
+                this.updateEntityInspector();
+                this.requestRender();
+            });
+
+            // 6. UI Toolbar Buttons
+            const btnZoomIn = document.getElementById("btn-zoom-in");
+            if (btnZoomIn) {
+                btnZoomIn.addEventListener("click", () => {
+                    this.scale = Math.min(this.maxScale, this.scale * 1.25);
+                    this.requestRender();
+                });
+            }
+
+            const btnZoomOut = document.getElementById("btn-zoom-out");
+            if (btnZoomOut) {
+                btnZoomOut.addEventListener("click", () => {
+                    this.scale = Math.max(this.minScale, this.scale * 0.8);
+                    this.requestRender();
+                });
+            }
+
+            const btnReset = document.getElementById("btn-reset-view");
+            if (btnReset) {
+                btnReset.addEventListener("click", () => {
+                    this.panX = 0.0;
+                    this.panY = 0.0;
+                    this.scale = 0.8;
+                    this.requestRender();
+                });
+            }
+
+            const btnHeatmap = document.getElementById("btn-heatmap-toggle");
+            if (btnHeatmap) {
+                btnHeatmap.addEventListener("click", () => {
+                    this.showHeatmap = !this.showHeatmap;
+                    if (this.showHeatmap) {
+                        btnHeatmap.textContent = "Lớp phủ RSRP: Bật";
+                        btnHeatmap.classList.add("active");
+                        this.fetchHeatmapGrid();
+                    } else {
+                        btnHeatmap.textContent = "Lớp phủ RSRP: Tắt";
+                        btnHeatmap.classList.remove("active");
+                        this.requestRender();
+                    }
+                });
+            }
+
+            const btnWaypoint = document.getElementById("btn-waypoint-mode");
+            if (btnWaypoint) {
+                btnWaypoint.addEventListener("click", () => {
+                    this.waypointMode = !this.waypointMode;
+                    if (this.waypointMode) {
+                        btnWaypoint.textContent = "Chế độ Lộ trình: Bật";
+                        btnWaypoint.classList.add("active");
+                    } else {
+                        btnWaypoint.textContent = "Chế độ Lộ trình: Tắt";
+                        btnWaypoint.classList.remove("active");
+                    }
+                });
+            }
+
+            const btnClearWp = document.getElementById("btn-clear-waypoints");
+            if (btnClearWp) {
+                btnClearWp.addEventListener("click", () => {
+                    if (this.activeUeId && this.ues[this.activeUeId]) {
+                        const ue = this.ues[this.activeUeId];
+                        ue.waypoints = [];
+                        this.updateUeMotionToServer(ue.id, ue.velocity || [0, 0], []);
+                        this.updateEntityInspector();
+                        this.requestRender();
+                    }
+                });
+            }
+
+            const selectUe = document.getElementById("select-active-ue");
+            if (selectUe) {
+                selectUe.addEventListener("change", (e) => {
+                    this.setActiveUe(e.target.value);
+                });
+            }
+
+            // Clock control buttons
+            const btnRun = document.getElementById("btn-clock-run");
+            if (btnRun) {
+                btnRun.addEventListener("click", () => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ action: "run" }));
+                    } else {
+                        fetch("/api/world/clock/run", { method: "POST" });
+                    }
+                    this.updateClockStatus("Đang chạy (Running)");
+                });
+            }
+
+            const btnPause = document.getElementById("btn-clock-pause");
+            if (btnPause) {
+                btnPause.addEventListener("click", () => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ action: "pause" }));
+                    } else {
+                        fetch("/api/world/clock/pause", { method: "POST" });
+                    }
+                    this.updateClockStatus("Tạm dừng (Paused)");
+                });
+            }
+
+            const btnClockStep = document.getElementById("btn-clock-step");
+            if (btnClockStep) {
+                btnClockStep.addEventListener("click", () => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ action: "step", delta_ms: 10 }));
+                    } else {
+                        fetch("/api/world/clock/step", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ delta_ms: 10 })
+                        });
+                    }
+                    this.updateClockStatus("Tiến +10ms");
+                });
+            }
+        }
+
+        updateClockStatus(statusText) {
+            const badge = document.getElementById("clock-status-badge");
+            if (badge) badge.textContent = `Đồng hồ: ${statusText}`;
+        }
+
+        setActiveUe(ueId) {
+            this.activeUeId = ueId || null;
+            if (ueId) {
+                this.selectedEntity = { type: "ue", id: ueId };
+            }
+            const selectUe = document.getElementById("select-active-ue");
+            if (selectUe && selectUe.value !== ueId) {
+                selectUe.value = ueId || "";
+            }
+            this.updateEntityInspector();
+            this.requestRender();
+        }
+
+        updateUeSelectDropdown() {
+            const select = document.getElementById("select-active-ue");
+            if (!select) return;
+            const currentVal = select.value;
+            select.innerHTML = '<option value="">-- Chọn UE để điều khiển --</option>';
+            Object.values(this.ues).forEach(ue => {
+                const opt = document.createElement("option");
+                opt.value = ue.id;
+                opt.textContent = `${ue.id} (${ue.supi || ''})`;
+                select.appendChild(opt);
+            });
+            if (this.ues[currentVal]) {
+                select.value = currentVal;
+            } else if (Object.keys(this.ues).length > 0 && !this.activeUeId) {
+                const firstId = Object.keys(this.ues)[0];
+                select.value = firstId;
+                this.setActiveUe(firstId);
+            }
+        }
+
+        updateEntityInspector() {
+            const container = document.getElementById("entity-details");
+            if (!container) return;
+
+            if (!this.selectedEntity) {
+                container.innerHTML = '<p class="placeholder-text">Nhấp chuột vào trạm phát (gNB/eNB) hoặc thuê bao (UE) trên bản đồ để xem chi tiết hoặc kéo thả để di chuyển vị trí.</p>';
+                return;
+            }
+
+            if (this.selectedEntity.type === "cell") {
+                const cell = this.cells[this.selectedEntity.id];
+                if (!cell) return;
+                container.innerHTML = `
+                    <div class="entity-card">
+                        <h4>Trạm phát vô tuyến: ${escapeHtml(cell.id)}</h4>
+                        <div class="entity-prop"><span class="prop-name">Loại trạm:</span><span class="prop-val">${escapeHtml((cell.cell_type || 'gnb').toUpperCase())}</span></div>
+                        <div class="entity-prop"><span class="prop-name">PCI:</span><span class="prop-val">${cell.pci}</span></div>
+                        <div class="entity-prop"><span class="prop-name">Băng tần:</span><span class="prop-val">${escapeHtml(cell.band)} (${cell.fc_ghz} GHz)</span></div>
+                        <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y):</span><span class="prop-val">(${cell.pos[0]}, ${cell.pos[1]}) m</span></div>
+                        <div class="entity-prop"><span class="prop-name">Công suất phát (Ptx):</span><span class="prop-val">${cell.tx_power_dbm} dBm</span></div>
+                    </div>
+                `;
+            } else if (this.selectedEntity.type === "ue") {
+                const ue = this.ues[this.selectedEntity.id];
+                if (!ue) return;
+                const wpCount = ue.waypoints ? ue.waypoints.length : 0;
+                container.innerHTML = `
+                    <div class="entity-card">
+                        <h4>Thiết bị thuê bao: ${escapeHtml(ue.id)}</h4>
+                        <div class="entity-prop"><span class="prop-name">SUPI:</span><span class="prop-val">${escapeHtml(ue.supi || '-')}</span></div>
+                        <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y):</span><span class="prop-val">(${ue.pos[0]}, ${ue.pos[1]}) m</span></div>
+                        <div class="entity-prop"><span class="prop-name">RSRP đo được:</span><span class="prop-val">${ue.rsrp_dbm ? ue.rsrp_dbm.toFixed(1) : '-'} dBm</span></div>
+                        <div class="entity-prop"><span class="prop-name">Trạm phục vụ (Serving):</span><span class="prop-val">PCI ${ue.serving_cell !== null ? ue.serving_cell : '-'}</span></div>
+                        <div class="entity-prop"><span class="prop-name">Trạng thái RRC:</span><span class="prop-val">${escapeHtml(ue.state || 'RRC_IDLE')}</span></div>
+                        <div class="entity-prop"><span class="prop-name">Trạng thái 5GMM:</span><span class="prop-val">${escapeHtml(ue.fgmm_state || '5GMM-DEREGISTERED')}</span></div>
+                        <div class="entity-prop"><span class="prop-name">Vận tốc (Vx, Vy):</span><span class="prop-val">(${ue.velocity ? ue.velocity[0] : 0}, ${ue.velocity ? ue.velocity[1] : 0}) m/s</span></div>
+                        <div class="entity-prop"><span class="prop-name">Waypoints:</span><span class="prop-val">${wpCount} điểm</span></div>
+                    </div>
+                `;
+            }
+        }
+
+        updateUePositionToServer(ueId, x, y) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    action: "update_ue_position",
+                    ue_id: ueId,
+                    pos: [x, y]
+                }));
+            } else {
+                fetch(`/api/world/ues/${ueId}/position`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ pos: [x, y] })
+                }).catch(err => console.error(err));
+            }
+        }
+
+        updateCellPositionToServer(cellId, x, y) {
+            fetch(`/api/world/cells/${cellId}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ pos: [x, y] })
+            }).catch(err => console.error(err));
+        }
+
+        updateUeMotionToServer(ueId, velocity, waypoints) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    action: "set_ue_velocity",
+                    ue_id: ueId,
+                    velocity: velocity,
+                    waypoints: waypoints
+                }));
+            }
+            fetch(`/api/world/ues/${ueId}/motion`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ velocity: velocity, waypoints: waypoints })
+            }).catch(err => console.error(err));
+        }
+
+        fetchHeatmapGrid() {
+            const [minX, maxY] = this.screenToWorld(0, 0);
+            const [maxX, minY] = this.screenToWorld(this.viewWidth, this.viewHeight);
+            const query = `min_x=${Math.floor(minX)}&max_x=${Math.ceil(maxX)}&min_y=${Math.floor(minY)}&max_y=${Math.ceil(maxY)}&step_m=50`;
+            fetch(`/api/world/rsrp_map?${query}`)
+                .then(r => r.json())
+                .then(data => {
+                    this.heatmapData = data;
+                    this.requestRender();
+                })
+                .catch(err => console.error("Failed to fetch RSRP map:", err));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SEQUENCE DIAGRAM LOGIC (Preserved from T0.3b)
+    // -------------------------------------------------------------------------
     const IFACE_COLORS = {
         "uu": "#800080",
         "n2": "#0066CC",
@@ -38,6 +812,16 @@
             if (["gNB", "UE", "eNB"].includes(base)) return base;
         }
         return s;
+    }
+
+    function escapeHtml(str) {
+        if (str === null || str === undefined) return "";
+        return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
     }
 
     function renderDiagram() {
@@ -105,190 +889,258 @@
         });
         svg.appendChild(defs);
 
-        // Draw lifelines
+        // Header lifelines
         entities.forEach(ent => {
             const x = entityX[ent];
+            const text = document.createElementNS(SVG_NS, "text");
+            text.setAttribute("x", x.toString());
+            text.setAttribute("y", "35");
+            text.setAttribute("text-anchor", "middle");
+            text.setAttribute("font-size", "15");
+            text.setAttribute("font-weight", "bold");
+            text.setAttribute("fill", "#111111");
+            text.textContent = ent;
+            svg.appendChild(text);
 
-            // Header rect
-            const rect = document.createElementNS(SVG_NS, "rect");
-            rect.setAttribute("x", (x - 45).toString());
-            rect.setAttribute("y", "15");
-            rect.setAttribute("width", "90");
-            rect.setAttribute("height", "30");
-            rect.setAttribute("rx", "4");
-            rect.setAttribute("fill", "#F4F4F4");
-            rect.setAttribute("stroke", "#666666");
-            rect.setAttribute("stroke-width", "1.2");
-            svg.appendChild(rect);
-
-            // Header text
-            const title = document.createElementNS(SVG_NS, "text");
-            title.setAttribute("x", x.toString());
-            title.setAttribute("y", "35");
-            title.setAttribute("class", "lifeline-title");
-            title.textContent = ent;
-            svg.appendChild(title);
-
-            // Vertical line
-            const vline = document.createElementNS(SVG_NS, "line");
-            vline.setAttribute("x1", x.toString());
-            vline.setAttribute("y1", "45");
-            vline.setAttribute("x2", x.toString());
-            vline.setAttribute("y2", (totalHeight - 20).toString());
-            vline.setAttribute("class", "lifeline-bar");
-            svg.appendChild(vline);
+            const line = document.createElementNS(SVG_NS, "line");
+            line.setAttribute("x1", x.toString());
+            line.setAttribute("y1", "50");
+            line.setAttribute("x2", x.toString());
+            line.setAttribute("y2", (totalHeight - 20).toString());
+            line.setAttribute("stroke", "#AAAAAA");
+            line.setAttribute("stroke-width", "1.5");
+            line.setAttribute("stroke-dasharray", "4,4");
+            svg.appendChild(line);
         });
 
-        // Draw events
+        // Render rows
         let currY = headerHeight;
-        events.forEach(ev => {
+        events.forEach((ev, idx) => {
             const kind = ev.kind || "msg";
-            const src = normEntity(ev.src);
-            const dst = normEntity(ev.dst);
-            const x1 = entityX[src] || colWidth;
-            const x2 = entityX[dst] || (colWidth * 2);
-            const color = getIfaceColor(ev.iface);
-
-            let markerName = "gray";
-            if (color === "#800080") markerName = "purple";
-            else if (color === "#0066CC") markerName = "blue";
-            else if (color === "#2E8B57") markerName = "green";
-            else if (color === "#FF8C00") markerName = "orange";
+            const rowGroup = document.createElementNS(SVG_NS, "g");
+            rowGroup.style.cursor = "pointer";
+            rowGroup.addEventListener("click", () => updateInspector(ev));
 
             if (kind === "msg") {
-                const group = document.createElementNS(SVG_NS, "g");
-                group.setAttribute("class", "diagram-arrow-group");
-                group.style.cursor = "pointer";
+                const src = normEntity(ev.src);
+                const dst = normEntity(ev.dst);
+                const x1 = entityX[src] || 50;
+                const x2 = entityX[dst] || 50;
+                const ifaceColor = getIfaceColor(ev.interface);
 
                 const line = document.createElementNS(SVG_NS, "line");
                 line.setAttribute("x1", x1.toString());
                 line.setAttribute("y1", currY.toString());
                 line.setAttribute("x2", x2.toString());
                 line.setAttribute("y2", currY.toString());
-                line.setAttribute("stroke", color);
+                line.setAttribute("stroke", ifaceColor);
                 line.setAttribute("stroke-width", "2");
+
+                let markerName = "gray";
+                if (ifaceColor === "#800080") markerName = "purple";
+                else if (ifaceColor === "#0066CC") markerName = "blue";
+                else if (ifaceColor === "#2E8B57") markerName = "green";
+                else if (ifaceColor === "#FF8C00") markerName = "orange";
                 line.setAttribute("marker-end", `url(#arrow-${markerName})`);
-                group.appendChild(line);
+                rowGroup.appendChild(line);
 
                 const label = document.createElementNS(SVG_NS, "text");
-                label.setAttribute("x", Math.round((x1 + x2) / 2).toString());
+                const midX = (x1 + x2) / 2;
+                label.setAttribute("x", midX.toString());
                 label.setAttribute("y", (currY - 6).toString());
                 label.setAttribute("text-anchor", "middle");
-                label.setAttribute("fill", color);
-                label.setAttribute("class", "msg-label");
-                label.textContent = ev.name || "Message";
-                group.appendChild(label);
-
-                // Click event on arrow to open inspector panel
-                group.addEventListener("click", () => {
-                    updateInspector(ev);
-                });
-
-                svg.appendChild(group);
+                label.setAttribute("font-size", "13");
+                label.setAttribute("font-weight", "500");
+                label.setAttribute("fill", ifaceColor);
+                label.textContent = ev.name || "Msg";
+                rowGroup.appendChild(label);
             } else if (kind === "calc") {
-                const box = document.createElementNS(SVG_NS, "rect");
-                const bx = Math.max(10, Math.min(width - 210, x1 + 10));
-                box.setAttribute("x", bx.toString());
-                box.setAttribute("y", (currY - 10).toString());
-                box.setAttribute("width", "200");
-                box.setAttribute("height", "22");
-                box.setAttribute("class", "calc-box");
-                svg.appendChild(box);
+                const src = normEntity(ev.src);
+                const x = entityX[src] || 50;
+                const rect = document.createElementNS(SVG_NS, "rect");
+                rect.setAttribute("x", (x - 80).toString());
+                rect.setAttribute("y", (currY - 12).toString());
+                rect.setAttribute("width", "160");
+                rect.setAttribute("height", "24");
+                rect.setAttribute("fill", "#FFF9E6");
+                rect.setAttribute("stroke", "#D4A017");
+                rect.setAttribute("stroke-width", "1");
+                rect.setAttribute("rx", "3");
+                rowGroup.appendChild(rect);
 
-                const txt = document.createElementNS(SVG_NS, "text");
-                txt.setAttribute("x", (bx + 6).toString());
-                txt.setAttribute("y", (currY + 5).toString());
-                txt.setAttribute("fill", "#7A5200");
-                txt.setAttribute("class", "msg-label");
-                txt.textContent = `[Calc] ${ev.name || ""}`;
-                svg.appendChild(txt);
+                const text = document.createElementNS(SVG_NS, "text");
+                text.setAttribute("x", x.toString());
+                text.setAttribute("y", (currY + 4).toString());
+                text.setAttribute("text-anchor", "middle");
+                text.setAttribute("font-size", "12");
+                text.setAttribute("fill", "#7A5200");
+                text.textContent = `[Calc] ${ev.name || ''}`;
+                rowGroup.appendChild(text);
             } else if (kind === "state") {
-                const box = document.createElementNS(SVG_NS, "rect");
-                const bx = Math.max(10, Math.min(width - 210, x1 - 100));
-                box.setAttribute("x", bx.toString());
-                box.setAttribute("y", (currY - 10).toString());
-                box.setAttribute("width", "200");
-                box.setAttribute("height", "22");
-                box.setAttribute("class", "state-box");
-                svg.appendChild(box);
+                const src = normEntity(ev.src);
+                const x = entityX[src] || 50;
+                const rect = document.createElementNS(SVG_NS, "rect");
+                rect.setAttribute("x", (x - 80).toString());
+                rect.setAttribute("y", (currY - 12).toString());
+                rect.setAttribute("width", "160");
+                rect.setAttribute("height", "24");
+                rect.setAttribute("fill", "#E6F3FF");
+                rect.setAttribute("stroke", "#0066CC");
+                rect.setAttribute("stroke-width", "1");
+                rect.setAttribute("rx", "3");
+                rowGroup.appendChild(rect);
 
-                const txt = document.createElementNS(SVG_NS, "text");
-                txt.setAttribute("x", (bx + 6).toString());
-                txt.setAttribute("y", (currY + 5).toString());
-                txt.setAttribute("fill", "#004C99");
-                txt.setAttribute("class", "msg-label");
-                txt.textContent = `State: ${typeof ev.state === "object" ? JSON.stringify(ev.state) : (ev.state || "")}`;
-                svg.appendChild(txt);
+                const text = document.createElementNS(SVG_NS, "text");
+                text.setAttribute("x", x.toString());
+                text.setAttribute("y", (currY + 4).toString());
+                text.setAttribute("text-anchor", "middle");
+                text.setAttribute("font-size", "12");
+                text.setAttribute("fill", "#004C99");
+                text.textContent = `State: ${ev.state || ''}`;
+                rowGroup.appendChild(text);
             }
 
+            svg.appendChild(rowGroup);
             currY += rowHeight;
         });
     }
 
-    function connectWS() {
+    function updateInspector(ev) {
+        if (!ev) return;
+        const msgName = document.getElementById("msg-name");
+        const msgIface = document.getElementById("msg-iface");
+        const msgProto = document.getElementById("msg-proto");
+        const msgExpl = document.getElementById("msg-explanation");
+        const msgTree = document.getElementById("msg-decode-tree");
+        const msgHex = document.getElementById("msg-raw-hex");
+
+        if (msgName) msgName.textContent = ev.name || "-";
+        if (msgIface) msgIface.textContent = ev.interface || "-";
+        if (msgProto) msgProto.textContent = ev.protocol || "-";
+        if (msgExpl) msgExpl.textContent = ev.explanation_vi || ev.desc || "-";
+
+        if (msgTree) {
+            if (ev.decode_tree) {
+                msgTree.textContent = typeof ev.decode_tree === "string" ? ev.decode_tree : JSON.stringify(ev.decode_tree, null, 2);
+            } else {
+                msgTree.textContent = "-";
+            }
+        }
+
+        if (msgHex) {
+            msgHex.textContent = ev.raw_hex || "-";
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // WEBSOCKET COMMUNICATION
+    // -------------------------------------------------------------------------
+    function initWebSocket() {
         const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
         const wsUrl = `${protocol}//${window.location.host}/ws`;
-        const statusEl = document.getElementById("connection-status");
-
         ws = new WebSocket(wsUrl);
 
+        const statusBadge = document.getElementById("connection-status");
+
         ws.onopen = function() {
-            if (statusEl) {
-                statusEl.textContent = "Đã kết nối";
-                statusEl.className = "badge connected";
+            if (statusBadge) {
+                statusBadge.textContent = "Đã kết nối";
+                statusBadge.style.backgroundColor = "#2E8B57";
+                statusBadge.style.color = "#FFFFFF";
+            }
+            // Request simulation world state upon connect
+            ws.send(JSON.stringify({ action: "get_world" }));
+        };
+
+        ws.onmessage = function(event) {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === "world") {
+                    if (data.world && window.simMap) {
+                        const w = data.world;
+                        if (w.cells) {
+                            window.simMap.cells = {};
+                            w.cells.forEach(c => window.simMap.cells[c.id] = c);
+                        }
+                        if (w.ues) {
+                            window.simMap.ues = {};
+                            w.ues.forEach(u => window.simMap.ues[u.id] = u);
+                            window.simMap.updateUeSelectDropdown();
+                        }
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "ue_moved" || data.type === "ue_motion_updated") {
+                    if (data.ue && window.simMap) {
+                        window.simMap.ues[data.ue.id] = data.ue;
+                        if (window.simMap.selectedEntity && window.simMap.selectedEntity.id === data.ue.id) {
+                            window.simMap.updateEntityInspector();
+                        }
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "ue_added") {
+                    if (data.ue && window.simMap) {
+                        window.simMap.ues[data.ue.id] = data.ue;
+                        window.simMap.updateUeSelectDropdown();
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "ue_deleted") {
+                    if (data.ue_id && window.simMap) {
+                        delete window.simMap.ues[data.ue_id];
+                        window.simMap.updateUeSelectDropdown();
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "cell_added" || data.type === "cell_updated") {
+                    if (data.cell && window.simMap) {
+                        window.simMap.cells[data.cell.id] = data.cell;
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "cell_deleted") {
+                    if (data.cell_id && window.simMap) {
+                        delete window.simMap.cells[data.cell_id];
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "events") {
+                    if (Array.isArray(data.events)) {
+                        events = data.events;
+                        if (currentTab === "sequence") renderDiagram();
+                    }
+                } else if (data.kind || data.name) {
+                    events.push(data);
+                    if (currentTab === "sequence") renderDiagram();
+                    updateInspector(data);
+                }
+            } catch (e) {
+                console.error("WS message parse error:", e);
             }
         };
 
         ws.onclose = function() {
-            if (statusEl) {
-                statusEl.textContent = "Mất kết nối";
-                statusEl.className = "badge disconnected";
+            if (statusBadge) {
+                statusBadge.textContent = "Mất kết nối";
+                statusBadge.style.backgroundColor = "#CC0000";
+                statusBadge.style.color = "#FFFFFF";
             }
-            setTimeout(connectWS, 2000);
+            setTimeout(initWebSocket, 2000);
         };
 
         ws.onerror = function(err) {
-            console.error("WebSocket error:", err);
-        };
-
-        ws.onmessage = function(e) {
-            try {
-                const data = JSON.parse(e.data);
-                if (data.type === "event") {
-                    addEventToDiagram(data.event);
-                } else if (data.type === "events") {
-                    data.events.forEach(ev => events.push(ev));
-                    events.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-                    renderDiagram();
-                    if (events.length > 0) {
-                        updateInspector(events[events.length - 1]);
-                    }
-                }
-            } catch (err) {
-                console.error("Failed to parse WS message:", err);
-            }
+            console.error("WS error:", err);
+            ws.close();
         };
     }
 
-    function addEventToDiagram(ev) {
-        events.push(ev);
-        events.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-        renderDiagram();
-        updateInspector(ev);
-    }
-
-    function updateInspector(ev) {
-        document.getElementById("msg-name").textContent = ev.name || "-";
-        document.getElementById("msg-iface").textContent = ev.iface || "-";
-        document.getElementById("msg-proto").textContent = ev.proto || "-";
-        document.getElementById("msg-explanation").textContent = ev.explanation || ev.giai_thich || "Không có giải thích";
-        document.getElementById("msg-decode-tree").textContent = typeof ev.decode_tree === "object" ? JSON.stringify(ev.decode_tree, null, 2) : (ev.decode_tree || "-");
-        document.getElementById("msg-raw-hex").textContent = ev.raw_hex || "-";
-    }
-
+    // -------------------------------------------------------------------------
+    // INITIALIZATION
+    // -------------------------------------------------------------------------
     document.addEventListener("DOMContentLoaded", function() {
-        connectWS();
+        // Tab listeners
+        const btnTabMap = document.getElementById("tab-btn-map");
+        if (btnTabMap) btnTabMap.addEventListener("click", () => switchTab("map"));
 
+        const btnTabSeq = document.getElementById("tab-btn-sequence");
+        if (btnTabSeq) btnTabSeq.addEventListener("click", () => switchTab("sequence"));
+
+        // Global Step Button (Header)
         const btnStep = document.getElementById("btn-step");
         if (btnStep) {
             btnStep.addEventListener("click", function() {
@@ -297,5 +1149,44 @@
                 }
             });
         }
+
+        // Initialize Simulation Map
+        window.simMap = new SimulationMap("sim-map-canvas");
+
+        // Fetch initial world via REST as well
+        fetch("/api/world")
+            .then(r => r.json())
+            .then(w => {
+                if (window.simMap && w) {
+                    if (w.cells) {
+                        window.simMap.cells = {};
+                        w.cells.forEach(c => window.simMap.cells[c.id] = c);
+                    }
+                    if (w.ues) {
+                        window.simMap.ues = {};
+                        w.ues.forEach(u => window.simMap.ues[u.id] = u);
+                        window.simMap.updateUeSelectDropdown();
+                    }
+                    window.simMap.requestRender();
+                }
+            })
+            .catch(() => {});
+
+        // Fetch initial events
+        fetch("/api/events")
+            .then(r => r.json())
+            .then(data => {
+                if (Array.isArray(data)) {
+                    events = data;
+                    if (currentTab === "sequence") renderDiagram();
+                    if (events.length > 0) updateInspector(events[events.length - 1]);
+                }
+            })
+            .catch(() => {});
+
+        // Connect WebSocket
+        initWebSocket();
     });
+
+    window.switchTab = switchTab;
 })();

@@ -7,9 +7,10 @@ body {
     padding: 10px 20px;
 }
 
-h1, h2, h3 {
+h1, h2, h3, h4 {
     font-family: "Times New Roman", Times, serif;
     font-weight: bold;
+    margin-top: 0;
 }
 
 .header {
@@ -21,11 +22,55 @@ h1, h2, h3 {
     margin-bottom: 15px;
 }
 
-.controls button {
+.header-title {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.header-title h1 {
+    font-size: 22px;
+    margin-bottom: 4px;
+}
+
+/* Tab Navigation */
+.nav-tabs {
+    display: flex;
+    gap: 8px;
+}
+
+.tab-btn {
     font-family: "Times New Roman", Times, serif;
     font-size: 15px;
+    font-weight: bold;
+    padding: 6px 16px;
+    cursor: pointer;
+    background: #EAEAEA;
+    border: 1px solid #CCCCCC;
+    border-radius: 4px 4px 0 0;
+    color: #444444;
+}
+
+.tab-btn.active {
+    background: #FFFFFF;
+    border-bottom: 2px solid #0066CC;
+    color: #0066CC;
+}
+
+.tab-view {
+    display: none;
+}
+
+.tab-view.active {
+    display: block;
+}
+
+/* Controls */
+.controls button, .btn {
+    font-family: "Times New Roman", Times, serif;
+    font-size: 14px;
     padding: 6px 14px;
-    margin-right: 8px;
+    margin-right: 6px;
     cursor: pointer;
     border-radius: 4px;
     border: 1px solid #999999;
@@ -41,6 +86,236 @@ h1, h2, h3 {
     color: #333333;
 }
 
+.btn-success {
+    background-color: #2E8B57;
+    color: #FFFFFF;
+}
+
+.btn-warning {
+    background-color: #D4A017;
+    color: #FFFFFF;
+}
+
+.btn-tool {
+    background-color: #FFFFFF;
+    color: #333333;
+    padding: 5px 10px;
+    font-weight: bold;
+}
+
+.btn-toggle {
+    background-color: #F8F9FA;
+    color: #555555;
+    border: 1px solid #BBBBBB;
+}
+
+.btn-toggle.active {
+    background-color: #0066CC;
+    color: #FFFFFF;
+    border-color: #004C99;
+}
+
+.badge {
+    padding: 4px 8px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-family: Consolas, monospace;
+    background-color: #E0E0E0;
+    color: #333333;
+}
+
+/* Map Toolbar */
+.map-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    background: #F4F6F9;
+    border: 1px solid #CCCCCC;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border-radius: 4px;
+    gap: 10px;
+}
+
+.toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.group-label {
+    font-weight: bold;
+    font-size: 13px;
+    margin-right: 4px;
+    color: #444444;
+}
+
+.ue-select {
+    font-family: "Times New Roman", Times, serif;
+    font-size: 14px;
+    padding: 5px 10px;
+    border-radius: 3px;
+    border: 1px solid #AAAAAA;
+    background: #FFFFFF;
+}
+
+.toolbar-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.coord-badge {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    background: #FFFFFF;
+    border: 1px solid #CCCCCC;
+    padding: 4px 8px;
+    border-radius: 3px;
+    color: #0066CC;
+}
+
+/* Map Layout */
+.map-container-layout {
+    display: flex;
+    gap: 15px;
+}
+
+.map-canvas-wrapper {
+    flex: 3;
+    position: relative;
+    border: 1px solid #CCCCCC;
+    background-color: #FFFFFF;
+    overflow: hidden;
+    min-height: 600px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+#sim-map-canvas {
+    display: block;
+    width: 100%;
+    height: 650px;
+    cursor: grab;
+}
+
+#sim-map-canvas:active {
+    cursor: grabbing;
+}
+
+.map-legend {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #CCCCCC;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    pointer-events: none;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.gnb-dot { background-color: #0066CC; }
+.enb-dot { background-color: #2E8B57; }
+.ue-conn-dot { background-color: #2E8B57; }
+.ue-inact-dot { background-color: #E6A100; }
+.ue-idle-dot { background-color: #888888; }
+.legend-line {
+    width: 16px;
+    height: 2px;
+    border-top: 2px dashed #0066CC;
+    display: inline-block;
+}
+
+.map-info-panel {
+    flex: 1;
+    min-width: 280px;
+    border: 1px solid #CCCCCC;
+    background: #FAFAFA;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.placeholder-text {
+    font-style: italic;
+    color: #666666;
+    line-height: 1.5;
+}
+
+.entity-card {
+    background: #FFFFFF;
+    border: 1px solid #DDDDDD;
+    border-radius: 4px;
+    padding: 12px;
+    margin-bottom: 15px;
+}
+
+.entity-card h4 {
+    margin-bottom: 8px;
+    color: #0066CC;
+    border-bottom: 1px solid #EEEEEE;
+    padding-bottom: 4px;
+}
+
+.entity-prop {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 13px;
+}
+
+.prop-name {
+    font-weight: bold;
+    color: #555555;
+}
+
+.prop-val {
+    font-family: Consolas, monospace;
+    color: #111111;
+}
+
+.keyboard-guide {
+    background: #FFF9E6;
+    border: 1px solid #D4A017;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-size: 12px;
+}
+
+.keyboard-guide h4 {
+    margin-bottom: 6px;
+    color: #7A5200;
+}
+
+.keyboard-guide ul {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.keyboard-guide li {
+    margin-bottom: 4px;
+}
+
+/* Sequence Diagram View (Preserved) */
 .main-container {
     display: flex;
     gap: 20px;
@@ -98,15 +373,22 @@ h1, h2, h3 {
     border: 1px solid #DDDDDD;
     padding: 8px;
     font-family: Consolas, "Courier New", monospace;
-    font-size: 13px;
-    max-height: 200px;
-    overflow-y: auto;
+    font-size: 12px;
     white-space: pre-wrap;
     word-break: break-all;
+    max-height: 250px;
+    overflow-y: auto;
 }
 
-/* Interface Colors according to TASKS.md */
-.iface-uu { color: #800080; border-color: #800080; } /* Purple */
-.iface-n2 { color: #0066CC; border-color: #0066CC; } /* Blue */
-.iface-sbi { color: #2E8B57; border-color: #2E8B57; } /* Green */
-.iface-n3-n4 { color: #FF8C00; border-color: #FF8C00; } /* Orange */
+.hex-box {
+    background: #222222;
+    color: #00FF66;
+}
+
+.highlight-row {
+    fill: #FFF8DC !important;
+}
+
+.highlight-arrow {
+    stroke-width: 3 !important;
+}
