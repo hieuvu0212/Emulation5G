@@ -1044,16 +1044,6 @@ class UeRrcConnController:
         comp_rrc = encode_rrc_reconfiguration_complete(tx_id=tx_id)
         pdcp_pdu = self.srb1_pdcp.send(comp_rrc) if self.srb1_pdcp else comp_rrc
 
-        if self.air_client:
-            self.air_client.send({
-                "msg_type": "UL_DCCH_MESSAGE",
-                "ue_id": self.ue_id,
-                "pci": self.pci,
-                "c_rnti": self.c_rnti,
-                "channel": "nr-rrc.ul.dcch",
-                "pdcp_pdu": pdcp_pdu.hex(),
-            })
-
         now_ms = self.clock.now_ms() if self.clock else 0
         if self.trace_callback:
             ev = make_trace_event(
@@ -1070,6 +1060,16 @@ class UeRrcConnController:
                 plain_hex=comp_rrc.hex(),
             )
             self.trace_callback(ev)
+
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "channel": "nr-rrc.ul.dcch",
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
         logger.info(f"UE {self.ue_id}: Sent RRCReconfigurationComplete (tx_id={tx_id})")
 
         # 3. Process dedicated NAS messages (Registration Accept)
@@ -1098,16 +1098,6 @@ class UeRrcConnController:
 
             pdcp_pdu = self.srb1_pdcp.send(rrc_pdu) if self.srb1_pdcp else rrc_pdu
 
-            if self.air_client:
-                self.air_client.send({
-                    "msg_type": "UL_DCCH_MESSAGE",
-                    "ue_id": self.ue_id,
-                    "pci": self.pci,
-                    "c_rnti": self.c_rnti,
-                    "channel": "nr-rrc.ul.dcch",
-                    "pdcp_pdu": pdcp_pdu.hex(),
-                })
-
             now_ms = self.clock.now_ms() if self.clock else 0
             if self.trace_callback:
                 ev = make_trace_event(
@@ -1124,6 +1114,16 @@ class UeRrcConnController:
                     plain_hex=rrc_pdu.hex(),
                 )
                 self.trace_callback(ev)
+
+            if self.air_client:
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "c_rnti": self.c_rnti,
+                    "channel": "nr-rrc.ul.dcch",
+                    "pdcp_pdu": pdcp_pdu.hex(),
+                })
             logger.info(f"UE {self.ue_id}: Sent UECapabilityInformation (tx_id={tx_id}, {len(containers)} containers)")
         except Exception as e:
             logger.error(f"UE {self.ue_id}: Error processing UECapabilityEnquiry: {e}")
