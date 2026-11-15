@@ -30,6 +30,7 @@ from aiohttp import web
 
 from emu5g.dictionary.lookup import lookup, lookup_event
 from emu5g.web.inspector import ProcedureClassifier, enrich_decode_tree, format_hex_dump
+from emu5g.web.scenario import run_walking_handover_scenario
 from emu5g.web.world import SimulationWorld
 
 logger = logging.getLogger(__name__)
@@ -496,6 +497,7 @@ class EmuWebApp:
         self.app.router.add_get("/api/procedures/{id}/svg", self.handle_api_procedure_svg)
         self.app.router.add_get("/api/procedures/{id}/png", self.handle_api_procedure_png)
         self.app.router.add_get("/api/events/{seq}/inspect", self.handle_api_event_inspect)
+        self.app.router.add_post("/api/world/scenarios/walking_handover", self.handle_api_scenario_walking_handover)
         if STATIC_DIR.exists():
             self.app.router.add_static("/static", str(STATIC_DIR))
 
@@ -908,6 +910,12 @@ class EmuWebApp:
             "decode_tree": enriched["tree"],
             "explanation_vi": enriched["explanation_vi"],
         })
+
+    async def handle_api_scenario_walking_handover(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, run_walking_handover_scenario, self.world, self)
+        return web.json_response(res, status=200)
 
     def start(self) -> None:
         """Start web server in background thread."""
