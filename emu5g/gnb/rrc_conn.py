@@ -49,12 +49,23 @@ from emu5g.ngap.codec import (
     encode_ue_radio_access_capability_information,
     encode_path_switch_request,
     decode_path_switch_request_ack,
-)
-from emu5g.xnap.codec import (
+    encode_handover_required,
+    decode_handover_required,
+    encode_handover_command,
+    decode_handover_command,
     encode_handover_request,
     decode_handover_request,
     encode_handover_request_ack,
     decode_handover_request_ack,
+    encode_handover_notify,
+    decode_handover_notify,
+    build_target_to_source_container,
+)
+from emu5g.xnap.codec import (
+    encode_handover_request as xnap_encode_handover_request,
+    decode_handover_request as xnap_decode_handover_request,
+    encode_handover_request_ack as xnap_encode_handover_request_ack,
+    decode_handover_request_ack as xnap_decode_handover_request_ack,
     encode_sn_status_transfer,
     decode_sn_status_transfer,
     encode_ue_context_release,
@@ -1211,7 +1222,10 @@ class GnbRrcConnController:
                     buffered = ctx.pop("forwarded_dl_packets", [])
                     for pkt in buffered:
                         self._send_dl_data_to_ue(c_rnti, pkt)
-                    self.initiate_path_switch(c_rnti)
+                    if ctx.get("handover_type") == "N2":
+                        self.initiate_n2_handover_notify(c_rnti)
+                    else:
+                        self.initiate_path_switch(c_rnti)
 
                 # TS 38.413 §8.3.1.2: Transmit InitialContextSetupResponse to AMF
                 if self.n2_client:
@@ -1441,7 +1455,7 @@ class GnbRrcConnController:
         amf_ue_id = ctx.get("amf_ue_ngap_id", 100)
         source_ue_id = source_c_rnti
 
-        ho_req_bytes = encode_handover_request(
+        ho_req_bytes = xnap_encode_handover_request(
             source_ue_id=source_ue_id,
             target_pci=target_pci,
             amf_ue_ngap_id=amf_ue_id,
@@ -1488,7 +1502,7 @@ class GnbRrcConnController:
                 )
             )
 
-        ack_dec = decode_handover_request_ack(ack_bytes)
+        ack_dec = xnap_decode_handover_request_ack(ack_bytes)
         target_ue_id = ack_dec.get("target_ue_id")
         rrc_container = ack_dec.get("rrc_container", b"")
 
@@ -1569,7 +1583,7 @@ class GnbRrcConnController:
 
     def handle_xn_handover_request(self, req_bytes: bytes, source_controller: Optional[Any] = None) -> bytes:
         """Target gNB handles HandoverRequest, allocates C-RNTI, prepares RRC container (TS 38.423 §9.1.1.1)."""
-        req = decode_handover_request(req_bytes)
+        req = xnap_decode_handover_request(req_bytes)
         source_ue_id = req.get("source_ue_id")
         target_c_rnti = self.id_allocator_c_rnti.allocate()
         k_star = req.get("k_gnb_star", b"\x00" * 32)
@@ -1628,7 +1642,7 @@ class GnbRrcConnController:
             },
         )
 
-        ack_bytes = encode_handover_request_ack(
+        ack_bytes = xnap_encode_handover_request_ack(
             source_ue_id=source_ue_id,
             target_ue_id=target_c_rnti,
             pdu_session_id=1,
@@ -1805,3 +1819,255 @@ class GnbRrcConnController:
         if source_ue_id in self.ue_contexts:
             del self.ue_contexts[source_ue_id]
             logger.info(f"gNB {self.cell_id}: Released UE context 0x{source_ue_id:04x} following Xn handover")
+
+
+    def initiate_n2_handover(
+        self,
+        source_c_rnti: int,
+        target_pci: int,
+        amf_handler: Optional[Callable[[bytes], Optional[bytes]]] = None,
+    ) -> Dict[str, Any]:
+        """Source gNB initiates N2 Handover to AMF (TS 38.413 §8.4.1)."""
+        ctx = self.ue_contexts.get(source_c_rnti)
+        if not ctx:
+            raise ValueError(f"Unknown source C-RNTI 0x{source_c_rnti:04x}")
+
+        amf_ue_id = ctx.get("amf_ue_ngap_id", 100)
+        source_ue_id = source_c_rnti
+
+        ho_reqd_bytes = encode_handover_required(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=source_ue_id,
+            target_pci=target_pci,
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if getattr(self, "trace_collector", None):
+            self.trace_collector.write_event(
+                make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=format_node_name(self.cell_id) or "gNB#1",
+                    dst="AMF",
+                    kind="msg",
+                    name="HandoverRequired",
+                    proto="ngap",
+                    iface="N2",
+                    raw_hex=ho_reqd_bytes.hex(),
+                    plain_hex=ho_reqd_bytes.hex(),
+                    l4={"src": f"{self.ip}:38412", "dst": "127.0.0.5:38412", "ppid": 60},
+                )
+            )
+
+        ctx["handover_in_progress"] = True
+        ctx["target_pci"] = target_pci
+
+        handler = amf_handler or getattr(self, "amf_handler", None)
+        cmd_bytes = None
+        rrc_container = b""
+        if handler:
+            cmd_bytes = handler(ho_reqd_bytes)
+            if cmd_bytes:
+                rrc_container = self.handle_n2_handover_command(source_c_rnti, cmd_bytes)
+
+        res = {
+            "source_c_rnti": source_c_rnti,
+            "target_pci": target_pci,
+            "handover_required_bytes": ho_reqd_bytes,
+            "handover_command_bytes": cmd_bytes,
+            "rrc_container": rrc_container,
+        }
+        self.handover_history.append(res)
+        return res
+
+    def handle_n2_handover_command(self, source_c_rnti: int, cmd_bytes: bytes) -> bytes:
+        """Source gNB handles HandoverCommand from AMF, delivers RRCReconfiguration down to UE."""
+        ctx = self.ue_contexts.get(source_c_rnti)
+        if not ctx:
+            raise ValueError(f"Unknown source C-RNTI 0x{source_c_rnti:04x}")
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if getattr(self, "trace_collector", None):
+            self.trace_collector.write_event(
+                make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst=format_node_name(self.cell_id) or "gNB#1",
+                    kind="msg",
+                    name="HandoverCommand",
+                    proto="ngap",
+                    iface="N2",
+                    raw_hex=cmd_bytes.hex(),
+                    plain_hex=cmd_bytes.hex(),
+                    l4={"src": "127.0.0.5:38412", "dst": f"{self.ip}:38412", "ppid": 60},
+                )
+            )
+
+        cmd_dec = decode_handover_command(cmd_bytes)
+        t_to_s_raw = cmd_dec.get("target_to_source_container", b"")
+        rrc_container = b""
+        if t_to_s_raw:
+            try:
+                from pycrate_asn1dir import NGAP
+                container = NGAP.NGAP_IEs.TargetNGRANNode_ToSourceNGRANNode_TransparentContainer
+                container.from_aper(t_to_s_raw)
+                rrc_container = container.get_val().get("rRCContainer", b"")
+            except Exception:
+                rrc_container = t_to_s_raw
+
+        srb1_pdcp = ctx.get("srb1_pdcp")
+        enc_pdu = srb1_pdcp.send(rrc_container) if srb1_pdcp else rrc_container
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "ue_id": ctx.get("ue_id", "ue1"),
+                "pci": self.pci,
+                "c_rnti": source_c_rnti,
+                "channel": "nr-rrc.dl.dcch",
+                "pdcp_pdu": enc_pdu.hex(),
+            })
+
+        return rrc_container
+
+    def handle_n2_handover_request(self, req_bytes: bytes) -> bytes:
+        """Target gNB handles HandoverRequest from AMF, allocates context and returns HandoverRequestAck."""
+        req = decode_handover_request(req_bytes)
+        target_c_rnti = self.id_allocator_c_rnti.allocate()
+        amf_ue_id = req.get("amf_ue_ngap_id", 100)
+        ncc = req.get("ncc", 1)
+        nh = req.get("nh", b"\x00" * 32)
+
+        # TS 33.501 Annex A.12: Vertical key derivation using NH
+        from emu5g.crypto.kdf import derive_k_gnb_star, derive_k_rrc_enc, derive_k_rrc_int, derive_k_up_enc, derive_k_up_int
+        k_gnb_star = derive_k_gnb_star(nh, self.pci, getattr(self, "nr_arfcn", 600000))
+        k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
+        k_rrc_int = derive_k_rrc_int(k_gnb_star, 2)
+        k_up_enc = derive_k_up_enc(k_gnb_star, 2)
+        k_up_int = derive_k_up_int(k_gnb_star, 2)
+
+        srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+        srb1_pdcp.set_security(
+            key_int=k_rrc_int,
+            key_enc=k_rrc_enc,
+            enable_integrity=True,
+            enable_ciphering=True,
+            enable_tx_ciphering=True,
+            enable_rx_ciphering=True,
+        )
+
+        self.ue_contexts[target_c_rnti] = {
+            "c_rnti": target_c_rnti,
+            "ue_id": "ue1",
+            "pci": self.pci,
+            "k_gnb": k_gnb_star,
+            "k_rrc_enc": k_rrc_enc,
+            "k_rrc_int": k_rrc_int,
+            "k_up_enc": k_up_enc,
+            "k_up_int": k_up_int,
+            "srb1_pdcp": srb1_pdcp,
+            "amf_ue_ngap_id": amf_ue_id,
+            "ran_ue_ngap_id": target_c_rnti,
+            "handover_state": "PREPARED",
+            "handover_type": "N2",
+            "as_security_active": True,
+            "ncc": ncc,
+            "nh": nh,
+        }
+
+        # Build RRCReconfiguration with reconfigurationWithSync
+        rrc_reconf = encode_rrc_reconfiguration(
+            tx_id=1,
+            reconfiguration_with_sync={
+                "target_pci": self.pci,
+                "new_c_rnti": target_c_rnti,
+                "t304": "ms1000",
+            },
+        )
+
+        t_to_s_container = build_target_to_source_container(rrc_reconf)
+        ack_bytes = encode_handover_request_ack(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=target_c_rnti,
+            target_to_source_container=t_to_s_container,
+            pdu_session_id=1,
+            target_dl_ip=getattr(self, "gtpu_ip", "127.0.0.3"),
+            target_dl_teid=target_c_rnti.to_bytes(4, "big"),
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if getattr(self, "trace_collector", None):
+            self.trace_collector.write_event(
+                make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst=format_node_name(self.cell_id) or "gNB#2",
+                    kind="msg",
+                    name="HandoverRequest",
+                    proto="ngap",
+                    iface="N2",
+                    raw_hex=req_bytes.hex(),
+                    plain_hex=req_bytes.hex(),
+                    l4={"src": "127.0.0.5:38412", "dst": f"{self.ip}:38412", "ppid": 60},
+                )
+            )
+            self.trace_collector.write_event(
+                make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=format_node_name(self.cell_id) or "gNB#2",
+                    dst="AMF",
+                    kind="msg",
+                    name="HandoverRequestAcknowledge",
+                    proto="ngap",
+                    iface="N2",
+                    raw_hex=ack_bytes.hex(),
+                    plain_hex=ack_bytes.hex(),
+                    l4={"src": f"{self.ip}:38412", "dst": "127.0.0.5:38412", "ppid": 60},
+                )
+            )
+
+        return ack_bytes
+
+    def initiate_n2_handover_notify(self, c_rnti: int) -> Optional[bytes]:
+        """Target gNB transmits HandoverNotify to AMF (TS 38.413 §8.4.3)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return None
+
+        amf_ue_id = ctx.get("amf_ue_ngap_id", 100)
+        notify_bytes = encode_handover_notify(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=c_rnti,
+            target_pci=self.pci,
+        )
+
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if getattr(self, "trace_collector", None):
+            self.trace_collector.write_event(
+                make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=format_node_name(self.cell_id) or "gNB#2",
+                    dst="AMF",
+                    kind="msg",
+                    name="HandoverNotify",
+                    proto="ngap",
+                    iface="N2",
+                    raw_hex=notify_bytes.hex(),
+                    plain_hex=notify_bytes.hex(),
+                    l4={"src": f"{self.ip}:38412", "dst": "127.0.0.5:38412", "ppid": 60},
+                )
+            )
+
+        ctx["handover_notify_sent"] = True
+
+        if self.amf_handler:
+            try:
+                rel_cmd = self.amf_handler(notify_bytes)
+                return rel_cmd
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: AMF HandoverNotify handler error: {e}")
+
+        return notify_bytes

@@ -981,7 +981,12 @@ class UeRrcConnController:
 
             if old_k_gnb:
                 nr_arfcn = getattr(self, "nr_arfcn", 600000)
-                k_gnb_star = derive_k_gnb_star(old_k_gnb, target_pci, nr_arfcn)
+                base_key = old_k_gnb
+                if getattr(self, "k_amf", None) is not None and getattr(self, "ncc", None) is not None:
+                    from emu5g.crypto.kdf import derive_nh
+                    base_key = getattr(self, "nh", None) or derive_nh(self.k_amf, old_k_gnb)
+                    self.nh = base_key
+                k_gnb_star = derive_k_gnb_star(base_key, target_pci, nr_arfcn)
                 self.k_gnb = k_gnb_star
                 self.k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
                 self.k_rrc_int = derive_k_rrc_int(k_gnb_star, 2)

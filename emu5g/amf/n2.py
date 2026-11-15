@@ -20,7 +20,7 @@ from emu5g.amf.ue_ctx import AmfUeContext
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
-from emu5g.crypto.kdf import derive_k_gnb
+from emu5g.crypto.kdf import derive_k_gnb, derive_nh
 from emu5g.nas.fgmm import decode_registration_request
 from emu5g.nas.security import (
     NAS_DIR_UPLINK,
@@ -40,6 +40,12 @@ from emu5g.ngap.codec import (
     encode_ng_setup_failure,
     encode_ng_setup_response,
     encode_ue_context_release_command,
+    encode_handover_command,
+    decode_handover_required,
+    encode_handover_request,
+    decode_handover_request_ack,
+    decode_handover_notify,
+    build_target_to_source_container,
     plmn_to_bytes,
 )
 
@@ -87,6 +93,11 @@ class AmfN2Server:
         self.auto_ics = auto_ics
         self.auto_accept = auto_accept
         self.sbi_real_timeout_s = sbi_real_timeout_s
+        self.target_gnb_handler: Optional[Callable[[bytes], bytes]] = None
+        self.source_gnb_handler: Optional[Callable[[bytes], bytes]] = None
+        self.target_dl_ip: str = "127.0.0.3"
+        self.upf_ip: str = "127.0.0.10"
+        self.upf_teid: bytes = b"\x00\x00\x00\x01"
         self.registration_controller = AmfRegistrationController(clock=clock, trace_callback=trace_callback)
         self.registration_controller.retransmit_callback = self._on_retransmit_registration_accept
         self.pdu_controller: Optional[Any] = None
@@ -355,7 +366,7 @@ class AmfN2Server:
                             logger.warning(f"AMF: Service Request integrity failed: {e}")
                             return
 
-                    from emu5g.crypto.kdf import derive_k_gnb
+                    from emu5g.crypto.kdf import derive_k_gnb, derive_nh
                     k_amf = ctx.k_amf
                     ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
 
@@ -644,6 +655,127 @@ class AmfN2Server:
             )
             return ack_bytes, current_gnb_id, "PathSwitchRequestAcknowledge"
 
+        elif msg_name == "HandoverRequired":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(
+                f"AMF: Received HandoverRequired for AMF-UE-NGAP-ID={amf_ue_id}, source RAN-UE-NGAP-ID={ran_ue_id}"
+            )
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if not ctx:
+                logger.warning(f"AMF: HandoverRequired for unknown AMF-UE-NGAP-ID={amf_ue_id}")
+                return None, None, None
+
+            current_ncc = getattr(ctx, "ncc", 0)
+            next_ncc = (current_ncc + 1) % 8
+            k_amf = getattr(ctx, "k_amf", b"\x00" * 32)
+            sync_input = getattr(ctx, "nh", None) or getattr(ctx, "k_gnb", b"\x00" * 32)
+            if len(sync_input) != 32:
+                sync_input = sync_input.ljust(32, b"\x00")[:32]
+
+            nh = derive_nh(k_amf, sync_input)
+            ctx.ncc = next_ncc
+            ctx.nh = nh
+            ctx.source_ran_ue_ngap_id = ran_ue_id
+            ctx.source_gnb_id = current_gnb_id or ctx.gnb_id or 1
+
+            target_id = named_ies.get("target_id", {})
+            target_pci = 2
+            if isinstance(target_id, dict):
+                ran_node_id = target_id.get("targetRANNodeID", {})
+                global_ran_id = ran_node_id.get("globalRANNodeID", (None, {}))
+                if isinstance(global_ran_id, tuple) and len(global_ran_id) == 2:
+                    gnb_dict = global_ran_id[1]
+                    gnb_choice = gnb_dict.get("gNB-ID")
+                    if gnb_choice and isinstance(gnb_choice, tuple) and len(gnb_choice) == 2:
+                        target_pci = gnb_choice[1][0] if isinstance(gnb_choice[1], tuple) else gnb_choice[1]
+
+            s_to_t_container = named_ies.get("source_to_target_container", b"")
+            pdu_sessions_ho = [{
+                "pdu_session_id": 1,
+                "sst": 1,
+                "upf_ip": getattr(self, "upf_ip", "127.0.0.10"),
+                "upf_teid": getattr(self, "upf_teid", b"\x00\x00\x00\x01"),
+            }]
+
+            ho_req_bytes = encode_handover_request(
+                amf_ue_ngap_id=amf_ue_id,
+                source_to_target_container=s_to_t_container,
+                pdu_sessions=pdu_sessions_ho,
+                ncc=next_ncc,
+                nh=nh,
+            )
+
+            target_handler = getattr(self, "target_gnb_handler", None)
+            t_to_s_container = b""
+            if target_handler:
+                ack_bytes = target_handler(ho_req_bytes)
+                if ack_bytes:
+                    ack_dec = decode_handover_request_ack(ack_bytes)
+                    t_to_s_container = ack_dec.get("target_to_source_container", b"")
+                    ctx.target_ran_ue_ngap_id = ack_dec.get("ran_ue_ngap_id")
+            else:
+                from emu5g.rrc.nr_rrc_dcch import encode_rrc_reconfiguration
+                rrc_reconf = encode_rrc_reconfiguration(
+                    tx_id=1,
+                    reconfiguration_with_sync={
+                        "target_pci": target_pci,
+                        "new_c_rnti": 0x4601,
+                        "t304": "ms1000",
+                    },
+                )
+                t_to_s_container = build_target_to_source_container(rrc_reconf)
+                ctx.target_ran_ue_ngap_id = 0x4601
+
+            cmd_bytes = encode_handover_command(
+                amf_ue_ngap_id=amf_ue_id,
+                ran_ue_ngap_id=ran_ue_id,
+                target_to_source_container=t_to_s_container,
+                pdu_session_id=1,
+            )
+            return cmd_bytes, current_gnb_id, "HandoverCommand"
+
+        elif msg_name == "HandoverNotify":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(
+                f"AMF: Received HandoverNotify for AMF-UE-NGAP-ID={amf_ue_id}, target RAN-UE-NGAP-ID={ran_ue_id}"
+            )
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx:
+                ctx.ran_ue_ngap_id = ran_ue_id
+                if current_gnb_id:
+                    ctx.gnb_id = current_gnb_id
+                if getattr(self, "smf_client", None):
+                    try:
+                        self.smf_client.update_sm_context(
+                            ue_id=getattr(ctx, "supi", ""),
+                            pdu_session_id=1,
+                            dl_teid=ran_ue_id.to_bytes(4, "big") if isinstance(ran_ue_id, int) else b"\x00\x00\x00\x02",
+                            dl_ip=getattr(self, "target_dl_ip", "127.0.0.3"),
+                        )
+                    except Exception:
+                        pass
+
+                source_ran_id = getattr(ctx, "source_ran_ue_ngap_id", None)
+                source_gnb_id = getattr(ctx, "source_gnb_id", None)
+                if source_ran_id:
+                    rel_cmd = encode_ue_context_release_command(
+                        amf_ue_ngap_id=amf_ue_id,
+                        ran_ue_ngap_id=source_ran_id,
+                        cause=("radioNetwork", "successful-handover"),
+                    )
+                    if source_gnb_id and source_gnb_id in self.gnb_sessions:
+                        source_writer = self.gnb_sessions[source_gnb_id]
+                        asyncio.create_task(
+                            self._send_pdu(source_writer, rel_cmd, "127.0.0.2", "UEContextReleaseCommand", gnb_id=source_gnb_id)
+                        )
+                    elif getattr(self, "source_gnb_handler", None):
+                        self.source_gnb_handler(rel_cmd)
+                    return rel_cmd, source_gnb_id, "UEContextReleaseCommand"
+
+            return None, None, None
+
         return None, None, None
 
     async def _handle_auth_response_and_smc(self, ctx: AmfUeContext, nas_pdu: bytes) -> None:
@@ -830,3 +962,117 @@ class AmfN2Server:
                 },
             )
             self.trace_callback(ev)
+
+
+    def handle_n2_handover_message(self, raw_bytes: bytes, gnb_id: int = 1) -> Optional[bytes]:
+        """Process an N2 Handover message directly (HandoverRequired -> HandoverCommand, HandoverNotify -> UEContextReleaseCommand)."""
+        msg = decode_ngap_pdu(raw_bytes)
+        msg_name = msg.get("msg_name")
+        named_ies = msg.get("named_ies", {})
+
+        if msg_name == "HandoverRequired":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if not ctx:
+                return None
+
+            current_ncc = getattr(ctx, "ncc", 0)
+            next_ncc = (current_ncc + 1) % 8
+            k_amf = getattr(ctx, "k_amf", b"\x00" * 32)
+            sync_input = getattr(ctx, "nh", None) or getattr(ctx, "k_gnb", b"\x00" * 32)
+            if len(sync_input) != 32:
+                sync_input = sync_input.ljust(32, b"\x00")[:32]
+
+            nh = derive_nh(k_amf, sync_input)
+            ctx.ncc = next_ncc
+            ctx.nh = nh
+            ctx.source_ran_ue_ngap_id = ran_ue_id
+            ctx.source_gnb_id = gnb_id
+
+            target_id = named_ies.get("target_id", {})
+            target_pci = 2
+            if isinstance(target_id, dict):
+                ran_node_id = target_id.get("targetRANNodeID", {})
+                global_ran_id = ran_node_id.get("globalRANNodeID", (None, {}))
+                if isinstance(global_ran_id, tuple) and len(global_ran_id) == 2:
+                    gnb_dict = global_ran_id[1]
+                    gnb_choice = gnb_dict.get("gNB-ID")
+                    if gnb_choice and isinstance(gnb_choice, tuple) and len(gnb_choice) == 2:
+                        target_pci = gnb_choice[1][0] if isinstance(gnb_choice[1], tuple) else gnb_choice[1]
+
+            s_to_t_container = named_ies.get("source_to_target_container", b"")
+            pdu_sessions_ho = [{
+                "pdu_session_id": 1,
+                "sst": 1,
+                "upf_ip": getattr(self, "upf_ip", "127.0.0.10"),
+                "upf_teid": getattr(self, "upf_teid", b"\x00\x00\x00\x01"),
+            }]
+
+            ho_req_bytes = encode_handover_request(
+                amf_ue_ngap_id=amf_ue_id,
+                source_to_target_container=s_to_t_container,
+                pdu_sessions=pdu_sessions_ho,
+                ncc=next_ncc,
+                nh=nh,
+            )
+
+            target_handler = getattr(self, "target_gnb_handler", None)
+            t_to_s_container = b""
+            if target_handler:
+                ack_bytes = target_handler(ho_req_bytes)
+                if ack_bytes:
+                    ack_dec = decode_handover_request_ack(ack_bytes)
+                    t_to_s_container = ack_dec.get("target_to_source_container", b"")
+                    ctx.target_ran_ue_ngap_id = ack_dec.get("ran_ue_ngap_id")
+            else:
+                from emu5g.rrc.nr_rrc_dcch import encode_rrc_reconfiguration
+                rrc_reconf = encode_rrc_reconfiguration(
+                    tx_id=1,
+                    reconfiguration_with_sync={
+                        "target_pci": target_pci,
+                        "new_c_rnti": 0x4601,
+                        "t304": "ms1000",
+                    },
+                )
+                t_to_s_container = build_target_to_source_container(rrc_reconf)
+                ctx.target_ran_ue_ngap_id = 0x4601
+
+            cmd_bytes = encode_handover_command(
+                amf_ue_ngap_id=amf_ue_id,
+                ran_ue_ngap_id=ran_ue_id,
+                target_to_source_container=t_to_s_container,
+                pdu_session_id=1,
+            )
+            return cmd_bytes
+
+        elif msg_name == "HandoverNotify":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx:
+                ctx.ran_ue_ngap_id = ran_ue_id
+                ctx.gnb_id = gnb_id
+                if getattr(self, "smf_client", None):
+                    try:
+                        self.smf_client.update_sm_context(
+                            ue_id=getattr(ctx, "supi", ""),
+                            pdu_session_id=1,
+                            dl_teid=ran_ue_id.to_bytes(4, "big") if isinstance(ran_ue_id, int) else b"\x00\x00\x00\x02",
+                            dl_ip=getattr(self, "target_dl_ip", "127.0.0.3"),
+                        )
+                    except Exception:
+                        pass
+
+                source_ran_id = getattr(ctx, "source_ran_ue_ngap_id", None)
+                if source_ran_id:
+                    rel_cmd = encode_ue_context_release_command(
+                        amf_ue_ngap_id=amf_ue_id,
+                        ran_ue_ngap_id=source_ran_id,
+                        cause=("radioNetwork", "successful-handover"),
+                    )
+                    if getattr(self, "source_gnb_handler", None):
+                        self.source_gnb_handler(rel_cmd)
+                    return rel_cmd
+
+        return None

@@ -767,6 +767,14 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
             named_ies["amf_ue_ngap_id"] = v
         elif ie_id == C.id_NAS_PDU.get_val():
             named_ies["nas_pdu"] = bytes(v) if isinstance(v, (bytes, bytearray)) else v
+        elif ie_id == C.id_TargetID.get_val():
+            named_ies["target_id"] = v
+        elif ie_id == C.id_HandoverType.get_val():
+            named_ies["handover_type"] = v
+        elif ie_id == C.id_SourceToTarget_TransparentContainer.get_val():
+            named_ies["source_to_target_container"] = v
+        elif ie_id == C.id_TargetToSource_TransparentContainer.get_val():
+            named_ies["target_to_source_container"] = v
         elif ie_id == C.id_UserLocationInformation.get_val():
             named_ies["user_location_information"] = v
         elif ie_id == C.id_RRCEstablishmentCause.get_val():
@@ -2204,4 +2212,664 @@ def decode_path_switch_request_ack(raw_bytes: bytes) -> Dict[str, Any]:
                 })
             res["pdu_sessions_switched"] = sessions
 
+    return res
+
+
+def build_source_to_target_container(
+    rrc_container: bytes = b"\x00",
+    target_pci: int = 102,
+    mcc: str = "001",
+    mnc: str = "01",
+) -> bytes:
+    if isinstance(rrc_container, int) and isinstance(target_pci, (bytes, bytearray)):
+        rrc_container, target_pci = target_pci, rrc_container
+    elif isinstance(rrc_container, int):
+        target_pci = rrc_container
+        rrc_container = b"\x00"
+    """Encode SourceNGRANNode-ToTargetNGRANNode-TransparentContainer (TS 38.413 §9.3.1.27)."""
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    container = NGAP.NGAP_IEs.SourceNGRANNode_ToTargetNGRANNode_TransparentContainer
+    container.set_val({
+        "rRCContainer": rrc_container,
+        "targetCell-ID": (
+            "nR-CGI",
+            {
+                "pLMNIdentity": plmn_b,
+                "nRCellIdentity": (target_pci, 36),
+            },
+        ),
+        "uEHistoryInformation": [
+            {
+                "lastVisitedCellInformation": (
+                    "nGRANCell",
+                    {
+                        "globalCellID": (
+                            "nR-CGI",
+                            {
+                                "pLMNIdentity": plmn_b,
+                                "nRCellIdentity": (101, 36),
+                            },
+                        ),
+                        "cellType": {"cellSize": "verysmall"},
+                        "timeUEStayedInCell": 10,
+                    },
+                ),
+            }
+        ],
+    })
+    return container.to_aper()
+
+
+def build_target_to_source_container(rrc_container: bytes = b"\x00") -> bytes:
+    """Encode TargetNGRANNode-ToSourceNGRANNode-TransparentContainer (TS 38.413 §9.3.1.28)."""
+    container = NGAP.NGAP_IEs.TargetNGRANNode_ToSourceNGRANNode_TransparentContainer
+    container.set_val({
+        "rRCContainer": rrc_container,
+    })
+    return container.to_aper()
+
+
+def build_pdu_session_setup_req_transfer(
+    upf_ip: str = "127.0.0.10",
+    upf_teid: bytes = b"\x00\x00\x00\x01",
+) -> bytes:
+    """Encode PDUSessionResourceSetupRequestTransfer (TS 38.413 §9.3.4.1)."""
+    upf_ip_bytes = socket.inet_aton(upf_ip) if isinstance(upf_ip, str) else bytes(upf_ip)
+    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupRequestTransfer
+    ies = [
+        {
+            "id": 134,  # id_PDUSessionType
+            "criticality": "reject",
+            "value": ("PDUSessionType", "ipv4"),
+        },
+        {
+            "id": 136,  # id_QosFlowSetupRequestList
+            "criticality": "reject",
+            "value": (
+                "QosFlowSetupRequestList",
+                [
+                    {
+                        "qosFlowIdentifier": 1,
+                        "qosFlowLevelQosParameters": {
+                            "qosCharacteristics": (
+                                "nonDynamic5QI",
+                                {"fiveQI": 9},
+                            ),
+                            "allocationAndRetentionPriority": {
+                                "priorityLevelARP": 1,
+                                "pre-emptionCapability": "shall-not-trigger-pre-emption",
+                                "pre-emptionVulnerability": "not-pre-emptable",
+                            },
+                        },
+                    }
+                ],
+            ),
+        },
+        {
+            "id": 139,  # id_UL_NGU_UP_TNLInformation
+            "criticality": "reject",
+            "value": (
+                "UPTransportLayerInformation",
+                (
+                    "gTPTunnel",
+                    {
+                        "transportLayerAddress": (int.from_bytes(upf_ip_bytes, "big"), 32),
+                        "gTP-TEID": upf_teid,
+                    },
+                ),
+            ),
+        },
+    ]
+    transfer.set_val({"protocolIEs": ies})
+    return transfer.to_aper()
+
+
+def encode_handover_required(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    target_pci: int = 102,
+    mcc: str = "001",
+    mnc: str = "01",
+    tac: bytes = b"\x00\x00\x01",
+    source_to_target_container: Optional[bytes] = None,
+    pdu_session_id: int = 1,
+) -> bytes:
+    """Encode NGAP HandoverRequired (TS 38.413 §9.1.5.6)."""
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    if source_to_target_container is None:
+        source_to_target_container = build_source_to_target_container(target_pci=target_pci, mcc=mcc, mnc=mnc)
+
+    transfer = NGAP.NGAP_IEs.HandoverRequiredTransfer
+    transfer.set_val({})
+    transfer_bytes = transfer.to_aper()
+
+    ies = [
+        {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
+        {"id": C.id_RAN_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id)},
+        {"id": C.id_HandoverType.get_val(), "criticality": "reject", "value": ("HandoverType", "intra5gs")},
+        {"id": C.id_Cause.get_val(), "criticality": "ignore", "value": ("Cause", ("radioNetwork", "handover-desirable-for-radio-reason"))},
+        {
+            "id": C.id_TargetID.get_val(),
+            "criticality": "reject",
+            "value": (
+                "TargetID",
+                (
+                    "targetRANNodeID",
+                    {
+                        "globalRANNodeID": (
+                            "globalGNB-ID",
+                            {
+                                "pLMNIdentity": plmn_b,
+                                "gNB-ID": ("gNB-ID", (target_pci, 32)),
+                            },
+                        ),
+                        "selectedTAI": {
+                            "pLMNIdentity": plmn_b,
+                            "tAC": tac,
+                        },
+                    },
+                ),
+            ),
+        },
+        {
+            "id": 61,  # id_PDUSessionResourceListHORqd
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceListHORqd",
+                [
+                    {
+                        "pDUSessionID": pdu_session_id,
+                        "handoverRequiredTransfer": transfer_bytes,
+                    }
+                ],
+            ),
+        },
+        {
+            "id": C.id_SourceToTarget_TransparentContainer.get_val(),
+            "criticality": "reject",
+            "value": ("SourceToTarget-TransparentContainer", source_to_target_container),
+        },
+    ]
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_HandoverPreparation.get_val(),
+            "criticality": "reject",
+            "value": ("HandoverRequired", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_handover_required(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP HandoverRequired APER bytes."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024 * 1024:
+        raise ValueError(f"NGAP PDU exceeds maximum size limit (1MB): {len(raw_bytes)}")
+    try:
+        with _ASN1_LOCK:
+            PDU_DESC.from_aper(raw_bytes)
+            val = PDU_DESC.get_val()
+    except Exception as e:
+        raise ValueError(f"Malformed HandoverRequired PDU: {e}") from e
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {"msg_name": "HandoverRequired", "procedure_code": body.get("procedureCode")}
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_HandoverType.get_val():
+            res["handover_type"] = vdata
+        elif iid == C.id_Cause.get_val():
+            res["cause"] = vdata
+        elif iid == C.id_TargetID.get_val():
+            t_ran = vdata[1]
+            gnb_id_tuple = t_ran.get("globalRANNodeID", (None, {}))[1].get("gNB-ID", (None, (0, 32)))[1]
+            res["target_pci"] = gnb_id_tuple[0]
+        elif iid == C.id_SourceToTarget_TransparentContainer.get_val():
+            res["source_to_target_container"] = vdata
+    return res
+
+
+def encode_handover_request(
+    amf_ue_ngap_id: int,
+    ncc: int = 1,
+    nh: bytes = b"\x00" * 32,
+    target_pci: int = 102,
+    source_to_target_container: Optional[bytes] = None,
+    pdu_session_id: int = 1,
+    sst: int = 1,
+    mcc: str = "001",
+    mnc: str = "01",
+    pdu_sessions: Optional[List[Dict[str, Any]]] = None,
+) -> bytes:
+    """Encode NGAP HandoverRequest (TS 38.413 §9.1.5.1)."""
+    if pdu_sessions:
+        pdu_session_id = pdu_sessions[0].get("pdu_session_id", pdu_session_id)
+        sst = pdu_sessions[0].get("sst", sst)
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    if source_to_target_container is None:
+        source_to_target_container = build_source_to_target_container(target_pci=target_pci, mcc=mcc, mnc=mnc)
+
+    int_nh = int.from_bytes(nh, "big")
+    transfer_bytes = build_pdu_session_setup_req_transfer()
+
+    ies = [
+        {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
+        {"id": C.id_HandoverType.get_val(), "criticality": "reject", "value": ("HandoverType", "intra5gs")},
+        {"id": C.id_Cause.get_val(), "criticality": "ignore", "value": ("Cause", ("radioNetwork", "handover-desirable-for-radio-reason"))},
+        {
+            "id": C.id_UEAggregateMaximumBitRate.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UEAggregateMaximumBitRate",
+                {
+                    "uEAggregateMaximumBitRateDL": 1000000000,
+                    "uEAggregateMaximumBitRateUL": 500000000,
+                },
+            ),
+        },
+        {
+            "id": C.id_UESecurityCapabilities.get_val(),
+            "criticality": "reject",
+            "value": (
+                "UESecurityCapabilities",
+                {
+                    "nRencryptionAlgorithms": (0b1110000000000000, 16),
+                    "nRintegrityProtectionAlgorithms": (0b1110000000000000, 16),
+                    "eUTRAencryptionAlgorithms": (0b1110000000000000, 16),
+                    "eUTRAintegrityProtectionAlgorithms": (0b1110000000000000, 16),
+                },
+            ),
+        },
+        {
+            "id": 93,  # id_SecurityContext
+            "criticality": "reject",
+            "value": (
+                "SecurityContext",
+                {
+                    "nextHopChainingCount": ncc,
+                    "nextHopNH": (int_nh, 256),
+                },
+            ),
+        },
+        {
+            "id": 73,  # id_PDUSessionResourceSetupListHOReq
+            "criticality": "reject",
+            "value": (
+                "PDUSessionResourceSetupListHOReq",
+                [
+                    {
+                        "pDUSessionID": pdu_session_id,
+                        "s-NSSAI": {"sST": bytes([sst])},
+                        "handoverRequestTransfer": transfer_bytes,
+                    }
+                ],
+            ),
+        },
+        {
+            "id": 0,  # id_AllowedNSSAI
+            "criticality": "reject",
+            "value": (
+                "AllowedNSSAI",
+                [
+                    {
+                        "s-NSSAI": {"sST": bytes([sst])},
+                    }
+                ],
+            ),
+        },
+        {
+            "id": C.id_SourceToTarget_TransparentContainer.get_val(),
+            "criticality": "reject",
+            "value": ("SourceToTarget-TransparentContainer", source_to_target_container),
+        },
+        {
+            "id": 28,  # id_GUAMI
+            "criticality": "reject",
+            "value": (
+                "GUAMI",
+                {
+                    "pLMNIdentity": plmn_b,
+                    "aMFRegionID": (1, 8),
+                    "aMFSetID": (1, 10),
+                    "aMFPointer": (1, 6),
+                },
+            ),
+        },
+    ]
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_HandoverResourceAllocation.get_val(),
+            "criticality": "reject",
+            "value": ("HandoverRequest", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_handover_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP HandoverRequest APER bytes."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024 * 1024:
+        raise ValueError(f"NGAP PDU exceeds maximum size limit (1MB): {len(raw_bytes)}")
+    try:
+        with _ASN1_LOCK:
+            PDU_DESC.from_aper(raw_bytes)
+            val = PDU_DESC.get_val()
+    except Exception as e:
+        raise ValueError(f"Malformed HandoverRequest PDU: {e}") from e
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {"msg_name": "HandoverRequest", "procedure_code": body.get("procedureCode")}
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_HandoverType.get_val():
+            res["handover_type"] = vdata
+        elif iid == C.id_Cause.get_val():
+            res["cause"] = vdata
+        elif iid == 93:  # id_SecurityContext
+            res["ncc"] = vdata.get("nextHopChainingCount", 0)
+            nh_val = vdata.get("nextHopNH", (0, 256))[0]
+            res["nh"] = nh_val.to_bytes(32, "big") if isinstance(nh_val, int) else nh_val
+        elif iid == 73:  # id_PDUSessionResourceSetupListHOReq
+            items = []
+            for it in vdata:
+                items.append({
+                    "pdu_session_id": it.get("pDUSessionID", 1),
+                    "sst": it.get("s-NSSAI", {}).get("sST", b"\x01")[0],
+                })
+            res["pdu_sessions"] = items
+        elif iid == C.id_SourceToTarget_TransparentContainer.get_val():
+            res["source_to_target_container"] = vdata
+    return res
+
+
+def encode_handover_request_ack(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    target_to_source_container: Optional[bytes] = None,
+    pdu_session_id: int = 1,
+    target_dl_ip: str = "127.0.0.3",
+    target_dl_teid: bytes = b"\x00\x00\x00\x02",
+) -> bytes:
+    """Encode NGAP HandoverRequestAcknowledge (TS 38.413 §9.1.5.2)."""
+    if target_to_source_container is None:
+        target_to_source_container = build_target_to_source_container()
+
+    dl_ip_bytes = socket.inet_aton(target_dl_ip) if isinstance(target_dl_ip, str) else bytes(target_dl_ip)
+    transfer = NGAP.NGAP_IEs.HandoverRequestAcknowledgeTransfer
+    transfer.set_val({
+        "dL-NGU-UP-TNLInformation": (
+            "gTPTunnel",
+            {
+                "transportLayerAddress": (int.from_bytes(dl_ip_bytes, "big"), 32),
+                "gTP-TEID": target_dl_teid,
+            },
+        ),
+        "qosFlowSetupResponseList": [{"qosFlowIdentifier": 1}],
+    })
+    transfer_bytes = transfer.to_aper()
+
+    ies = [
+        {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
+        {"id": C.id_RAN_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id)},
+        {
+            "id": 53,  # id_PDUSessionResourceAdmittedList
+            "criticality": "ignore",
+            "value": (
+                "PDUSessionResourceAdmittedList",
+                [
+                    {
+                        "pDUSessionID": pdu_session_id,
+                        "handoverRequestAcknowledgeTransfer": transfer_bytes,
+                    }
+                ],
+            ),
+        },
+        {
+            "id": C.id_TargetToSource_TransparentContainer.get_val(),
+            "criticality": "reject",
+            "value": ("TargetToSource-TransparentContainer", target_to_source_container),
+        },
+    ]
+
+    val = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_HandoverResourceAllocation.get_val(),
+            "criticality": "reject",
+            "value": ("HandoverRequestAcknowledge", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_handover_request_ack(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP HandoverRequestAcknowledge APER bytes."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024 * 1024:
+        raise ValueError(f"NGAP PDU exceeds maximum size limit (1MB): {len(raw_bytes)}")
+    try:
+        with _ASN1_LOCK:
+            PDU_DESC.from_aper(raw_bytes)
+            val = PDU_DESC.get_val()
+    except Exception as e:
+        raise ValueError(f"Malformed HandoverRequestAcknowledge PDU: {e}") from e
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {"msg_name": "HandoverRequestAcknowledge", "procedure_code": body.get("procedureCode")}
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == 53:  # id_PDUSessionResourceAdmittedList
+            items = []
+            for it in vdata:
+                pdu_id = it.get("pDUSessionID", 1)
+                trans_raw = it.get("handoverRequestAcknowledgeTransfer")
+                target_dl_ip = ""
+                target_dl_teid = b""
+                if trans_raw:
+                    if isinstance(trans_raw, tuple) and len(trans_raw) == 2:
+                        tval = trans_raw[1]
+                    elif isinstance(trans_raw, (bytes, bytearray)):
+                        transfer = NGAP.NGAP_IEs.HandoverRequestAcknowledgeTransfer
+                        transfer.from_aper(trans_raw)
+                        tval = transfer.get_val()
+                    else:
+                        tval = {}
+                    tnl = tval.get("dL-NGU-UP-TNLInformation", (None, {}))[1]
+                    t_addr = tnl.get("transportLayerAddress", (0, 32))[0]
+                    target_dl_ip = socket.inet_ntoa(t_addr.to_bytes(4, "big"))
+                    target_dl_teid = tnl.get("gTP-TEID", b"")
+                items.append({
+                    "pdu_session_id": pdu_id,
+                    "target_dl_ip": target_dl_ip,
+                    "target_dl_teid": target_dl_teid,
+                })
+            res["pdu_sessions"] = items
+        elif iid == C.id_TargetToSource_TransparentContainer.get_val():
+            res["target_to_source_container"] = vdata
+    return res
+
+
+def encode_handover_command(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    target_to_source_container: Optional[bytes] = None,
+    pdu_session_id: int = 1,
+) -> bytes:
+    """Encode NGAP HandoverCommand (TS 38.413 §9.1.5.7)."""
+    if target_to_source_container is None:
+        target_to_source_container = build_target_to_source_container()
+
+    ies = [
+        {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
+        {"id": C.id_RAN_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id)},
+        {"id": C.id_HandoverType.get_val(), "criticality": "reject", "value": ("HandoverType", "intra5gs")},
+        {
+            "id": C.id_TargetToSource_TransparentContainer.get_val(),
+            "criticality": "reject",
+            "value": ("TargetToSource-TransparentContainer", target_to_source_container),
+        },
+    ]
+
+    val = (
+        "successfulOutcome",
+        {
+            "procedureCode": C.id_HandoverPreparation.get_val(),
+            "criticality": "reject",
+            "value": ("HandoverCommand", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_handover_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP HandoverCommand APER bytes."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024 * 1024:
+        raise ValueError(f"NGAP PDU exceeds maximum size limit (1MB): {len(raw_bytes)}")
+    try:
+        with _ASN1_LOCK:
+            PDU_DESC.from_aper(raw_bytes)
+            val = PDU_DESC.get_val()
+    except Exception as e:
+        raise ValueError(f"Malformed HandoverCommand PDU: {e}") from e
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {"msg_name": "HandoverCommand", "procedure_code": body.get("procedureCode")}
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_HandoverType.get_val():
+            res["handover_type"] = vdata
+        elif iid == C.id_TargetToSource_TransparentContainer.get_val():
+            res["target_to_source_container"] = vdata
+    return res
+
+
+def encode_handover_notify(
+    amf_ue_ngap_id: int,
+    ran_ue_ngap_id: int,
+    target_pci: int = 102,
+    mcc: str = "001",
+    mnc: str = "01",
+    tac: bytes = b"\x00\x00\x01",
+) -> bytes:
+    """Encode NGAP HandoverNotify (TS 38.413 §9.1.5.3)."""
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    ies = [
+        {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
+        {"id": C.id_RAN_UE_NGAP_ID.get_val(), "criticality": "ignore", "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id)},
+        {
+            "id": C.id_UserLocationInformation.get_val(),
+            "criticality": "ignore",
+            "value": (
+                "UserLocationInformation",
+                (
+                    "userLocationInformationNR",
+                    {
+                        "nR-CGI": {
+                            "pLMNIdentity": plmn_b,
+                            "nRCellIdentity": (target_pci, 36),
+                        },
+                        "tAI": {
+                            "pLMNIdentity": plmn_b,
+                            "tAC": tac,
+                        },
+                    },
+                ),
+            ),
+        },
+    ]
+
+    val = (
+        "initiatingMessage",
+        {
+            "procedureCode": C.id_HandoverNotification.get_val(),
+            "criticality": "ignore",
+            "value": ("HandoverNotify", {"protocolIEs": ies}),
+        },
+    )
+
+    with _ASN1_LOCK:
+        PDU_DESC.set_val(val)
+        return PDU_DESC.to_aper()
+
+
+def decode_handover_notify(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NGAP HandoverNotify APER bytes."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raise TypeError(f"raw_bytes must be bytes, got {type(raw_bytes)}")
+    if len(raw_bytes) > 1024 * 1024:
+        raise ValueError(f"NGAP PDU exceeds maximum size limit (1MB): {len(raw_bytes)}")
+    try:
+        with _ASN1_LOCK:
+            PDU_DESC.from_aper(raw_bytes)
+            val = PDU_DESC.get_val()
+    except Exception as e:
+        raise ValueError(f"Malformed HandoverNotify PDU: {e}") from e
+    body = val[1]
+    ies = body["value"][1].get("protocolIEs", [])
+    res: Dict[str, Any] = {"msg_name": "HandoverNotify", "procedure_code": body.get("procedureCode")}
+    for ie in ies:
+        iid = ie.get("id")
+        val_tuple = ie.get("value", ())
+        if not val_tuple:
+            continue
+        vdata = val_tuple[1]
+        if iid == C.id_AMF_UE_NGAP_ID.get_val():
+            res["amf_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_RAN_UE_NGAP_ID.get_val():
+            res["ran_ue_ngap_id"] = int.from_bytes(vdata, "big") if isinstance(vdata, (bytes, bytearray)) else vdata
+        elif iid == C.id_UserLocationInformation.get_val():
+            nr_cgi = vdata[1].get("nR-CGI", {})
+            res["target_pci"] = nr_cgi.get("nRCellIdentity", (0, 36))[0]
     return res

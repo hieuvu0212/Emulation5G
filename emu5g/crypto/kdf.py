@@ -273,3 +273,17 @@ def derive_k_gnb_star(k_gnb: bytes, pci: int, arfcn_dl: int) -> bytes:
     return kdf(k_gnb, 0x70, p0, p1)
 
 
+
+
+def derive_nh(k_amf: bytes, sync_input: bytes) -> bytes:
+    """Derive Next Hop (NH) parameter per 3GPP TS 33.501 Annex A.10.
+
+    FC = 0x6E
+    P0 = SYNC-input (32 octets)
+    L0 = 32 octets (0x00, 0x20)
+    Key = K_AMF
+    Returns 32-byte (256-bit) NH parameter.
+    """
+    if len(sync_input) != 32:
+        raise ValueError(f"SYNC-input must be 32 bytes, got {len(sync_input)}")
+    return kdf(k_amf, 0x6E, sync_input)
