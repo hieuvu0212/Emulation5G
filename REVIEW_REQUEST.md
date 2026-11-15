@@ -1637,3 +1637,69 @@ Tệp ảnh màn hình nghiệm thu: `docs/images/story9_map_inspector.png`
 ## 4. Kết luận Nghiệm thu Story 9
 
 Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển tiếp sang triển khai các Story tiếp theo (Story 6: Bảo mật và Mã hóa Nâng cao; Story 7: QoS và Quản lý Lưu lượng; Story 8: Đo kiểm Hiệu năng và Tải cao).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T6.1a: Sự cố Mất Liên kết Vô tuyến (Radio Link Failure - RLF) và Tái lập RRC (RRC Reestablishment)
+
+- **1. Mục tiêu:**
+  - Triển khai cơ chế phát hiện suy giảm chất lượng vô tuyến đột ngột (Radio Link Failure - RLF) và quy trình tự phục hồi liên kết RRC (RRC Connection Re-establishment) theo chuẩn 3GPP TS 38.331 §5.3.7, §5.3.10 và TS 38.133.
+  - Mô phỏng chính xác bộ đếm chỉ báo out-of-sync $N_{310} = 20$, đồng hồ đếm ngược $T_{310} = 2000\text{ ms}$ (SimClock), thủ tục tái lập kết nối RRC trên kênh UL-CCCH (`RRCReestablishmentRequest`), phản hồi `RRCReestablishment` trên DL-DCCH và hoàn tất với `RRCReestablishmentComplete`.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/rrc/nr_rrc_ccch.py`:
+    - `encode_rrc_reestablishment_request(c_rnti: int, phys_cell_id: int, short_mac_i: bytes, cause: str = "otherFailure") -> bytes`: Mã hóa UPER bản tin `RRCReestablishmentRequest` qua `NR.UL_CCCH_Message` (TS 38.331 §6.2.2).
+    - `decode_rrc_reestablishment_request(data: bytes) -> Dict[str, Any]`: Giải mã bản tin CCCH.
+  - `emu5g/rrc/nr_rrc_dcch.py`:
+    - `encode_rrc_reestablishment(ncc: int = 0, rrc_trans_id: int = 0) -> bytes`: Mã hóa UPER `RRCReestablishment` mang `nextHopChainingCount` qua `NR.DL_DCCH_Message`.
+    - `decode_rrc_reestablishment(data: bytes) -> Dict[str, Any]`.
+    - `encode_rrc_reestablishment_complete(rrc_trans_id: int = 0) -> bytes`: Mã hóa UPER `RRCReestablishmentComplete` qua `NR.UL_DCCH_Message`.
+    - `decode_rrc_reestablishment_complete(data: bytes) -> Dict[str, Any]`.
+  - `emu5g/ue/rrc_conn.py`:
+    - Bổ sung bộ đếm out-of-sync $N_{310}$ (`n310_counter`, ngưỡng $N_{310}=20$).
+    - Bổ sung timer $T_{310}$ tích hợp với `SimClock` (thời lượng $2000\text{ ms}$).
+    - Phương thức `handle_out_of_sync()`: Khi nhận tín hiệu out-of-sync (hoặc $RSRP < -125\text{ dBm}$), tăng $N_{310}$. Khi đạt 20, khởi động $T_{310}$.
+    - Phương thức `handle_in_sync()`: Nếu nhận $N_{311} = 1$ chỉ báo in-sync khi $T_{310}$ đang chạy, dừng timer và reset $N_{310}$.
+    - Phương thức `on_t310_expiry()`: Công bố RLF, kích hoạt thủ tục `initiate_rrc_reestablishment(target_cell)`: tính `shortMAC-I` qua `compute_short_mac_i()`, gửi `RRCReestablishmentRequest`, tiếp nhận `RRCReestablishment`, cập nhật khóa $K_{gNB}^*$ và phản hồi `RRCReestablishmentComplete`.
+  - `emu5g/gnb/rrc_conn.py`:
+    - Tiếp nhận bản tin `RRCReestablishmentRequest` từ UE qua kênh CCCH / AirInterface.
+    - Xác thực `shortMAC-I`, cấp phát ngữ cảnh, gửi `RRCReestablishment` với `nextHopChainingCount`.
+    - Tiếp nhận `RRCReestablishmentComplete`, khôi phục các Radio Bearers và tiếp tục truyền nhận dữ liệu.
+  - `tests/test_t6_1a_rlf_reestablishment.py` (tạo mới):
+    - Bộ 4 ca kiểm thử chuyên sâu:
+      1. Đủ 20 chỉ báo out-of-sync mới kích hoạt timer $T_{310}$.
+      2. Chỉ báo in-sync dừng và reset timer $T_{310}$ trước khi RLF xảy ra.
+      3. Hết hạn $T_{310}$ ($2000\text{ ms}$) công bố RLF và gửi `RRCReestablishmentRequest` mang đúng `shortMAC-I`.
+      4. Kịch bản E2E: Tái lập RRC thành công với cell mới, khôi phục User Plane truyền dữ liệu không bị rơi gói.
+
+- **3. Cách code:**
+  - Định dạng ASN.1 cho `RRCReestablishmentRequest`:
+    - `ue-Identity`:
+      - `c-RNTI`: `(c_rnti, 16)`
+      - `physCellId`: `phys_cell_id`
+      - `shortMAC-I`: `(short_mac_i_int, 16)`
+    - `reestablishmentCause`: `"otherFailure"` (hoặc `"reconfigurationFailure"`, `"handoverFailure"`)
+    - `spare`: `(0, 1)`
+  - Tính toán `shortMAC-I`:
+    - Sử dụng hàm chuẩn TS 38.331 §5.3.13.4: tính mã toàn vẹn 16-bit trên cấu trúc `VarShortMAC-Input` với khóa $K_{RRCint}$ hiện hành của UE.
+  - Dẫn xuất khóa sau tái lập ($K_{gNB}^*$):
+    - Dùng hàm KDF với `NCC` mới từ `RRCReestablishment` để dẫn xuất khóa bảo mật mới cho phiên kết nối tái lập.
+
+- **4. Bẫy bảo mật:**
+  - Giả mạo yêu cầu tái lập (W-series): gNB bắt buộc phải kiểm tra mã xác thực `shortMAC-I` 16-bit khớp với ngữ cảnh UE lưu trữ. Nếu `shortMAC-I` sai, gNB gửi `RRCSetup` thiết lập lại từ đầu hoặc từ chối kết nối.
+  - Chống treo tiến trình: Timer $T_{310}$ đếm hoàn toàn trên thời gian ảo `SimClock`, không dùng `time.sleep()`.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Bẫy race condition: Khi UE gửi `RRCReestablishmentRequest`, tạm ngừng truyền dữ liệu trên DRB cho tới khi nhận được `RRCReestablishment` và gửi `RRCReestablishmentComplete`.
+  - Bẫy out-of-sync khi không ở CONNECTED: Chỉ tính $N_{310}$ khi UE ở trạng thái `RRC_CONNECTED`.
+
+- **6. Cách test:**
+  - Test 1 (Counter N310 Progression): Gửi 19 chỉ báo out-of-sync $\implies T_{310}$ chưa chạy; gửi chỉ báo thứ 20 $\implies T_{310}$ bắt đầu đếm.
+  - Test 2 (Recovery via In-sync): $T_{310}$ đang đếm, gửi in-sync $\implies T_{310}$ bị hủy, $N_{310}$ reset về 0, không có RLF.
+  - Test 3 (RLF Declaration & ShortMAC-I): Tiến đồng hồ $2000\text{ ms} \implies$ RLF công bố, bản tin `RRCReestablishmentRequest` sinh ra đúng định dạng UPER ASN.1.
+  - Test 4 (Full E2E Recovery): gNB nhận yêu cầu, gửi `RRCReestablishment`, nhận `RRCReestablishmentComplete`, kiểm tra thông suốt dữ liệu ping qua GTP-U sau tái lập.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t6_1a_rlf_reestablishment.py` đạt 4/4 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 418 passed).
