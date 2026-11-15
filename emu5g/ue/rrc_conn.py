@@ -1615,3 +1615,30 @@ class UeRrcConnController:
             "ts_sim_ms": self.clock.now_ms() if self.clock else 0,
         })
         return rrc_pdu
+
+    def trigger_periodic_registration(self) -> Optional[bytes]:
+        """Trigger NAS Periodic Registration Updating from RRC layer."""
+        if self.nas:
+            return self.nas.initiate_periodic_registration()
+        return None
+
+    def trigger_mobility_registration(self, new_tac: Optional[bytes] = None) -> Optional[bytes]:
+        """Trigger NAS Mobility Registration Updating from RRC layer."""
+        if self.nas:
+            return self.nas.initiate_mobility_registration(new_tac)
+        return None
+
+    def check_and_update_tracking_area(self, new_tac: bytes) -> Optional[bytes]:
+        """Check if new_tac is in current TAI list. If not, trigger Mobility Registration."""
+        self.current_tac = new_tac
+        known_tacs = set()
+        if self.nas and getattr(self.nas, "tai_list", None):
+            for item in self.nas.tai_list:
+                for t in item.get("tacs", []):
+                    tac_bytes = t.to_bytes(3, "big") if isinstance(t, int) else t
+                    known_tacs.add(tac_bytes)
+
+        if known_tacs and new_tac not in known_tacs:
+            logger.info(f"UE {self.ue_id}: New TAC {new_tac.hex()} not in TAI list; triggering Mobility Registration")
+            return self.trigger_mobility_registration(new_tac)
+        return None

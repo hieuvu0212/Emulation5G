@@ -29,6 +29,7 @@ def build_registration_request(
     hn_pub_bytes: Optional[bytes] = None,
     hnpk_id: int = 1,
     ephemeral_priv_override: Optional[bytes] = None,
+    registration_type: int = 1,
 ) -> bytes:
     """Build raw NAS-PDU Registration Request (TS 24.501 §8.2.6, Table 8.2.6.1.1).
     
@@ -43,7 +44,7 @@ def build_registration_request(
     req["5GMMHeader"]["SecHdr"].set_val(0)  # Plain NAS
     req["NAS_KSI"]["V"].set_val(ngksi & 0x07)
 
-    reg_val = 1  # 1 = initial registration
+    reg_val = registration_type & 0x07
     if follow_on_req:
         reg_val |= (1 << 3)  # bit 4 = FOR
     req["5GSRegType"]["V"].set_val(reg_val)
@@ -637,8 +638,11 @@ def build_registration_accept(
     # TAI list (IEI 0x54)
     ptai = IE.FGSPTAIList()
     ptai["Type"].set_val(0)
-    tac_int = int.from_bytes(tac, "big") if isinstance(tac, (bytes, bytearray)) else int(tac)
-    ptai["PTAI"].set_val([0, plmn_to_bytes(mcc, mnc), [tac_int]])
+    if isinstance(tac, (list, tuple)):
+        tac_list = [int.from_bytes(t, "big") if isinstance(t, (bytes, bytearray)) else int(t) for t in tac]
+    else:
+        tac_list = [int.from_bytes(tac, "big") if isinstance(tac, (bytes, bytearray)) else int(tac)]
+    ptai["PTAI"].set_val([0, plmn_to_bytes(mcc, mnc), tac_list])
     acc["5GSTAIList"].set_trans(False)
     acc["5GSTAIList"]["V"].set_val(ptai.to_bytes())
 

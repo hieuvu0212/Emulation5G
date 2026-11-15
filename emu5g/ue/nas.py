@@ -74,6 +74,7 @@ class UeNas:
         loop: Optional[asyncio.AbstractEventLoop] = None,
         imeisv: Optional[str] = None,
         allow_nea0: bool = True,
+        t3512_ms: int = 54 * 60 * 1000,
     ):
         self.usim = usim
         self.clock = clock
@@ -117,6 +118,8 @@ class UeNas:
         self.tai_list: Optional[List[Dict[str, Any]]] = None
         self.allowed_nssai: Optional[List[Dict[str, Any]]] = None
         self.t3512_minutes: Optional[int] = None
+        self.t3512_ms = t3512_ms
+        self.t3512_handle: Optional[Any] = None
         self.last_registration_reject_cause: Optional[int] = None
         self.on_dl_sm_callback: Optional[Callable[[bytes], None]] = None
         if loop is None:
@@ -630,6 +633,7 @@ class UeNas:
             self.allowed_nssai = decoded.get("allowed_nssai")
             self.t3512_minutes = decoded.get("t3512_minutes")
             self.state = "5GMM-REGISTERED"
+            self._start_t3512()
 
             if self.on_registered_callback:
                 try:
@@ -696,3 +700,108 @@ class UeNas:
         else:
             logger.info(f"UE {self.ue_id}: Received unhandled DL NAS message type: 0x{msg_type:02x}")
             return None
+
+    def _start_t3512(self) -> None:
+        """Schedule T3512 periodic registration timer using virtual clock."""
+        if self.clock and self.t3512_ms:
+            self._cancel_t3512()
+            if hasattr(self.clock, "call_later"):
+                self.t3512_handle = self.clock.call_later(self.t3512_ms, self._on_t3512_expired)
+            elif hasattr(self.clock, "schedule"):
+                self.t3512_handle = self.clock.schedule(self._on_t3512_expired, self.t3512_ms)
+
+    def _cancel_t3512(self) -> None:
+        """Cancel running T3512 timer."""
+        if self.clock and self.t3512_handle:
+            try:
+                self.clock.cancel(self.t3512_handle)
+            except Exception:
+                pass
+            self.t3512_handle = None
+
+    def _on_t3512_expired(self) -> None:
+        """Handle T3512 expiry: trigger Periodic Registration Updating (TS 24.501 §5.5.1.2)."""
+        logger.info(f"UE {self.ue_id}: Timer T3512 expired ({self.t3512_ms} ms), triggering Periodic Registration")
+        self.initiate_periodic_registration()
+
+    def initiate_periodic_registration(self) -> bytes:
+        """Construct, protect, and transmit Periodic Registration Request (TS 24.501 §5.5.1.2)."""
+        msin = getattr(self.usim, "msin", "0000000001")
+        plain_req = build_registration_request(
+            mcc=self.mcc,
+            mnc=self.mnc,
+            msin=msin,
+            registration_type=3,  # 3 = Periodic registration updating
+            ngksi=self.ngksi & 0x07,
+            follow_on_req=True,
+        )
+        if self.nas_security_active and self.nas_sec_ctx:
+            wire_req = self.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=plain_req,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_UPLINK,
+            )
+            self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
+        else:
+            wire_req = plain_req
+
+        self.last_reg_request_pdu = wire_req
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Registration request (Periodic)",
+                kind="msg",
+                raw_hex=wire_req.hex(),
+                plain_hex=plain_req.hex(),
+            )
+            self.trace_callback(ev)
+
+        self._dispatch_ul_nas(wire_req)
+        return wire_req
+
+    def initiate_mobility_registration(self, new_tac: Optional[bytes] = None) -> bytes:
+        """Construct, protect, and transmit Mobility Registration Request (TS 24.501 §5.5.1.2)."""
+        msin = getattr(self.usim, "msin", "0000000001")
+        plain_req = build_registration_request(
+            mcc=self.mcc,
+            mnc=self.mnc,
+            msin=msin,
+            registration_type=2,  # 2 = Mobility registration updating
+            ngksi=self.ngksi & 0x07,
+            follow_on_req=True,
+        )
+        if self.nas_security_active and self.nas_sec_ctx:
+            wire_req = self.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=plain_req,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_UPLINK,
+            )
+            self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
+        else:
+            wire_req = plain_req
+
+        self.last_reg_request_pdu = wire_req
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name="Registration request (Mobility)",
+                kind="msg",
+                raw_hex=wire_req.hex(),
+                plain_hex=plain_req.hex(),
+            )
+            self.trace_callback(ev)
+
+        self._dispatch_ul_nas(wire_req)
+        return wire_req

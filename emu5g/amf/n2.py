@@ -395,6 +395,92 @@ class AmfN2Server:
                     )
                     return
 
+            is_reg_update = False
+            reg_update_type = None
+            if nas_pdu:
+                if len(nas_pdu) >= 4 and nas_pdu[0] == 0x7E and nas_pdu[2] == 0x41:
+                    r_type = nas_pdu[3] & 0x07
+                    if r_type in (2, 3):
+                        is_reg_update = True
+                        reg_update_type = r_type
+                elif len(nas_pdu) >= 10 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and nas_pdu[7] == 0x41:
+                    r_type = nas_pdu[8] & 0x07
+                    if r_type in (2, 3):
+                        is_reg_update = True
+                        reg_update_type = r_type
+
+            if is_reg_update:
+                existing_ctx = None
+                for c_item in list(self.ue_contexts.values()):
+                    if getattr(c_item, "fiveg_s_tmsi", None) == s_tmsi:
+                        existing_ctx = c_item
+                        break
+                if not existing_ctx and self.ue_contexts:
+                    for c_item in reversed(list(self.ue_contexts.values())):
+                        if getattr(c_item, "cm_state", None) in ("CM-IDLE", "CM-CONNECTED") or getattr(c_item, "state", None) == "5GMM-REGISTERED":
+                            existing_ctx = c_item
+                            break
+
+                if existing_ctx:
+                    ctx = existing_ctx
+                    ctx.amf_ue_ngap_id = amf_ue_id
+                    ctx.ran_ue_ngap_id = ran_ue_id
+                    ctx.gnb_id = real_gnb_id
+                    self.ue_contexts[amf_ue_id] = ctx
+                    self.ran_to_amf_map[(real_gnb_id, ran_ue_id)] = amf_ue_id
+
+                    rx_count = 0
+                    if nas_pdu[1] in (1, 2) and ctx.nas_sec_ctx:
+                        try:
+                            plain_req, rx_count, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(nas_pdu, direction=0)
+                            ctx.nas_ul_count = max(ctx.nas_ul_count, rx_count + 1)
+                            ctx.last_rx_ul_count = rx_count
+                        except Exception as e:
+                            logger.warning(f"AMF: Registration update integrity failed: {e}")
+                            return None, None, None
+
+                    from emu5g.crypto.kdf import derive_k_gnb
+                    k_amf = ctx.k_amf
+                    ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
+
+                    ctx.cm_state = "CM-CONNECTED"
+                    ctx.state = "5GMM-REGISTERED"
+
+                    tac_to_send = self.supported_tac
+                    if reg_update_type == 2:
+                        nr_cgi = user_loc.get("userLocationInformationNR", {}) if isinstance(user_loc, dict) else {}
+                        tai_obj = nr_cgi.get("tAI", {}) if isinstance(nr_cgi, dict) else {}
+                        new_tac = tai_obj.get("tAC")
+                        if new_tac:
+                            tac_to_send = new_tac
+                            ctx.supported_tac = new_tac
+
+                    from emu5g.nas.fgmm import build_registration_accept
+                    plain_acc = build_registration_accept(
+                        mcc=self.supported_mcc,
+                        mnc=self.supported_mnc,
+                        region_id=getattr(self, "region_id", 1),
+                        set_id=getattr(self, "set_id", 1),
+                        pointer=getattr(self, "pointer", 0),
+                        fiveg_tmsi=getattr(ctx, "fiveg_tmsi", 0x12345678),
+                        tac=tac_to_send,
+                        sst=1,
+                        t3512_value=getattr(self, "t3512_value", 5),
+                    )
+                    if ctx.nas_sec_ctx and ctx.nas_security_active:
+                        protected_acc = ctx.nas_sec_ctx.protect_nas_pdu(plain_acc, sec_hdr_type=2, direction=1)
+                        ctx.nas_dl_count += 1
+                    else:
+                        protected_acc = plain_acc
+
+                    asyncio.create_task(
+                        self.send_initial_context_setup_request(
+                            amf_ue_ngap_id=amf_ue_id,
+                            nas_pdu=protected_acc,
+                        )
+                    )
+                    return None, None, None
+
             # Create context
             ctx = AmfUeContext(
                 amf_ue_ngap_id=amf_ue_id,
@@ -507,6 +593,32 @@ class AmfN2Server:
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x43:
                         logger.info(f"AMF: Received Registration Complete for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}")
                         self.registration_controller.handle_registration_complete(ctx)
+                    elif len(plain_pdu) >= 4 and plain_pdu[2] == 0x41:
+                        reg_type = plain_pdu[3] & 0x07
+                        logger.info(f"AMF: Received Registration Request in UplinkNASTransport (reg_type={reg_type})")
+                        tac_to_send = self.supported_tac
+                        from emu5g.nas.fgmm import build_registration_accept
+                        plain_acc = build_registration_accept(
+                            mcc=self.supported_mcc,
+                            mnc=self.supported_mnc,
+                            region_id=getattr(self, "region_id", 1),
+                            set_id=getattr(self, "set_id", 1),
+                            pointer=getattr(self, "pointer", 0),
+                            fiveg_tmsi=getattr(ctx, "fiveg_tmsi", 0x12345678),
+                            tac=tac_to_send,
+                            sst=1,
+                            t3512_value=getattr(self, "t3512_value", 5),
+                        )
+                        if ctx.nas_sec_ctx and ctx.nas_security_active:
+                            protected_acc = ctx.nas_sec_ctx.protect_nas_pdu(plain_acc, sec_hdr_type=2, direction=1)
+                            ctx.nas_dl_count += 1
+                        else:
+                            protected_acc = plain_acc
+                        await self.send_downlink_nas_transport(
+                            amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                            nas_pdu=protected_acc,
+                            gnb_id=real_gnb_id,
+                        )
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x67:
                         if self.pdu_controller:
                             asyncio.create_task(self.pdu_controller.handle_ul_nas_transport(ctx, plain_pdu))
@@ -1076,3 +1188,53 @@ class AmfN2Server:
                     return rel_cmd
 
         return None
+
+    def handle_registration_request_pdu(
+        self,
+        nas_pdu: bytes,
+        user_loc: Optional[Dict[str, Any]] = None,
+        ue_ctx: Optional[AmfUeContext] = None,
+        new_tac: Optional[bytes] = None,
+    ) -> bytes:
+        """Synchronously process a Registration Request PDU (Periodic or Mobility) and return protected Registration Accept."""
+        ctx = ue_ctx
+        if ctx is None:
+            for c_item in reversed(list(self.ue_contexts.values())):
+                if getattr(c_item, "nas_sec_ctx", None):
+                    ctx = c_item
+                    break
+        if not ctx:
+            raise KeyError("No active AMF UE Context found for registration request")
+
+        plain_bytes = nas_pdu
+        if len(nas_pdu) >= 3 and nas_pdu[0] == 0x7E:
+            sec_hdr = nas_pdu[1] & 0x0F
+            if sec_hdr in (1, 2) and ctx.nas_sec_ctx:
+                plain_bytes, rx_count, _ = ctx.nas_sec_ctx.unprotect_nas_pdu(nas_pdu, direction=0)
+                ctx.nas_ul_count = max(ctx.nas_ul_count, rx_count + 1)
+                ctx.last_rx_ul_count = rx_count
+            elif sec_hdr == 0:
+                plain_bytes = nas_pdu
+
+        dec = decode_registration_request(plain_bytes)
+        reg_type = dec.get("reg_type", 1)
+
+        tac_to_send = new_tac or getattr(ctx, "supported_tac", self.supported_tac)
+        from emu5g.nas.fgmm import build_registration_accept
+        plain_acc = build_registration_accept(
+            mcc=self.supported_mcc,
+            mnc=self.supported_mnc,
+            region_id=getattr(self, "region_id", 1),
+            set_id=getattr(self, "set_id", 1),
+            pointer=getattr(self, "pointer", 0),
+            fiveg_tmsi=getattr(ctx, "fiveg_tmsi", 0x12345678),
+            tac=tac_to_send,
+            sst=1,
+            t3512_value=getattr(self, "t3512_value", 5),
+        )
+        if ctx.nas_sec_ctx and ctx.nas_security_active:
+            protected_acc = ctx.nas_sec_ctx.protect_nas_pdu(plain_acc, sec_hdr_type=2, direction=1)
+            ctx.nas_dl_count += 1
+        else:
+            protected_acc = plain_acc
+        return protected_acc
