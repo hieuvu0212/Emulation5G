@@ -312,12 +312,21 @@ class ProcedureClassifier:
     def __init__(self) -> None:
         pass
 
+    classify = lambda self, events: self.classify_events(events)
+
     def classify_events(self, events: List[Dict[str, Any]]) -> List[Procedure]:
         """Group a flat event list into structured 3GPP Procedure objects."""
         if not events:
             return []
 
-        sorted_events = sorted(events, key=lambda e: (e.get("seq", 0), e.get("timestamp", 0)))
+        def _get_time(e: Dict[str, Any]) -> float:
+            if e.get("timestamp") is not None:
+                return float(e["timestamp"])
+            if e.get("ts_sim_ms") is not None:
+                return float(e["ts_sim_ms"])
+            return 0.0
+
+        sorted_events = sorted(events, key=lambda e: (e.get("seq", 0), _get_time(e)))
 
         # Group by UE if available
         ue_buckets: Dict[str, List[Dict[str, Any]]] = {}
@@ -342,7 +351,7 @@ class ProcedureClassifier:
                     # If already inside a procedure, check if event belongs to this procedure
                     if self._is_member(name, current_def):
                         current_proc.events.append(ev)
-                        current_proc.end_time = float(ev.get("timestamp", 0.0))
+                        current_proc.end_time = _get_time(ev)
 
                         # Check if this event terminates the procedure
                         if self._is_end(name, current_def):
@@ -355,7 +364,7 @@ class ProcedureClassifier:
                     # If not a member, check if a DIFFERENT procedure is starting
                     matching_def = self._match_start(name)
                     if matching_def is not None and matching_def["name"] != current_def["name"]:
-                        current_proc.end_time = current_proc.events[-1].get("timestamp", 0.0) if current_proc.events else 0.0
+                        current_proc.end_time = _get_time(current_proc.events[-1]) if current_proc.events else 0.0
                         procedures.append(current_proc)
 
                         proc_id = f"proc_{proc_counter}"
@@ -365,8 +374,8 @@ class ProcedureClassifier:
                             name=matching_def["name"],
                             ue_id=ue_key if ue_key != "global" else None,
                             status="IN_PROGRESS",
-                            start_time=float(ev.get("timestamp", 0.0)),
-                            end_time=float(ev.get("timestamp", 0.0)),
+                            start_time=_get_time(ev),
+                            end_time=_get_time(ev),
                             events=[ev],
                         )
                         current_def = matching_def
@@ -387,8 +396,8 @@ class ProcedureClassifier:
                         name=matching_def["name"],
                         ue_id=ue_key if ue_key != "global" else None,
                         status="IN_PROGRESS",
-                        start_time=float(ev.get("timestamp", 0.0)),
-                        end_time=float(ev.get("timestamp", 0.0)),
+                        start_time=_get_time(ev),
+                        end_time=_get_time(ev),
                         events=[ev],
                     )
                     current_def = matching_def
@@ -400,7 +409,7 @@ class ProcedureClassifier:
 
             # Trailing in-progress procedure
             if current_proc is not None:
-                current_proc.end_time = current_proc.events[-1].get("timestamp", 0.0) if current_proc.events else 0.0
+                current_proc.end_time = _get_time(current_proc.events[-1]) if current_proc.events else 0.0
                 procedures.append(current_proc)
 
         # Fallback if no matching defined procedure
@@ -411,8 +420,8 @@ class ProcedureClassifier:
                     name="Network Signaling Session",
                     ue_id=None,
                     status="SUCCESS",
-                    start_time=float(sorted_events[0].get("timestamp", 0.0)),
-                    end_time=float(sorted_events[-1].get("timestamp", 0.0)),
+                    start_time=_get_time(sorted_events[0]),
+                    end_time=_get_time(sorted_events[-1]),
                     events=sorted_events,
                 )
             )
@@ -434,20 +443,37 @@ class ProcedureClassifier:
         norm = name.lower()
         for pdef in self.PROC_DEFINITIONS:
             for s in pdef["start_msgs"]:
-                if s.lower() == norm or s.lower() in norm:
+                if s.lower() == norm:
+                    return pdef
+        for pdef in self.PROC_DEFINITIONS:
+            for s in pdef["start_msgs"]:
+                sl = s.lower()
+                if sl in norm:
+                    if "registration" in sl and "deregistration" not in sl and "deregistration" in norm:
+                        continue
                     return pdef
         return None
 
     def _is_member(self, name: str, pdef: Dict[str, Any]) -> bool:
         norm = name.lower()
         for m in pdef["all_msgs"]:
-            if m.lower() == norm or m.lower() in norm:
+            ml = m.lower()
+            if ml == norm:
+                return True
+            if ml in norm:
+                if "registration" in ml and "deregistration" not in ml and "deregistration" in norm:
+                    continue
                 return True
         return False
 
     def _is_end(self, name: str, pdef: Dict[str, Any]) -> bool:
         norm = name.lower()
         for e in pdef["end_msgs"]:
-            if e.lower() == norm or e.lower() in norm:
+            el = e.lower()
+            if el == norm:
+                return True
+            if el in norm:
+                if "registration" in el and "deregistration" not in el and "deregistration" in norm:
+                    continue
                 return True
         return False

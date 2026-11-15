@@ -990,7 +990,10 @@ def decode_deregistration_request_ue_originating(raw_bytes: bytes) -> Dict[str, 
         access_type = int(raw_bytes[3] & 0x03)
 
     ksi_val = req["NAS_KSI"].get_val()
-    ngksi = int(ksi_val[0][0]) if isinstance(ksi_val, (list, tuple)) and len(ksi_val) > 0 else (raw_bytes[3] >> 4) & 0x07
+    if isinstance(ksi_val, (list, tuple)) and len(ksi_val) > 0 and len(ksi_val[0]) >= 2:
+        ngksi = int(ksi_val[0][1])
+    else:
+        ngksi = (raw_bytes[3] >> 4) & 0x07
 
     return {
         "epd": req["5GMMHeader"]["EPD"].get_val(),
