@@ -1,0 +1,139 @@
+{
+  "full_runs": [
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest tests/ -q",
+      "start_iso": "2026-11-15T02:25:52.159885+00:00",
+      "end_iso": "2026-11-15T02:27:39.607831+00:00",
+      "elapsed_sec": 107.45,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 49%]\n........................................................................ [ 66%]\n........................................................................ [ 82%]\n........................................................................ [ 99%]\n...                                                                      [100%]\n435 passed in 106.24s (0:01:46)",
+      "stderr": ""
+    },
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest tests/ -q",
+      "start_iso": "2026-11-15T02:27:39.607831+00:00",
+      "end_iso": "2026-11-15T02:29:26.333443+00:00",
+      "elapsed_sec": 106.73,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 49%]\n........................................................................ [ 66%]\n........................................................................ [ 82%]\n........................................................................ [ 99%]\n...                                                                      [100%]\n435 passed in 105.22s (0:01:45)",
+      "stderr": "WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock"
+    },
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest tests/ -q",
+      "start_iso": "2026-11-15T02:29:26.333443+00:00",
+      "end_iso": "2026-11-15T02:31:13.113479+00:00",
+      "elapsed_sec": 106.78,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 49%]\n........................................................................ [ 66%]\n........................................................................ [ 82%]\n........................................................................ [ 99%]\n...                                                                      [100%]\n435 passed in 105.28s (0:01:45)",
+      "stderr": "WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock"
+    }
+  ],
+  "fast_runs": [
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest -m not slow -W error::RuntimeWarning -q",
+      "start_iso": "2026-11-15T02:31:13.113479+00:00",
+      "end_iso": "2026-11-15T02:32:42.217564+00:00",
+      "elapsed_sec": 89.1,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 50%]\n........................................................................ [ 66%]\n........................................................................ [ 83%]\n........................................................................ [100%]\n432 passed, 3 deselected in 87.47s (0:01:27)",
+      "stderr": "UE u24: T3510 expired (attempt 3/5)\nUE u24: T3510 expired (attempt 3/5)"
+    },
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest -m not slow -W error::RuntimeWarning -q",
+      "start_iso": "2026-11-15T02:32:42.217564+00:00",
+      "end_iso": "2026-11-15T02:34:14.287030+00:00",
+      "elapsed_sec": 92.07,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 50%]\n........................................................................ [ 66%]\n........................................................................ [ 83%]\n........................................................................ [100%]\n432 passed, 3 deselected in 90.49s (0:01:30)",
+      "stderr": "WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock\nUE u24: T3510 expired (attempt 3/5)\nUE u24: T3510 expired (attempt 3/5)"
+    },
+    {
+      "cmd": "D:\\InternViettel\\Emu5G\\review\\.venv\\Scripts\\python.exe -m pytest -m not slow -W error::RuntimeWarning -q",
+      "start_iso": "2026-11-15T02:34:14.287030+00:00",
+      "end_iso": "2026-11-15T02:35:41.901958+00:00",
+      "elapsed_sec": 87.61,
+      "returncode": 0,
+      "stdout": "........................................................................ [ 16%]\n........................................................................ [ 33%]\n........................................................................ [ 50%]\n........................................................................ [ 66%]\n........................................................................ [ 83%]\n........................................................................ [100%]\n432 passed, 3 deselected in 85.86s (0:01:25)",
+      "stderr": "WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock\nUE 1: T3510 expired (attempt 3/5)\nLocalClock fallback timer callback error\nTraceback (most recent call last):\n  File \"D:\\InternViettel\\Emu5G\\emu5g\\common\\simclock.py\", line 390, in _watchdog_loop\n    timer.callback(*timer.args, **timer.kwargs)\n  File \"D:\\InternViettel\\Emu5G\\emu5g\\ue\\rrc_conn.py\", line 880, in _on_t3510_expired\n    self.send_ul_information_transfer(nas_pdu)\n  File \"D:\\InternViettel\\Emu5G\\emu5g\\ue\\rrc_conn.py\", line 1339, in send_ul_information_transfer\n    self.air_client.send(air_msg)\n  File \"D:\\InternViettel\\Emu5G\\emu5g\\radio\\air.py\", line 762, in send\n    raise ConnectionError(\"AirClient is not connected\")\nConnectionError: AirClient is not connected\nUE ue_tx_echo: T3510 expired (attempt 3/5)\nUE ue_s_tmsi: T3510 expired (attempt 3/5)"
+    }
+  ],
+  "tshark_runs": [
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\story5_handover_tshark.pcapng",
+      "start_iso": "2026-11-15T02:35:42.700359+00:00",
+      "end_iso": "2026-11-15T02:35:42.947760+00:00",
+      "elapsed_sec": 0.25,
+      "returncode": 0,
+      "stdout": "1      0.000    127.0.0.2 â†’ 127.0.0.3    XnAP 226 HandoverRequest\n    2      0.010    127.0.0.3 â†’ 127.0.0.2    XnAP 114 HandoverRequestAcknowledge\n    3      0.020    127.0.0.2 â†’ 127.0.0.3    XnAP 98 SNStatusTransfer\n    4      0.030    127.0.0.2 â†’ 127.0.0.1    NGAP 166 HandoverRequired [Cause: RadioNetwork=handover-desirable-for-radio-reason]\n    5      0.040    127.0.0.1 â†’ 127.0.0.3    NGAP 258 HandoverRequest [Cause: RadioNetwork=handover-desirable-for-radio-reason]\n    6      0.050    127.0.0.3 â†’ 127.0.0.1    NGAP 126 HandoverRequestAcknowledge\n    7      0.060    127.0.0.1 â†’ 127.0.0.2    NGAP 110 HandoverCommand\n    8      0.070    127.0.0.3 â†’ 127.0.0.1    NGAP 102 HandoverNotify\n    9      0.080    127.0.0.3 â†’ 127.0.0.1    NGAP 134 PathSwitchRequest\n   10      0.090    127.0.0.1 â†’ 127.0.0.3    NGAP 146 PathSwitchRequestAcknowledge\n   11      0.100    127.0.0.3 â†’ 127.0.0.1    NGAP/NAS-5GS 138 UplinkNASTransport\n   12      0.110    127.0.0.1 â†’ 127.0.0.3    NGAP/NAS-5GS 130 DownlinkNASTransport\n   13      0.120    127.0.0.3 â†’ 127.0.0.2    XnAP 82 UEContextRelease",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "story5_handover_tshark.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\out\\feasibility.pcapng",
+      "start_iso": "2026-11-15T02:35:42.947760+00:00",
+      "end_iso": "2026-11-15T02:35:43.123051+00:00",
+      "elapsed_sec": 0.18,
+      "returncode": 0,
+      "stdout": "1   0.000000              â†’              NR RRC 27 MIB\n    2   0.000000              â†’              NR RRC 102 SIB1 \n    3   0.000999              â†’              NR RRC 30 RRC Setup Request\n    4   0.000999              â†’              NR RRC 42 UE Capability Information\n    5   0.000999              â†’              NAS-5GS 39 Registration request\n    6   0.000999    127.0.0.2 â†’ 127.0.0.5    NGAP/NAS-5GS 134 InitialUEMessage, Registration request [RRCEstablishmentCause=mo-Signalling]\n    7   0.000999              â†’               53 SystemInformation [ SIB2 ]\n    8   0.000999   127.0.0.21 â†’ 127.0.0.20   S1AP 166 InitialContextSetupRequest\n    9   0.000999    127.0.0.4 â†’ 127.0.0.7    PFCP 67 PFCP Association Setup Request\n   10   0.000999    10.45.0.2 â†’ 8.8.8.8      GTP/ICMP 103 Echo (ping) request  id=0x0001, seq=1/256, ttl=64\n   11   0.000999    127.0.0.5 â†’ 127.0.0.8    HTTP/JSON 278 POST /nausf-auth/v1/ue-authentications HTTP/1.1 , JSON (application/json)\n   12   0.000999    127.0.0.2 â†’ 127.0.0.11   UDP 63 40000 â†’ 9999 Len=21\n   13   0.000999   127.0.0.20 â†’ 127.0.0.11   UDP 63 40000 â†’ 9999 Len=21",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "feasibility.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\out\\test_bad_crc.pcapng",
+      "start_iso": "2026-11-15T02:35:43.123051+00:00",
+      "end_iso": "2026-11-15T02:35:43.288312+00:00",
+      "elapsed_sec": 0.17,
+      "returncode": 0,
+      "stdout": "1   0.000000    127.0.0.2 â†’ 127.0.0.5    SCTP 74 DATA (TSN=0) RESERVED [BoundErrorUnreassembled Packet]",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "test_bad_crc.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\scratch\\test_n2_ho_all.pcapng",
+      "start_iso": "2026-11-15T02:35:43.288312+00:00",
+      "end_iso": "2026-11-15T02:35:43.463477+00:00",
+      "elapsed_sec": 0.18,
+      "returncode": 0,
+      "stdout": "1      0.000    127.0.0.2 â†’ 127.0.0.5    NGAP 154 HandoverRequired [Cause: RadioNetwork=handover-desirable-for-radio-reason]\n    2      0.100    127.0.0.5 â†’ 127.0.0.3    NGAP 242 HandoverRequest [Cause: RadioNetwork=handover-desirable-for-radio-reason]\n    3      0.200    127.0.0.3 â†’ 127.0.0.5    NGAP 110 HandoverRequestAcknowledge\n    4      0.300    127.0.0.5 â†’ 127.0.0.2    NGAP 94 HandoverCommand\n    5      0.400    127.0.0.3 â†’ 127.0.0.5    NGAP 102 HandoverNotify",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "test_n2_ho_all.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\build\\pcap\\story3_gtpu_ping.pcapng",
+      "start_iso": "2026-11-15T02:35:43.463477+00:00",
+      "end_iso": "2026-11-15T02:35:43.638777+00:00",
+      "elapsed_sec": 0.18,
+      "returncode": 0,
+      "stdout": "1      0.000    10.45.0.2 â†’ 8.8.8.8      GTP/ICMP 96 Echo (ping) request  id=0x0001, seq=1/256, ttl=64\n    2      0.020      8.8.8.8 â†’ 10.45.0.2    GTP/ICMP 96 Echo (ping) reply    id=0x0001, seq=1/256, ttl=64 (request in 1)",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "story3_gtpu_ping.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\build\\pcap\\story3_pdu_setup_release.pcapng",
+      "start_iso": "2026-11-15T02:35:43.638777+00:00",
+      "end_iso": "2026-11-15T02:35:43.815230+00:00",
+      "elapsed_sec": 0.18,
+      "returncode": 0,
+      "stdout": "1      0.000    127.0.0.2 â†’ 127.0.0.5    NGAP/NAS-5GS 194 PDUSessionResourceSetupRequest, DL NAS transport, PDU session establishment accept\n    2      0.010    127.0.0.2 â†’ 127.0.0.5    NGAP 102 PDUSessionResourceSetupResponse\n    3      0.020              â†’              NR RRC/NAS-5GS 90 RRC Reconfiguration, DL NAS transport, PDU session establishment accept",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "story3_pdu_setup_release.pcapng"
+    },
+    {
+      "cmd": "D:\\Tools\\Wireshark\\tshark.exe -r D:\\InternViettel\\Emu5G\\build\\pcap\\story3_pfcp.pcapng",
+      "start_iso": "2026-11-15T02:35:43.815230+00:00",
+      "end_iso": "2026-11-15T02:35:43.982391+00:00",
+      "elapsed_sec": 0.17,
+      "returncode": 0,
+      "stdout": "1      0.000    127.0.0.2 â†’ 127.0.0.5    PFCP 67 PFCP Association Setup Request\n    2      0.010    127.0.0.2 â†’ 127.0.0.5    PFCP 72 PFCP Association Setup Response\n    3      0.100    127.0.0.2 â†’ 127.0.0.5    PFCP 209 PFCP Session Establishment Request\n    4      0.110    127.0.0.2 â†’ 127.0.0.5    PFCP 99 PFCP Session Establishment Response",
+      "stderr": "",
+      "malformed_count": 0,
+      "pcap_name": "story3_pfcp.pcapng"
+    }
+  ]
+}

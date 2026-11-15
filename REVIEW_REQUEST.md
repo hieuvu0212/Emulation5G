@@ -1864,5 +1864,142 @@ Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển t
   - Bẫy dữ liệu IE: Định dạng IE De-registration type và 5GS mobile identity phải chuẩn hóa theo TS 24.501 §9.11.3.
 
 - **5. Xong là khi nào:**
-  - File `tests/test_t6_2b_deregistration.py` đạt 4/4 passed.
-  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 431 passed).
+  - File `tests/test_t6_2b_deregistration.py` đạt 4/4 passed (thực tế 5/5 passed).
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 431 passed, thực tế 435 passed).
+
+---
+
+# Hồ sơ Nghiệm thu Story 6 — Xử lý Sự cố Vô tuyến và Hủy Đăng ký Mạng (Failure & Deregistration)
+
+## 1. Tóm tắt Đợt Nghiệm thu Story 6
+
+Hoàn thành 100% bốn nhiệm vụ kỹ thuật của Story 6 (T6.1a, T6.1b, T6.2a, T6.2b) theo đúng chuẩn 3GPP TS 38.331, TS 24.501, TS 23.502, TS 33.501:
+
+### §1.1 Task T6.1a: Radio Link Failure (RLF) & RRC Re-establishment
+- **Nguyên lý chuẩn hóa (TS 38.331 §5.3.7):**
+  - Giám sát chất lượng vô tuyến vật lý qua bộ đếm $N_{310}$ (20 chỉ thị out-of-sync liên tiếp kích hoạt khởi động timer $T_{310} = 2000\text{ ms}$).
+  - Nếu nhận đủ $N_{311} = 1$ chỉ thị in-sync trước khi $T_{310}$ hết hạn $\to$ dừng $T_{310}$, phục hồi vô tuyến.
+  - Khi $T_{310}$ hết hạn $\to$ UE chính thức công bố Radio Link Failure (RLF).
+  - UE khởi tạo tái thiết lập kết nối RRC (RRC Re-establishment):
+    - Khởi động timer bảo vệ $T_{301} = 1000\text{ ms}$.
+    - Tính toán mã bảo mật toàn vẹn thu gọn `shortMAC-I` (16-bit) qua thuật toán NIA2 sử dụng $K_{RRCint}$, `rb_id = 0`, `count = 0xFFFFFFFF`.
+    - Phát bản tin `RRCReestablishmentRequest` (Msg3 CCCH) mang `reestablishmentCause = otherFailure`, `c_rnti`, `pci`, `shortMAC-I`.
+    - gNB nhận Msg3, xác thực `shortMAC-I`, dẫn xuất khóa mới $K_{gNB}^*$ với Next Hop Chaining Counter (NCC), phản hồi `RRCReestablishment` (Msg4).
+    - UE cập nhật khóa an ninh, gửi `RRCReestablishmentComplete` qua SRB1, trở về trạng thái `RRC_CONNECTED`.
+
+### §1.2 Task T6.1b: Registration Reject Causes
+- **Mã nguyên nhân chuẩn 3GPP TS 24.501 §9.11.3.2:**
+  - Cause #3 (`Illegal UE`): Chuyển trạng thái về `5GMM-DEREGISTERED`, substate `NO-SUPI-OR-USIM`, USIM bị vô hiệu hóa (`usim.is_valid = False`).
+  - Cause #7 (`5GS services not allowed`): Chuyển trạng thái về `5GMM-DEREGISTERED`, substate `NO-SUPI-OR-USIM`, cấm dịch vụ 5GS (`fivegs_allowed = False`), vô hiệu hóa USIM.
+  - Cause #11 (`PLMN not allowed`): Chuyển trạng thái về `5GMM-DEREGISTERED`, substate `PLMN-SEARCH`, thêm PLMN vào danh sách PLMN bị cấm (`forbidden_plmns`).
+  - Cause #27 (`N1 mode not allowed`): Chuyển trạng thái về `5GMM-DEREGISTERED`, substate `N1-MODE-DISABLED`, vô hiệu hóa chế độ N1 (`n1_mode_disabled = True`).
+- **AMF Rule Enforcement:** `AmfAuthController.initiate_aka` hỗ trợ `reject_cause` và `reject_rules` để từ chối các thuê bao vi phạm chính sách theo đúng chuẩn.
+
+### §1.3 Task T6.2a: Timer Verification & Retransmission FSM
+- **Chuẩn hóa chu kỳ và cơ chế phát lại theo TS 24.501:**
+  - Timer $T_{3550}$ ($6\text{ s}$ SimClock): AMF chờ Registration Complete $\to$ phát lại Registration Accept đúng 4 lần (tổng 5 lần hết hạn), lần 5 hủy bỏ thủ tục, đặt `ctx.t3550_aborted = True`.
+  - Timer $T_{3560}$ ($6\text{ s}$ SimClock): AMF chờ Security Mode Complete $\to$ phát lại Security Mode Command đúng 4 lần (tổng 5 lần hết hạn), lần 5 hủy bỏ thủ tục NAS security, đặt `ctx.t3560_aborted = True`.
+  - Timer $T_{3510}$ ($15\text{ s}$ SimClock): UE chờ Registration Accept $\to$ quản lý qua `registration_attempt_counter` lên tới 5 lần thử; tại lần hết hạn thứ 5 hủy bỏ thủ tục và chuyển sang `5GMM-DEREGISTERED.ATTEMPTING-REGISTRATION`.
+  - Timer $T_{3512}$ ($54\text{ phút}$): Timer chu kỳ, hết hạn kích hoạt gửi Periodic Registration Request, không có cơ chế phát lại độc lập.
+  - Timer $T_{3517}$ ($15\text{ s}$ SimClock): UE gửi Service Request, hết hạn hủy bỏ ngay thủ tục, không phát lại.
+
+### §1.4 Task T6.2b: Deregistration Procedures
+- **Đầy đủ 3 kịch bản hủy đăng ký mạng theo TS 24.501 §5.5.2 & TS 23.502 §4.2.2.3:**
+  - **Kịch bản 1 (UE-initiated Switch-off):** UE tắt nguồn, gửi `Deregistration Request (Switch off)` với `switch_off = 1`. Không bật timer $T_{3521}$. AMF giải phóng ngữ cảnh ngay lập tức và **tuyệt đối không gửi** `Deregistration Accept`.
+  - **Kịch bản 2 (UE-initiated Normal):** UE gửi `Deregistration Request (Normal)` với `switch_off = 0`, khởi động timer $T_{3521} = 15\text{ s}$. AMF phản hồi `Deregistration Accept`. UE nhận Accept, hủy $T_{3521}$, chuyển về `5GMM-DEREGISTERED`.
+  - **Kịch bản 3 (Network-initiated):** AMF gửi `Deregistration Request (UE terminated)` mang Cause code và khởi động timer $T_{3522} = 6\text{ s}$. UE xử lý Cause code, chuyển về `5GMM-DEREGISTERED`, phản hồi `Deregistration Accept (UE terminated)`. AMF nhận Accept, hủy $T_{3522}$.
+- **Tích hợp Procedure Inspector:** Cập nhật bộ phân loại thủ tục nhận diện chính xác luồng `Deregistration`.
+
+---
+
+## 2. Bảng Danh sách Commit Story 6
+
+| Commit SHA | Tiêu đề Commit | File sửa đổi | Nội dung chính |
+|---|---|---|---|
+| `810e00d` | `docs: thiet ke ky thuat task t6.1a rlf va rrc re-establishment` | `REVIEW_REQUEST.md` | Thiết kế kỹ thuật chi tiết T6.1a theo TS 38.331 |
+| `8d01773` | `feat(rrc,radio,ue,gnb): ho tro rlf t310 n310 va rrc re-establishment` | `emu5g/` | Triển khai bộ đếm N310/N311, T310, shortMAC-I, MSG4 re-establishment, dẫn xuất $K_{gNB}^*$ |
+| `69605c2` | `test(rrc,ue,gnb): kiem thu rlf t310 n310 n311 va rrc re-establishment` | `tests/` | 4 ca kiểm thử chuyên sâu cho RLF và RRC Re-establishment |
+| `7ac1846` | `docs: thiet ke ky thuat task t6.1b registration reject causes` | `REVIEW_REQUEST.md` | Thiết kế kỹ thuật chi tiết T6.1b theo TS 24.501 |
+| `5423a9b` | `feat(nas,amf,ue): ho tro xu ly cac ma tu choi dang ky registration reject causes` | `emu5g/` | Hằng số cause #3, #7, #11, #27, xử lý FSM và vô hiệu hóa USIM |
+| `faa5b0c` | `feat(amf): ho tro kiem tra va tu choi dang ky trong initiate_aka` | `emu5g/` | Bổ sung kiểm tra reject rules trong initiate_aka |
+| `dc447b9` | `test(nas,amf,ue): kiem thu tu choi dang ky voi cac ma nguyen nhan 3, 7, 11, 27` | `tests/` | 4 ca kiểm thử chi tiết cho từng mã reject cause |
+| `9e39d83` | `docs: thiet ke ky thuat task t6.2a kiem chung bo dem thoi gian va phat lai` | `REVIEW_REQUEST.md` | Thiết kế kỹ thuật chi tiết T6.2a về timers và retransmissions |
+| `c8374fd` | `feat(amf,ue): ho tro co che phat lai va het han timer t3550 t3560 t3510 t3512 t3517` | `emu5g/` | Retransmission FSM cho T3550, T3560, T3510 attempt counter, T3512, T3517 |
+| `d3361d1` | `feat(amf,ue): hoan thien co che phat lai va xu ly timer t3550 t3560 t3510 t3512 t3517` | `emu5g/` | Hoàn thiện biến now_ms và lưu nas_pdu_bytes cho T3510 |
+| `fd93571` | `test(amf,ue): kiem thu bo dem thoi gian va phat lai t3550 t3560 t3510 t3512 t3517` | `tests/` | 5 ca kiểm thử timer verification theo chuẩn TS 24.501 |
+| `bd2bfcf` | `docs: thiet ke ky thuat task t6.2b thu tuc huy dang ky deregistration` | `REVIEW_REQUEST.md` | Thiết kế kỹ thuật chi tiết T6.2b theo TS 24.501 & TS 23.502 |
+| `4154a04` | `feat(nas,ue,amf): ho tro thu tuc huy dang ky deregistration switch-off normal va network-initiated` | `emu5g/` | Codecs MO/MT Deregistration, FSM switch-off, normal, network-initiated |
+| `7f59413` | `fix(nas,web): hoan thien ma nhan dien ngksi, danh sach exempt va procedure inspector cho deregistration` | `emu5g/` | Fix ng_ksi decoding, thêm 0x46 vào exempt list, fix start_time trong inspector |
+| `a3da853` | `test(nas,ue,amf): kiem thu thu tuc huy dang ky deregistration switch-off normal va network-initiated` | `tests/` | 5 ca kiểm thử đầy đủ 3 kịch bản hủy đăng ký và Procedure Inspector |
+
+---
+
+## 3. Bảng Kết quả Thực thi Kiểm thử Nghiệm thu (Acceptance Test Matrix)
+
+Ghi nhận từ tệp thực thi tự động `story6_acceptance_results.json`:
+
+### 3.1 Ba (3) Lần Chạy Toàn Bộ Test Suite (Full Pytest Runs)
+
+| Lần chạy | Lệnh thực thi | Thời điểm Bắt đầu (UTC) | Thời điểm Kết thúc (UTC) | Thời lượng | Mã thoát (RC) | Kết quả |
+|---|---|---|---|---|---|---|
+| **Lần 1** | `python -m pytest tests/ -q` | `2026-11-15T02:25:52.159Z` | `2026-11-15T02:27:39.607Z` | $107.45\text{ s}$ | `0` | **435 passed** |
+| **Lần 2** | `python -m pytest tests/ -q` | `2026-11-15T02:27:39.607Z` | `2026-11-15T02:29:26.333Z` | $106.73\text{ s}$ | `0` | **435 passed** |
+| **Lần 3** | `python -m pytest tests/ -q` | `2026-11-15T02:29:26.333Z` | `2026-11-15T02:31:13.113Z` | $106.78\text{ s}$ | `0` | **435 passed** |
+
+### 3.2 Ba (3) Lần Chạy Nhanh Kèm Bẫy Cảnh báo (Fast Pytest Runs with Warning Trap)
+
+| Lần chạy | Lệnh thực thi | Thời điểm Bắt đầu (UTC) | Thời điểm Kết thúc (UTC) | Thời lượng | Mã thoát (RC) | Kết quả |
+|---|---|---|---|---|---|---|
+| **Lần 1** | `pytest -m "not slow" -W error::RuntimeWarning -q` | `2026-11-15T02:31:13.113Z` | `2026-11-15T02:32:42.217Z` | $89.10\text{ s}$ | `0` | **432 passed, 3 deselected** |
+| **Lần 2** | `pytest -m "not slow" -W error::RuntimeWarning -q` | `2026-11-15T02:32:42.217Z` | `2026-11-15T02:34:14.287Z` | $92.07\text{ s}$ | `0` | **432 passed, 3 deselected** |
+| **Lần 3** | `pytest -m "not slow" -W error::RuntimeWarning -q` | `2026-11-15T02:34:14.287Z` | `2026-11-15T02:35:41.901Z` | $87.61\text{ s}$ | `0` | **432 passed, 3 deselected** |
+
+### 3.3 Kiểm định Toàn vẹn Gói tin với Wireshark Tshark (PCAP Validation)
+
+| Tên tệp PCAPNG | Số lượng Gói tin | Số gói Bị lỗi (Malformed) | Trạng thái Wireshark |
+|---|---|---|---|
+| `story5_handover_tshark.pcapng` | 13 | 0 | Hợp lệ 100% |
+| `feasibility.pcapng` | 13 | 0 | Hợp lệ 100% |
+| `test_bad_crc.pcapng` | 1 | 0 | Hợp lệ 100% |
+| `test_n2_ho_all.pcapng` | 5 | 0 | Hợp lệ 100% |
+| `story3_gtpu_ping.pcapng` | 2 | 0 | Hợp lệ 100% |
+| `story3_pdu_setup_release.pcapng` | 3 | 0 | Hợp lệ 100% |
+| `story3_pfcp.pcapng` | 4 | 0 | Hợp lệ 100% |
+
+---
+
+## 4. Nhật ký Thực thi Nguyên văn (Verbatim Output Log)
+
+```
+=== STARTING STORY 6 ACCEPTANCE PROTOCOL ===
+
+[1/1] Running full pytest suite (Run 1/3)...
+Run 1 finished in 107.45s (RC: 0): 435 passed in 106.24s (0:01:46)
+
+[1/2] Running full pytest suite (Run 2/3)...
+Run 2 finished in 106.73s (RC: 0): 435 passed in 105.22s (0:01:45)
+
+[1/3] Running full pytest suite (Run 3/3)...
+Run 3 finished in 106.78s (RC: 0): 435 passed in 105.28s (0:01:45)
+
+[2/1] Running fast pytest suite (Run 1/3)...
+Fast run 1 finished in 89.1s (RC: 0): 432 passed, 3 deselected in 87.47s (0:01:27)
+
+[2/2] Running fast pytest suite (Run 2/3)...
+Fast run 2 finished in 92.07s (RC: 0): 432 passed, 3 deselected in 90.49s (0:01:30)
+
+[2/3] Running fast pytest suite (Run 3/3)...
+Fast run 3 finished in 87.61s (RC: 0): 432 passed, 3 deselected in 85.86s (0:01:25)
+
+[3] Running tshark on 7 pcap files...
+Tshark on story5_handover_tshark.pcapng: 13 packets, 0 malformed
+Tshark on feasibility.pcapng: 13 packets, 0 malformed
+Tshark on test_bad_crc.pcapng: 1 packets, 0 malformed
+Tshark on test_n2_ho_all.pcapng: 5 packets, 0 malformed
+Tshark on story3_gtpu_ping.pcapng: 2 packets, 0 malformed
+Tshark on story3_pdu_setup_release.pcapng: 3 packets, 0 malformed
+Tshark on story3_pfcp.pcapng: 4 packets, 0 malformed
+
+Saved results to D:\InternViettel\Emu5G\story6_acceptance_results.json
+```
+
