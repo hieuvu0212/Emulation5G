@@ -186,6 +186,17 @@ Học tập và nghiên cứu báo hiệu viễn thông thế hệ mới (5G SA 
 
 ---
 
+### Story 9 (P2): Bản đồ Tương tác và Trực quan hóa Không gian (Interactive Map & Procedure Inspector)
+- **Vì sao ưu tiên:** Cung cấp giao diện trực quan cho người học quan sát vị trí không gian thực tế (tọa độ mét x, y), vùng phủ sóng (RSRP) của các trạm gNB/eNB và quỹ đạo di chuyển của UE. Người học có thể trực tiếp điều khiển UE hoặc kéo thả trạm để kích hoạt các hiện tượng vô tuyến (chọn cell, chọn lại cell, đo lường A1-A6/B1-B2, chuyển giao Xn/N2, mất sóng RLF) và xem trực tiếp bảng thủ tục, cây giải mã tiếng Việt và sơ đồ trình tự tương ứng.
+- **Kiểm độc lập thế nào:** Bật dịch vụ mô phỏng thế giới web, kiểm tra các API REST và WebSocket thêm/xóa/sửa trạm và UE, di chuyển UE, kiểm tra lớp phủ tín hiệu RSRP và danh sách thủ tục phản ánh chính xác các sự kiện phát sinh từ trace collector.
+- **Kịch bản chấp nhận (Given / When / Then):**
+  - **Kịch bản S9.1 (API Thế giới Mô phỏng & An toàn):** Máy chủ web chỉ bind loopback 127.0.0.1, kiểm tra Origin header, giới hạn miền tọa độ hợp lệ và số lượng thực thể tối đa. Hỗ trợ điều khiển đồng hồ ảo: chạy, tạm dừng, bước từng bước.
+  - **Kịch bản S9.2 (Bản đồ Tọa độ phẳng & Điều khiển Di chuyển):** Giao diện bản đồ phẳng theo hệ mét thuần túy offline (không tải bất kỳ tài nguyên ngoại vi nào từ Internet). Cho phép kéo thả trạm và UE, điều khiển UE di chuyển bằng phím WASD/mũi tên hoặc vẽ lộ trình đường đi; hiển thị lớp phủ RSRP và đổi màu UE theo trạng thái RRC/5GMM.
+  - **Kịch bản S9.3 (Bảng Thủ tục & Chi tiết Bản tin):** Khi nhấp chuột vào một UE hoặc trạm, giao diện hiển thị bảng thời gian các thủ tục mạng (Registration, PDU Session, Measurement, Handover, Paging). Khi nhấp vào một bản tin cụ thể, hiển thị cây trường đã giải mã, nội dung giải thích tiếng Việt tra từ `data/explanations_5g.json`, raw hex và sơ đồ trình tự tương ứng sinh qua `generate_svg_diagram`.
+  - **Kịch bản S9.4 (Chuyển giao Thực nghiệm trên Bản đồ):** Đặt 2 trạm gNB1 và gNB2, điều khiển UE di chuyển từ vùng phủ gNB1 sang gNB2; bảng thủ tục ghi nhận đầy đủ chuỗi đo đạc A3 và thủ tục chuyển giao vô tuyến theo đúng thứ tự chuẩn 3GPP.
+
+---
+
 ## 5. Đặc tả Ca Biên (Edge Cases)
 
 1. **2 UE đăng ký đồng thời (Tranh chấp và phân định danh tính):**

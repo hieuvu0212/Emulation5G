@@ -500,3 +500,37 @@ Do mỗi Thực thể Mạng (NF) hoạt động trong một tiến trình riên
 - Mọi timer giao thức bắt buộc phải đăng ký qua `SimClock.call_at()` (hoặc `LocalClock.call_at()`).
 - Khi ở chế độ "Đi từng bước", Đồng hồ ảo bị tạm dừng hoàn toàn, bảo đảm không có bất kỳ timer nào bị hết hạn ngoài ý muốn.
 - Khi tiêm lỗi bỏ rơi bản tin trong bài học Timer, SimClock được cho tiến bước kiểm soát để đo đạc chính xác số lần phát lại và chu kỳ của từng timer theo đúng chuẩn 3GPP.
+
+---
+
+## 9. Giai đoạn Story 9: Kiến trúc Bản đồ Tương tác và Giao diện Web (Interactive Simulation Map & Web GUI)
+
+### 9.1 Kiến trúc Web Server và Giao tiếp Thế giới Mô phỏng (Simulation World)
+Hệ thống cung cấp giao diện trực quan tại gói `emu5g/web/` phục vụ quan sát không gian, quỹ đạo di động và chi tiết bản tin báo hiệu:
+- **Nguyên tắc An ninh Tuyệt đối:**
+  - Máy chủ HTTP / WebSocket (dựa trên `aiohttp`) chỉ bind duy nhất vào địa chỉ loopback `127.0.0.1` (cổng 8080 hoặc cấu hình).
+  - Kiểm tra nghiêm ngặt `Origin` header trên mọi kết nối WebSocket và REST API (chỉ chấp nhận `localhost` hoặc `127.0.0.1`), chống tấn công CSRF / Cross-Origin Hijacking.
+  - Giới hạn miền giá trị (Defensive Boundary Checking): Tọa độ $(x, y)$ mét nằm trong khoảng $[-50000, 50000]$, công suất phát $0 \le P_{tx} \le 60\text{ dBm}$, số lượng trạm $\le 50$, số lượng UE $\le 100$.
+- **Tương tác Đồng hồ ảo và Kênh Không gian:**
+  - Kết nối với `AirProcess` qua thông điệp `UPDATE_POSITION`, cập nhật tức thì vị trí $(x, y)$ và tính toán suy hao đường truyền (Pathloss T0.5) cho các băng tần n78 (3.5 GHz), n41 (2.5 GHz) và LTE (1.8/2.1 GHz).
+  - Điều khiển `SimClock` qua API: Chạy liên tục (Run), Tạm dừng (Pause), Tiến từng bước (Step `+1 ms` hoặc `+10 ms`).
+
+### 9.2 Bản đồ Phẳng Không gian (Flat Meter Map UI)
+Giao diện tĩnh đặt tại `emu5g/web/static/` tuân thủ nguyên tắc cách ly mạng hoàn toàn:
+- **Tự trị 100% (Offline First):** Toàn bộ HTML/CSS/JavaScript và Canvas rendering không tải bất kỳ thư viện hay CDN ngoại vi nào từ Internet (không Google Maps, không Leaflet CDN, không font ngoài).
+- **Hệ tọa độ phẳng theo mét:** Gốc $(0,0)$ ở trung tâm bản đồ, hỗ trợ cuộn chuột (zoom) và rê chuột (pan).
+- **Thực thể trực quan:**
+  - Trạm (gNB / eNB): Kéo thả trực quan trên bản đồ, hiển thị tên, PCI, băng tần và vòng tròn bán kính phủ sóng lý thuyết tương ứng với ngưỡng $S_{rxlev}$.
+  - Thuê bao (UE): Kéo thả hoặc điều khiển bàn phím (WASD / phím mũi tên) hoặc vẽ lộ trình đa điểm (waypoints). Màu sắc UE phản ánh trực tiếp trạng thái mạng:
+    - Màu xám: `RRC_IDLE` / `5GMM-DEREGISTERED`
+    - Màu vàng: `RRC_INACTIVE`
+    - Màu xanh lục: `RRC_CONNECTED` / `5GMM-REGISTERED`
+- **Lớp phủ Tín hiệu (RSRP Heatmap Overlay):** Tính toán ma trận RSRP từ phía server phục vụ hiển thị gradient màu cường độ sóng thu được của cell phục vụ tốt nhất tại từng vị trí trên bản đồ.
+
+### 9.3 Bảng Thủ tục và Trình Thanh tra Bản tin (Procedure Inspector)
+- **Thanh tra theo thực thể:** Khi nhấp chuột vào một UE hoặc trạm trên bản đồ, bảng thanh tra hiển thị dòng thời gian (timeline) các thủ tục mạng đã diễn ra (Initial Registration, PDU Session Setup, Periodic Registration Update, Mobility Update, Measurement Report, Xn/N2 Handover, Paging).
+- **Chi tiết bản tin chuyên sâu:** Nhấp vào một bản tin cụ thể trên dòng thời gian:
+  - Cây phân cấp trường thông tin (Decoded Tree) sinh trực tiếp từ Single Source of Truth của Trace Collector.
+  - Bảng tra cứu giải thích tiếng Việt từ từ điển dữ liệu độc lập `data/explanations_5g.json` kèm trích dẫn điều mục chuẩn 3GPP.
+  - Bảng mã nhị phân thô (Raw Hex Dump) với thanh cuộn tương ứng.
+  - Sơ đồ tuần tự trực quan (Sequence Diagram) tạo bởi `generate_svg_diagram`.

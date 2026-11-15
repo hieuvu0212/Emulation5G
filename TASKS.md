@@ -555,6 +555,74 @@
 
 ---
 
+## 8b. Giai đoạn Story 9: Story 9 — Bản đồ Tương tác và Trực quan hóa Không gian (Interactive Simulation Map & Procedure Inspector)
+
+### [T9.1] [Story 9] API Thế giới Mô phỏng và Điều khiển Đồng hồ Ảo (Simulation World API)
+- **Phụ thuộc:** T0.2a, T0.5, T5.3b.
+- **Lý do:** Cung cấp giao diện dịch vụ RESTful và WebSocket thời gian thực cho frontend web để quản lý vị trí không gian của các thực thể mạng và kiểm soát đồng hồ mô phỏng.
+- **Mô tả:** Triển khai module `emu5g/web/` cung cấp API thế giới mô phỏng:
+  - Máy chủ HTTP / WebSocket (dựa trên `aiohttp`) chỉ bind duy nhất vào địa chỉ loopback `127.0.0.1`.
+  - Kiểm tra nghiêm ngặt `Origin` header (chỉ chấp nhận `localhost` hoặc `127.0.0.1`), từ chối mọi yêu cầu có Origin lạ (HTTP 403 / WS Close).
+  - Phòng vệ giới hạn miền giá trị: Tọa độ $(x, y) \in [-50000, 50000]\text{ m}$, công suất $0 \le P_{tx} \le 60\text{ dBm}$, số lượng trạm $\le 50$, số lượng UE $\le 100$.
+  - Quản lý trạm vô tuyến: Thêm, xóa, cập nhật vị trí $(x, y)$, PCI, băng tần (n78: 3.5 GHz, n41: 2.55 GHz, LTE: 1.8/2.1 GHz) và công suất phát.
+  - Quản lý UE: Thêm UE (SUPI hợp lệ trong cơ sở dữ liệu `subscribers.json`), cập nhật tọa độ $(x, y)$, đặt vận tốc $(v_x, v_y)$ hoặc lộ trình waypoint; kết nối gửi thông điệp `UPDATE_POSITION` tới `AirProcess` để cập nhật mô hình suy hao kênh truyền (T0.5).
+  - Điều khiển đồng hồ ảo: Chạy liên tục (run), tạm dừng (pause), hoặc tiến từng bước (step `+1 ms` hoặc `+10 ms`).
+- **Nghiệm thu đo được:**
+  - 100% các endpoint REST và kênh WebSocket phản hồi đúng mã trạng thái HTTP 200/400/403.
+  - Các yêu cầu vượt miền giá trị hoặc Origin không hợp lệ bị từ chối dứt khoát.
+- **Lệnh test:** `pytest tests/test_t9_1_simulation_api.py -v` (kỳ vọng: 6 passed)
+
+---
+
+### [T9.2] [Story 9] Giao diện Bản đồ Phẳng Không gian (Flat Meter Map UI)
+- **Phụ thuộc:** T9.1.
+- **Lý do:** Cung cấp trải nghiệm trực quan hóa vị trí thực tế của trạm và thuê bao, trực tiếp điều khiển di chuyển để quan sát các hiện tượng vô tuyến.
+- **Mô tả:** Triển khai giao diện tĩnh tại `emu5g/web/static/` tuân thủ nguyên tắc cách ly mạng hoàn toàn:
+  - Giao diện HTML/Canvas thuần túy, không tải bất kỳ tài nguyên hay CDN ngoại vi nào từ Internet (Offline First 100%).
+  - Bản đồ phẳng theo hệ mét với gốc $(0,0)$ ở trung tâm, hỗ trợ thao tác kéo thả trạm và UE, cuộn chuột zoom và kéo bản đồ.
+  - Điều khiển UE di chuyển tương tác bằng phím mũi tên / WASD hoặc vẽ đường đi đa điểm (waypoints).
+  - Hiển thị lớp phủ RSRP Heatmap (cường độ sóng của cell phục vụ tốt nhất tại từng tọa độ) được tính toán từ phía server.
+  - Màu sắc UE tự động đổi màu theo trạng thái thực tế: Xám (`RRC_IDLE` / `5GMM-DEREGISTERED`), Vàng (`RRC_INACTIVE`), Xanh lục (`RRC_CONNECTED` / `5GMM-REGISTERED`).
+- **Nghiệm thu đo được:**
+  - Tải trang tĩnh không phát sinh bất kỳ yêu cầu mạng nào ra bên ngoài localhost.
+  - Kéo thả hoặc bấm phím cập nhật tức thì vị trí UE qua WebSocket tới server.
+- **Lệnh test:** `pytest tests/test_t9_2_map_ui.py -v` (kỳ vọng: 4 passed)
+
+---
+
+### [T9.3] [Story 9] Bảng Thủ tục Mạng và Thanh tra Bản tin (Procedure Inspector)
+- **Phụ thuộc:** T9.1, T0.3a.
+- **Lý do:** Giúp người học liên kết trực tiếp giữa chuyển động không gian của UE với các thủ tục báo hiệu giao thức 3GPP đang diễn ra.
+- **Mô tả:** 
+  - Khi người dùng nhấp chọn một UE hoặc trạm trên bản đồ: Hiển thị danh sách các thủ tục theo dòng thời gian (Registration, PDU Session Establishment, Paging, Handover, Cell Reselection...) được lọc từ Central Trace Collector theo UE ID tương ứng.
+  - Khi nhấp chọn một bản tin cụ thể trên dòng thời gian:
+    1. Cây giải mã phân cấp (Decoded Tree) đầy đủ các tầng giao thức.
+    2. Bảng định nghĩa và giải thích ý nghĩa tham số tiếng Việt tra cứu từ `data/explanations_5g.json` kèm trích dẫn điều mục chuẩn 3GPP.
+    3. Khung mã nhị phân thô (Raw Hex Dump) tương ứng với bản tin.
+    4. Sơ đồ trình tự trực quan (Sequence Diagram) tạo tự động qua hàm `generate_svg_diagram`.
+- **Nghiệm thu đo được:**
+  - Danh sách thủ tục hiển thị đúng thứ tự thời gian của thuê bao được chọn.
+  - Độ phủ giải thích tiếng Việt tra cứu thành công $\ge 90\%$ các trường bắt buộc của bản tin được chọn.
+- **Lệnh test:** `pytest tests/test_t9_3_procedure_inspector.py -v` (kỳ vọng: 5 passed)
+
+---
+
+### [T9.4] [Story 9] Kiểm thử Tích hợp Bản đồ Tương tác và Di chuyển Chuyển giao (Integration & Handover E2E)
+- **Phụ thuộc:** T9.1, T9.2, T9.3, T5.2.
+- **Lý do:** Xác thực toàn diện tính tương tác của bản đồ: điều khiển UE di chuyển qua lại giữa hai trạm kích hoạt chính xác chuỗi đo đạc A3 và chuyển giao Handover.
+- **Mô tả:** 
+  - Kịch bản tích hợp: Thiết lập 2 trạm gNB1 (PCI 1, vị trí $x=0, y=0$) và gNB2 (PCI 2, vị trí $x=1000, y=0$).
+  - Đặt UE tại $x=100, y=0$ (thuộc vùng phủ sóng gNB1) hoàn tất Initial Registration.
+  - Điều khiển UE di chuyển dần từ gNB1 sang gNB2: Tín hiệu gNB1 suy giảm trong khi gNB2 tăng dần.
+  - Bảng thủ tục ghi nhận: Kích hoạt báo cáo đo lường Event A3 $\rightarrow$ Chuyển giao trực tiếp qua giao diện Xn (Xn Handover) sang gNB2 $\rightarrow$ Hoàn tất chuyển giao và luồng dữ liệu tiếp tục thông suốt.
+  - Chụp ảnh giao diện web thực tế lưu vào hồ sơ nghiệm thu kèm lệnh chạy lại được độc lập.
+- **Nghiệm thu đo được:**
+  - Toàn bộ chuỗi thủ tục đo lường và chuyển giao hiển thị đúng thứ tự trên bảng thủ tục.
+  - Ảnh chụp giao diện thực tế lưu trữ tại `docs/images/story9_map_inspector.png`.
+- **Lệnh test:** `pytest tests/test_t9_4_interactive_map_e2e.py -v` (kỳ vọng: 4 passed)
+
+---
+
 ## 9. Giai đoạn 7: Story 6 — Xử lý Sự cố, Bộ đếm Thời gian và Hủy Đăng ký (Failure & Deregistration)
 
 ### [T6.1a] [Story 6] Sự cố Mất Liên kết Vô tuyến (Radio Link Failure - RLF) và Tái lập RRC
