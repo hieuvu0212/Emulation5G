@@ -899,6 +899,7 @@ class EmuWebApp:
             msg_name=target_ev.get("name", ""),
             interface=target_ev.get("interface", ""),
             protocol=target_ev.get("protocol", ""),
+            existing_explanation=target_ev.get("explanation", target_ev.get("giai_thich", "")),
         )
 
         return web.json_response({

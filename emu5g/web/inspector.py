@@ -12,7 +12,7 @@ import html
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from emu5g.dictionary.lookup import lookup, lookup_event
+from emu5g.dictionary.lookup import lookup, lookup_event, load_dictionary_5g
 
 
 @dataclass
@@ -50,12 +50,17 @@ def format_hex_dump(raw_data: Union[bytes, str, bytearray]) -> str:
         return ""
 
     if isinstance(raw_data, str):
-        # Clean hex string (strip spaces, colons, newlines)
-        clean = re.sub(r"[^0-9a-fA-F]", "", raw_data)
-        if len(clean) % 2 != 0:
-            clean = "0" + clean
+        stripped = raw_data.strip()
+        if not stripped:
+            return ""
+        without_sep = re.sub(r"[\s:]", "", stripped)
+        # If contains non-hex characters, return safe error representation
+        if not re.fullmatch(r"[0-9a-fA-F]+", without_sep):
+            return f"[Invalid hex string: {html.escape(raw_data[:40])}...]"
+        if len(without_sep) % 2 != 0:
+            without_sep = "0" + without_sep
         try:
-            data = bytes.fromhex(clean)
+            data = bytes.fromhex(without_sep)
         except ValueError:
             return f"[Invalid hex string: {html.escape(raw_data[:40])}...]"
     elif isinstance(raw_data, (bytes, bytearray)):
@@ -78,8 +83,6 @@ def format_hex_dump(raw_data: Union[bytes, str, bytearray]) -> str:
         second_half = " ".join(hex_bytes[8:]) if len(hex_bytes) > 8 else ""
 
         # Pad hex display to align ASCII column
-        hex_col = f"{first_half:<23}  {second_half:<23}".rstrip()
-        # Ensure minimum width for 16-byte alignment
         hex_col_padded = f"{first_half:<23}  {second_half}".ljust(48)
 
         # Build ASCII representation (. for non-printable characters)
@@ -91,24 +94,65 @@ def format_hex_dump(raw_data: Union[bytes, str, bytearray]) -> str:
     return "\n".join(lines)
 
 
+def find_dictionary_entry(name: str, interface: str = "", protocol: str = "") -> Optional[Dict[str, Any]]:
+    """Robustly find 3GPP dictionary entry supporting exact, spaced, and normalized names."""
+    if not name:
+        return None
+
+    # 1. Direct exact lookup
+    try:
+        return lookup(name)
+    except Exception:
+        pass
+
+    # 2. Lookup via event map
+    try:
+        entry = lookup_event({"name": name, "interface": interface, "proto": protocol})
+        if entry:
+            return entry
+    except Exception:
+        pass
+
+    # 3. CamelCase to spaces (e.g. RegistrationRequest -> Registration Request)
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+    if spaced != name:
+        try:
+            return lookup(spaced)
+        except Exception:
+            pass
+
+    # 4. Normalized alphanumeric match
+    norm_target = re.sub(r"[^a-zA-Z0-9]", "", name).lower()
+    try:
+        d5 = load_dictionary_5g()
+        for e in d5.all_entries():
+            entry_name = e.get("ten", "")
+            if re.sub(r"[^a-zA-Z0-9]", "", entry_name).lower() == norm_target:
+                return e
+            if norm_target in re.sub(r"[^a-zA-Z0-9]", "", entry_name).lower():
+                return e
+    except Exception:
+        pass
+
+    return None
+
+
 def enrich_decode_tree(
     tree: Any,
     msg_name: str = "",
     interface: str = "",
     protocol: str = "",
+    existing_explanation: str = "",
 ) -> Any:
     """Enrich decoded tree nodes with Vietnamese 3GPP explanations from dictionary."""
-    dict_entry = None
-    if msg_name:
-        try:
-            dict_entry = lookup(msg_name)
-        except Exception:
-            try:
-                dict_entry = lookup_event({"name": msg_name, "interface": interface, "proto": protocol})
-            except Exception:
-                pass
+    dict_entry = find_dictionary_entry(msg_name, interface, protocol)
 
-    msg_expl = dict_entry.get("giai_thich", "") if dict_entry else ""
+    msg_expl = ""
+    if dict_entry:
+        msg_expl = dict_entry.get("giai_thich", "")
+    if not msg_expl and existing_explanation:
+        msg_expl = existing_explanation
+
     ie_catalog = dict_entry.get("ie_bat_buoc", []) if dict_entry else []
 
     # Map IE catalog by name (lowercase)
@@ -163,11 +207,13 @@ class ProcedureClassifier:
         {
             "name": "Initial Registration",
             "start_msgs": {"RegistrationRequest", "Registration Request", "NGAP InitialUEMessage"},
-            "end_msgs": {"RegistrationComplete", "Registration Complete", "SecurityModeComplete"},
+            "end_msgs": {"RegistrationComplete", "Registration Complete"},
             "all_msgs": {
                 "RegistrationRequest", "Registration Request", "NGAP InitialUEMessage",
-                "AuthenticationRequest", "AuthenticationResponse",
-                "SecurityModeCommand", "SecurityModeComplete",
+                "AuthenticationRequest", "Authentication Request",
+                "AuthenticationResponse", "Authentication Response",
+                "SecurityModeCommand", "Security Mode Command",
+                "SecurityModeComplete", "Security Mode Complete",
                 "InitialContextSetupRequest", "InitialContextSetupResponse",
                 "RegistrationAccept", "Registration Accept",
                 "RegistrationComplete", "Registration Complete",
@@ -178,7 +224,7 @@ class ProcedureClassifier:
         {
             "name": "Xn-based Handover",
             "start_msgs": {"MeasurementReport (A3)", "MeasurementReport", "XnAP HandoverRequest", "HandoverRequest"},
-            "end_msgs": {"XnAP UEContextRelease", "UEContextRelease", "NGAP PathSwitchRequestAcknowledge", "PathSwitchRequestAcknowledge"},
+            "end_msgs": {"UEContextRelease", "XnAP UEContextRelease"},
             "all_msgs": {
                 "MeasurementReport", "MeasurementReport (A3)", "XnAP HandoverRequest", "HandoverRequest",
                 "XnAP HandoverRequestAcknowledge", "HandoverRequestAcknowledge",
@@ -240,7 +286,6 @@ class ProcedureClassifier:
         if not events:
             return []
 
-        # Sort events by seq or timestamp
         sorted_events = sorted(events, key=lambda e: (e.get("seq", 0), e.get("timestamp", 0)))
 
         # Group by UE if available
@@ -262,14 +307,48 @@ class ProcedureClassifier:
             for ev in ev_list:
                 name = str(ev.get("name", "")).strip()
 
-                # Check if this event initiates a new procedure
-                matching_def = self._match_start(name)
-                if matching_def is not None:
-                    # If we already had an in-progress procedure, close it
-                    if current_proc is not None:
+                if current_proc is not None and current_def is not None:
+                    # If already inside a procedure, check if event belongs to this procedure
+                    if self._is_member(name, current_def):
+                        current_proc.events.append(ev)
+                        current_proc.end_time = float(ev.get("timestamp", 0.0))
+
+                        # Check if this event terminates the procedure
+                        if self._is_end(name, current_def):
+                            current_proc.status = "SUCCESS"
+                            procedures.append(current_proc)
+                            current_proc = None
+                            current_def = None
+                        continue
+
+                    # If not a member, check if a DIFFERENT procedure is starting
+                    matching_def = self._match_start(name)
+                    if matching_def is not None and matching_def["name"] != current_def["name"]:
                         current_proc.end_time = current_proc.events[-1].get("timestamp", 0.0) if current_proc.events else 0.0
                         procedures.append(current_proc)
 
+                        proc_id = f"proc_{proc_counter}"
+                        proc_counter += 1
+                        current_proc = Procedure(
+                            id=proc_id,
+                            name=matching_def["name"],
+                            ue_id=ue_key if ue_key != "global" else None,
+                            status="IN_PROGRESS",
+                            start_time=float(ev.get("timestamp", 0.0)),
+                            end_time=float(ev.get("timestamp", 0.0)),
+                            events=[ev],
+                        )
+                        current_def = matching_def
+                        continue
+
+                    # Otherwise, include general calc / state transitions
+                    if ev.get("kind") in ("calc", "state"):
+                        current_proc.events.append(ev)
+                        continue
+
+                # No procedure active, check if starting one
+                matching_def = self._match_start(name)
+                if matching_def is not None:
                     proc_id = f"proc_{proc_counter}"
                     proc_counter += 1
                     current_proc = Procedure(
@@ -282,31 +361,18 @@ class ProcedureClassifier:
                         events=[ev],
                     )
                     current_def = matching_def
-                    continue
-
-                if current_proc is not None and current_def is not None:
-                    # Check if event belongs to the current procedure definition
-                    if self._is_member(name, current_def):
-                        current_proc.events.append(ev)
-                        current_proc.end_time = float(ev.get("timestamp", 0.0))
-
-                        # Check if this event terminates the procedure
-                        if self._is_end(name, current_def):
-                            current_proc.status = "SUCCESS"
-                            procedures.append(current_proc)
-                            current_proc = None
-                            current_def = None
-                    else:
-                        # Unrelated message while in procedure; append if generic RRC/calc
-                        if ev.get("kind") in ("calc", "state"):
-                            current_proc.events.append(ev)
+                    if self._is_end(name, current_def):
+                        current_proc.status = "SUCCESS"
+                        procedures.append(current_proc)
+                        current_proc = None
+                        current_def = None
 
             # Trailing in-progress procedure
             if current_proc is not None:
                 current_proc.end_time = current_proc.events[-1].get("timestamp", 0.0) if current_proc.events else 0.0
                 procedures.append(current_proc)
 
-        # If no defined procedure matched, wrap all events into a general procedure
+        # Fallback if no matching defined procedure
         if not procedures and sorted_events:
             procedures.append(
                 Procedure(
@@ -337,20 +403,20 @@ class ProcedureClassifier:
         norm = name.lower()
         for pdef in self.PROC_DEFINITIONS:
             for s in pdef["start_msgs"]:
-                if s.lower() in norm or norm in s.lower():
+                if s.lower() == norm or s.lower() in norm:
                     return pdef
         return None
 
     def _is_member(self, name: str, pdef: Dict[str, Any]) -> bool:
         norm = name.lower()
         for m in pdef["all_msgs"]:
-            if m.lower() in norm or norm in m.lower():
+            if m.lower() == norm or m.lower() in norm:
                 return True
         return False
 
     def _is_end(self, name: str, pdef: Dict[str, Any]) -> bool:
         norm = name.lower()
         for e in pdef["end_msgs"]:
-            if e.lower() in norm or norm in e.lower():
+            if e.lower() == norm or e.lower() in norm:
                 return True
         return False
