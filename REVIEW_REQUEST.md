@@ -1703,3 +1703,53 @@ Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển t
 - **7. Xong là khi nào:**
   - File `tests/test_t6_1a_rlf_reestablishment.py` đạt 4/4 passed.
   - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 418 passed).
+
+
+---
+
+### Thiết kế Kỹ thuật Task T6.1b: Từ chối Đăng ký với Các Mã Nguyên nhân Chuẩn 3GPP (Registration Reject Causes)
+
+- **1. Mục tiêu:**
+  - Mô phỏng các tình huống AMF gửi `Registration Reject` với các mã nguyên nhân chuẩn theo 3GPP TS 24.501 §5.5.1.2.5, §5.5.1.3.5, §8.2.9, và §9.11.3.24:
+    - Mã #3: `Illegal UE` (`ILLEGAL_UE`)
+    - Mã #7: `5GS services not allowed` (`SERVICES_NOT_ALLOWED`)
+    - Mã #11: `PLMN not allowed` (`PLMN_NOT_ALLOWED`)
+    - Mã #27: `N1 mode not allowed` (`N1_MODE_NOT_ALLOWED`)
+  - Đảm bảo FSM phía UE chuyển trạng thái chính xác:
+    - Mã #3: Chuyển về `5GMM-DEREGISTERED`, substate `NO-SUPI-OR-USIM`, USIM bị đánh dấu không hợp lệ (`usim.is_valid = False`).
+    - Mã #7: Chuyển về `5GMM-DEREGISTERED`, substate `NO-SUPI-OR-USIM`, USIM không được phép dùng cho dịch vụ 5GS (`fivegs_allowed = False`).
+    - Mã #11: Chuyển về `5GMM-DEREGISTERED`, substate `PLMN-SEARCH`, thêm PLMN hiện tại vào danh sách `forbidden_plmns`.
+    - Mã #27: Chuyển về `5GMM-DEREGISTERED`, vô hiệu hóa chế độ N1 (`n1_mode_disabled = True`).
+  - AMF hỗ trợ kiểm tra và phản hồi bản tin `Registration Reject` khi phát hiện điều kiện từ chối (danh sách đen, PLMN không được phép, dịch vụ không được phép, hoặc cấm chế độ N1).
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/nas/fgmm.py`:
+    - Định nghĩa hằng số chuẩn `CAUSE_ILLEGAL_UE = 3`, `CAUSE_5GS_SERVICES_NOT_ALLOWED = 7`, `CAUSE_PLMN_NOT_ALLOWED = 11`, `CAUSE_N1_MODE_NOT_ALLOWED = 27`.
+    - Cập nhật từ điển giải thích mã lỗi 5GMM Cause.
+  - `emu5g/ue/nas.py`:
+    - Bổ sung thuộc tính `substate`, `forbidden_plmns`, `fivegs_allowed`, `n1_mode_disabled`.
+    - Cập nhật xử lý `Registration Reject` (0x44) phân nhánh chi tiết theo từng mã lỗi chuẩn.
+  - `emu5g/amf/auth.py` & `emu5g/amf/amf.py`:
+    - Hỗ trợ phương thức `build_registration_reject(cause)` và gửi bản tin từ chối tới UE qua NGAP/NAS.
+  - `tests/test_t6_1b_registration_reject_causes.py`:
+    - 4 test cases kiểm thử độc lập cho từng mã nguyên nhân #3, #7, #11, #27.
+
+- **3. Cách code:**
+  - Sử dụng enum chuẩn 3GPP TS 24.501 §9.11.3.24.
+  - Xử lý FSM của UE cập nhật đúng cả `self.state` lẫn `self.substate` và `self.last_registration_reject_cause`.
+
+- **4. Bẫy bảo mật:**
+  - Bản tin `Registration Reject` được gửi dưới dạng Plain NAS (SecHdr = 0) hoặc Integrity Protected nếu ngữ cảnh an ninh đã được thiết lập (TS 24.501 §4.4.4.2). Phía UE phải chấp nhận bản tin Reject hợp lệ mà không bị treo tiến trình nếu chưa có an ninh.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Không được để UE tái thử liên tục nếu gặp mã nguyên nhân nghiêm trọng (#3, #7, #11). Phải dừng chu kỳ đăng ký và hủy timer $T_{3510}, T_{3512}$.
+
+- **6. Cách test:**
+  - Test 1: Gửi reject #3 $\implies$ UE về `5GMM-DEREGISTERED`, USIM invalid, không thử lại.
+  - Test 2: Gửi reject #7 $\implies$ UE về `5GMM-DEREGISTERED.NO-SUPI-OR-USIM`.
+  - Test 3: Gửi reject #11 $\implies$ UE về `5GMM-DEREGISTERED.PLMN-SEARCH`, PLMN thêm vào `forbidden_plmns`.
+  - Test 4: Gửi reject #27 $\implies$ UE về `5GMM-DEREGISTERED`, `n1_mode_disabled == True`.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t6_1b_registration_reject_causes.py` đạt 4/4 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 422 passed).
