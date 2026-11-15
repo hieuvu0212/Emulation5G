@@ -145,6 +145,23 @@ class AmfAuthController:
                 self._loop = asyncio.get_running_loop()
             except RuntimeError:
                 pass
+
+        # Check reject rules / default reject cause (Task T6.1b)
+        sim_reject_cause = None
+        if self.reject_cause is not None:
+            sim_reject_cause = self.reject_cause
+        elif self.reject_rules:
+            supi_cand = ctx.supi or suci_or_supi_override
+            if supi_cand and supi_cand in self.reject_rules:
+                sim_reject_cause = self.reject_rules[supi_cand]
+            elif f"{mcc}{mnc}" in self.reject_rules:
+                sim_reject_cause = self.reject_rules[f"{mcc}{mnc}"]
+
+        if sim_reject_cause is not None:
+            logger.warning(f"AMF: Rejecting registration for UE {ctx.amf_ue_ngap_id} with cause #{sim_reject_cause}")
+            await self.send_registration_reject(ctx, sim_reject_cause, send_nas_callback)
+            return False
+
         suci_str = suci_or_supi_override
         if not suci_str:
             if ctx.suci:
