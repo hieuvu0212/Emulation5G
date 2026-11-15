@@ -1,0 +1,488 @@
+"""Emu5G Simulation World Model and Spatial Manager (Task T9.1).
+
+Manages base stations (gNB, eNB), user equipment (UE), motion trajectories,
+RSRP calculation per 3GPP TR 38.901 UMa model, and positions synchronization
+with AirProcess.
+"""
+
+import math
+import os
+from pathlib import Path
+import threading
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+import yaml
+
+from emu5g.radio.channel import compute_rsrp, FC_GHZ_N41, P_TX_DBM_DEFAULT
+
+# Band to carrier frequency mapping in GHz
+BAND_FREQUENCIES: Dict[str, float] = {
+    "n78": 3.5,
+    "n41": 2.55,
+    "lte": 1.8,
+    "b3": 1.8,
+    "b1": 2.1,
+}
+
+# Defensive system boundaries per SPEC / TASKS
+COORD_MIN_M = -50000.0
+COORD_MAX_M = 50000.0
+TX_POWER_MIN_DBM = 0.0
+TX_POWER_MAX_DBM = 60.0
+MAX_CELLS = 50
+MAX_UES = 100
+
+
+def get_band_frequency(band: str) -> float:
+    """Return carrier frequency in GHz for given 3GPP band."""
+    norm = band.strip().lower()
+    return BAND_FREQUENCIES.get(norm, FC_GHZ_N41)
+
+
+def load_valid_supis(subscribers_file: Optional[Union[str, Path]] = None) -> List[str]:
+    """Load valid subscriber SUPIs from subscribers.yaml."""
+    if subscribers_file is None:
+        subscribers_file = Path(__file__).parent.parent.parent / "data" / "subscribers.yaml"
+    path = Path(subscribers_file)
+    if not path.exists():
+        # Fallback to standard 3GPP TS 35.208 test SUPIs
+        return [
+            "imsi-001010000000001",
+            "imsi-001010000000002",
+            "imsi-274012001002086",
+        ]
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        subs = data.get("subscribers", [])
+        return [str(s.get("supi")) for s in subs if s.get("supi")]
+    except Exception:
+        return [
+            "imsi-001010000000001",
+            "imsi-001010000000002",
+            "imsi-274012001002086",
+        ]
+
+
+class BaseStation:
+    """Represents a simulated 5G gNB or 4G eNB cell."""
+
+    def __init__(
+        self,
+        cell_id: str,
+        pci: int,
+        band: str = "n41",
+        pos: Tuple[float, float] = (0.0, 0.0),
+        tx_power_dbm: float = P_TX_DBM_DEFAULT,
+        cell_type: str = "gnb",
+    ):
+        self.id = str(cell_id)
+        self.pci = int(pci)
+        self.band = str(band).lower()
+        self.fc_ghz = get_band_frequency(self.band)
+        self.pos = (float(pos[0]), float(pos[1]))
+        self.tx_power_dbm = float(tx_power_dbm)
+        self.cell_type = str(cell_type).lower()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "pci": self.pci,
+            "band": self.band,
+            "fc_ghz": self.fc_ghz,
+            "pos": [self.pos[0], self.pos[1]],
+            "tx_power_dbm": self.tx_power_dbm,
+            "cell_type": self.cell_type,
+        }
+
+
+class UserEquipment:
+    """Represents a simulated UE in the simulation world."""
+
+    def __init__(
+        self,
+        ue_id: str,
+        supi: str,
+        pos: Tuple[float, float] = (0.0, 0.0),
+        velocity: Tuple[float, float] = (0.0, 0.0),
+        waypoints: Optional[List[Tuple[float, float]]] = None,
+    ):
+        self.id = str(ue_id)
+        self.supi = str(supi)
+        self.pos = (float(pos[0]), float(pos[1]))
+        self.velocity = (float(velocity[0]), float(velocity[1]))
+        self.waypoints: List[Tuple[float, float]] = [
+            (float(p[0]), float(p[1])) for p in (waypoints or [])
+        ]
+        self.state: str = "RRC_IDLE"
+        self.fgmm_state: str = "5GMM-DEREGISTERED"
+        self.serving_cell: Optional[int] = None
+        self.rsrp_dbm: float = -140.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "supi": self.supi,
+            "pos": [self.pos[0], self.pos[1]],
+            "velocity": [self.velocity[0], self.velocity[1]],
+            "waypoints": [[p[0], p[1]] for p in self.waypoints],
+            "state": self.state,
+            "fgmm_state": self.fgmm_state,
+            "serving_cell": self.serving_cell,
+            "rsrp_dbm": round(self.rsrp_dbm, 2),
+        }
+
+
+class SimulationWorld:
+    """Coordinates spatial positions, base stations, UEs and Air medium synchronization."""
+
+    def __init__(
+        self,
+        air_client: Optional[Any] = None,
+        on_ue_position_changed: Optional[Callable[[str, Tuple[float, float]], None]] = None,
+        subscribers_file: Optional[Union[str, Path]] = None,
+    ):
+        self.air_client = air_client
+        self.on_ue_position_changed = on_ue_position_changed
+        self.valid_supis = set(load_valid_supis(subscribers_file))
+
+        self.cells: Dict[str, BaseStation] = {}
+        self.ues: Dict[str, UserEquipment] = {}
+        self._lock = threading.Lock()
+
+        # Add default standard cell for initial convenience
+        self.add_cell({
+            "id": "gnb1",
+            "pci": 1,
+            "band": "n41",
+            "pos": [0.0, 0.0],
+            "tx_power_dbm": 46.0,
+            "cell_type": "gnb",
+        })
+
+    def _validate_coord(self, val: float, name: str) -> float:
+        if not math.isfinite(val):
+            raise ValueError(f"Coordinate {name} must be a finite number: {val}")
+        if not (COORD_MIN_M <= val <= COORD_MAX_M):
+            raise ValueError(
+                f"Coordinate {name} ({val} m) exceeds allowed range [{COORD_MIN_M}, {COORD_MAX_M}]"
+            )
+        return float(val)
+
+    def _validate_tx_power(self, val: float) -> float:
+        if not math.isfinite(val):
+            raise ValueError(f"Tx power must be a finite number: {val}")
+        if not (TX_POWER_MIN_DBM <= val <= TX_POWER_MAX_DBM):
+            raise ValueError(
+                f"Tx power ({val} dBm) exceeds allowed range [{TX_POWER_MIN_DBM}, {TX_POWER_MAX_DBM}]"
+            )
+        return float(val)
+
+    # -------------------------------------------------------------------------
+    # Base Station Management
+    # -------------------------------------------------------------------------
+
+    def add_cell(self, data: Dict[str, Any]) -> BaseStation:
+        with self._lock:
+            if len(self.cells) >= MAX_CELLS:
+                raise ValueError(f"Maximum base stations limit ({MAX_CELLS}) reached")
+
+            cell_id = str(data.get("id", f"cell_{len(self.cells)+1}"))
+            if cell_id in self.cells:
+                raise ValueError(f"Cell ID '{cell_id}' already exists")
+
+            pci = int(data.get("pci", 1))
+            if any(c.pci == pci for c in self.cells.values()):
+                raise ValueError(f"PCI {pci} is already in use by another cell")
+
+            band = str(data.get("band", "n41")).lower()
+            pos_raw = data.get("pos", [0.0, 0.0])
+            if not isinstance(pos_raw, (list, tuple)) or len(pos_raw) < 2:
+                raise ValueError("pos must be a list/tuple of [x, y] coordinates")
+            x = self._validate_coord(float(pos_raw[0]), "x")
+            y = self._validate_coord(float(pos_raw[1]), "y")
+
+            tx_power = self._validate_tx_power(float(data.get("tx_power_dbm", P_TX_DBM_DEFAULT)))
+            cell_type = str(data.get("cell_type", "gnb")).lower()
+
+            cell = BaseStation(
+                cell_id=cell_id,
+                pci=pci,
+                band=band,
+                pos=(x, y),
+                tx_power_dbm=tx_power,
+                cell_type=cell_type,
+            )
+            self.cells[cell_id] = cell
+
+            # Re-evaluate all UEs with new cell topology
+            for ue in self.ues.values():
+                self._update_ue_measurements_locked(ue)
+
+            return cell
+
+    def update_cell(self, cell_id: str, data: Dict[str, Any]) -> BaseStation:
+        with self._lock:
+            if cell_id not in self.cells:
+                raise KeyError(f"Cell '{cell_id}' not found")
+            cell = self.cells[cell_id]
+
+            if "pos" in data:
+                pos_raw = data["pos"]
+                if not isinstance(pos_raw, (list, tuple)) or len(pos_raw) < 2:
+                    raise ValueError("pos must be [x, y]")
+                cell.pos = (
+                    self._validate_coord(float(pos_raw[0]), "x"),
+                    self._validate_coord(float(pos_raw[1]), "y"),
+                )
+
+            if "tx_power_dbm" in data:
+                cell.tx_power_dbm = self._validate_tx_power(float(data["tx_power_dbm"]))
+
+            if "band" in data:
+                cell.band = str(data["band"]).lower()
+                cell.fc_ghz = get_band_frequency(cell.band)
+
+            if "pci" in data:
+                new_pci = int(data["pci"])
+                if any(c.pci == new_pci and c.id != cell_id for c in self.cells.values()):
+                    raise ValueError(f"PCI {new_pci} is already in use by another cell")
+                cell.pci = new_pci
+
+            for ue in self.ues.values():
+                self._update_ue_measurements_locked(ue)
+
+            return cell
+
+    def delete_cell(self, cell_id: str) -> None:
+        with self._lock:
+            if cell_id not in self.cells:
+                raise KeyError(f"Cell '{cell_id}' not found")
+            del self.cells[cell_id]
+            for ue in self.ues.values():
+                self._update_ue_measurements_locked(ue)
+
+    def get_cells(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [c.to_dict() for c in self.cells.values()]
+
+    # -------------------------------------------------------------------------
+    # UE Management
+    # -------------------------------------------------------------------------
+
+    def add_ue(self, data: Dict[str, Any]) -> UserEquipment:
+        with self._lock:
+            if len(self.ues) >= MAX_UES:
+                raise ValueError(f"Maximum UEs limit ({MAX_UES}) reached")
+
+            ue_id = str(data.get("id", f"ue_{len(self.ues)+1}"))
+            if ue_id in self.ues:
+                raise ValueError(f"UE ID '{ue_id}' already exists")
+
+            supi = str(data.get("supi", "")).strip()
+            if not supi:
+                raise ValueError("SUPI is required to add UE")
+            if supi not in self.valid_supis:
+                raise ValueError(f"SUPI '{supi}' is not present in subscriber database")
+
+            pos_raw = data.get("pos", [0.0, 0.0])
+            if not isinstance(pos_raw, (list, tuple)) or len(pos_raw) < 2:
+                raise ValueError("pos must be [x, y]")
+            x = self._validate_coord(float(pos_raw[0]), "x")
+            y = self._validate_coord(float(pos_raw[1]), "y")
+
+            vel_raw = data.get("velocity", [0.0, 0.0])
+            vx = float(vel_raw[0]) if len(vel_raw) > 0 else 0.0
+            vy = float(vel_raw[1]) if len(vel_raw) > 1 else 0.0
+
+            waypoints_raw = data.get("waypoints", [])
+            waypoints: List[Tuple[float, float]] = []
+            for wp in waypoints_raw:
+                if isinstance(wp, (list, tuple)) and len(wp) >= 2:
+                    waypoints.append((
+                        self._validate_coord(float(wp[0]), "wp_x"),
+                        self._validate_coord(float(wp[1]), "wp_y"),
+                    ))
+
+            ue = UserEquipment(
+                ue_id=ue_id,
+                supi=supi,
+                pos=(x, y),
+                velocity=(vx, vy),
+                waypoints=waypoints,
+            )
+            self._update_ue_measurements_locked(ue)
+            self.ues[ue_id] = ue
+
+        # Sync position with AirProcess
+        self._notify_position(ue_id, (x, y))
+        return ue
+
+    def update_ue_position(self, ue_id: str, x: float, y: float) -> UserEquipment:
+        val_x = self._validate_coord(float(x), "x")
+        val_y = self._validate_coord(float(y), "y")
+        with self._lock:
+            if ue_id not in self.ues:
+                raise KeyError(f"UE '{ue_id}' not found")
+            ue = self.ues[ue_id]
+            ue.pos = (val_x, val_y)
+            self._update_ue_measurements_locked(ue)
+
+        self._notify_position(ue_id, (val_x, val_y))
+        return ue
+
+    def update_ue_motion(
+        self,
+        ue_id: str,
+        velocity: Optional[Tuple[float, float]] = None,
+        waypoints: Optional[List[Tuple[float, float]]] = None,
+    ) -> UserEquipment:
+        with self._lock:
+            if ue_id not in self.ues:
+                raise KeyError(f"UE '{ue_id}' not found")
+            ue = self.ues[ue_id]
+            if velocity is not None:
+                ue.velocity = (float(velocity[0]), float(velocity[1]))
+            if waypoints is not None:
+                ue.waypoints = [
+                    (self._validate_coord(float(p[0]), "wp_x"), self._validate_coord(float(p[1]), "wp_y"))
+                    for p in waypoints
+                ]
+            return ue
+
+    def update_ue_state(
+        self,
+        ue_id: str,
+        state: Optional[str] = None,
+        fgmm_state: Optional[str] = None,
+        serving_cell: Optional[int] = None,
+    ) -> None:
+        with self._lock:
+            if ue_id in self.ues:
+                ue = self.ues[ue_id]
+                if state:
+                    ue.state = str(state)
+                if fgmm_state:
+                    ue.fgmm_state = str(fgmm_state)
+                if serving_cell is not None:
+                    ue.serving_cell = int(serving_cell)
+
+    def delete_ue(self, ue_id: str) -> None:
+        with self._lock:
+            if ue_id not in self.ues:
+                raise KeyError(f"UE '{ue_id}' not found")
+            del self.ues[ue_id]
+
+    def get_ues(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [u.to_dict() for u in self.ues.values()]
+
+    # -------------------------------------------------------------------------
+    # Measurements and Synchronization
+    # -------------------------------------------------------------------------
+
+    def _update_ue_measurements_locked(self, ue: UserEquipment) -> None:
+        """Calculate RSRP and determine best serving cell for UE based on TR 38.901."""
+        if not self.cells:
+            ue.rsrp_dbm = -140.0
+            ue.serving_cell = None
+            return
+
+        best_rsrp = -999.0
+        best_pci = None
+
+        for cell in self.cells.values():
+            dist = math.hypot(ue.pos[0] - cell.pos[0], ue.pos[1] - cell.pos[1])
+            # Minimum physical distance clamp to 10 m per UMa spec
+            dist_clamped = max(10.0, dist)
+            rsrp = compute_rsrp(
+                d2d_m=dist_clamped,
+                p_tx_dbm=cell.tx_power_dbm,
+                fc_ghz=cell.fc_ghz,
+            )
+            if rsrp > best_rsrp:
+                best_rsrp = rsrp
+                best_pci = cell.pci
+
+        ue.rsrp_dbm = best_rsrp
+        if ue.serving_cell is None or ue.state == "RRC_IDLE":
+            ue.serving_cell = best_pci
+
+    def _notify_position(self, ue_id: str, pos: Tuple[float, float]) -> None:
+        # 1. Notify AirProcess via AirClient if present
+        if self.air_client and hasattr(self.air_client, "update_position"):
+            try:
+                self.air_client.update_position(pos[0], pos[1])
+            except Exception as e:
+                pass
+
+        # 2. Invoke local callback if registered
+        if self.on_ue_position_changed:
+            try:
+                self.on_ue_position_changed(ue_id, pos)
+            except Exception:
+                pass
+
+    def compute_rsrp_grid(
+        self,
+        min_x: float = -500.0,
+        max_x: float = 500.0,
+        min_y: float = -500.0,
+        max_y: float = 500.0,
+        step_m: float = 50.0,
+    ) -> Dict[str, Any]:
+        """Compute RSRP matrix across 2D grid for client-side heatmap overlay."""
+        min_x = max(COORD_MIN_M, float(min_x))
+        max_x = min(COORD_MAX_M, float(max_x))
+        min_y = max(COORD_MIN_M, float(min_y))
+        max_y = min(COORD_MAX_M, float(max_y))
+        step_m = max(10.0, float(step_m))
+
+        with self._lock:
+            cells_copy = list(self.cells.values())
+
+        xs = []
+        x = min_x
+        while x <= max_x:
+            xs.append(x)
+            x += step_m
+
+        ys = []
+        y = min_y
+        while y <= max_y:
+            ys.append(y)
+            y += step_m
+
+        grid: List[List[float]] = []
+        for curr_y in ys:
+            row: List[float] = []
+            for curr_x in xs:
+                if not cells_copy:
+                    row.append(-140.0)
+                    continue
+                best_val = -999.0
+                for cell in cells_copy:
+                    d = max(10.0, math.hypot(curr_x - cell.pos[0], curr_y - cell.pos[1]))
+                    r = compute_rsrp(d2d_m=d, p_tx_dbm=cell.tx_power_dbm, fc_ghz=cell.fc_ghz)
+                    if r > best_val:
+                        best_val = r
+                row.append(round(best_val, 1))
+            grid.append(row)
+
+        return {
+            "min_x": min_x,
+            "max_x": max_x,
+            "min_y": min_y,
+            "max_y": max_y,
+            "step_m": step_m,
+            "xs": xs,
+            "ys": ys,
+            "grid": grid,
+        }
+
+    def get_state(self) -> Dict[str, Any]:
+        """Return serialized state of all entities in the simulation world."""
+        with self._lock:
+            return {
+                "cells": [c.to_dict() for c in self.cells.values()],
+                "ues": [u.to_dict() for u in self.ues.values()],
+            }

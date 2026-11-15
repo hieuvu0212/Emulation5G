@@ -22,13 +22,14 @@ from pathlib import Path
 import struct
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 import zlib
 
 import aiohttp
 from aiohttp import web
 
 from emu5g.dictionary.lookup import lookup, lookup_event
+from emu5g.web.world import SimulationWorld
 
 logger = logging.getLogger(__name__)
 
@@ -369,20 +370,16 @@ class StepController:
             self._pending_events = list(events)
             self._released_events.clear()
 
-    def step(self) -> None:
-        """Advance one signaling message step (PLAN §6.2).
-
-        Issues a GRANT to the gate_send / SimClockServer barrier for pending SEND_REQ,
-        or releases pending mock events until exactly one message with kind='msg' is released.
-        """
-        # 1. Coordinate with real SimClockServer if present (acts as gate_send GRANT)
+    def step(self, delta_ms: Optional[int] = None) -> None:
+        """Advance one signaling message step or advance virtual clock (PLAN §6.2)."""
         if self.simclock_server:
             try:
                 self.simclock_server.grant()
+                if delta_ms is not None and hasattr(self.simclock_server, "advance_by"):
+                    self.simclock_server.advance_by(delta_ms)
             except Exception as e:
-                logger.debug(f"SimClock grant called: {e}")
+                logger.debug(f"SimClock grant/step called: {e}")
 
-        # 2. Release from pending mock event queue (for standalone test fixtures)
         if self._pending_events:
             with self._lock:
                 released = []
@@ -405,6 +402,14 @@ class StepController:
             except Exception as e:
                 logger.debug(f"SimClock pause called: {e}")
 
+    def run(self) -> None:
+        """Resume continuous virtual clock execution."""
+        if self.simclock_server:
+            try:
+                self.simclock_server.resume()
+            except Exception as e:
+                logger.debug(f"SimClock resume called: {e}")
+
     def get_released_events(self) -> List[Dict[str, Any]]:
         with self._lock:
             return list(self._released_events)
@@ -424,6 +429,8 @@ class EmuWebApp:
         simclock_server: Optional[Any] = None,
         collector: Optional[Any] = None,
         mock_events: Optional[List[Dict[str, Any]]] = None,
+        air_client: Optional[Any] = None,
+        subscribers_file: Optional[Union[str, Path]] = None,
     ):
         # Security: Bind exclusively to loopback addresses
         if not is_loopback(host):
@@ -449,6 +456,12 @@ class EmuWebApp:
             on_event_released=self.add_event,
         )
 
+        self.world = SimulationWorld(
+            air_client=air_client,
+            on_ue_position_changed=self._on_ue_position_changed,
+            subscribers_file=subscribers_file,
+        )
+
         self.app = web.Application()
         self._setup_routes()
 
@@ -463,6 +476,19 @@ class EmuWebApp:
         self.app.router.add_get("/export/svg", self.handle_export_svg)
         self.app.router.add_get("/export/png", self.handle_export_png)
         self.app.router.add_get("/api/events", self.handle_api_events)
+        # Simulation World & Spatial APIs (Task T9.1)
+        self.app.router.add_get("/api/world", self.handle_api_world_get)
+        self.app.router.add_post("/api/world/cells", self.handle_api_cell_add)
+        self.app.router.add_put("/api/world/cells/{id}", self.handle_api_cell_update)
+        self.app.router.add_delete("/api/world/cells/{id}", self.handle_api_cell_delete)
+        self.app.router.add_post("/api/world/ues", self.handle_api_ue_add)
+        self.app.router.add_put("/api/world/ues/{id}/position", self.handle_api_ue_position)
+        self.app.router.add_put("/api/world/ues/{id}/motion", self.handle_api_ue_motion)
+        self.app.router.add_delete("/api/world/ues/{id}", self.handle_api_ue_delete)
+        self.app.router.add_post("/api/world/clock/run", self.handle_api_clock_run)
+        self.app.router.add_post("/api/world/clock/pause", self.handle_api_clock_pause)
+        self.app.router.add_post("/api/world/clock/step", self.handle_api_clock_step)
+        self.app.router.add_get("/api/world/rsrp_map", self.handle_api_rsrp_map)
         if STATIC_DIR.exists():
             self.app.router.add_static("/static", str(STATIC_DIR))
 
@@ -545,8 +571,10 @@ class EmuWebApp:
 
         allowed_origins = {
             f"http://{self.host}:{self.port}",
+            f"http://127.0.0.1:{self.port}",
+            f"http://localhost:{self.port}",
         }
-        if origin and origin not in allowed_origins:
+        if origin not in allowed_origins:
             logger.warning(f"Rejecting WS connection from unauthorized Origin: {origin}")
             raise web.HTTPForbidden(text="Forbidden: Origin not permitted")
 
@@ -562,6 +590,10 @@ class EmuWebApp:
         if events_snapshot:
             await ws.send_str(json.dumps({"type": "events", "events": events_snapshot}))
 
+        # Send current simulation world state
+        world_snapshot = self.world.get_state()
+        await ws.send_str(json.dumps({"type": "world", "world": world_snapshot}))
+
         try:
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
@@ -576,13 +608,23 @@ class EmuWebApp:
                         continue
 
                     action = data.get("action")
+                    loop = asyncio.get_running_loop()
                     if action == "step":
-                        # Execute step in background or thread pool without blocking WS loop
-                        loop = asyncio.get_running_loop()
-                        await loop.run_in_executor(None, self.step_controller.step)
+                        await loop.run_in_executor(None, self.step_controller.step, data.get("delta_ms"))
                     elif action == "pause":
-                        loop = asyncio.get_running_loop()
                         await loop.run_in_executor(None, self.step_controller.pause)
+                    elif action == "run":
+                        await loop.run_in_executor(None, self.step_controller.run)
+                    elif action == "update_ue_position":
+                        ue_id = data.get("ue_id")
+                        pos = data.get("pos")
+                        if ue_id and pos and len(pos) >= 2:
+                            await loop.run_in_executor(None, self.world.update_ue_position, ue_id, pos[0], pos[1])
+                    elif action == "set_ue_velocity":
+                        ue_id = data.get("ue_id")
+                        vel = data.get("velocity")
+                        if ue_id and vel and len(vel) >= 2:
+                            await loop.run_in_executor(None, self.world.update_ue_motion, ue_id, tuple(vel))
                     else:
                         logger.warning(f"Unknown WS action: {action!r}")
                 elif msg.type == aiohttp.WSMsgType.ERROR:
@@ -592,6 +634,183 @@ class EmuWebApp:
                 self._ws_clients.discard(ws)
 
         return ws
+
+
+    def _check_origin(self, request: web.Request) -> None:
+        """Validate Origin header against permitted loopback origins."""
+        origin = request.headers.get("Origin")
+        if not origin:
+            return
+        allowed_origins = {
+            f"http://{self.host}:{self.port}",
+            f"http://127.0.0.1:{self.port}",
+            f"http://localhost:{self.port}",
+        }
+        if origin not in allowed_origins:
+            logger.warning(f"Rejecting request from unauthorized Origin: {origin}")
+            raise web.HTTPForbidden(text="Forbidden: Origin not permitted")
+
+    def _on_ue_position_changed(self, ue_id: str, pos: Tuple[float, float]) -> None:
+        """Callback from SimulationWorld when UE position is updated."""
+        ue_dict = None
+        with self.world._lock:
+            if ue_id in self.world.ues:
+                ue_dict = self.world.ues[ue_id].to_dict()
+        if ue_dict:
+            self._broadcast_ws({"type": "ue_moved", "ue": ue_dict})
+
+    def _broadcast_ws(self, msg_dict: Dict[str, Any]) -> None:
+        """Broadcast JSON message to all active WebSocket clients."""
+        msg_json = json.dumps(msg_dict)
+        with self._ws_lock:
+            clients = list(self._ws_clients)
+        for ws in clients:
+            if not ws.closed and self._loop and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(self._safe_ws_send(ws, msg_json), self._loop)
+
+    async def handle_api_world_get(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        state = self.world.get_state()
+        return web.json_response(state)
+
+    async def handle_api_cell_add(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            cell = self.world.add_cell(data)
+            self._broadcast_ws({"type": "cell_added", "cell": cell.to_dict()})
+            return web.json_response(cell.to_dict(), status=201)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_cell_update(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        cell_id = request.match_info["id"]
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            cell = self.world.update_cell(cell_id, data)
+            self._broadcast_ws({"type": "cell_updated", "cell": cell.to_dict()})
+            return web.json_response(cell.to_dict(), status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_cell_delete(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        cell_id = request.match_info["id"]
+        try:
+            self.world.delete_cell(cell_id)
+            self._broadcast_ws({"type": "cell_deleted", "cell_id": cell_id})
+            return web.json_response({"status": "deleted"}, status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+
+    async def handle_api_ue_add(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            ue = self.world.add_ue(data)
+            self._broadcast_ws({"type": "ue_added", "ue": ue.to_dict()})
+            return web.json_response(ue.to_dict(), status=201)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_ue_position(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        ue_id = request.match_info["id"]
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            pos = data.get("pos")
+            if pos is not None and isinstance(pos, (list, tuple)) and len(pos) >= 2:
+                x, y = float(pos[0]), float(pos[1])
+            else:
+                x = float(data.get("x", 0.0))
+                y = float(data.get("y", 0.0))
+            ue = self.world.update_ue_position(ue_id, x, y)
+            return web.json_response(ue.to_dict(), status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except (ValueError, TypeError) as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_ue_motion(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        ue_id = request.match_info["id"]
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            vel = data.get("velocity")
+            wps = data.get("waypoints")
+            ue = self.world.update_ue_motion(ue_id, velocity=vel, waypoints=wps)
+            self._broadcast_ws({"type": "ue_motion_updated", "ue": ue.to_dict()})
+            return web.json_response(ue.to_dict(), status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_ue_delete(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        ue_id = request.match_info["id"]
+        try:
+            self.world.delete_ue(ue_id)
+            self._broadcast_ws({"type": "ue_deleted", "ue_id": ue_id})
+            return web.json_response({"status": "deleted"}, status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+
+    async def handle_api_clock_run(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        self.step_controller.run()
+        self._broadcast_ws({"type": "clock_status", "status": "running"})
+        return web.json_response({"status": "running"}, status=200)
+
+    async def handle_api_clock_pause(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        self.step_controller.pause()
+        self._broadcast_ws({"type": "clock_status", "status": "paused"})
+        return web.json_response({"status": "paused"}, status=200)
+
+    async def handle_api_clock_step(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        delta_ms = None
+        if request.can_read_body:
+            try:
+                body = await request.json()
+                delta_ms = body.get("delta_ms")
+            except Exception:
+                pass
+        self.step_controller.step(delta_ms=delta_ms)
+        self._broadcast_ws({"type": "clock_status", "status": "stepped"})
+        return web.json_response({"status": "stepped"}, status=200)
+
+    async def handle_api_rsrp_map(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        try:
+            min_x = float(request.query.get("min_x", -500.0))
+            max_x = float(request.query.get("max_x", 500.0))
+            min_y = float(request.query.get("min_y", -500.0))
+            max_y = float(request.query.get("max_y", 500.0))
+            step_m = float(request.query.get("step_m", 50.0))
+            grid = self.world.compute_rsrp_grid(min_x, max_x, min_y, max_y, step_m)
+            return web.json_response(grid, status=200)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
 
     def start(self) -> None:
         """Start web server in background thread."""
