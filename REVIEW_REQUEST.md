@@ -2050,4 +2050,69 @@ Saved results to D:\InternViettel\Emu5G\story6_acceptance_results.json
   - File `tests/test_t7_1_4g_init.py` đạt 3/3 passed.
   - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 438 passed).
 
+---
+
+### Thiết kế Kỹ thuật Task T7.2a: Quảng bá LTE (L0), Kết nối RRC (L1) và Xác thực EPS-AKA (L2a)
+
+- **1. Mục tiêu:**
+  - Triển khai toàn bộ ngăn xếp giao thức vô tuyến LTE và an ninh EPC theo chuẩn 3GPP TS 36.331, TS 36.413, TS 24.301, TS 33.401, TS 29.272:
+    1. **Tầng L0 (Quảng bá LTE):**
+       - eNB phát MIB (`BCCH-BCH-Message`), SIB1 (`BCCH-DL-SCH-Message` mang `cellSelectionInfo` với $Q_{rxlevmin} = -128\text{ dBm}$, TAC, PLMN `001/01`), SIB2, SIB3, SIB6 (UTRA neighbor), SIB7 (GERAN neighbor).
+       - UE giải mã và tính tiêu chuẩn chọn cell $S$-criterion ($S_{rxlev} = Q_{rxlevmeas} - Q_{rxlevmin} - Pcompensation > 0$).
+    2. **Tầng L1 (Kết nối RRC):**
+       - RACH Msg1 Preamble $\to$ Msg2 RAR cấp TC-RNTI.
+       - Msg3: `RRCConnectionRequest` (UL-CCCH) mang 40-bit randomValue và `establishmentCause = mo-Signalling`.
+       - Msg4: `RRCConnectionSetup` (DL-CCCH) cấp SRB1 configuration.
+       - `RRCConnectionSetupComplete` (UL-DCCH) mang `selectedPLMN-Identity = 1` và `dedicatedInfoNAS` chứa NAS `Attach Request`.
+    3. **Tầng L2a (Xác thực An ninh EPS-AKA):**
+       - UE gửi `Attach Request` lồng `PDN Connectivity Request` (TS 24.301 §5.5.1.2.2 & §6.5.1).
+       - eNB chuyển tiếp qua S1AP `InitialUEMessage` (Procedure Code 12, PPID 18) tới MME (`127.0.0.21`).
+       - MME gửi Diameter S6a `Authentication-Information-Request (AIR)` (Command-Code 318, AppID 16777251) tới HSS (`127.0.0.24`).
+       - HSS tính Milenage và hàm phái sinh KDF TS 33.401 Annex A.2: sinh vector gồm `RAND`, `AUTN`, `XRES`, `K_ASME` ($FC = 0x10$, $P0 = \text{PLMN ID}$, $P1 = SQN \oplus AK$). HSS phản hồi `Authentication-Information-Answer (AIA)`.
+       - MME gửi NAS EMM `Authentication Request` (RAND, AUTN, eKSI) qua S1AP `DownlinkNASTransport`.
+       - UE xác thực AUTN qua Milenage, tính RES, $K_{ASME}$, phản hồi `Authentication Response` (RES).
+       - MME kiểm tra RES == XRES, gửi EMM `Security Mode Command` (chọn thuật toán mã hóa EEA/EIA, eKSI, Replayed UE security capabilities, MAC-I).
+       - UE xác thực MAC-I, kích hoạt an ninh NAS EPS, gửi `Security Mode Complete`.
+       - Hỗ trợ đầy đủ các nhánh lỗi tiêu chuẩn: Identity Request/Response, Auth Failure (MAC failure cause 20, Synch failure cause 21 kèm AUTS), Auth Reject (cause 15), Security Mode Reject (cause 24).
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/epc/rrc.py` (tạo mới):
+    - Mã hóa/giải mã LTE RRC MIB, SIB1, SIB2, SIB3, SIB6, SIB7 bằng `pycrate_asn1dir.RRCLTE.EUTRA_RRC_Definitions`.
+    - Mã hóa/giải mã RRCConnectionRequest, RRCConnectionSetup, RRCConnectionSetupComplete.
+  - `emu5g/epc/s1ap.py` (tạo mới):
+    - Mã hóa/giải mã S1AP InitialUEMessage, DownlinkNASTransport, UplinkNASTransport bằng `pycrate_asn1dir.S1AP.S1AP_PDU_Descriptions`.
+  - `emu5g/epc/diameter.py` (tạo mới):
+    - Mã hóa/giải mã Diameter S6a AIR và AIA (Command-Code 318, Vendor-Specific-Application-Id 16777251, AVPs: User-Name, Visited-PLMN-Id, Authentication-Info, SIP-Auth-Data-Item-Type, etc.) bằng `pycrate_diameter.Diameter`.
+  - `emu5g/epc/nas.py` (tạo mới):
+    - Mã hóa/giải mã EPS NAS EMM/ESM (Attach Request, PDN Connectivity Request, Auth Request/Response/Failure/Reject, Security Mode Command/Complete/Reject, Identity Request/Response) bằng `pycrate_mobile.TS24301_EMM` và `TS24301_ESM`.
+    - Dẫn xuất khóa $K_{ASME}$ theo TS 33.401 Annex A.2 và khóa an ninh NAS $K_{NASenc}$, $K_{NASint}$ theo Annex A.7.
+  - `emu5g/epc/mme.py` & `emu5g/epc/hss.py` & `emu5g/epc/enb.py`:
+    - Tích hợp logic xử lý EPS-AKA và S1AP InitialUEMessage giữa eNB, MME và HSS.
+  - `tests/test_t7_2a_4g_auth.py`:
+    - Bộ 5 ca kiểm thử toàn diện xác thực L0 (quảng bá), L1 (RRC connection), L2a (EPS-AKA), các nhánh lỗi, và xuất file PCAPNG kiểm tra qua tshark.
+
+- **3. Cách code:**
+  - Tận dụng `pycrate` chuẩn hóa cho tất cả các bản tin: RRC LTE ASN.1 PER, S1AP ASN.1 PER, Diameter nhị phân, EPS NAS nhị phân.
+  - Mọi timer ảo điều khiển bằng `LocalClock` / `SimClock`, không dùng `time.sleep()`.
+
+- **4. Bẫy bảo mật:**
+  - Bảo vệ $K_{ASME}$: Không truyền $K_{ASME}$ qua giao diện vô tuyến Uu; $K_{ASME}$ chỉ được lưu tại MME và tính độc lập tại UE USIM/ME.
+  - Xác thực MAC-I của Security Mode Command trước khi kích hoạt bảo mật ciphering/integrity.
+
+- **5. Bẫy dữ liệu:**
+  - Bẫy ASN.1 PER Padding: Đóng gói S1AP phải đúng PPID 18 (S1AP).
+  - Bẫy KDF $K_{ASME}$: $P0$ là 3-byte PLMN ID (MCC/MNC dạng BCD 3GPP), $P1$ là $SQN \oplus AK$ (6 bytes).
+
+- **6. Cách test:**
+  - Test 1: Codec RRC LTE (MIB, SIB1..3, SIB6..7, RRC Setup / Complete) & tính $S$-criterion.
+  - Test 2: Codec S1AP (InitialUEMessage, DownlinkNASTransport, UplinkNASTransport) & Diameter S6a (AIR / AIA).
+  - Test 3: Kịch bản EPS-AKA thành công toàn trình (Attach Request lồng PDN Connectivity Request $\to$ AIR/AIA $\to$ Auth Req/Resp $\to$ NAS SMC/Complete).
+  - Test 4: Các nhánh lỗi EPS-AKA: Identity Req/Rsp, Auth Failure MAC/Synch (+AUTS), Auth Reject (#15), SMC Reject (#24).
+  - Test 5: Xuất trace PCAPNG và kiểm định qua tshark (0 malformed, 0 warning).
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t7_2a_4g_auth.py` đạt 5/5 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 443 passed).
+
+
 
