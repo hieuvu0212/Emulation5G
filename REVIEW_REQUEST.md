@@ -1810,3 +1810,59 @@ Story 9 đạt nghiệm thu **100% ĐẠT**. Hệ thống sẵn sàng chuyển t
 - **5. Xong là khi nào:**
   - File `tests/test_t6_2a_timers_retransmission.py` đạt 5/5 passed.
   - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 427 passed).
+
+---
+
+### Thiết kế Kỹ thuật Task T6.2b: Thủ tục Hủy Đăng ký Mạng (Deregistration Procedures)
+
+- **1. Mục tiêu:**
+  - Hoàn thiện trọn vẹn vòng đời kết nối mạng 5G qua 3 kịch bản hủy đăng ký chuẩn hóa theo 3GPP TS 24.501 §5.5.2 và TS 23.502 §4.2.2.3:
+    1. **Kịch bản 1: UE-initiated Switch-off (Tắt nguồn):**
+       - UE gửi `Deregistration Request (UE originating)` với cờ `switch_off = 1`.
+       - Không khởi động timer $T_{3521}$ (TS 24.501 §5.5.2.2.2).
+       - AMF giải phóng ngữ cảnh an ninh/phiên của UE ngay lập tức mà **không gửi** `Deregistration Accept` (TS 24.501 §5.5.2.2.3).
+       - UE chuyển trạng thái sang `5GMM-DEREGISTERED`.
+    2. **Kịch bản 2: UE-initiated Normal (Hủy chủ động):**
+       - UE gửi `Deregistration Request (UE originating)` với `switch_off = 0`.
+       - UE khởi động virtual timer $T_{3521}$ ($15\text{ s}$ theo TS 24.501 §10.2).
+       - AMF tiếp nhận, chuyển trạng thái UE sang `5GMM-DEREGISTERED`, phản hồi `Deregistration Accept (UE originating)`.
+       - UE nhận Accept, hủy $T_{3521}$, chuyển trạng thái sang `5GMM-DEREGISTERED`.
+    3. **Kịch bản 3: Network-initiated (Mạng yêu cầu):**
+       - AMF gửi `Deregistration Request (UE terminated)` tới UE mang mã nguyên nhân 5GMM (ví dụ #7 5GS services not allowed, #11 PLMN not allowed) và cờ `re_reg_required`.
+       - AMF khởi động virtual timer $T_{3522}$ ($6\text{ s}$ theo TS 24.501 §10.2).
+       - UE nhận bản tin, chuyển về `5GMM-DEREGISTERED`, xử lý cập nhật trạng thái USIM/Forbidden PLMN theo mã cause, và phản hồi `Deregistration Accept (UE terminated)`.
+       - AMF nhận Accept, hủy timer $T_{3522}$, giải phóng hoàn tất.
+
+- **2. Kiến trúc & Tệp Thay Đổi:**
+  - `emu5g/nas/fgmm.py`:
+    - Định nghĩa Message Types:
+      - 0x45: `DEREGISTRATION_REQUEST_UE_ORIGINATING`
+      - 0x46: `DEREGISTRATION_ACCEPT_UE_ORIGINATING`
+      - 0x47: `DEREGISTRATION_REQUEST_UE_TERMINATED`
+      - 0x48: `DEREGISTRATION_ACCEPT_UE_TERMINATED`
+    - Bộ hàm encode/decode cho 4 loại bản tin Deregistration theo TS 24.501 §8.2.11 - §8.2.14.
+  - `emu5g/ue/nas.py` & `emu5g/ue/rrc_conn.py`:
+    - Quản lý trạng thái deregistration, gửi UE-originating request (switch-off và normal).
+    - Quản lý timer $T_{3521}$ ($15\text{ s}$).
+    - Xử lý nhận `Deregistration Request (UE terminated)` và gửi `Deregistration Accept (UE terminated)`.
+  - `emu5g/amf/registration.py` & `emu5g/amf/n2.py`:
+    - Xử lý tiếp nhận UE-originating request (phân biệt switch-off vs normal).
+    - Hỗ trợ AMF chủ động gửi UE-terminated request và quản lý timer $T_{3522}$ ($6\text{ s}$).
+    - Xử lý tiếp nhận UE-terminated accept và hủy $T_{3522}$.
+  - `emu5g/web/inspector.py`:
+    - Cập nhật định nghĩa thủ tục (Procedure) cho các luồng Deregistration để UI inspector hiển thị đúng tên thủ tục.
+  - `tests/test_t6_2b_deregistration.py`:
+    - Bộ kiểm thử độc lập bao quát đầy đủ 3 kịch bản hủy đăng ký và hiển thị inspector.
+
+- **3. Cách code:**
+  - Tuyệt đối dùng virtual clock `LocalClock` / `SimClock`, không sử dụng `time.sleep()`.
+  - Giữ vững zero mock detection (`__name__ ==`), zero dead code.
+
+- **4. Bẫy bảo mật & Bẫy dữ liệu:**
+  - Bẫy bảo mật Switch-off: Tuyệt đối không gửi bản tin Accept khi switch-off=1 (chống rò rỉ thông tin định tuyến khi thiết bị đã ngắt kết nối).
+  - Bẫy bảo mật NAS: Khi an ninh NAS đã kích hoạt, các bản tin Deregistration Request/Accept phải được mã hóa và bảo vệ toàn vẹn bằng NAS Security Context.
+  - Bẫy dữ liệu IE: Định dạng IE De-registration type và 5GS mobile identity phải chuẩn hóa theo TS 24.501 §9.11.3.
+
+- **5. Xong là khi nào:**
+  - File `tests/test_t6_2b_deregistration.py` đạt 4/4 passed.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 431 passed).
