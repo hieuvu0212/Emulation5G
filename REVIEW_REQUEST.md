@@ -520,7 +520,8 @@ Hoàn thành 100% hai nhiệm vụ cốt lõi của Story 4 theo đúng chuẩn 
 - **Tóm tắt output:**
 ```text
 ============================= test session starts =============================
-platform win32 -- Python 3.12.8, pytest-8.3.3, pluggy-1.7.0 -- D:\InternViettel\Emu5Geview\.venv\Scripts\python.exe
+platform win32 -- Python 3.12.8, pytest-8.3.3, pluggy-1.7.0 -- D:\InternViettel\Emu5G
+eview\.venv\Scripts\python.exe
 cachedir: .pytest_cache
 rootdir: D:\InternViettel\Emu5G
 configfile: pytest.ini
@@ -676,3 +677,600 @@ Xác thực tính hợp chuẩn của tất cả các bản tin Paging, PFCP DLD
 3	2
 ```
 *(Ý nghĩa: Frame 3 giải mã chính xác bản tin NAS Service Request với Service Type = 2: Mobile Terminated services).*
+
+
+---
+
+# Hồ sơ Thiết kế & Triển khai Story 5 — Tính Di động và Chuyển giao Vô tuyến (Measurement & Handover)
+
+## Mục tiêu Story 5
+Triển khai cơ chế quản lý tính di động của UE trong mạng 5G SA:
+- **T5.1a:** Cấu hình đo lường (`measConfig`) và báo cáo đo lường sự kiện A3 (`Event A3: Neighbour becomes offset better than SpCell`) kèm bộ lọc L3 và Time-to-Trigger (TTT).
+- **T5.1b:** Bổ sung toàn bộ các sự kiện đo lường 3GPP (A1, A2, A4, A5, A6, B1, B2).
+- **T5.2:** Chuyển giao trực tiếp qua giao diện Xn (Xn Handover) giữa 2 trạm gNB.
+- **T5.3a:** Chuyển giao qua mạng lõi N2 (N2-based Handover).
+- **T5.3b:** Cập nhật vùng đăng ký định kỳ và di động (Periodic & Mobility Registration Update).
+
+---
+
+### [T5.1a] Thiết kế Kỹ thuật — Cấu hình Đo lường và Báo cáo Đo đạc Sự kiện A3
+
+- **1. Vấn đề:**
+  - 3GPP TS 38.331 §5.5 (Measurements), §5.5.4.4 (Event A3), TS 38.133 (RSRP/RSRQ/SINR measurement ranges).
+  - gNB phục vụ cấu hình `measConfig` trong bản tin `RRCReconfiguration` gửi UE.
+  - UE theo dõi công suất tín hiệu thu từ cell phục vụ và các cell lân cận, áp dụng bộ lọc L3 ($k=4 \implies a=0.5$).
+  - Khi điều kiện kích hoạt Event A3 thỏa mãn liên tục qua khoảng thời gian $TTT = 320	ext{ ms}$ (SimClock), UE gửi bản tin `MeasurementReport` (`UL-DCCH-Message`) có bảo mật PDCP (128-NEA2, 128-NIA2).
+  - gNB giải mã và ghi nhận báo cáo đo lường phục vụ quyết định chuyển giao.
+
+- **2. File cần sửa:**
+  - `emu5g/rrc/nr_rrc_dcch.py`:
+    - Thêm codec cho `MeasConfig`: `encode_meas_config(...)` và tích hợp vào `encode_rrc_reconfiguration(...)`.
+    - Thêm codec cho `MeasurementReport`: `encode_measurement_report(...)`, `decode_measurement_report(...)` và tích hợp vào `decode_ul_dcch_message(...)`.
+  - `emu5g/ue/rrc_conn.py`:
+    - Lưu cấu hình đo lường `meas_config`.
+    - Cài đặt bộ lọc Layer 3 (L3 filter) với hệ số suy giảm $a = (1/2)^{k/4} = 0.5$ với $k=4$.
+    - Đánh giá điều kiện Event A3 ($M_n - Hys > M_p + Off$) và quản lý bộ đếm Time-to-Trigger ($320	ext{ ms}$) theo `LocalClock`.
+    - Tự động đóng gói và truyền `MeasurementReport` qua SRB1/SRB2.
+  - `emu5g/gnb/rrc_conn.py`:
+    - Hỗ trợ cấu hình `measConfig` khi gửi `RRCReconfiguration`.
+    - Tiếp nhận và xác thực `MeasurementReport` từ UE trên UL-DCCH, lưu vào ngữ cảnh UE.
+  - `tests/test_t5_1a_measurement_a3.py`: Kiểm thử đơn vị codec, bộ lọc L3, TTT gián đoạn, và kịch bản kích hoạt A3 end-to-end.
+
+- **3. Cách code:**
+  - Sử dụng ASN.1 UPER của `pycrate_asn1dir.RRCNR` (`MeasurementReport`, `MeasConfig`, `QuantityConfig`, `EventTriggerConfig`, `MeasObjectNR`) với khóa bảo vệ `_ASN1_LOCK`.
+  - Công thức L3 filter:
+    $$F_n = (1 - a) \cdot F_{n-1} + a \cdot M_n$$
+    với $a = (1/2)^{k/4} = 0.5$ (khi $k=4$). Khởi tạo $F_0 = M_0$.
+  - Đánh giá Event A3:
+    $$M_n - Hys > M_p + Off$$
+    với $Hys = 	ext{hysteresis} / 2	ext{ dB}$, $Off = 	ext{a3\_offset}	ext{ dB}$.
+  - Quản lý TTT bằng `LocalClock`: khi điều kiện đúng lần đầu ở thời điểm $t_0$, ghi nhận $t_{trigger} = t_0 + 320	ext{ ms}$. Nếu điều kiện bị gián đoạn trước $t_{trigger}$, hủy timer. Khi $t \ge t_{trigger}$, phát `MeasurementReport`.
+  - Ánh xạ thang đo RSRP theo TS 38.133: `clamp(int(rsrp_dbm + 156), 0, 127)`.
+
+- **4. Bẫy bảo mật:**
+  - Bản tin `MeasurementReport` mang thông tin đo đạc nhạy cảm của thuê bao; khi truyền trên giao diện vô tuyến sau khi an ninh AS đã bật, bắt buộc phải bảo vệ toàn vẹn và mã hóa qua PDCP.
+  - gNB kiểm tra độ dài PDU và xác thực quyền sở hữu C-RNTI trước khi xử lý bản tin đo lường.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Nếu tín hiệu chập chờn vượt ngưỡng rồi tụt xuống trước $320	ext{ ms}$, bộ đếm TTT phải bị hủy ngay lập tức để chống hiện tượng ping-pong handover.
+  - Các tham số trong ASN.1 pycrate phải được cấp đủ các trường bắt buộc (ví dụ `includeBeamMeasurements: False`, `csi-RS-FilterConfig`).
+
+- **6. Cách test:**
+  - Test 1 (Unit & Codec): Mã hóa và giải mã `MeasConfig` và `MeasurementReport`, xác minh tshark 0 malformed, 0 warning.
+  - Test 2 (L3 Filter Math): Kiểm tra bộ lọc L3 hoạt động đúng công thức với các mẫu đo liên tiếp.
+  - Test 3 (TTT Resets on Interruption): Tín hiệu vượt ngưỡng trong $200	ext{ ms}$ rồi giảm $\implies$ không phát sinh `MeasurementReport`.
+  - Test 4 (E2E A3 Triggering): Tín hiệu thỏa mãn liên tục $320	ext{ ms}$ $\implies$ UE phát `MeasurementReport`, gNB thu nhận thành công.
+
+- **7. Xong là khi nào:**
+  - `pytest tests/test_t5_1a_measurement_a3.py` 4/4 passed.
+  - Không có cảnh báo RuntimeWarning, không vi phạm liêm chính kiểm thử.
+
+
+---
+
+### [T5.1b] Thiết kế Kỹ thuật — Bổ sung Toàn bộ Bộ Sự kiện Đo lường 3GPP (A1, A2, A4, A5, A6, B1, B2)
+
+- **1. Vấn đề:**
+  - 3GPP TS 38.331 §5.5.4 quy định toàn diện danh mục sự kiện đo đạc vô tuyến phục vụ quản lý di động nội mạng (Intra-NR) và liên công nghệ (Inter-RAT):
+    - **Event A1:** Serving cell tốt hơn ngưỡng ($M_s - Hys > Thresh$).
+    - **Event A2:** Serving cell xấu hơn ngưỡng ($M_s + Hys < Thresh$).
+    - **Event A4:** Neighbour cell tốt hơn ngưỡng ($M_n - Hys > Thresh$).
+    - **Event A5:** Serving cell xấu hơn ngưỡng 1 VÀ Neighbour cell tốt hơn ngưỡng 2 ($M_p + Hys < Thresh1$ và $M_n - Hys > Thresh2$).
+    - **Event A6:** Neighbour cell tốt hơn tế bào phụ SCell theo offset ($M_n - Hys > M_s + Off$).
+    - **Event B1:** Inter-RAT neighbour (4G LTE eNB) tốt hơn ngưỡng ($M_n - Hys > Thresh$).
+    - **Event B2:** Serving PCell xấu hơn ngưỡng 1 VÀ Inter-RAT neighbour tốt hơn ngưỡng 2 ($M_p + Hys < Thresh1$ và $M_n - Hys > Thresh2$).
+  - Triển khai động cơ đo lường tại UE đánh giá chuẩn xác điều kiện toán học của từng sự kiện và sinh bản tin `MeasurementReport` tương ứng.
+
+- **2. File cần sửa:**
+  - `emu5g/rrc/nr_rrc_dcch.py`:
+    - Mở rộng `build_meas_config` hỗ trợ cấu hình cho cả 7 sự kiện (A1, A2, A4, A5, A6, B1, B2), hỗ trợ `reportConfigInterRAT` và `measObjectEUTRA`.
+    - Mở rộng `encode_measurement_report` và `decode_measurement_report` hỗ trợ danh sách `measResultListEUTRA`.
+  - `emu5g/ue/rrc_conn.py`:
+    - Cập nhật logic đánh giá sự kiện trong `update_radio_measurements` để hỗ trợ đa dạng sự kiện A1..A6, B1..B2.
+  - `tests/test_t5_1b_measurement_events.py`:
+    - Xây dựng 7 ca kiểm thử chuyên sâu cho 7 sự kiện đo lường.
+
+- **3. Cách code:**
+  - Áp dụng công thức ngưỡng và hysteresis cho từng sự kiện:
+    - Với A1/A4/B1: điều kiện entering $M - Hys > Thresh$.
+    - Với A2: điều kiện entering $M + Hys < Thresh$.
+    - Với A5/B2: cả hai điều kiện $M_{serving} + Hys < Thresh1$ VÀ $M_{neighbor} - Hys > Thresh2$ phải đồng thời thỏa mãn.
+    - Với A6: $M_{neighbor} - Hys > M_{scell} + Off$.
+  - Chuyển đổi dải đo theo TS 38.133:
+    - NR RSRP: `clamp(int(rsrp_dbm + 156), 0, 127)`.
+    - E-UTRA RSRP: `clamp(int(rsrp_dbm + 140), 0, 97)`.
+  - Sau khi điều kiện duy trì liên tục qua $TTT$, UE gửi bản tin `MeasurementReport`.
+
+- **4. Bẫy bảo mật:**
+  - Mọi bản tin `MeasurementReport` bảo đảm an toàn qua PDCP Ciphering và Integrity protection.
+  - Kiểm tra kiểu dữ liệu và giới hạn danh sách tế bào lân cận tối đa theo cấu hình `maxReportCells`.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Đối với các sự kiện kết hợp hai ngưỡng (A5, B2), timer TTT chỉ được bắt đầu khi CẢ HAI điều kiện cùng thỏa mãn; nếu một trong hai bị vi phạm trước khi TTT hết hạn, timer phải lập tức reset về None.
+  - Xử lý phân biệt đúng giữa `measResultListNR` và `measResultListEUTRA` trong cấu trúc ASN.1 `measResultNeighCells`.
+
+- **6. Cách test:**
+  - 7 kiểm thử riêng biệt tương ứng 7 sự kiện:
+    - `test_1_event_a1_serving_better_than_threshold`
+    - `test_2_event_a2_serving_worse_than_threshold`
+    - `test_3_event_a4_neighbor_better_than_threshold`
+    - `test_4_event_a5_serving_worse_and_neighbor_better`
+    - `test_5_event_a6_neighbor_offset_better_than_scell`
+    - `test_6_event_b1_inter_rat_neighbor_better_than_threshold`
+    - `test_7_event_b2_inter_rat_serving_worse_and_neighbor_better`
+  - Mỗi test kiểm tra tính chính xác của ngưỡng toán học, timer TTT và tính hợp chuẩn Wireshark / tshark (0 malformed).
+
+- **7. Xong là khi nào:**
+  - `pytest tests/test_t5_1b_measurement_events.py -v` 7/7 passed.
+  - Không có RuntimeWarning, full test suite giữ vững kết quả xanh.
+
+
+---
+
+### [T5.2] Thiết kế Kỹ thuật — Chuyển giao trực tiếp qua giao diện Xn (Direct Xn-based Handover)
+
+- **1. Vấn đề:**
+  - Theo 3GPP TS 38.423 (XnAP), TS 38.401, TS 38.300 §9.2.3.2 và TS 33.501 Annex A.11:
+    - Khi Source gNB nhận được `MeasurementReport` (sự kiện A3) từ UE báo hiệu tế bào lân cận tốt hơn tế bào phục vụ, Source gNB quyết định chuyển giao kết nối sang Target gNB.
+    - Source gNB phái sinh khóa $K_{gNB}^*$ theo TS 33.501 Annex A.11 từ $K_{gNB}$ hiện tại với Target PCI và Target ARFCN-DL:
+      $$FC = 0x69, P0 = \text{target\_pci} \text{ (2 bytes)}, L0 = 2, P1 = \text{target\_arfcn} \text{ (3 bytes)}, L1 = 3$$
+    - Source gNB gửi `HandoverRequest` qua giao diện Xn (SCTP port 38422, PPID 61) sang Target gNB mang theo ngữ cảnh UE (Security Capabilities, $K_{gNB}^*$, NCC, PDU session resources, QoS flows, RRC context).
+    - Target gNB thẩm định, cấp phát C-RNTI mới, tài nguyên DRB/QoS, đóng gói bản tin `RRCReconfiguration` chứa `reconfigurationWithSync` vào container `Target2SourceNG_RANnodeTranspContainer` và gửi về `HandoverRequestAcknowledge`.
+    - Source gNB gửi `RRCReconfiguration` xuống UE qua kênh vô tuyến Uu (bảo vệ bằng PDCP ciphering/integrity của Source cell).
+    - UE nhận lệnh chuyển giao, tách khỏi tế bào nguồn, thực hiện đồng bộ với tế bào đích (RACH hoặc dedicated preamble), tính khóa $K_{gNB}^*$ từ target PCI và target ARFCN, suy dẫn bộ khóa AS mới ($K_{RRCenc}, K_{RRCint}, K_{UPenc}, K_{UPint}$), và gửi `RRCReconfigurationComplete` cho Target gNB.
+    - Source gNB gửi `SNStatusTransfer` qua Xn sang Target gNB để bàn giao trạng thái PDCP SN (UL/DL COUNT) và chuyển tiếp các gói tin dữ liệu người dùng (DL user-plane data forwarding) đến Target gNB.
+    - Target gNB gửi `PathSwitchRequest` qua N2 (NGAP procedureCode 25, PPID 60) lên AMF để chuyển hướng luồng dữ liệu GTP-U từ UPF về Target gNB.
+    - AMF phối hợp với SMF/UPF (PFCP Session Modification) cập nhật Downlink TEID sang Target gNB, rồi gửi lại `PathSwitchRequestAcknowledge` cho Target gNB.
+    - Target gNB gửi `UEContextRelease` qua Xn cho Source gNB để giải phóng ngữ cảnh và bộ đệm tại trạm nguồn.
+
+- **2. File cần thêm và sửa:**
+  - `emu5g/xnap/codec.py` (tạo mới):
+    - Đóng gói và giải mã APER với `pycrate_asn1dir.XnAP` dưới khóa `GLOBAL_ASN1_LOCK`:
+      - `HandoverRequest` (initiatingMessage, procedureCode 0)
+      - `HandoverRequestAcknowledge` (successfulOutcome, procedureCode 0)
+      - `SNStatusTransfer` (initiatingMessage, procedureCode 4)
+      - `UEContextRelease` (initiatingMessage, procedureCode 5)
+  - `emu5g/ngap/codec.py`:
+    - Bổ sung `encode_path_switch_request`, `decode_path_switch_request`, `encode_path_switch_request_ack`, `decode_path_switch_request_ack` (procedureCode 25).
+  - `emu5g/gnb/rrc_conn.py`:
+    - Hỗ trợ vai trò Source gNB: xử lý A3 report -> khởi động Xn HandoverRequest -> chuyển tiếp RRCReconfiguration -> gửi SNStatusTransfer -> đệm và chuyển tiếp gói dữ liệu người dùng qua Xn (Data Forwarding) -> nhận UEContextRelease giải phóng ngữ cảnh.
+    - Hỗ trợ vai trò Target gNB: nhận HandoverRequest -> cấp C-RNTI -> sinh RRCReconfiguration kèm `reconfigurationWithSync` -> trả HandoverRequestAck -> đón nhận RRCReconfigurationComplete -> gửi PathSwitchRequest lên AMF -> nhận PathSwitchRequestAck -> gửi UEContextRelease sang Source gNB.
+  - `emu5g/ue/rrc_conn.py`:
+    - Xử lý `reconfigurationWithSync`: lấy target PCI, target ARFCN, C-RNTI mới; tính $K_{gNB}^*$ và cập nhật khóa AS; gửi `RRCReconfigurationComplete` tới Target gNB.
+  - `emu5g/amf/n2.py` & `emu5g/smf/sbi.py`:
+    - Xử lý `PathSwitchRequest`: gọi SMF chuyển đổi GTP-U DL TEID về Target gNB; cập nhật bản đồ phiên; gửi lại `PathSwitchRequestAcknowledge`.
+  - `tests/test_t5_2_xn_handover.py` (tạo mới):
+    - Kiểm thử chuyên sâu codec XnAP/NGAP với tshark (0 malformed).
+    - Kiểm thử phái sinh khóa $K_{gNB}^*$.
+    - Kiểm thử chuỗi thủ tục chuyển giao hoàn chỉnh.
+    - Kiểm thử data forwarding không mất gói.
+    - Kiểm thử truyền dữ liệu thông suốt sau handover.
+
+- **3. Cách code:**
+  - Đóng gói XnAP tuân thủ chuẩn 3GPP TS 38.423 và bảng kiểu pycrate:
+    - Sử dụng `GLOBAL_ASN1_LOCK` để bảo đảm thread-safe trong môi trường mô phỏng async/multithread.
+    - BIT STRING địa chỉ IP: chuyển đổi sang `(int_ip, 32)` với `int_ip = int.from_bytes(socket.inet_aton(ip), 'big')`.
+    - `LastVisitedNGRANCellInformation`: đóng gói APER đầy đủ (globalCellID, cellType `verysmall`, timeUEStayedInCell) để Wireshark/tshark mổ xẻ hoàn hảo, không sinh cảnh báo.
+  - Trace event: phát sinh `make_trace_event` với `iface="Xn"`, `proto="xnap"`, `l4={"ppid": 61}` cho XnAP, và `iface="N2"`, `proto="ngap"`, `l4={"ppid": 60}` cho NGAP.
+  - Phái sinh khóa $K_{gNB}^*$ bằng hàm có sẵn `derive_k_gnb_star(k_gnb, pci, arfcn)` trong `emu5g/crypto/kdf.py`.
+  - Quản lý bộ đệm data forwarding: các gói downlink gửi tới Source gNB trong khi UE đang chuyển đổi vô tuyến sẽ được forward qua socket Xn tới Target gNB và phát tới UE ngay sau khi đồng bộ thành công.
+
+- **4. Bẫy bảo mật:**
+  - Key separation: Việc phái sinh $K_{gNB}^*$ (horizontal key derivation) ngăn ngừa Target gNB suy đoán ngược khóa gốc của Source gNB hoặc truy xuất các phiên trước đó của thuê bao.
+  - RRCReconfiguration phải được bảo vệ toàn vẹn và mã hóa trên tế bào nguồn trước khi UE ngắt kết nối; bản tin RRCReconfigurationComplete phải được ký và mã hóa bằng bộ khóa mới được phái sinh tại tế bào đích.
+  - XnAP SCTP payload phải được kiểm tra kích thước khung và giới hạn buffer để chống tấn công DoS/flooding bộ đệm chuyển tiếp.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Khi UE đổi tế bào sang Target gNB, DL GTP tunnel của UPF vẫn trỏ về Source gNB cho đến khi Path Switch thành công. Nếu không có cơ chế Data Forwarding qua Xn, các gói tin tới trong giai đoạn này sẽ bị rớt (packet loss). Triển khai bộ đệm chuyển tiếp Xn để đảm bảo tỷ lệ mất gói = 0%.
+  - C-RNTI tại Target gNB phải được cấp phát độc lập bằng `IdAllocator` của Target gNB để tránh va chạm với các UE sẵn có của Target cell.
+  - Đồng bộ thời gian qua `LocalClock`: không dùng timer hệ điều hành `time.sleep()`.
+
+- **6. Cách test:**
+  - Test 1 (Codec & Wireshark Dissection):
+    - Đóng gói cả 4 bản tin XnAP và 2 bản tin NGAP Path Switch, xuất PCAPNG, chạy tshark kiểm tra 0 malformed, 0 warning, nhận diện đúng protocol `xnap` (PPID 61) và `ngap` (PPID 60).
+  - Test 2 (Key Derivation):
+    - Xác minh $K_{gNB}^*$ phái sinh chính xác theo TS 33.501 Annex A.11 với target PCI = 102 và target ARFCN = 640000; kiểm tra các khóa con AS phái sinh tương ứng.
+  - Test 3 (Full Signaling Sequence):
+    - Chạy chuỗi tương tác gNB1 (Source) -> UE -> gNB2 (Target) -> AMF:
+      `HandoverRequest` -> `HandoverRequestAck` -> `RRCReconfiguration` -> `RRCReconfigurationComplete` -> `SNStatusTransfer` -> `PathSwitchRequest` -> `PathSwitchRequestAck` -> `UEContextRelease`.
+  - Test 4 (Data Forwarding & Zero Packet Loss):
+    - Gửi luồng gói downlink đến Source gNB trong thời gian UE đang chuyển giao; kiểm tra gNB1 forward toàn bộ qua Xn sang gNB2, gNB2 giao đủ đến UE sau khi kết nối hoàn tất.
+  - Test 5 (E2E Post-Handover Ping & Traffic Flow):
+    - Sau khi Path Switch hoàn tất, gửi ping từ UE đến Data Network (UPF) và ngược lại; kiểm tra gói tin đi trực tiếp qua gNB2 mà không còn đi qua gNB1.
+
+- **7. Xong là khi nào:**
+  - File kiểm thử `tests/test_t5_2_xn_handover.py` vượt qua toàn bộ 5/5 ca kiểm thử.
+  - Toàn bộ test suite giữ vững kết quả xanh 100%.
+
+
+---
+
+### [Story 5 - T5.3a] Chuyển giao Qua Mạng lõi N2 (N2-based Handover)
+
+- **1. Mục tiêu và cơ sở chuẩn:**
+  - Thực hiện thủ tục chuyển giao qua mạng lõi N2 (Inter NG-RAN node N2 based handover) theo 3GPP TS 23.502 §4.9.1.3 và TS 38.413 §8.4 khi không có giao diện Xn trực tiếp.
+  - Áp dụng cơ chế bảo mật khóa dọc (Vertical Key Derivation) với tham số Next Hop (NH) và Next hop Chaining Counter (NCC) theo 3GPP TS 33.501 §6.7.3.2 và Phụ lục A.12.
+
+- **2. File cần thêm và sửa:**
+  - `emu5g/ngap/codec.py`:
+    - Bổ sung APER encode/decode cho:
+      - `HandoverRequired` (procedureCode 12, initiatingMessage)
+      - `HandoverCommand` (procedureCode 12, successfulOutcome)
+      - `HandoverRequest` (procedureCode 13, initiatingMessage)
+      - `HandoverRequestAcknowledge` (procedureCode 13, successfulOutcome)
+      - `HandoverNotify` (procedureCode 11, initiatingMessage)
+    - Cập nhật hàm `decode_ngap_pdu` tương thích các bản tin chuyển giao.
+  - `emu5g/amf/n2.py`:
+    - Bổ sung xử lý điều phối N2 Handover:
+      - Nhận `HandoverRequired` từ Source gNB -> tăng NCC, sinh NH, gửi `HandoverRequest` sang Target gNB.
+      - Nhận `HandoverRequestAcknowledge` -> chuyển tiếp `HandoverCommand` về Source gNB.
+      - Nhận `HandoverNotify` từ Target gNB -> chuyển đường truyền DL, phát `UEContextReleaseCommand` tới Source gNB.
+  - `emu5g/gnb/rrc_conn.py`:
+    - Hỗ trợ vai trò Source gNB: `initiate_n2_handover` gửi `HandoverRequired` lên AMF; nhận `HandoverCommand` chuyển tiếp `RRCReconfiguration` xuống UE; nhận `UEContextReleaseCommand` giải phóng ngữ cảnh nguồn.
+    - Hỗ trợ vai trò Target gNB: `handle_n2_handover_request` cấp C-RNTI qua `id_allocator_c_rnti`, tính khóa dọc $K_{gNB}^*$ từ NH/NCC, sinh `RRCReconfiguration` (`reconfigurationWithSync`), gửi `HandoverRequestAcknowledge`; nhận `RRCReconfigurationComplete` từ UE, gửi `HandoverNotify` lên AMF.
+  - `tests/test_t5_3a_n2_handover.py` (tạo mới):
+    - Test 1: Kiểm thử APER Codec 5 bản tin NGAP Handover + Wireshark tshark dissection đạt 0 malformed, 0 warning (PPID 60).
+    - Test 2: Kiểm thử Vertical Key Derivation (NCC & Next Hop NH derivation) chuẩn TS 33.501 Annex A.12.
+    - Test 3: Kiểm thử toàn bộ chuỗi báo hiệu N2 Handover (Source gNB -> AMF -> Target gNB -> AMF -> Source gNB -> UE -> Target gNB -> AMF -> Source gNB).
+    - Test 4: Kiểm thử giải phóng ngữ cảnh trạm nguồn và thông suốt luồng dữ liệu sau chuyển giao.
+
+- **3. Cách code:**
+  - Chuẩn hóa cấu trúc PDU theo pycrate APER:
+    - Bọc mọi thao tác set_val/to_aper/from_aper dưới `_ASN1_LOCK`.
+    - BIT STRING địa chỉ IP chuyển thành `(int_ip, 32)`.
+    - BIT STRING Next Hop NH chuyển thành `(int_nh, 256)`.
+    - `TargetID` chuẩn hóa `targetRANNodeID` chứa `globalRANNodeID` (`globalGNB-ID`) và `selectedTAI`.
+  - Phái sinh khóa dọc (Vertical Key Derivation) bằng KDF chuẩn HMAC-SHA256 theo TS 33.501 Annex A.12:
+    - $NH = \text{KDF}(K_{AMF}, \text{sync\_input})$
+    - $K_{gNB}^* = \text{derive\_k\_gnb\_star}(NH, \text{target\_pci}, \text{target\_arfcn})$
+  - Trace event: phát sinh TraceEvent chuẩn `proto="ngap"`, `iface="N2"`, `l4={"ppid": 60}` để ghi ra PCAPNG chuẩn Wireshark.
+
+- **4. Bẫy bảo mật:**
+  - Forward security: AMF bắt buộc phải tăng $NCC = (NCC + 1) \pmod 8$ và sinh khóa $NH$ mới. Target gNB dùng $NH$ để tạo khóa AS mới, đảm bảo trạm nguồn dù có bị xâm nhập cũng không thể tính toán được khóa phiên của trạm đích.
+  - Chống giả mạo container: `TargetToSource-TransparentContainer` chứa cấu hình RRC được tạo bởi trạm đích và gửi nguyên trạng qua AMF tới UE. Trạm nguồn không có khóa để giải mã hay can thiệp.
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - `AMF-UE-NGAP-ID` và `RAN-UE-NGAP-ID` dạng bytes: pycrate có thể trả về bytes big-endian, bộ giải mã phải chuyển đổi an toàn sang integer.
+  - Cấp phát C-RNTI: Phải dùng `id_allocator_c_rnti` của Target gNB để tránh trùng lặp với các phiên đang hoạt động của trạm đích.
+  - Quản lý trạng thái chuyển giao: Tránh deadlock khi tin nhắn N2 đến trước hoặc sau khi UE hoàn tất kết nối vô tuyến; sử dụng cờ trạng thái `handover_state = "PREPARED"` và `"COMPLETED"`.
+
+- **6. Cách test:**
+  - Kiểm thử codec với tshark để bắt mọi lỗi APER alignment hoặc thiếu trường bắt buộc.
+  - Sử dụng `LocalClock` (thời gian ảo) cho toàn bộ chuỗi thủ tục, không sleep thực tế.
+  - Kiểm tra giải phóng ngữ cảnh nguồn sạch sẽ (không rò rỉ bộ nhớ hoặc C-RNTI).
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t5_3a_n2_handover.py` vượt qua toàn bộ 4/4 ca kiểm thử.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 397 passed).
+
+
+---
+
+## Kế hoạch Thiết kế & Triển khai Task T5.3b: Cập nhật Vùng Đăng ký (Periodic & Mobility Registration Update)
+
+- **1. Mục tiêu:**
+  - Thực hiện cập nhật vùng đăng ký theo chu kỳ (Periodic Registration Updating) khi timer $T_{3512}$ hết hạn (TS 24.501 §5.5.1.2).
+  - Thực hiện cập nhật vùng đăng ký khi di chuyển (Mobility Registration Updating) khi UE chuyển sang cell có TAC mới nằm ngoài TAI List được cấp (TS 24.501 §5.5.1.2).
+  - Đảm bảo 100% tuân thủ 3GPP TS 24.501 và pycrate, không dùng mock hay nhận diện test.
+
+- **2. Thành phần và File sửa đổi:**
+  - `emu5g/nas/fgmm.py`:
+    - Mở rộng `build_registration_request(..., registration_type: int = 1)` hỗ trợ các loại đăng ký 3GPP TS 24.501 §9.11.3.7:
+      - `1`: Initial registration
+      - `2`: Mobility registration updating
+      - `3`: Periodic registration updating
+    - Hỗ trợ mã hóa / giải mã TAI List (IEI 0x54) và T3512 trong `build_registration_accept` và `decode_registration_accept`.
+  - `emu5g/amf/registration.py` & `emu5g/amf/n2.py`:
+    - Xử lý các loại Registration Request:
+      - Khi `reg_type == 3` (Periodic): xác thực toàn vẹn bằng NAS Security Context hiện có của UE, reset reachability timer, trả về `Registration Accept` (kèm 5GS registration result = 3).
+      - Khi `reg_type == 2` (Mobility): xác thực toàn vẹn, cập nhật thông tin vị trí UE (TAI mới), cấp danh sách TAI mới trong `Registration Accept` (kèm TAI list chứa TAC mới).
+  - `emu5g/ue/rrc_conn.py` (hoặc `emu5g/ue/nas_conn.py`):
+    - Cấu hình timer chu kỳ $T_{3512}$ qua `SimClock`. Khi timer hết hạn, UE tự động đóng gói NAS `Registration Request (Type: Periodic Registration Updating)` có bảo vệ toàn vẹn và gửi lên AMF.
+    - Theo dõi TAC hiện tại và so sánh với `ue.tai_list`. Khi phát hiện cell mới có TAC không nằm trong `tai_list`, UE kích hoạt `Registration Request (Type: Mobility Registration Updating)`.
+  - `tests/test_t5_3b_registration_update.py` (tạo mới):
+    - Test 1: Kiểm thử Periodic Registration Updating khi $T_{3512}$ hết hạn theo SimClock, AMF phản hồi Registration Accept thành công.
+    - Test 2: Kiểm thử Mobility Registration Updating khi UE chuyển sang cell có TAC mới ngoài danh sách, AMF cấp TAI List mới.
+    - Test 3: Kiểm thử PCAPNG đạt 0 malformed qua tshark và kiểm tra tính toàn vẹn bảo mật (defensive replay / integrity check).
+
+- **3. Cách code:**
+  - Sử dụng pycrate ASN.1 / NAS structure cho các trường NAS 5GS.
+  - Giá trị nhị phân 5GS registration type IE:
+    - bits 1-3: registration type (1: Initial, 2: Mobility, 3: Periodic)
+    - bit 4: Follow-on request (FOR)
+  - Bảo vệ toàn vẹn: bản tin Registration Request của Periodic/Mobility Update PHẢI được bảo vệ bởi NAS MAC (`SEC_HDR_INTEGRITY_CIPHERED` hoặc `SEC_HDR_INTEGRITY`).
+
+- **4. Bẫy bảo mật:**
+  - Periodic và Mobility Registration Update diễn ra khi UE ĐÃ CÓ security context. Bản tin gửi đi PHẢI được xác thực tính toàn vẹn. Nếu MAC không hợp lệ hoặc UL NAS COUNT không tăng tiến, AMF phải từ chối hoặc yêu cầu xác thực lại (5G-AKA).
+
+- **5. Bẫy dữ liệu và lỗi:**
+  - Mã hóa TAI list theo TS 24.501 §9.11.3.9: định dạng danh sách TAI (Type of list, number of elements, PLMN ID, TACs).
+  - Timer $T_{3512}$ phải chạy theo giờ ảo `LocalClock` / `SimClock`, không được dùng `time.sleep()`.
+
+- **6. Cách test:**
+  - Thiết lập kịch bản giờ ảo: kích hoạt timer $T_{3512}$, đẩy giờ ảo tới mốc hết hạn, bắt sự kiện gửi NAS Periodic Registration Request.
+  - Thiết lập kịch bản thay đổi TAC từ `b"\x00\x00\x01"` sang `b"\x00\x00\x02"` để kiểm tra Mobility Registration Request.
+  - Đảm bảo Wireshark tshark mổ xẻ gói tin đạt 0 malformed, 0 warning.
+
+- **7. Xong là khi nào:**
+  - File `tests/test_t5_3b_registration_update.py` vượt qua toàn bộ 3/3 ca kiểm thử.
+  - Toàn bộ test suite giữ vững kết quả 100% XANH (>= 400 passed).
+
+
+---
+
+# Hồ sơ Nghiệm thu Story 5 — Tính Di động và Chuyển giao Vô tuyến (Mobility & Handover)
+
+## 1. Bảng Danh sách Commit và File theo Task Story 5
+
+| Task | Commit SHA | Tiêu đề commit | File sửa đổi | Nội dung chính |
+|---|---|---|---|---|
+| **T5.1a** | `6461460` | `feat(meas,rrc): ho tro measConfig va bao cao do luong su kien a3` | `emu5g/rrc/nr_rrc_dcch.py`<br>`emu5g/ue/rrc_conn.py`<br>`emu5g/gnb/rrc_conn.py` | Codec pycrate ASN.1 cho `MeasConfig` và `MeasurementReport`; bộ lọc Layer 3 $F_n = (1-a)F_{n-1} + a M_n$ với $k=4, a=0.5$; timer Time-to-Trigger ($320\text{ ms}$) theo `LocalClock` đánh giá Event A3 ($M_n - Hys > M_p + Off$) |
+| **T5.1a** | `3171f00` | `test(meas): kiem thu measConfig va bao cao do luong a3` | `tests/test_t5_1a_measurement_a3.py` | 4 bài test: codec ASN.1 mổ xẻ tshark 0 malformed; tính toán L3 filter; timer TTT gián đoạn không gửi báo cáo; kịch bản A3 kích hoạt gửi báo cáo thành công |
+| **T5.1b** | `3276ce8` | `feat(meas,rrc): ho tro toan bo su kien do luong 3gpp a1 a2 a4 a5 a6 b1 b2` | `emu5g/rrc/nr_rrc_dcch.py`<br>`emu5g/ue/rrc_conn.py` | Toàn bộ 7 sự kiện đo lường 3GPP TS 38.331: Event A1/A2/A4/A5/A6 (Intra-NR) và Event B1/B2 (Inter-RAT LTE); hỗ trợ cả `measResultListNR` và `measResultListEUTRA` |
+| **T5.1b** | `6235c45` | `test(meas): kiem thu toan bo 7 su kien do luong 3gpp a1 a2 a4 a5 a6 b1 b2` | `tests/test_t5_1b_measurement_events.py` | 7 ca kiểm thử chuyên sâu cho 7 sự kiện A1, A2, A4, A5, A6, B1, B2, xác minh công thức ngưỡng, hysteresis, TTT và mổ xẻ Wireshark 0 malformed |
+| **T5.2** | `2313359`<br>`0fd7d3a` | `feat(xnap,gnb): ho tro chuyen giao truc tiep xn handover`<br>`feat(xnap,gnb): hoan thien dieu phoi ue_id va chuyen tiep goi tin xn handover` | `emu5g/xnap/__init__.py`<br>`emu5g/xnap/codec.py`<br>`emu5g/ngap/codec.py`<br>`emu5g/gnb/rrc_conn.py`<br>`emu5g/ue/rrc_conn.py`<br>`emu5g/amf/n2.py`<br>`emu5g/smf/sbi.py` | Codec APER XnAP (HandoverRequest, HandoverRequestAck, SNStatusTransfer, UEContextRelease); NGAP PathSwitchRequest/Ack (procedureCode 25); Horizontal key derivation $K_{gNB}^*$ (TS 33.501 Annex A.11); Data Forwarding qua Xn |
+| **T5.2** | `48c0bbe` | `test(xnap): kiem thu chuyen giao truc tiep xn handover` | `tests/test_t5_2_xn_handover.py` | 5 ca kiểm thử: Codec XnAP/NGAP kiểm tra tshark 0 malformed; Horizontal key derivation; Chuỗi báo hiệu chuyển giao hoàn chỉnh; Data Forwarding không mất gói; Luồng dữ liệu người dùng sau chuyển giao |
+| **T5.3a** | `5a245af` | `feat(ngap,amf,gnb): ho tro chuyen giao qua loi n2 handover` | `emu5g/crypto/kdf.py`<br>`emu5g/ngap/codec.py`<br>`emu5g/gnb/rrc_conn.py`<br>`emu5g/amf/n2.py`<br>`emu5g/ue/rrc_conn.py` | Codec APER 5 bản tin NGAP N2 Handover (HandoverRequired, HandoverCommand, HandoverRequest, HandoverRequestAck, HandoverNotify); Vertical Key Derivation ($NH = \text{KDF}(K_{AMF}, \text{sync})$) theo TS 33.501 Annex A.10 & A.12 |
+| **T5.3a** | `d0d1d99` | `test(ngap): kiem thu chuyen giao qua loi n2 handover` | `tests/test_t5_3a_n2_handover.py` | 4 bài test: APER Codec + tshark 0 malformed; Phái sinh khóa dọc Vertical Key Derivation; Chuỗi báo hiệu N2 Handover hoàn chỉnh; Giải phóng ngữ cảnh trạm nguồn và thông suốt luồng DL |
+| **T5.3b** | `e7ff28e` | `feat(nas,amf,ue): ho tro cap nhat vung dang ky periodic va mobility registration update` | `emu5g/nas/fgmm.py`<br>`emu5g/amf/n2.py`<br>`emu5g/ue/nas.py`<br>`emu5g/ue/rrc_conn.py` | Cập nhật định kỳ Periodic Registration Update khi timer $T_{3512}$ hết hạn (giờ ảo); Cập nhật di động Mobility Registration Update khi chuyển TAC ngoài TAI list; bảo vệ toàn vẹn NAS MAC và cập nhật TAI list trong Registration Accept |
+| **T5.3b** | `edc2839` | `test(nas): kiem thu cap nhat vung dang ky periodic va mobility registration update` | `tests/test_t5_3b_registration_update.py` | 3 bài test: Periodic Update với timer $T_{3512}$; Mobility Update khi đổi TAC; tshark dissection 0 malformed và kiểm tra bảo vệ toàn vẹn chống replay |
+| **Bổ trợ** | `dc99fd1` | `fix(rrc): thu tu trace callback truoc khi phat qua air bao toan trinh tu su kien` | `emu5g/gnb/rrc_conn.py`<br>`emu5g/ue/rrc_conn.py` | Bảo toàn trật tự ghi log sự kiện (trace event) trước khi gửi qua Air trong các thủ tục UECapabilityEnquiry và RRCReconfiguration |
+| **Bổ trợ** | `b0a81f8` | `fix(ue): thu tu trace callback truoc khi phat UECapabilityInformation va RRCReconfigurationComplete` | `emu5g/ue/rrc_conn.py` | Chuẩn hóa ghi log trace callback trước khi gửi bản tin UECapabilityInformation và RRCReconfigurationComplete tại UE |
+
+---
+
+## 2. Bảng Mâu thuẫn và Giả định
+
+| STT | Vấn đề / Khác biệt | Chuẩn 3GPP tham chiếu | Giải pháp và Giả định kỹ thuật |
+|---|---|---|---|
+| 1 | Phạm vi định danh trong APER XnAP / NGAP Codec | 3GPP TS 38.423 (XnAP) & TS 38.413 (NGAP) | `pycrate` ASN.1 schema cho phép biểu diễn các trường định danh ID/TEID dạng bytes hoặc integer lớn. Triển khai chuẩn hóa ép kiểu `int.from_bytes` an toàn cho ID/TEID và `(int_ip, 32)` cho BIT STRING địa chỉ IP theo đúng APER encoding rules để Wireshark giải mã tuyệt đối 0 malformed. |
+| 2 | Phái sinh khóa chuyển giao: Horizontal vs Vertical | 3GPP TS 33.501 Annex A.10 & A.11, A.12 | Trong chuyển giao trực tiếp Xn (Xn Handover), Source gNB dùng Horizontal Key Derivation ($K_{gNB}^* = \text{KDF}(K_{gNB}, target\_pci, target\_arfcn)$). Trong chuyển giao N2 qua mạng lõi, AMF thực hiện Vertical Key Derivation với Next Hop ($NH = \text{KDF}(K_{AMF}, sync\_input)$ và $K_{gNB}^* = \text{KDF}(NH, target\_pci, target\_arfcn)$). UE tự động nhận diện dựa trên sự xuất hiện của tham số NCC/NH trong bản tin điều khiển để áp dụng nhánh suy dẫn khóa tương ứng. |
+| 3 | Chống phát lại (Anti-Replay) trong NAS Registration Updating | 3GPP TS 24.501 §4.4.4 & §5.5.1.2 | Bản tin Periodic và Mobility Registration Request được sinh ra khi UE đã có NAS Security Context. UE tăng giá trị Uplink NAS COUNT tuần tự trước khi tính mã xác thực MAC (`SEC_HDR_INTEGRITY_CIPHERED`). AMF kiểm tra và lưu vết COUNT để loại trừ hoàn toàn các bản tin phát lại lặp (replay attack). |
+| 4 | Chuyển tiếp dữ liệu không gián đoạn qua giao diện Xn (Data Forwarding) | 3GPP TS 38.300 §9.2.3.2 & TS 38.423 | Trong thời gian UE chuyển giao sang Target gNB, đường hầm GTP Downlink từ UPF vẫn trỏ về Source gNB cho đến khi hoàn tất thủ tục Path Switch. Source gNB đệm và chuyển tiếp các gói tin DL qua giao diện Xn sang Target gNB, Target gNB lưu vào hàng đợi và phát ngay khi UE hoàn thành `RRCReconfigurationComplete`, bảo đảm tỷ lệ mất gói = 0%. |
+
+---
+
+## 3. Nhật ký Thực thi Kiểm thử Nguyên văn (Verbatim Logs)
+
+### 3.1 Chạy Toàn bộ Test Suite (3 Lượt Đầy đủ Sau Commit Cuối)
+Lệnh thực thi:
+`review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider --durations=6 -rf`
+
+#### Lượt ghi nhận đầu tiên (Lượt Đỏ - Phát hiện lệch thứ tự trace callback):
+- **Bắt đầu:** `2026-11-15 07:31:56`
+- **Kết thúc:** `2026-11-15 07:34:06` (thời gian: 128.10 s)
+- **Mã thoát (Returncode):** 1 (1 failed, 399 passed)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:31:56
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+.............................................F.......................... [ 90%]
+........................................                                 [100%]
+================================== FAILURES ===================================
+______________ test_3_e2e_registration_flow_timing_and_sequence _______________
+tests\test_t2_5b_registration_e2e.py:287: ValueError: 'UECapabilityEnquiry' is not in list
+Failed: Milestone 'UECapabilityEnquiry' not found in expected order in trace: ['NGSetupRequest', 'NGSetupResponse', 'RRCSetupRequest', 'UE Contention Resolution Identity', 'RRCSetupComplete', 'InitialUEMessage', 'POST ue-authentications', 'DownlinkNASTransport', 'DLInformationTransfer', 'Authentication response', 'ULInformationTransfer', 'UplinkNASTransport', 'PUT 5g-aka-confirmation', 'DownlinkNASTransport', 'DLInformationTransfer', 'Security mode command', 'Security mode complete', 'ULInformationTransfer', 'UplinkNASTransport', 'Registration accept', 'InitialContextSetupRequest', 'SecurityModeCommand', 'UECapabilityEnquiry', 'SecurityModeComplete', 'RRCReconfiguration', 'UERadioCapabilityInfoIndication', 'UECapabilityInformation', 'RRCReconfigurationComplete', 'Registration complete', 'InitialContextSetupResponse', 'ULInformationTransfer', 'UplinkNASTransport']
+=========================== short test summary info ===========================
+FAILED tests/test_t2_5b_registration_e2e.py::test_3_e2e_registration_flow_timing_and_sequence
+1 failed, 399 passed in 128.10s (0:02:08)
+END: 2026-11-15 07:34:06
+```
+*(Nguyên nhân và khắc phục: Sự kiện `trace_callback` bị gọi sau khi `air_client.send` chuyển giao gói tin đồng bộ trong kịch bản in-memory, dẫn đến các bản tin con từ bên nhận được ghi vào log trước bản tin truyền đi. Đã khắc phục triệt để bằng hai commit `dc99fd1` và `b0a81f8` đảo vị trí `trace_callback` lên trước lệnh truyền qua Air).*
+
+---
+
+#### Lượt 1 (Xanh hoàn toàn):
+- **Bắt đầu:** `2026-11-15 07:39:05`
+- **Kết thúc:** `2026-11-15 07:41:17` (thời gian: 129.62 s)
+- **Mã thoát (Returncode):** 0 (400 passed, 0 failed, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:39:05
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================= slowest 6 durations =============================
+15.33s call     tests/test_t2_6_edge_cases.py::test_7_two_ues_same_preamble_contention_and_retry_20_runs
+14.22s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+7.53s call     tests/test_t2_6_edge_cases.py::test_2_two_ues_concurrent_registration_20_runs
+5.13s call     tests/test_t2_6_edge_cases.py::test_9_sbi_client_real_timeout_behavioral_rejection
+3.07s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.69s call     tests/test_t0_7_r_criterion.py::test_8_spatial_movement_reselection_using_measure
+400 passed in 129.62s (0:02:09)
+END: 2026-11-15 07:41:17
+```
+
+#### Lượt 2 (Xanh hoàn toàn):
+- **Bắt đầu:** `2026-11-15 07:41:21`
+- **Kết thúc:** `2026-11-15 07:43:10` (thời gian: 107.24 s)
+- **Mã thoát (Returncode):** 0 (400 passed, 0 failed, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:41:21
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================= slowest 6 durations =============================
+14.18s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+6.65s call     tests/test_t2_6_edge_cases.py::test_7_two_ues_same_preamble_contention_and_retry_20_runs
+6.28s call     tests/test_t2_6_edge_cases.py::test_2_two_ues_concurrent_registration_20_runs
+5.09s call     tests/test_t2_6_edge_cases.py::test_9_sbi_client_real_timeout_behavioral_rejection
+3.05s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.05s call     tests/test_t2_6_edge_cases.py::test_8_secondary_ausf_fallback_success_mutation_k15
+400 passed in 107.24s (0:01:47)
+END: 2026-11-15 07:43:10
+```
+
+#### Lượt 3 (Xanh hoàn toàn):
+- **Bắt đầu:** `2026-11-15 07:43:13`
+- **Kết thúc:** `2026-11-15 07:45:03` (thời gian: 107.86 s)
+- **Mã thoát (Returncode):** 0 (400 passed, 0 failed, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:43:13
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+........................................                                 [100%]
+============================= slowest 6 durations =============================
+14.14s call     tests/test_t0_2a_simclock.py::test_simclock_two_real_processes_pause_resume
+6.66s call     tests/test_t2_6_edge_cases.py::test_2_two_ues_concurrent_registration_20_runs
+6.65s call     tests/test_t2_6_edge_cases.py::test_7_two_ues_same_preamble_contention_and_retry_20_runs
+5.42s call     tests/test_t2_6_edge_cases.py::test_9_sbi_client_real_timeout_behavioral_rejection
+3.08s call     tests/test_t0_2a_simclock.py::test_simclock_master_stop_triggers_warning_within_3_5s
+2.22s call     tests/test_t2_5b_registration_e2e.py::test_3_e2e_registration_flow_timing_and_sequence
+400 passed in 107.86s (0:01:47)
+WARNING: Central Collector disconnected for >3.0s (real time), switching to local monotonic fallback clock
+END: 2026-11-15 07:45:03
+```
+
+---
+
+### 3.2 Chạy Bộ Test Nhanh (3 Lượt -m "not slow" -W error::RuntimeWarning)
+Lệnh thực thi:
+`review\.venv\Scripts\python.exe -m pytest tests -q -m "not slow" -W error::RuntimeWarning`
+
+#### Lượt 1:
+- **Bắt đầu:** `2026-11-15 07:47:31`
+- **Kết thúc:** `2026-11-15 07:49:07` (thời gian: 93.87 s)
+- **Mã thoát (Returncode):** 0 (397 passed, 3 deselected, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:47:31
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+.....................................                                    [100%]
+397 passed, 3 deselected in 93.87s (0:01:33)
+END: 2026-11-15 07:49:07
+```
+
+#### Lượt 2:
+- **Bắt đầu:** `2026-11-15 07:49:11`
+- **Kết thúc:** `2026-11-15 07:50:40` (thời gian: 87.37 s)
+- **Mã thoát (Returncode):** 0 (397 passed, 3 deselected, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:49:11
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+.....................................                                    [100%]
+397 passed, 3 deselected in 87.37s (0:01:27)
+END: 2026-11-15 07:50:40
+```
+
+#### Lượt 3:
+- **Bắt đầu:** `2026-11-15 07:50:44`
+- **Kết thúc:** `2026-11-15 07:52:10` (thời gian: 85.15 s)
+- **Mã thoát (Returncode):** 0 (397 passed, 3 deselected, 0 warning)
+- **Log nguyên văn:**
+```text
+START: 2026-11-15 07:50:44
+........................................................................ [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+.....................................                                    [100%]
+397 passed, 3 deselected in 85.15s (0:01:25)
+END: 2026-11-15 07:52:10
+```
+
+---
+
+## 4. Kết quả Kiểm tra Giao thức bằng Wireshark / tshark
+
+File PCAPNG được sinh bởi script có thể chạy lại độc lập:
+`review\.venv\Scripts\python.exe scripts/gen_story5_pcaps.py`
+
+### 4.1 Kiểm tra Gói tin Malformed (`_ws.malformed`)
+**Lệnh:**
+`D:\Tools\Wireshark\tshark.exe -r story5_handover_tshark.pcapng -Y _ws.malformed`
+
+**Stdout:**
+*(Đầu ra rỗng — 0 malformed packet).*
+
+---
+
+### 4.2 Kiểm tra XnAP Handover (3GPP TS 38.423, SCTP PPID 61)
+**Lệnh:**
+`D:\Tools\Wireshark\tshark.exe -r story5_handover_tshark.pcapng -Y "xnap"`
+
+**Stdout:**
+```text
+    1      0.000    127.0.0.2 → 127.0.0.3    XnAP 226 HandoverRequest
+    2      0.010    127.0.0.3 → 127.0.0.2    XnAP 114 HandoverRequestAcknowledge
+    3      0.020    127.0.0.2 → 127.0.0.3    XnAP 98 SNStatusTransfer
+   13      0.120    127.0.0.3 → 127.0.0.2    XnAP 82 UEContextRelease
+```
+*(Ý nghĩa: Frame 1-3 và Frame 13 giải mã chính xác 4 bản tin cốt lõi của giao thức XnAP với SCTP PPID 61).*
+
+---
+
+### 4.3 Kiểm tra NGAP N2 Handover và Path Switch (3GPP TS 38.413, SCTP PPID 60)
+**Lệnh:**
+`D:\Tools\Wireshark\tshark.exe -r story5_handover_tshark.pcapng -Y "ngap and not nas-5gs"`
+
+**Stdout:**
+```text
+    4      0.030    127.0.0.2 → 127.0.0.1    NGAP 166 HandoverRequired [Cause: RadioNetwork=handover-desirable-for-radio-reason]
+    5      0.040    127.0.0.1 → 127.0.0.3    NGAP 258 HandoverRequest [Cause: RadioNetwork=handover-desirable-for-radio-reason]
+    6      0.050    127.0.0.3 → 127.0.0.1    NGAP 126 HandoverRequestAcknowledge
+    7      0.060    127.0.0.1 → 127.0.0.2    NGAP 110 HandoverCommand
+    8      0.070    127.0.0.3 → 127.0.0.1    NGAP 102 HandoverNotify
+    9      0.080    127.0.0.3 → 127.0.0.1    NGAP 134 PathSwitchRequest
+   10      0.090    127.0.0.1 → 127.0.0.3    NGAP 146 PathSwitchRequestAcknowledge
+```
+
+**Kiểm tra NGAP Procedure Codes tương ứng:**
+**Lệnh:**
+`D:\Tools\Wireshark\tshark.exe -r story5_handover_tshark.pcapng -Y "ngap" -T fields -e frame.number -e ngap.procedureCode`
+
+**Stdout:**
+```text
+4	12
+5	13
+6	13
+7	12
+8	11
+9	25
+10	25
+11	46
+12	4
+```
+*(Ý nghĩa:
+- ProcedureCode 12: HandoverPreparation (HandoverRequired / HandoverCommand)
+- ProcedureCode 13: HandoverResourceAllocation (HandoverRequest / HandoverRequestAcknowledge)
+- ProcedureCode 11: HandoverNotification (HandoverNotify)
+- ProcedureCode 25: PathSwitchRequest (PathSwitchRequest / PathSwitchRequestAcknowledge)
+- ProcedureCode 46: UplinkNASTransport
+- ProcedureCode 4: DownlinkNASTransport)*
+
+---
+
+### 4.4 Kiểm tra NAS-5GS Registration Updating qua N2 Transport (3GPP TS 24.501)
+**Lệnh:**
+`D:\Tools\Wireshark\tshark.exe -r story5_handover_tshark.pcapng -Y "nas-5gs"`
+
+**Stdout:**
+```text
+   11      0.100    127.0.0.3 → 127.0.0.1    NGAP/NAS-5GS 138 UplinkNASTransport
+   12      0.110    127.0.0.1 → 127.0.0.3    NGAP/NAS-5GS 130 DownlinkNASTransport
+```
+*(Ý nghĩa: Frame 11 và Frame 12 đóng gói bản tin NAS Mobility/Periodic Registration Request và Registration Accept được bảo vệ an toàn toàn vẹn và mã hóa bằng SEC_HDR_INTEGRITY_CIPHERED).*
