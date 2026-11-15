@@ -571,8 +571,6 @@ class EmuWebApp:
 
         allowed_origins = {
             f"http://{self.host}:{self.port}",
-            f"http://127.0.0.1:{self.port}",
-            f"http://localhost:{self.port}",
         }
         if origin not in allowed_origins:
             logger.warning(f"Rejecting WS connection from unauthorized Origin: {origin}")
@@ -590,9 +588,6 @@ class EmuWebApp:
         if events_snapshot:
             await ws.send_str(json.dumps({"type": "events", "events": events_snapshot}))
 
-        # Send current simulation world state
-        world_snapshot = self.world.get_state()
-        await ws.send_str(json.dumps({"type": "world", "world": world_snapshot}))
 
         try:
             async for msg in ws:
@@ -615,6 +610,9 @@ class EmuWebApp:
                         await loop.run_in_executor(None, self.step_controller.pause)
                     elif action == "run":
                         await loop.run_in_executor(None, self.step_controller.run)
+                    elif action == "get_world":
+                        world_snapshot = self.world.get_state()
+                        await ws.send_str(json.dumps({"type": "world", "world": world_snapshot}))
                     elif action == "update_ue_position":
                         ue_id = data.get("ue_id")
                         pos = data.get("pos")
@@ -643,8 +641,6 @@ class EmuWebApp:
             return
         allowed_origins = {
             f"http://{self.host}:{self.port}",
-            f"http://127.0.0.1:{self.port}",
-            f"http://localhost:{self.port}",
         }
         if origin not in allowed_origins:
             logger.warning(f"Rejecting request from unauthorized Origin: {origin}")
