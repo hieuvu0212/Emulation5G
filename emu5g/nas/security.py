@@ -55,6 +55,7 @@ EXEMPT_UL_MSG_TYPES = {
 
 EXEMPT_DL_MSG_TYPES = {
     0x44,  # Registration reject
+    0x47,  # Deregistration request (UE-terminated)
     0x4E,  # Service reject
     0x56,  # Authentication request
     0x58,  # Authentication reject

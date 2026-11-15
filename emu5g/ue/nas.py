@@ -34,6 +34,10 @@ from emu5g.nas.fgmm import (
     decode_registration_request,
     decode_security_mode_command,
     encode_ue_sec_cap,
+    encode_deregistration_request_ue_originating,
+    decode_deregistration_accept_ue_originating,
+    decode_deregistration_request_ue_terminated,
+    encode_deregistration_accept_ue_terminated,
 )
 from emu5g.nas.security import (
     EXEMPT_DL_MSG_TYPES,
@@ -123,6 +127,10 @@ class UeNas:
         self.last_registration_reject_cause: Optional[int] = None
         self.substate: Optional[str] = None
         self.forbidden_plmns: set = set()
+        self.t3521_ms: int = 15000
+        self.t3521_handle: Optional[Any] = None
+        self.last_deregistration_cause: Optional[int] = None
+        self.on_deregistered_callback: Optional[Callable[[], None]] = None
         self.fivegs_allowed: bool = True
         self.n1_mode_disabled: bool = False
         self.on_dl_sm_callback: Optional[Callable[[bytes], None]] = None
@@ -172,6 +180,93 @@ class UeNas:
             except Exception:
                 pass
             self.t3520_handle = None
+
+    def _start_t3521(self) -> None:
+        self._cancel_t3521()
+        if self.clock:
+            now = self.clock.now_ms()
+            self.t3521_handle = self.clock.call_at(now + self.t3521_ms, self._on_t3521_expired)
+            if self.trace_callback:
+                ev = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now,
+                    src=f"UE#{self.ue_id}",
+                    dst="AMF",
+                    iface="N1",
+                    name="T3521 started",
+                    kind="timer",
+                )
+                self.trace_callback(ev)
+
+    def _cancel_t3521(self) -> None:
+        if self.t3521_handle is not None and self.clock:
+            try:
+                self.clock.cancel(self.t3521_handle)
+            except Exception:
+                pass
+            self.t3521_handle = None
+
+    def _on_t3521_expired(self) -> None:
+        logger.warning(f"UE {self.ue_id}: T3521 expired (15 s virtual time)")
+        self.t3521_handle = None
+        self.state = "5GMM-DEREGISTERED"
+        if self.trace_callback:
+            ev = make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                name="T3521 expired",
+                kind="timer",
+            )
+            self.trace_callback(ev)
+
+    def initiate_deregistration(self, switch_off: bool = False) -> bytes:
+        now_ms = self.clock.now_ms() if self.clock else 0
+        s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti else None
+        plain_req = encode_deregistration_request_ue_originating(
+            switch_off=switch_off,
+            ng_ksi=self.ngksi if self.ngksi is not None else 7,
+            access_type=1,
+            s_tmsi=s_tmsi,
+        )
+        if self.nas_security_active and self.nas_sec_ctx:
+            wire_req = self.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=plain_req,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                direction=NAS_DIR_UPLINK,
+            )
+            self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
+        else:
+            wire_req = plain_req
+
+        msg_name = "Deregistration request (Switch off)" if switch_off else "Deregistration request (Normal)"
+        if self.trace_callback:
+            self.trace_callback(make_trace_event(
+                run_id=self.run_id,
+                ts_sim_ms=now_ms,
+                src=f"UE#{self.ue_id}",
+                dst="AMF",
+                iface="N1",
+                proto="nas-5gs",
+                name=msg_name,
+                kind="msg",
+                raw_hex=wire_req.hex(),
+                plain_hex=plain_req.hex(),
+            ))
+
+        self._cancel_t3512()
+        self._cancel_t3520()
+        if switch_off:
+            self.state = "5GMM-DEREGISTERED"
+            self._cancel_t3521()
+        else:
+            self.state = "5GMM-DEREGISTERED-INITIATED"
+            self._start_t3521()
+
+        self._dispatch_ul_nas(wire_req)
+        return wire_req
 
     def _on_t3520_expired(self) -> None:
         logger.warning(f"UE {self.ue_id}: T3520 expired (15 s virtual time)")
@@ -712,6 +807,104 @@ class UeNas:
             return None
 
         # -------------------------------------------------------------
+        # -------------------------------------------------------------
+        # 6. Deregistration Accept (UE originating, 0x46, TS 24.501 §8.2.12)
+        # -------------------------------------------------------------
+        elif msg_type == 0x46:
+            logger.info(f"UE {self.ue_id}: Received Deregistration Accept (UE originating)")
+            self._cancel_t3521()
+            self._cancel_t3512()
+            self.state = "5GMM-DEREGISTERED"
+            self.substate = "NORMAL-SERVICE"
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst=f"UE#{self.ue_id}",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="Deregistration accept",
+                    kind="msg",
+                    raw_hex=raw_bytes.hex(),
+                    plain_hex=raw_bytes.hex(),
+                ))
+            if getattr(self, "on_deregistered_callback", None):
+                try:
+                    self.on_deregistered_callback()
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: on_deregistered_callback error: {e}")
+            return None
+
+        # -------------------------------------------------------------
+        # 7. Deregistration Request (UE terminated, 0x47, TS 24.501 §8.2.13)
+        # -------------------------------------------------------------
+        elif msg_type == 0x47:
+            try:
+                decoded = decode_deregistration_request_ue_terminated(raw_bytes)
+                cause = decoded.get("cause")
+                re_reg = decoded.get("re_registration_required", False)
+            except Exception as e:
+                logger.warning(f"UE {self.ue_id}: Failed to decode Deregistration Request: {e}")
+                cause = None
+                re_reg = False
+
+            logger.info(f"UE {self.ue_id}: Received Deregistration Request (UE terminated, cause={cause}, re_reg={re_reg})")
+            self._cancel_t3512()
+            self._cancel_t3520()
+            self._cancel_t3521()
+            self.state = "5GMM-DEREGISTERED"
+            self.last_deregistration_cause = cause
+
+            if cause == 3 or cause == 7:
+                self.substate = "NO-SUPI-OR-USIM"
+                if self.usim is not None:
+                    self.usim.is_valid = False
+            elif cause == 11:
+                self.substate = "PLMN-SEARCH"
+                plmn_str = f"{self.mcc}{self.mnc}"
+                self.forbidden_plmns.add(plmn_str)
+            elif cause == 27:
+                self.substate = "N1-MODE-DISABLED"
+                self.n1_mode_disabled = True
+            elif re_reg:
+                self.substate = "ATTEMPTING-REGISTRATION"
+            else:
+                self.substate = "NORMAL-SERVICE"
+
+            plain_acc = encode_deregistration_accept_ue_terminated()
+            if self.nas_security_active and self.nas_sec_ctx:
+                wire_acc = self.nas_sec_ctx.protect_nas_pdu(
+                    plain_pdu=plain_acc,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    direction=NAS_DIR_UPLINK,
+                )
+                self.last_tx_ul_count = self.nas_sec_ctx.ul_count - 1
+            else:
+                wire_acc = plain_acc
+
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"UE#{self.ue_id}",
+                    dst="AMF",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="Deregistration accept",
+                    kind="msg",
+                    raw_hex=wire_acc.hex(),
+                    plain_hex=plain_acc.hex(),
+                ))
+
+            self._dispatch_ul_nas(wire_acc)
+            if getattr(self, "on_deregistered_callback", None):
+                try:
+                    self.on_deregistered_callback()
+                except Exception as e:
+                    logger.warning(f"UE {self.ue_id}: on_deregistered_callback error: {e}")
+            return wire_acc
+
         # 5. DL NAS Transport (0x68) (TS 24.501 §8.2.11)
         # -------------------------------------------------------------
         elif msg_type == 0x68:

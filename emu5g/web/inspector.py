@@ -285,6 +285,28 @@ class ProcedureClassifier:
                 "RRCReestablishmentRequest", "RRCReestablishment", "RRCReestablishmentComplete",
             },
         },
+        {
+            "name": "Deregistration",
+            "start_msgs": {
+                "DeregistrationRequest", "Deregistration Request",
+                "DeregistrationRequest (Switch off)", "Deregistration Request (Switch off)",
+                "DeregistrationRequest (Normal)", "Deregistration Request (Normal)",
+                "DeregistrationRequest (Network)", "Deregistration Request (Network)",
+            },
+            "end_msgs": {
+                "DeregistrationAccept", "Deregistration Accept",
+                "DeregistrationRequest (Switch off)", "Deregistration Request (Switch off)",
+            },
+            "all_msgs": {
+                "DeregistrationRequest", "Deregistration Request",
+                "DeregistrationRequest (Switch off)", "Deregistration Request (Switch off)",
+                "DeregistrationRequest (Normal)", "Deregistration Request (Normal)",
+                "DeregistrationRequest (Network)", "Deregistration Request (Network)",
+                "DeregistrationAccept", "Deregistration Accept",
+                "NGAP UEContextReleaseCommand", "UEContextReleaseCommand",
+                "NGAP UEContextReleaseComplete", "UEContextReleaseComplete",
+            },
+        },
     ]
 
     def __init__(self) -> None:

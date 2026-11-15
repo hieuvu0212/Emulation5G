@@ -906,3 +906,201 @@ def decode_service_accept(raw_bytes: bytes) -> Dict[str, Any]:
         "sec_hdr": acc["5GMMHeader"]["SecHdr"].get_val(),
         "msg_type": msg_type,
     }
+
+
+# ---------------------------------------------------------------------------
+# Deregistration Procedures (TS 24.501 §8.2.11 - §8.2.14, Task T6.2b)
+# ---------------------------------------------------------------------------
+
+MSG_DEREGISTRATION_REQUEST_UE_ORIGINATING = 0x45
+MSG_DEREGISTRATION_ACCEPT_UE_ORIGINATING = 0x46
+MSG_DEREGISTRATION_REQUEST_UE_TERMINATED = 0x47
+MSG_DEREGISTRATION_ACCEPT_UE_TERMINATED = 0x48
+
+
+def encode_deregistration_request_ue_originating(
+    switch_off: bool = False,
+    ng_ksi: int = 7,
+    access_type: int = 1,
+    s_tmsi: Optional[int] = None,
+    suci_bytes: Optional[bytes] = None,
+) -> bytes:
+    """Encode NAS 5GS Deregistration Request (UE originating, TS 24.501 §8.2.11, Type 0x45).
+
+    Args:
+        switch_off: True if deregistration is due to power switch-off (bit 4 = 1).
+        ng_ksi: NAS key set identifier (0..7).
+        access_type: 1 (3GPP access), 2 (Non-3GPP access), 3 (3GPP and Non-3GPP access).
+        s_tmsi: Optional 48-bit 5G-S-TMSI integer.
+        suci_bytes: Optional raw bytes for 5GS mobile identity.
+    """
+    req = FGMM.FGMMMODeregistrationRequest()
+    req["5GMMHeader"]["SecHdr"].set_val(0)
+    req["NAS_KSI"]["V"].set_val(ng_ksi & 0x07)
+
+    # DeregistrationType: bit 4 = switch_off, bits 1-2 = access_type
+    val_dt = (int(switch_off) << 3) | (access_type & 0x03)
+    req["DeregistrationType"]["V"].set_val(val_dt)
+
+    if s_tmsi is not None:
+        set_id = (s_tmsi >> 38) & 0x3FF
+        pointer = (s_tmsi >> 32) & 0x3F
+        tmsi = s_tmsi & 0xFFFFFFFF
+        stmsi = IE.FGSIDSTMSI()
+        stmsi["AMFSetID"].set_val(set_id)
+        stmsi["AMFPtr"].set_val(pointer)
+        stmsi["5GTMSI"].set_val(tmsi)
+        b_stmsi = stmsi.to_bytes()
+        req["5GSID"]["V"].set_val(b_stmsi)
+        req["5GSID"]["L"].set_val(len(b_stmsi))
+    elif suci_bytes is not None:
+        req["5GSID"]["V"].set_val(suci_bytes)
+        req["5GSID"]["L"].set_val(len(suci_bytes))
+    else:
+        # Default S-TMSI
+        stmsi = IE.FGSIDSTMSI()
+        stmsi["AMFSetID"].set_val(1)
+        stmsi["AMFPtr"].set_val(1)
+        stmsi["5GTMSI"].set_val(0x12345678)
+        b_stmsi = stmsi.to_bytes()
+        req["5GSID"]["V"].set_val(b_stmsi)
+        req["5GSID"]["L"].set_val(len(b_stmsi))
+
+    return req.to_bytes()
+
+
+def decode_deregistration_request_ue_originating(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS 5GS Deregistration Request (UE originating, TS 24.501 §8.2.11)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Deregistration Request too short: {len(raw_bytes)} bytes")
+    req = FGMM.FGMMMODeregistrationRequest()
+    req.from_bytes(raw_bytes)
+    msg_type = req["5GMMHeader"]["Type"].get_val()
+    if msg_type != MSG_DEREGISTRATION_REQUEST_UE_ORIGINATING:
+        raise ValueError(f"Expected Deregistration Request (0x45), got 0x{msg_type:02x}")
+
+    dt_val = req["DeregistrationType"].get_val()
+    if isinstance(dt_val, (list, tuple)) and len(dt_val) > 0 and isinstance(dt_val[0], (list, tuple)):
+        switch_off = bool(dt_val[0][0])
+        re_reg = bool(dt_val[0][1])
+        access_type = int(dt_val[0][2])
+    else:
+        switch_off = bool((raw_bytes[3] & 0x08) != 0)
+        re_reg = bool((raw_bytes[3] & 0x04) != 0)
+        access_type = int(raw_bytes[3] & 0x03)
+
+    ksi_val = req["NAS_KSI"].get_val()
+    ngksi = int(ksi_val[0][0]) if isinstance(ksi_val, (list, tuple)) and len(ksi_val) > 0 else (raw_bytes[3] >> 4) & 0x07
+
+    return {
+        "epd": req["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": req["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+        "ng_ksi": ngksi,
+        "switch_off": switch_off,
+        "re_registration_required": re_reg,
+        "access_type": access_type,
+        "mobile_identity_raw": req["5GSID"].to_bytes() if "5GSID" in req._by_name else b"",
+    }
+
+
+def encode_deregistration_accept_ue_originating() -> bytes:
+    """Encode NAS 5GS Deregistration Accept (UE originating, TS 24.501 §8.2.12, Type 0x46)."""
+    acc = FGMM.FGMMMODeregistrationAccept()
+    acc["5GMMHeader"]["SecHdr"].set_val(0)
+    return acc.to_bytes()
+
+
+def decode_deregistration_accept_ue_originating(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS 5GS Deregistration Accept (UE originating, TS 24.501 §8.2.12)."""
+    if len(raw_bytes) < 3:
+        raise ValueError(f"Deregistration Accept too short: {len(raw_bytes)} bytes")
+    acc = FGMM.FGMMMODeregistrationAccept()
+    acc.from_bytes(raw_bytes)
+    msg_type = acc["5GMMHeader"]["Type"].get_val()
+    if msg_type != MSG_DEREGISTRATION_ACCEPT_UE_ORIGINATING:
+        raise ValueError(f"Expected Deregistration Accept (0x46), got 0x{msg_type:02x}")
+    return {
+        "epd": acc["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": acc["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+    }
+
+
+def encode_deregistration_request_ue_terminated(
+    cause: Optional[int] = None,
+    re_registration_required: bool = False,
+    access_type: int = 1,
+) -> bytes:
+    """Encode NAS 5GS Deregistration Request (UE terminated, TS 24.501 §8.2.13, Type 0x47)."""
+    req = FGMM.FGMMMTDeregistrationRequest()
+    req["5GMMHeader"]["SecHdr"].set_val(0)
+    val_dt = (int(re_registration_required) << 2) | (access_type & 0x03)
+    req["DeregistrationType"]["V"].set_val(val_dt)
+
+    if cause is not None:
+        req["5GMMCause"].set_trans(False)
+        req["5GMMCause"]["V"].set_val(bytes([cause & 0xFF]))
+    else:
+        req["5GMMCause"].set_trans(True)
+
+    return req.to_bytes()
+
+
+def decode_deregistration_request_ue_terminated(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS 5GS Deregistration Request (UE terminated, TS 24.501 §8.2.13)."""
+    if len(raw_bytes) < 4:
+        raise ValueError(f"Deregistration Request too short: {len(raw_bytes)} bytes")
+    req = FGMM.FGMMMTDeregistrationRequest()
+    req.from_bytes(raw_bytes)
+    msg_type = req["5GMMHeader"]["Type"].get_val()
+    if msg_type != MSG_DEREGISTRATION_REQUEST_UE_TERMINATED:
+        raise ValueError(f"Expected Deregistration Request (0x47), got 0x{msg_type:02x}")
+
+    dt_val = req["DeregistrationType"].get_val()
+    if isinstance(dt_val, (list, tuple)) and len(dt_val) > 0 and isinstance(dt_val[0], (list, tuple)):
+        re_reg = bool(dt_val[0][1])
+        access_type = int(dt_val[0][2])
+    else:
+        re_reg = bool((raw_bytes[3] & 0x04) != 0)
+        access_type = int(raw_bytes[3] & 0x03)
+
+    cause: Optional[int] = None
+    if not req["5GMMCause"].get_trans():
+        cval = req["5GMMCause"].get_val()
+        if isinstance(cval, (list, tuple)) and len(cval) >= 2:
+            cause = int(cval[1])
+        elif isinstance(cval, int):
+            cause = cval
+
+    return {
+        "epd": req["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": req["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+        "re_registration_required": re_reg,
+        "access_type": access_type,
+        "cause": cause,
+    }
+
+
+def encode_deregistration_accept_ue_terminated() -> bytes:
+    """Encode NAS 5GS Deregistration Accept (UE terminated, TS 24.501 §8.2.14, Type 0x48)."""
+    acc = FGMM.FGMMMTDeregistrationAccept()
+    acc["5GMMHeader"]["SecHdr"].set_val(0)
+    return acc.to_bytes()
+
+
+def decode_deregistration_accept_ue_terminated(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NAS 5GS Deregistration Accept (UE terminated, TS 24.501 §8.2.14)."""
+    if len(raw_bytes) < 3:
+        raise ValueError(f"Deregistration Accept too short: {len(raw_bytes)} bytes")
+    acc = FGMM.FGMMMTDeregistrationAccept()
+    acc.from_bytes(raw_bytes)
+    msg_type = acc["5GMMHeader"]["Type"].get_val()
+    if msg_type != MSG_DEREGISTRATION_ACCEPT_UE_TERMINATED:
+        raise ValueError(f"Expected Deregistration Accept (0x48), got 0x{msg_type:02x}")
+    return {
+        "epd": acc["5GMMHeader"]["EPD"].get_val(),
+        "sec_hdr": acc["5GMMHeader"]["SecHdr"].get_val(),
+        "msg_type": msg_type,
+    }

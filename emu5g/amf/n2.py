@@ -622,6 +622,10 @@ class AmfN2Server:
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x67:
                         if self.pdu_controller:
                             asyncio.create_task(self.pdu_controller.handle_ul_nas_transport(ctx, plain_pdu))
+                    elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x45:
+                        asyncio.create_task(self._handle_deregistration_request(ctx, plain_pdu, real_gnb_id))
+                    elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x48:
+                        self._handle_deregistration_accept(ctx, plain_pdu)
                 else:
                     ctx.nas_ul_count += 1
                     ctx.nas_messages_received.append(nas_pdu)
@@ -663,6 +667,10 @@ class AmfN2Server:
             elif msg_type == 0x5F:  # Security Mode Reject (plain, before security is active)
                 if self.auth:
                     self.auth._apply_verified_security_mode_reject(ctx, nas_pdu)
+            elif msg_type == 0x45:
+                asyncio.create_task(self._handle_deregistration_request(ctx, nas_pdu, real_gnb_id))
+            elif msg_type == 0x48:
+                self._handle_deregistration_accept(ctx, nas_pdu)
 
             return None, None, None
 
@@ -938,6 +946,154 @@ class AmfN2Server:
         peername = writer.get_extra_info("peername")
         dst_ip = peername[0] if peername else "127.0.0.2"
         await self._send_pdu(writer, dl_pdu, dst_ip, "DownlinkNASTransport", gnb_id=gnb_id)
+
+    async def send_ue_context_release_command(
+        self,
+        amf_ue_ngap_id: int,
+        ran_ue_ngap_id: Optional[int] = None,
+        cause: Any = ("nas", "normal-release"),
+        gnb_id: int = 1,
+    ) -> None:
+        """Send NGAP UEContextReleaseCommand to gNB (TS 38.413 §8.3.3)."""
+        ctx = self.ue_contexts.get(amf_ue_ngap_id)
+        ran_id = ran_ue_ngap_id if ran_ue_ngap_id is not None else (ctx.ran_ue_ngap_id if ctx else 1)
+        rel_cmd = encode_ue_context_release_command(
+            amf_ue_ngap_id=amf_ue_ngap_id,
+            ran_ue_ngap_id=ran_id,
+            cause=cause,
+        )
+        writer = self.gnb_sessions.get(gnb_id)
+        if not writer and self.active_connections:
+            writer = self.active_connections[0]
+        if writer:
+            peername = writer.get_extra_info("peername")
+            dst_ip = peername[0] if peername else "127.0.0.2"
+            await self._send_pdu(writer, rel_cmd, dst_ip, "UEContextReleaseCommand", gnb_id=gnb_id)
+
+    async def _handle_deregistration_request(self, ctx: AmfUeContext, plain_pdu: bytes, gnb_id: int) -> None:
+        """Handle incoming NAS 5GMM Deregistration Request from UE (TS 24.501 §5.5.2.2)."""
+        from emu5g.nas.fgmm import (
+            decode_deregistration_request_ue_originating,
+            encode_deregistration_accept_ue_originating,
+        )
+        try:
+            decoded = decode_deregistration_request_ue_originating(plain_pdu)
+        except Exception as e:
+            logger.warning(f"AMF: Failed to decode Deregistration Request: {e}")
+            decoded = {"switch_off": False}
+
+        switch_off = decoded.get("switch_off", False)
+        logger.info(
+            f"AMF: Received Deregistration Request from AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id} (switch_off={switch_off})"
+        )
+
+        ctx.state = "5GMM-DEREGISTERED"
+        if getattr(self, "registration_controller", None):
+            self.registration_controller.cancel_t3550(ctx)
+
+        if switch_off:
+            logger.info("AMF: Switch-off deregistration: Releasing context immediately without Deregistration Accept")
+            await self.send_ue_context_release_command(
+                amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                cause=("nas", "deregister"),
+                gnb_id=gnb_id,
+            )
+        else:
+            plain_acc = encode_deregistration_accept_ue_originating()
+            if ctx.nas_sec_ctx and ctx.nas_security_active:
+                wire_acc = ctx.nas_sec_ctx.protect_nas_pdu(
+                    plain_pdu=plain_acc,
+                    sec_hdr_type=2,
+                    direction=1,
+                )
+                ctx.nas_dl_count += 1
+            else:
+                wire_acc = plain_acc
+
+            await self.send_downlink_nas_transport(
+                amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                nas_pdu=wire_acc,
+                gnb_id=gnb_id,
+            )
+            await self.send_ue_context_release_command(
+                amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                cause=("nas", "normal-release"),
+                gnb_id=gnb_id,
+            )
+
+    async def send_network_deregistration_request(
+        self,
+        ctx: AmfUeContext,
+        cause: Optional[int] = None,
+        re_registration_required: bool = False,
+        gnb_id: Optional[int] = None,
+    ) -> None:
+        """AMF initiates network-terminated deregistration procedure (TS 24.501 §5.5.2.3)."""
+        from emu5g.nas.fgmm import encode_deregistration_request_ue_terminated
+        plain_req = encode_deregistration_request_ue_terminated(
+            cause=cause,
+            re_registration_required=re_registration_required,
+        )
+        if ctx.nas_sec_ctx and ctx.nas_security_active:
+            wire_req = ctx.nas_sec_ctx.protect_nas_pdu(
+                plain_pdu=plain_req,
+                sec_hdr_type=2,
+                direction=1,
+            )
+            ctx.nas_dl_count += 1
+        else:
+            wire_req = plain_req
+
+        target_gnb = gnb_id if gnb_id is not None else (getattr(ctx, "gnb_id", 1) or 1)
+        self._start_t3522(ctx)
+        await self.send_downlink_nas_transport(
+            amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+            nas_pdu=wire_req,
+            gnb_id=target_gnb,
+        )
+
+    def _start_t3522(self, ctx: AmfUeContext) -> None:
+        """Start T3522 timer (TS 24.501 §10.2: 6 seconds) for network-initiated deregistration."""
+        self._cancel_t3522(ctx)
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.clock:
+            ctx.t3522_handle = self.clock.call_at(
+                now_ms + 6000,
+                lambda: self._on_t3522_expired(ctx),
+            )
+        if getattr(self, "trace_callback", None):
+            self.trace_callback(make_trace_event(
+                run_id=getattr(self, "run_id", "deregistration"),
+                ts_sim_ms=now_ms,
+                src="AMF",
+                dst=f"UE#{ctx.amf_ue_ngap_id}",
+                iface="N1",
+                name="T3522 started",
+                kind="timer",
+            ))
+
+    def _cancel_t3522(self, ctx: AmfUeContext) -> None:
+        """Cancel T3522 timer."""
+        if getattr(ctx, "t3522_handle", None) is not None and self.clock:
+            try:
+                self.clock.cancel(ctx.t3522_handle)
+            except Exception:
+                pass
+            ctx.t3522_handle = None
+
+    def _on_t3522_expired(self, ctx: AmfUeContext) -> None:
+        """Handle T3522 timer expiry (TS 24.501 §5.5.2.3.4): abort and mark deregistered."""
+        logger.warning(f"AMF: Timer T3522 expired for AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}")
+        ctx.t3522_handle = None
+        ctx.state = "5GMM-DEREGISTERED"
+
+    def _handle_deregistration_accept(self, ctx: AmfUeContext, plain_pdu: bytes) -> None:
+        """Handle incoming Deregistration Accept (UE terminated) from UE."""
+        logger.info(f"AMF: Received Deregistration Accept from AMF-UE-NGAP-ID={ctx.amf_ue_ngap_id}")
+        self._cancel_t3522(ctx)
+        ctx.state = "5GMM-DEREGISTERED"
 
     def _on_retransmit_registration_accept(self, ctx: AmfUeContext, nas_pdu: bytes) -> None:
         """Retransmit Registration Accept via DownlinkNASTransport per TS 24.501 §5.5.1.2.8 a."""

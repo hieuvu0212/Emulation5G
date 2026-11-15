@@ -234,6 +234,7 @@ class UeRrcConnController:
         if self.nas is not None:
             self.nas.send_ul_nas = self.send_ul_information_transfer
             self.nas.on_registered_callback = self._on_registered
+            self.nas.on_deregistered_callback = self._on_deregistered
 
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
@@ -1060,6 +1061,15 @@ class UeRrcConnController:
             self._t3510_timer_handle = None
         if self.nas and getattr(self.nas, "fiveg_guti", None):
             self.fiveg_guti = self.nas.fiveg_guti
+
+    def _on_deregistered(self) -> None:
+        self.fgmm_state = "5GMM-DEREGISTERED"
+        if self._t3510_timer_handle is not None and self.clock:
+            try:
+                self.clock.cancel(self._t3510_timer_handle)
+            except Exception:
+                pass
+            self._t3510_timer_handle = None
 
     def _handle_rrc_reconfiguration(self, decoded: Dict[str, Any]) -> None:
         """Handle incoming RRCReconfiguration (TS 38.331 §5.3.5).
