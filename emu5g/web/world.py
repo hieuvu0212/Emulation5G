@@ -140,10 +140,15 @@ class SimulationWorld:
         air_client: Optional[Any] = None,
         on_ue_position_changed: Optional[Callable[[str, Tuple[float, float]], None]] = None,
         subscribers_file: Optional[Union[str, Path]] = None,
+        on_cell_added: Optional[Callable[[BaseStation], Any]] = None,
+        on_ue_added: Optional[Callable[[UserEquipment], Any]] = None,
     ):
         self.air_client = air_client
         self.on_ue_position_changed = on_ue_position_changed
         self.valid_supis = set(load_valid_supis(subscribers_file))
+        self.on_cell_added = on_cell_added
+        self.on_ue_added = on_ue_added
+        self.ue_air_clients: Dict[str, Any] = {}
 
         self.cells: Dict[str, BaseStation] = {}
         self.ues: Dict[str, UserEquipment] = {}
@@ -218,7 +223,13 @@ class SimulationWorld:
             for ue in self.ues.values():
                 self._update_ue_measurements_locked(ue)
 
-            return cell
+        if self.on_cell_added:
+            try:
+                self.on_cell_added(cell)
+            except Exception as e:
+                pass
+
+        return cell
 
     def update_cell(self, cell_id: str, data: Dict[str, Any]) -> BaseStation:
         with self._lock:
@@ -315,6 +326,12 @@ class SimulationWorld:
 
         # Sync position with AirProcess
         self._notify_position(ue_id, (x, y))
+
+        if self.on_ue_added:
+            try:
+                self.on_ue_added(ue)
+            except Exception as e:
+                pass
         return ue
 
     def update_ue_position(self, ue_id: str, x: float, y: float) -> UserEquipment:
@@ -413,6 +430,11 @@ class SimulationWorld:
             try:
                 self.air_client.update_position(pos[0], pos[1])
             except Exception as e:
+                pass
+        if hasattr(self, "ue_air_clients") and ue_id in self.ue_air_clients:
+            try:
+                self.ue_air_clients[ue_id].update_position(pos[0], pos[1])
+            except Exception:
                 pass
 
         # 2. Invoke local callback if registered
