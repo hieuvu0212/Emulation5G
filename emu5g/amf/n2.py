@@ -109,6 +109,7 @@ class AmfN2Server:
             trace_callback=trace_callback,
             sbi_real_timeout_s=sbi_real_timeout_s,
         )
+        self.registration_controller.auth_controller = self.auth
 
         self.server: Optional[asyncio.Server] = None
         self.id_allocator = IdAllocator("amf_ue_ngap_id", start=1, max_val=(1 << 40) - 1)

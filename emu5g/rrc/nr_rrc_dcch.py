@@ -1591,7 +1591,7 @@ def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
 def compute_short_mac_i(
     k_rrc_int: bytes,
     pci: int,
-    cell_id: int,
+    cell_id: Any,
     c_rnti: int,
 ) -> int:
     """Compute 16-bit shortMAC-I per 3GPP TS 38.331 §5.3.7.4 and TS 33.501.
@@ -1600,6 +1600,18 @@ def compute_short_mac_i(
     with COUNT=0xFFFFFFFF, BEARER=0x1F, DIRECTION=1 using 128-NIA2.
     Returns 16-bit integer (least significant 16 bits of MAC-I).
     """
+    if isinstance(cell_id, str):
+        import re
+        digits = re.sub(r"\D", "", cell_id)
+        cell_id = int(digits) if digits else 1
+    elif not isinstance(cell_id, int):
+        cell_id = int(cell_id)
+
+    if not isinstance(pci, int):
+        pci = int(pci)
+    if not isinstance(c_rnti, int):
+        c_rnti = int(c_rnti)
+
     with _ASN1_LOCK:
         v = RRCNR.NR_UE_Variables.VarShortMAC_Input
         v.set_val({

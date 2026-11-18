@@ -187,6 +187,15 @@ class AmfRegistrationController:
                     lambda: self._on_t3550_expired(ctx),
                 )
 
+            # TS 33.501 §6.4.3.1: NAS COUNT increments for each transmitted message
+            auth_ctrl = getattr(self, "auth_controller", None)
+            if auth_ctrl and getattr(ctx, "last_plain_accept", None):
+                ctx.last_registration_accept = auth_ctrl.protect_dl_nas(
+                    ctx=ctx,
+                    plain_pdu=ctx.last_plain_accept,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                )
+
             # Emit trace event for retransmitted Registration accept
             if self.trace_callback and getattr(ctx, "last_registration_accept", None):
                 ev = make_trace_event(

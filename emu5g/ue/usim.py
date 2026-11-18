@@ -96,6 +96,16 @@ class Usim:
             logger.warning(f"USIM for {self.supi} is marked invalid; rejecting authentication")
             return {"status": "INVALID_USIM", "cause": 20}
 
+        # TS 24.501 §5.4.1.3.2: If network retransmits Authentication Request with same RAND,
+        # reuse cached response instead of failing freshness check on already-updated SQN_MS.
+        if (
+            getattr(self, "_last_rand", None) == rand
+            and getattr(self, "_last_auth_res", None) is not None
+            and self._last_auth_res.get("status") == "SUCCESS"
+        ):
+            logger.info(f"USIM {self.supi}: Retransmitted RAND received, returning cached authentication response")
+            return dict(self._last_auth_res)
+
         if len(rand) != 16:
             raise ValueError(f"RAND length must be 16 bytes, got {len(rand)}")
         if len(autn) != 16:
@@ -163,10 +173,13 @@ class Usim:
         k_seaf = derive_k_seaf(k_ausf, serving_network_name)
 
         logger.info(f"USIM {self.supi}: Authentication successful, derived RES*={res_star.hex()}")
-        return {
+        res_dict = {
             "status": "SUCCESS",
             "res_star": res_star,
             "k_ausf": k_ausf,
             "k_seaf": k_seaf,
             "sqn": sqn,
         }
+        self._last_rand = rand
+        self._last_auth_res = dict(res_dict)
+        return res_dict
