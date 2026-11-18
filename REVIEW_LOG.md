@@ -7549,3 +7549,42 @@ Hướng dẫn §0 và Phụ lục B yêu cầu mỗi story có ít nhất một
 ## 4. Phải làm lại
 
 Xem prompt đợt kế tiếp. Dừng T7.x và mọi story mới cho tới khi phần làm lại xanh và được nghiệm thu.
+
+
+---
+
+# Review 41 — Bước 0 của đợt làm lại (commit 1b9ffbb..6bf66ba)
+
+Ngày 2026-11-18. 2 commit. Chạy pytest giao subagent Haiku qua `review/t41_run.sh` (mỗi lượt giới hạn 900 s, không chạy gì song song).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT** | 2 commit fix/test, không amend, không push, không đụng `REVIEW_LOG.md`, `review/` |
+| Bước 0: treo T7.1 | **ĐẠT** | Handler TCP của eNB, MME, HSS, PGW, PCRF, P-CSCF trước đây nhận kết nối rồi bỏ đó, nên `server.wait_closed()` (Python 3.12) chờ mãi. Nay handler đọc tới EOF rồi đóng writer; `stop()` có giới hạn thời gian; test bọc `wait_for` 15–20 s. Thử ngược (mã `emu5g/epc` của 1b9ffbb, test HEAD): 3/3 test T7.1 đỏ trong 17 s, không treo. T7.1 riêng 5/5 xanh (1–2 s) |
+| T3.3 test 3 | **ĐẠT** | `sleep(0.08)` cố định thay bằng chờ có điều kiện tối đa 0.5 s, vẫn đòi 10/10 gói |
+| Test ổn định | **ĐẠT (ghi chú)** | Mục 1 |
+| Story 3–6, 9, T7.2a làm lại | **CHƯA LÀM** | Không commit nào, không hồ sơ; thư mục làm việc sạch |
+
+## 1. Lệnh chạy lại và kết quả
+
+`bash review/t41_run.sh` (output `review/out/r41_*.txt`):
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 (20:23) | 443 passed (121.09 s) |
+| Đầy đủ 2 (20:26) | 443 passed (130.81 s) |
+| Đầy đủ 3 (20:28) | 443 passed (163.34 s) |
+| Nhanh 1 (20:30) | 440 passed, 3 deselected (131.41 s) |
+| Nhanh 2 (20:33) | 440 passed, 3 deselected (158.03 s) |
+| Thử ngược epc | 3 failed (17.36 s): TimeoutError, rồi WinError 10048 |
+| T7.1 riêng × 5 | 3 passed mỗi lần |
+
+Ghi chú:
+- Lượt đầy đủ 1 in một traceback dù xanh: timer T3510 của một UE nổ sau khi test đã đóng AirClient (`ue/rrc_conn.py:880` → `send_ul_information_transfer` → `ConnectionError: AirClient is not connected`), từ `LocalClock` fallback watchdog. UE không hủy timer NAS khi dừng. Không làm test đỏ nhưng là rò tài nguyên giữa các test.
+- `stop()` nuốt timeout mà không ghi log; nên ghi warning khi hết giờ chờ.
+
+## 2. Đợt kế tiếp
+
+Làm tiếp việc 1–6 của prompt Review 40 (Story 3–6, 9, T7.2a chạy NF thật), thêm: UE hủy mọi timer NAS/RRC khi dừng.
