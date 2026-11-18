@@ -266,6 +266,11 @@ async def run_registration_scenario(
         return result
 
     finally:
+        for u in ue_rrcs:
+            try:
+                u.stop()
+            except Exception:
+                pass
         for u_air in ue_airs:
             try:
                 u_air.close()

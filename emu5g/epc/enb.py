@@ -192,8 +192,10 @@ class EnbNode:
             try:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"eNB#{self.enb_id}: active connection wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"eNB#{self.enb_id}: active connection close error: {e}")
         self.active_connections.clear()
 
         for srv in (self._s1ap_server, self._x2ap_server, self._uu_server):
@@ -201,8 +203,10 @@ class EnbNode:
                 srv.close()
                 try:
                     await asyncio.wait_for(srv.wait_closed(), timeout=0.5)
-                except Exception:
-                    pass
+                except asyncio.TimeoutError:
+                    logger.warning(f"eNB#{self.enb_id}: server wait_closed timed out")
+                except Exception as e:
+                    logger.warning(f"eNB#{self.enb_id}: server wait_closed error: {e}")
         self._s1ap_server = None
         self._x2ap_server = None
         self._uu_server = None

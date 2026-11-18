@@ -721,6 +721,7 @@ class AirClient:
         self._running = False
         self._recv_thread: Optional[threading.Thread] = None
         self.on_message_callback: Optional[Callable[[dict], None]] = None
+        self.on_close_callbacks: List[Callable[[], None]] = []
 
     def connect(self) -> None:
         """Connect to Air process and register."""
@@ -785,6 +786,12 @@ class AirClient:
     def close(self) -> None:
         """Close client connection."""
         self._running = False
+        if hasattr(self, "on_close_callbacks"):
+            for cb in list(self.on_close_callbacks):
+                try:
+                    cb()
+                except Exception:
+                    pass
         if self.sock:
             try:
                 self.sock.close()

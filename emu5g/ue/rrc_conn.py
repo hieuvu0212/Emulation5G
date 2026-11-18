@@ -144,6 +144,8 @@ class UeRrcConnController:
         if air_client is None or getattr(air_client, "sock", None) is None:
             raise ValueError("air_client is required and must be connected")
         self.air_client = air_client
+        if hasattr(self.air_client, "on_close_callbacks"):
+            self.air_client.on_close_callbacks.append(self.cancel_all_timers)
         self.rach_controller = UeRachController(
             ue_id=self.ue_id,
             air_client=self.air_client,
@@ -304,6 +306,34 @@ class UeRrcConnController:
             except Exception:
                 pass
             self._t300_timer_handle = None
+
+    def cancel_all_timers(self) -> None:
+        """Cancel all pending RRC and NAS timers (TS 38.331, TS 24.501)."""
+        handles = [
+            "_t300_timer_handle",
+            "_wait_timer_handle",
+            "_t3510_timer_handle",
+            "_t3517_timer_handle",
+            "_t310_timer_handle",
+            "_t301_timer_handle",
+        ]
+        for h_attr in handles:
+            h = getattr(self, h_attr, None)
+            if h is not None and self.clock is not None:
+                try:
+                    self.clock.cancel(h)
+                except Exception:
+                    pass
+                setattr(self, h_attr, None)
+        if hasattr(self, "nas") and self.nas is not None and hasattr(self.nas, "cancel_all_timers"):
+            try:
+                self.nas.cancel_all_timers()
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        """Stop UE controller and cancel all active timers."""
+        self.cancel_all_timers()
 
     def start_connection(
         self,

@@ -85,16 +85,20 @@ class PgwNode:
             try:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"PGW#{self.pgw_id}: active connection wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"PGW#{self.pgw_id}: active connection close error: {e}")
         self.active_connections.clear()
 
         if self._gx_server:
             self._gx_server.close()
             try:
                 await asyncio.wait_for(self._gx_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"PGW#{self.pgw_id}: gx server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"PGW#{self.pgw_id}: gx server wait_closed error: {e}")
             self._gx_server = None
 
         if self._s5c_transport:

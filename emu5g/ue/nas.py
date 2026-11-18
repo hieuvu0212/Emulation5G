@@ -268,6 +268,12 @@ class UeNas:
         self._dispatch_ul_nas(wire_req)
         return wire_req
 
+    def cancel_all_timers(self) -> None:
+        """Cancel all active 5GMM / 5GSM timers (TS 24.501)."""
+        self._cancel_t3512()
+        self._cancel_t3520()
+        self._cancel_t3521()
+
     def _on_t3520_expired(self) -> None:
         logger.warning(f"UE {self.ue_id}: T3520 expired (15 s virtual time)")
         self.t3520_handle = None

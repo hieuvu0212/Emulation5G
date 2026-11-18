@@ -348,6 +348,10 @@ class LocalClock:
 
                 self._now_ms = target
 
+    def advance_by(self, delta_ms: int) -> None:
+        """Advance local virtual time by delta_ms and fire due timers."""
+        self.on_tick(self.now_ms() + delta_ms)
+
     def _trigger_fallback(self) -> None:
         """Trigger fallback to monotonic clock."""
         with self._lock:

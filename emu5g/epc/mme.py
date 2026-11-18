@@ -352,24 +352,30 @@ class MmeNode:
             try:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"MME#{self.mme_id}: active connection wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"MME#{self.mme_id}: active connection close error: {e}")
         self.active_connections.clear()
 
         if self._s1ap_server:
             self._s1ap_server.close()
             try:
                 await asyncio.wait_for(self._s1ap_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"MME#{self.mme_id}: s1ap server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"MME#{self.mme_id}: s1ap server wait_closed error: {e}")
             self._s1ap_server = None
 
         if self._s6a_server:
             self._s6a_server.close()
             try:
                 await asyncio.wait_for(self._s6a_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"MME#{self.mme_id}: s6a server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"MME#{self.mme_id}: s6a server wait_closed error: {e}")
             self._s6a_server = None
 
         if self._s11_transport:

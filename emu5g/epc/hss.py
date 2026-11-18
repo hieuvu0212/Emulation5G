@@ -172,16 +172,20 @@ class HssNode:
             try:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"HSS#{self.hss_id}: active connection wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"HSS#{self.hss_id}: active connection close error: {e}")
         self.active_connections.clear()
 
         if self._diameter_server:
             self._diameter_server.close()
             try:
                 await asyncio.wait_for(self._diameter_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"HSS#{self.hss_id}: diameter server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"HSS#{self.hss_id}: diameter server wait_closed error: {e}")
             self._diameter_server = None
 
         logger.info(f"HSS#{self.hss_id} stopped")

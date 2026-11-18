@@ -81,24 +81,30 @@ class PcscfNode:
             try:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: active connection wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: active connection close error: {e}")
         self.active_connections.clear()
 
         if self._sip_tcp_server:
             self._sip_tcp_server.close()
             try:
                 await asyncio.wait_for(self._sip_tcp_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: sip tcp server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: sip tcp server wait_closed error: {e}")
             self._sip_tcp_server = None
 
         if self._rx_server:
             self._rx_server.close()
             try:
                 await asyncio.wait_for(self._rx_server.wait_closed(), timeout=0.5)
-            except Exception:
-                pass
+            except asyncio.TimeoutError:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: rx server wait_closed timed out")
+            except Exception as e:
+                logger.warning(f"P-CSCF#{self.pcscf_id}: rx server wait_closed error: {e}")
             self._rx_server = None
 
         if self._sip_udp_transport:
