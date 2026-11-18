@@ -517,9 +517,12 @@ class EmuWebApp:
                 enriched["explanation"] = f"Chưa có mục từ điển cho {name}"
 
         with self._events_lock:
+            if enriched.get("seq") is None:
+                enriched["seq"] = len(self.events) + 1
             seq = enriched.get("seq")
-            if seq is not None and any(e.get("seq") == seq for e in self.events):
-                return
+            if any(e.get("seq") == seq for e in self.events):
+                seq = max((e.get("seq", 0) for e in self.events), default=0) + 1
+                enriched["seq"] = seq
             self.events.append(enriched)
             self.events.sort(key=lambda x: x.get("seq", 0))
 

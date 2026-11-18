@@ -762,9 +762,9 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
         elif ie_id == C.id_TimeToWait.get_val():
             named_ies["time_to_wait"] = v
         elif ie_id == C.id_RAN_UE_NGAP_ID.get_val():
-            named_ies["ran_ue_ngap_id"] = v
+            named_ies["ran_ue_ngap_id"] = int.from_bytes(v, "big") if isinstance(v, (bytes, bytearray)) else v
         elif ie_id == C.id_AMF_UE_NGAP_ID.get_val():
-            named_ies["amf_ue_ngap_id"] = v
+            named_ies["amf_ue_ngap_id"] = int.from_bytes(v, "big") if isinstance(v, (bytes, bytearray)) else v
         elif ie_id == C.id_NAS_PDU.get_val():
             named_ies["nas_pdu"] = bytes(v) if isinstance(v, (bytes, bytearray)) else v
         elif ie_id == C.id_TargetID.get_val():
@@ -2087,6 +2087,10 @@ def encode_path_switch_request_ack(
     sst: int = 1,
 ) -> bytes:
     """Encode NGAP PathSwitchRequestAcknowledge (TS 38.413 §9.1.5.2)."""
+    if isinstance(amf_ue_ngap_id, (bytes, bytearray)):
+        amf_ue_ngap_id = int.from_bytes(amf_ue_ngap_id, "big")
+    if isinstance(ran_ue_ngap_id, (bytes, bytearray)):
+        ran_ue_ngap_id = int.from_bytes(ran_ue_ngap_id, "big")
     switched_items = []
     for s in pdu_sessions_switched:
         pdu_id = s.get("pdu_session_id", 1)

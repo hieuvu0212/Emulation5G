@@ -193,6 +193,16 @@ class GnbRrcConnController:
         self.amf_handler: Optional[Callable[[bytes], Optional[bytes]]] = None
         self.inactive_ue_contexts: Dict[int, Dict[str, Any]] = {}
         self.trace_collector: Optional[Any] = None
+        if trace_callback:
+            class _TraceCallbackAdapter:
+                def __init__(self, cb):
+                    self.cb = cb
+                def write_event(self, ev):
+                    try:
+                        self.cb(ev)
+                    except Exception:
+                        pass
+            self.trace_collector = _TraceCallbackAdapter(trace_callback)
         self.id_allocator_c_rnti = IdAllocator("c_rnti", start=0x4601, max_val=0xFFEF)
         self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
         self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
@@ -203,6 +213,18 @@ class GnbRrcConnController:
             self.n2_client.path_switch_ack_callback = self.handle_path_switch_ack
             self.n2_client.handover_command_callback = self.handle_n2_handover_command
         self.nas_uplink_queue: list = []
+
+    def _emit_trace_event(self, ev: Dict[str, Any]) -> None:
+        if self.trace_callback:
+            try:
+                self.trace_callback(ev)
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: trace_callback error: {e}")
+        if getattr(self, "trace_collector", None):
+            try:
+                self.trace_collector.write_event(ev)
+            except Exception as e:
+                logger.warning(f"gNB {self.cell_id}: trace_collector error: {e}")
 
     def handle_incoming_message(self, msg: dict) -> Any:
         return self._handle_air_message(msg)
@@ -1432,18 +1454,22 @@ class GnbRrcConnController:
                     f"gNB {self.cell_id}: Received MeasurementReport from C-RNTI=0x{c_rnti:04x} "
                     f"(measId={decoded_meas.get('meas_id')}, serv_pci={decoded_meas.get('serv_cell', {}).get('pci')})"
                 )
-                if getattr(self, 'trace_collector', None):
-                    self.trace_collector.write_event(
-                        make_trace_event(
-                            kind="msg",
-                            proto="nr-rrc",
-                            channel="nr-rrc.ul.dcch",
-                            raw_hex=rrc_bytes.hex(),
-                            plain_hex=rrc_bytes.hex(),
-                            l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
-                            ts_sim_ms=self.clock.now_ms() if self.clock else 0,
-                        )
-                    )
+                meas_ev = make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                    src=format_node_name(ctx_ue_id or f"UE#{c_rnti}"),
+                    dst=format_node_name(self.cell_id) or f"gNB#{self.pci}",
+                    kind="msg",
+                    name="MeasurementReport",
+                    proto="nr-rrc",
+                    iface="Uu",
+                    channel="nr-rrc.ul.dcch",
+                    raw_hex=rrc_bytes.hex(),
+                    plain_hex=rrc_bytes.hex(),
+                    ue=format_node_name(ctx_ue_id or f"UE#{c_rnti}"),
+                    l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
+                )
+                self._emit_trace_event(meas_ev)
                 if getattr(self, "auto_handover", True) and not ctx.get("handover_in_progress"):
                     neigh_cells = decoded_meas.get("neigh_cells", [])
                     if neigh_cells:
@@ -1626,6 +1652,7 @@ class GnbRrcConnController:
         )
 
         now_ms = self.clock.now_ms() if self.clock else 0
+        target_ue_tag = format_node_name(ctx.get("ue_id") or f"UE#{source_c_rnti}")
         if getattr(self, 'trace_collector', None):
             self.trace_collector.write_event(
                 make_trace_event(
@@ -1639,6 +1666,7 @@ class GnbRrcConnController:
                     iface="Xn",
                     raw_hex=ho_req_bytes.hex(),
                     plain_hex=ho_req_bytes.hex(),
+                    ue=target_ue_tag,
                     l4={"src": f"{self.ip}:38422", "dst": f"{target_controller.ip}:38422", "ppid": 61},
                 )
             )
@@ -1658,6 +1686,7 @@ class GnbRrcConnController:
                     iface="Xn",
                     raw_hex=ack_bytes.hex(),
                     plain_hex=ack_bytes.hex(),
+                    ue=target_ue_tag,
                     l4={"src": f"{target_controller.ip}:38422", "dst": f"{self.ip}:38422", "ppid": 61},
                 )
             )
@@ -1723,6 +1752,7 @@ class GnbRrcConnController:
                     iface="Xn",
                     raw_hex=sn_bytes.hex(),
                     plain_hex=sn_bytes.hex(),
+                    ue=target_ue_tag,
                     l4={"src": f"{self.ip}:38422", "dst": f"{target_controller.ip}:38422", "ppid": 61},
                 )
             )
@@ -1968,6 +1998,7 @@ class GnbRrcConnController:
                         iface="Xn",
                         raw_hex=rel_bytes.hex(),
                         plain_hex=rel_bytes.hex(),
+                        ue=format_node_name(ctx.get("ue_id") or f"UE#{source_ue_id}"),
                         l4={"src": f"{self.ip}:38422", "dst": f"{source_ctrl.ip}:38422", "ppid": 61},
                     )
                 )

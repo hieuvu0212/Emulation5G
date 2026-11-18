@@ -431,6 +431,8 @@ class ProcedureClassifier:
     def _extract_ue_id(self, ev: Dict[str, Any]) -> Optional[str]:
         if "ue_id" in ev and ev["ue_id"]:
             return str(ev["ue_id"])
+        if "ue" in ev and ev["ue"]:
+            return str(ev["ue"])
         if "supi" in ev and ev["supi"]:
             return str(ev["supi"])
         for field in ("src", "dst"):
