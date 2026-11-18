@@ -56,13 +56,32 @@ class UpfN3Protocol(asyncio.DatagramProtocol):
         logger.warning(f"UPF N3 UDP error: {exc}")
 
 
+class UpfN6Protocol(asyncio.DatagramProtocol):
+    """UDP Datagram Protocol for UPF N6 interface to Data Network."""
+
+    def __init__(self, server: "UpfN3Server") -> None:
+        self.server = server
+
+    def connection_made(self, transport: asyncio.DatagramTransport) -> None:  # type: ignore[override]
+        self.server.n6_transport = transport
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.server.handle_n6_datagram(data, addr)
+
+    def error_received(self, exc: Exception) -> None:
+        logger.warning(f"UPF N6 UDP error: {exc}")
+
+
 class UpfN3Server:
-    """UPF N3 User Plane Server terminating GTP-U tunnels."""
+    """UPF N3 User Plane Server terminating GTP-U tunnels and routing N6 traffic."""
 
     def __init__(
         self,
         ip: str = "127.0.0.7",
         port: int = GTPU_PORT,
+        n6_port: int = 2154,
+        dn_ip: str = "127.0.0.8",
+        dn_port: int = 2153,
         upf_n4: Optional[Any] = None,
         mtu: int = 1500,
         clock: Optional[Any] = None,
@@ -70,18 +89,22 @@ class UpfN3Server:
     ) -> None:
         self.ip = ip
         self.port = port
+        self.n6_port = n6_port
+        self.dn_ip = dn_ip
+        self.dn_port = dn_port
         self.upf_n4 = upf_n4
         self.mtu = mtu
         self.clock = clock
         self.trace_callback = trace_callback
 
         self.transport: Optional[asyncio.DatagramTransport] = None
+        self.n6_transport: Optional[asyncio.DatagramTransport] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.received_packets: list[Dict[str, Any]] = []
         self.sent_packets: list[Dict[str, Any]] = []
 
     async def start(self) -> None:
-        """Start UDP listener for N3 GTP-U."""
+        """Start UDP listeners for N3 GTP-U and N6 DN interface."""
         loop = asyncio.get_running_loop()
         self._loop = loop
         transport, _ = await loop.create_datagram_endpoint(
@@ -89,14 +112,23 @@ class UpfN3Server:
             local_addr=(self.ip, self.port),
         )
         self.transport = transport
-        logger.info(f"UPF N3 listening on {self.ip}:{self.port}")
+
+        n6_trans, _ = await loop.create_datagram_endpoint(
+            lambda: UpfN6Protocol(self),
+            local_addr=(self.ip, self.n6_port),
+        )
+        self.n6_transport = n6_trans
+        logger.info(f"UPF listening on N3 {self.ip}:{self.port} and N6 {self.ip}:{self.n6_port}")
 
     async def stop(self) -> None:
-        """Stop UDP listener."""
+        """Stop UDP listeners."""
         if self.transport and not self.transport.is_closing():
             self.transport.close()
         self.transport = None
-        logger.info("UPF N3 stopped")
+        if self.n6_transport and not self.n6_transport.is_closing():
+            self.n6_transport.close()
+        self.n6_transport = None
+        logger.info("UPF N3 and N6 stopped")
 
     def handle_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Process an incoming UDP datagram on port 2152."""
@@ -173,98 +205,102 @@ class UpfN3Server:
             logger.warning(f"UPF N3: Failed to parse inner IPv4 packet: {e}")
             return
 
-        # If payload is ICMP Echo Request, UPF simulates target/gateway echo response
-        if ip_info["proto"] == IP_PROTO_ICMP:
-            try:
-                icmp_info = parse_icmp_packet(ip_info["payload"])
-            except Exception as e:
-                logger.warning(f"UPF N3: Failed to parse inner ICMP packet: {e}")
+        # Check UL FAR
+        far_ul = matched_sess.fars.get(matched_pdr.far_id)
+        if far_ul and far_ul.apply_action == APPLY_ACTION_FORW:
+            # Forward decapsulated packet out N6 interface to Data Network
+            if self.n6_transport:
+                self.n6_transport.sendto(inner_ip, (self.dn_ip, self.dn_port))
+                logger.info(
+                    f"UPF N3: Forwarded UL packet ({len(inner_ip)} bytes) out N6 to DN {self.dn_ip}:{self.dn_port}"
+                )
+
+    def handle_n6_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        """Process downlink IPv4 packet arriving from Data Network on N6."""
+        try:
+            ip_info = parse_ipv4_packet(data)
+        except Exception as e:
+            logger.warning(f"UPF N6: Failed to parse inner IPv4 packet from {addr}: {e}")
+            return
+
+        dst_ip = ip_info["dst_ip"]
+        matched_sess = None
+        matched_dl_pdr = None
+
+        if self.upf_n4:
+            for sess in self.upf_n4.sessions.values():
+                dl_pdr = sess.match_pdr(source_interface=INTERFACE_CORE, ip_dst=dst_ip)
+                if dl_pdr is not None:
+                    matched_sess = sess
+                    matched_dl_pdr = dl_pdr
+                    break
+
+        if matched_sess is None or matched_dl_pdr is None:
+            logger.warning(f"UPF N6: No DL PDR matched for destination {dst_ip}")
+            return
+
+        # Check DL QER gate
+        if matched_dl_pdr.qer_id is not None and matched_dl_pdr.qer_id in matched_sess.qers:
+            qer = matched_sess.qers[matched_dl_pdr.qer_id]
+            if qer.gate_status[1] == 1:  # DL Gate closed
+                logger.warning(f"UPF N6: DL Gate closed for QER {qer.qer_id}, dropping packet")
                 return
 
-            if icmp_info["type"] == ICMP_TYPE_ECHO_REQUEST:
-                # Build ICMP Echo Reply
-                reply_icmp = build_icmp_echo_reply(
-                    ident=icmp_info["ident"],
-                    seq=icmp_info["seq"],
-                    payload=icmp_info["payload"],
+        far = matched_sess.fars.get(matched_dl_pdr.far_id)
+        if not far:
+            logger.warning(f"UPF N6: FAR {matched_dl_pdr.far_id} not found for DL PDR {matched_dl_pdr.pdr_id}")
+            return
+
+        if far.apply_action == APPLY_ACTION_FORW:
+            params = far.forwarding_parameters
+            if not params or not params.outer_header_creation:
+                logger.warning("UPF N6: Missing Outer Header Creation in DL FAR")
+                return
+
+            gnb_dl_teid = params.outer_header_creation.get("teid", 0)
+            gnb_ip = params.outer_header_creation.get("ipv4", "127.0.0.2")
+
+            # Encapsulate into GTP-U Downlink (PDU Type 0 per TS 38.415 §5.5.2.1)
+            dl_gtp = encode_gtpu(
+                teid=gnb_dl_teid,
+                payload=data,
+                qfi=1,
+                is_dl=True,
+            )
+
+            if self.transport:
+                self.transport.sendto(dl_gtp, (gnb_ip, GTPU_PORT))
+                self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, GTPU_PORT), "data": dl_gtp})
+                logger.info(
+                    f"UPF N6: Sent DL GTP-U packet (TEID 0x{gnb_dl_teid:08X}) to gNB {gnb_ip}:{GTPU_PORT}"
                 )
-                # Build IPv4 datagram with reversed src/dst
-                reply_ip = build_ipv4_packet(
-                    src_ip=ip_info["dst_ip"],
-                    dst_ip=ip_info["src_ip"],
-                    proto=IP_PROTO_ICMP,
-                    payload=reply_icmp,
-                    ident=ip_info["ident"] + 1,
-                )
 
-                # Match DL PDR
-                dl_pdr = matched_sess.match_pdr(source_interface=INTERFACE_CORE, ip_dst=ip_info["src_ip"])
-                if dl_pdr is None:
-                    logger.warning(f"UPF N3: No DL PDR matched for destination {ip_info['src_ip']}")
-                    return
+                if self.trace_callback:
+                    now_ms = int(self.clock.now() * 1000) if self.clock else 1050
+                    self.trace_callback({
+                        "kind": "msg",
+                        "proto": "gtp",
+                        "udp_sport": self.port,
+                        "udp_dport": GTPU_PORT,
+                        "raw_hex": dl_gtp.hex(),
+                        "ts_sim_ms": now_ms,
+                    })
 
-                # Check DL QER gate
-                if dl_pdr.qer_id is not None and dl_pdr.qer_id in matched_sess.qers:
-                    qer = matched_sess.qers[dl_pdr.qer_id]
-                    if qer.gate_status[1] == 1:  # DL Gate closed
-                        logger.warning(f"UPF N3: DL Gate closed for QER {qer.qer_id}, dropping packet")
-                        return
+        elif far.apply_action & APPLY_ACTION_BUFF:
+            # Buffering for Downlink Data Notification (Task T4.2)
+            if not hasattr(matched_sess, "buffered_packets"):
+                matched_sess.buffered_packets = []  # type: ignore[attr-defined]
+            max_buf = 10
+            if len(matched_sess.buffered_packets) >= max_buf:
+                matched_sess.buffered_packets.pop(0)  # drop oldest
+                matched_sess.dropped_buffer_overflow_count = getattr(matched_sess, "dropped_buffer_overflow_count", 0) + 1
+            matched_sess.buffered_packets.append((data, 1))
+            logger.info(f"UPF N6: Buffered DL packet ({len(data)} bytes) per FAR BUFF (queue_len={len(matched_sess.buffered_packets)})")
 
-                far = matched_sess.fars.get(dl_pdr.far_id)
-                if not far:
-                    logger.warning(f"UPF N3: FAR {dl_pdr.far_id} not found for DL PDR {dl_pdr.pdr_id}")
-                    return
-
-                if far.apply_action == APPLY_ACTION_FORW:
-                    params = far.forwarding_parameters
-                    if not params or not params.outer_header_creation:
-                        logger.warning("UPF N3: Missing Outer Header Creation in DL FAR")
-                        return
-
-                    gnb_dl_teid = params.outer_header_creation.get("teid", 0)
-                    gnb_ip = params.outer_header_creation.get("ipv4", "127.0.0.2")
-
-                    # Encapsulate into GTP-U Downlink (PDU Type 0 per TS 38.415 §5.5.2.1)
-                    dl_gtp = encode_gtpu(
-                        teid=gnb_dl_teid,
-                        payload=reply_ip,
-                        qfi=1,
-                        is_dl=True,
-                    )
-
-                    if self.transport:
-                        self.transport.sendto(dl_gtp, (gnb_ip, GTPU_PORT))
-                        self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, GTPU_PORT), "data": dl_gtp})
-                        logger.info(
-                            f"UPF N3: Sent DL ICMP Echo Reply (TEID 0x{gnb_dl_teid:08X}) to {gnb_ip}:{GTPU_PORT}"
-                        )
-
-                        if self.trace_callback:
-                            now_ms = int(self.clock.now() * 1000) if self.clock else 1050
-                            self.trace_callback({
-                                "kind": "msg",
-                                "proto": "gtp",
-                                "udp_sport": self.port,
-                                "udp_dport": GTPU_PORT,
-                                "raw_hex": dl_gtp.hex(),
-                                "ts_sim_ms": now_ms,
-                            })
-
-                elif far.apply_action & APPLY_ACTION_BUFF:
-                    # Buffering for Downlink Data Notification (Task T4.2)
-                    if not hasattr(matched_sess, "buffered_packets"):
-                        matched_sess.buffered_packets = []  # type: ignore[attr-defined]
-                    max_buf = 10
-                    if len(matched_sess.buffered_packets) >= max_buf:
-                        matched_sess.buffered_packets.pop(0)  # drop oldest
-                        matched_sess.dropped_buffer_overflow_count = getattr(matched_sess, "dropped_buffer_overflow_count", 0) + 1
-                    matched_sess.buffered_packets.append((reply_ip, 1))
-                    logger.info(f"UPF N3: Buffered DL packet ({len(reply_ip)} bytes) per FAR BUFF (queue_len={len(matched_sess.buffered_packets)})")
-
-                    if not getattr(matched_sess, "dldr_notified", False):
-                        matched_sess.dldr_notified = True
-                        if self.upf_n4:
-                            self.upf_n4.send_session_report_request(matched_sess.cp_seid, pdr_id=dl_pdr.pdr_id)
+            if not getattr(matched_sess, "dldr_notified", False):
+                matched_sess.dldr_notified = True
+                if self.upf_n4:
+                    self.upf_n4.send_session_report_request(matched_sess.cp_seid, pdr_id=matched_dl_pdr.pdr_id)
 
     def send_dl_packet(self, sess: Any, ip_payload: bytes, qfi: int = 1) -> bool:
         """Send an encapsulated GTP-U Downlink packet to gNodeB."""

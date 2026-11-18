@@ -238,6 +238,10 @@ class LocalClock:
                 return self._fallback_base_sim_ms + elapsed_real_ms
             return self._now_ms
 
+    def now(self) -> float:
+        """Return current virtual simulation time in seconds."""
+        return self.now_ms() / 1000.0
+
     def is_fallback_mode(self) -> bool:
         """Return True if currently operating in monotonic fallback mode."""
         with self._lock:
