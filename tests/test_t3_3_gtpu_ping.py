@@ -19,6 +19,7 @@ import pytest
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
+from emu5g.dn.responder import DataNetworkResponder
 from emu5g.gnb.n3 import GnbN3Client
 from emu5g.gnb.pdu import GnbPduController
 from emu5g.gtpu.codec import (
@@ -81,7 +82,10 @@ def test_1_e2e_gtpu_user_plane_ping_drb1():
         ue_ip = ip_pool.allocate("imsi-001010000000001")
         assert ue_ip == "10.45.0.2"
 
-        upf_n3 = UpfN3Server(ip="127.0.0.7", port=2152, upf_n4=upf_n4, clock=clock)
+        dn = DataNetworkResponder(ip="127.0.0.8", port=2153)
+        await dn.start()
+
+        upf_n3 = UpfN3Server(ip="127.0.0.7", port=2152, n6_port=2154, dn_ip="127.0.0.8", dn_port=2153, upf_n4=upf_n4, clock=clock)
         await upf_n3.start()
 
         gnb_pdu = GnbPduController(n2_client=None, rrc_conn=None, gnb_ip="127.0.0.2", clock=clock)
@@ -205,6 +209,7 @@ def test_1_e2e_gtpu_user_plane_ping_drb1():
         finally:
             await gnb_n3.stop()
             await upf_n3.stop()
+            await dn.stop()
             await smf_n4.stop()
             await upf_n4.stop()
 
@@ -310,7 +315,10 @@ def test_3_edge_cases_security_and_burst_pings():
         ip_pool = IpPool(network="10.45.0.0/16")
         ue_ip = ip_pool.allocate("imsi-001010000000001")
 
-        upf_n3 = UpfN3Server(ip="127.0.0.7", port=2152, upf_n4=upf_n4, clock=clock)
+        dn = DataNetworkResponder(ip="127.0.0.8", port=2153)
+        await dn.start()
+
+        upf_n3 = UpfN3Server(ip="127.0.0.7", port=2152, n6_port=2154, dn_ip="127.0.0.8", dn_port=2153, upf_n4=upf_n4, clock=clock)
         await upf_n3.start()
 
         gnb_pdu = GnbPduController(n2_client=None, rrc_conn=None, gnb_ip="127.0.0.2", clock=clock)
@@ -422,6 +430,7 @@ def test_3_edge_cases_security_and_burst_pings():
         finally:
             await gnb_n3.stop()
             await upf_n3.stop()
+            await dn.stop()
             await smf_n4.stop()
             await upf_n4.stop()
 
