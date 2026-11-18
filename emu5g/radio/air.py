@@ -388,11 +388,9 @@ class AirProcess:
             if sender_type != "ue":
                 logger.warning(f"Rejecting UL_DCCH_MESSAGE from non-UE {sender_id}")
                 return
-            # ue_id và pci do Air ghi theo thực thể gửi; nếu UE vừa chuyển cell thì cập nhật pci theo bản tin
+            # ue_id và pci do Air ghi theo thực thể gửi
             msg["ue_id"] = sender_id
-            target_pci = msg.get("pci") or sender_info.get("pci")
-            sender_info["pci"] = target_pci
-            msg["pci"] = pci = target_pci
+            msg["pci"] = pci = sender_info.get("pci")
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
                 self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)

@@ -107,6 +107,8 @@ class UeRrcConnController:
         t310_ms: int = 2000,
         **kwargs: Any,
     ):
+        if "send_callback" in kwargs:
+            raise TypeError("send_callback is no longer a parameter")
         self.ue_id = ue_id
         self.capability_config_path = capability_config_path
         self.require_ciphering = require_ciphering
