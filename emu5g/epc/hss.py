@@ -13,7 +13,8 @@ import asyncio
 import logging
 import os
 import struct
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.crypto.kdf import derive_k_asme
 from emu5g.crypto.milenage import milenage_generate_vector
@@ -37,10 +38,14 @@ class HssNode:
         ip: str = DEFAULT_IP,
         s6a_port: int = 3868,
         hss_id: int = 1,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        local_clock: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.s6a_port = s6a_port
         self.hss_id = hss_id
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
 
         self._diameter_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
@@ -161,6 +166,8 @@ class HssNode:
         self._diameter_server = await asyncio.start_server(
             self._handle_diameter_conn, host=self.ip, port=self.s6a_port
         )
+        if self.s6a_port == 0 and self._diameter_server.sockets:
+            self.s6a_port = self._diameter_server.sockets[0].getsockname()[1]
         self.is_running = True
         logger.info(f"HSS#{self.hss_id} started on {self.ip}:{self.s6a_port}")
 
@@ -205,6 +212,26 @@ class HssNode:
                 full_pkt = hdr_bytes + rest_bytes
 
                 resp_bytes = self.handle_diameter_message(full_pkt)
+
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "diameter",
+                        "src": "mme",
+                        "dst": f"hss{self.hss_id}",
+                        "raw_hex": full_pkt.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "AIR",
+                    })
+                    self.trace_callback({
+                        "proto": "diameter",
+                        "src": f"hss{self.hss_id}",
+                        "dst": "mme",
+                        "raw_hex": resp_bytes.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "AIA",
+                    })
+
                 writer.write(resp_bytes)
                 await writer.drain()
         except asyncio.IncompleteReadError:

@@ -9,11 +9,13 @@ from emu5g.epc.pcscf import PcscfNode
 from emu5g.epc.pcrf import PcrfNode
 from emu5g.epc.pgw import PgwNode
 from emu5g.epc.sgw import SgwNode
+from emu5g.epc.ue import Ue4gNode
 
 __all__ = [
     "EpcCluster",
     "EnbNode",
     "MmeNode",
+    "Ue4gNode",
     "SgwNode",
     "PgwNode",
     "HssNode",

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.crypto.kdf import derive_k_asme, derive_k_nas_enc_eps, derive_k_nas_int_eps
 from emu5g.epc.diameter import (
@@ -81,6 +82,10 @@ class MmeNode:
         mme_group_id: int = 1,
         mme_code: int = 1,
         hss_node: Optional[HssNode] = None,
+        hss_ip: Optional[str] = None,
+        hss_s6a_port: int = 3868,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        local_clock: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.s1ap_port = s1ap_port
@@ -90,6 +95,10 @@ class MmeNode:
         self.mme_group_id = mme_group_id
         self.mme_code = mme_code
         self.hss_node = hss_node
+        self.hss_ip = hss_ip
+        self.hss_s6a_port = hss_s6a_port
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
 
         self._s1ap_server: Optional[asyncio.Server] = None
         self._s6a_server: Optional[asyncio.Server] = None
@@ -130,6 +139,85 @@ class MmeNode:
             if ctx.get("enb_ue_s1ap_id") == enb_ue_s1ap_id:
                 return ctx
         return None
+
+    async def query_hss_s6a(self, air_bytes: bytes) -> bytes:
+        """Query HSS over Diameter S6a (via TCP socket or direct reference)."""
+        if self.hss_ip:
+            reader, writer = await asyncio.open_connection(self.hss_ip, self.hss_s6a_port)
+            try:
+                writer.write(air_bytes)
+                await writer.drain()
+                hdr_bytes = await reader.read(4)
+                if not hdr_bytes or len(hdr_bytes) < 4:
+                    raise ConnectionError("Empty or short response from HSS")
+                msg_len = int.from_bytes(hdr_bytes[1:4], "big")
+                rest_len = msg_len - 4
+                rest_bytes = await reader.readexactly(rest_len)
+                full_aia = hdr_bytes + rest_bytes
+                return full_aia
+            finally:
+                writer.close()
+                try:
+                    await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+                except Exception:
+                    pass
+        elif self.hss_node:
+            return self.hss_node.handle_diameter_message(air_bytes)
+        else:
+            raise RuntimeError("Neither HSS IP nor HSS Node configured on MME")
+
+    async def process_initial_ue_message_async(
+        self,
+        enb_ue_s1ap_id: int,
+        nas_pdu: bytes,
+        plmn_id: bytes = b"\x00\xf1\x10",
+    ) -> Tuple[int, bytes]:
+        """Asynchronously process S1AP InitialUEMessage (Attach Request) over S6a."""
+        mme_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
+        ctx = self.ue_contexts[mme_ue_id]
+
+        att_info = decode_attach_request(nas_pdu)
+        imsi = att_info.get("imsi")
+        ctx["imsi"] = imsi
+
+        # S6a AIR -> AIA
+        air_bytes = build_s6a_air(imsi=imsi, plmn_id=plmn_id, eeid=mme_ue_id)
+        aia_bytes = await self.query_hss_s6a(air_bytes)
+        aia_info = decode_s6a_aia(aia_bytes)
+
+        if aia_info.get("result_code") != DIAMETER_SUCCESS:
+            logger.error(f"HSS rejected authentication for IMSI {imsi}")
+            ctx["state"] = "AUTH_REJECTED"
+            rej_nas = build_auth_reject()
+            s1ap_resp = build_downlink_nas_transport(
+                mme_ue_s1ap_id=mme_ue_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                nas_pdu=rej_nas,
+            )
+            return mme_ue_id, s1ap_resp
+
+        # Store vector & derive NAS keys
+        ctx["rand"] = aia_info["rand"]
+        ctx["autn"] = aia_info["autn"]
+        ctx["xres"] = aia_info["xres"]
+        ctx["kasme"] = aia_info["kasme"]
+
+        ctx["k_nas_enc"] = derive_k_nas_enc_eps(ctx["kasme"], ctx["selected_cipher_alg"])
+        ctx["k_nas_int"] = derive_k_nas_int_eps(ctx["kasme"], ctx["selected_integ_alg"])
+        ctx["state"] = "AUTH_REQUEST_SENT"
+
+        # Build EMM Authentication Request
+        auth_req_nas = build_auth_request(
+            rand=ctx["rand"],
+            autn=ctx["autn"],
+            eksi=1,
+        )
+        s1ap_resp = build_downlink_nas_transport(
+            mme_ue_s1ap_id=mme_ue_id,
+            enb_ue_s1ap_id=enb_ue_s1ap_id,
+            nas_pdu=auth_req_nas,
+        )
+        return mme_ue_id, s1ap_resp
 
     def process_initial_ue_message(
         self,
@@ -333,9 +421,13 @@ class MmeNode:
         self._s1ap_server = await asyncio.start_server(
             self._handle_s1ap_conn, host=self.ip, port=self.s1ap_port
         )
+        if self.s1ap_port == 0 and self._s1ap_server.sockets:
+            self.s1ap_port = self._s1ap_server.sockets[0].getsockname()[1]
         self._s6a_server = await asyncio.start_server(
             self._handle_s6a_conn, host=self.ip, port=self.s6a_port
         )
+        if self.s6a_port == 0 and self._s6a_server.sockets:
+            self.s6a_port = self._s6a_server.sockets[0].getsockname()[1]
         t, _ = await loop.create_datagram_endpoint(
             lambda: _MmeUdpProtocol(self),
             local_addr=(self.ip, self.s11_port),
@@ -393,18 +485,49 @@ class MmeNode:
                     break
                 pdu_info = decode_s1ap_pdu(data)
                 proc_code = pdu_info.get("procedure_code")
+                enb_ue_id = pdu_info.get("enb_ue_s1ap_id", 1)
+                mme_ue_id = pdu_info.get("mme_ue_s1ap_id")
+
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "s1ap",
+                        "src": f"enb{enb_ue_id}",
+                        "dst": f"mme{self.mme_id}",
+                        "raw_hex": data.hex(),
+                        "ts_sim_ms": ts,
+                        "name": pdu_info.get("message_name", "S1AP"),
+                    })
+
                 if proc_code == PROC_INITIAL_UE_MESSAGE:
-                    enb_ue_id = pdu_info.get("enb_ue_s1ap_id", 1)
                     nas_pdu = pdu_info.get("nas_pdu", b"")
-                    mme_ue_id, resp = self.process_initial_ue_message(enb_ue_id, nas_pdu)
+                    mme_ue_id, resp = await self.process_initial_ue_message_async(enb_ue_id, nas_pdu)
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{enb_ue_id}",
+                            "raw_hex": resp.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "DownlinkNASTransport",
+                        })
                     writer.write(resp)
                     await writer.drain()
                 elif proc_code == PROC_UPLINK_NAS_TRANSPORT:
-                    mme_ue_id = pdu_info.get("mme_ue_s1ap_id")
-                    enb_ue_id = pdu_info.get("enb_ue_s1ap_id")
                     nas_pdu = pdu_info.get("nas_pdu", b"")
                     resp = self.process_uplink_nas_transport(mme_ue_id, enb_ue_id, nas_pdu)
                     if resp:
+                        if self.trace_callback:
+                            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                            self.trace_callback({
+                                "proto": "s1ap",
+                                "src": f"mme{self.mme_id}",
+                                "dst": f"enb{enb_ue_id}",
+                                "raw_hex": resp.hex(),
+                                "ts_sim_ms": ts,
+                                "name": "DownlinkNASTransport",
+                            })
                         writer.write(resp)
                         await writer.drain()
         except Exception as e:

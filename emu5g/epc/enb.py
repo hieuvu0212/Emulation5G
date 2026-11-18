@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.epc.rrc import (
     build_mib,
@@ -29,6 +30,7 @@ from emu5g.epc.rrc import (
 from emu5g.epc.s1ap import (
     build_initial_ue_message,
     build_uplink_nas_transport,
+    decode_s1ap_pdu,
     plmn_to_bytes,
 )
 
@@ -61,6 +63,10 @@ class EnbNode:
         tac: int = 1,
         cell_id: int = 1,
         q_rxlevmin: int = -128,
+        mme_ip: str = "127.0.0.21",
+        mme_s1ap_port: int = 36412,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        local_clock: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.s1ap_port = s1ap_port
@@ -73,6 +79,10 @@ class EnbNode:
         self.tac = tac
         self.cell_id = cell_id
         self.q_rxlevmin = q_rxlevmin
+        self.mme_ip = mme_ip
+        self.mme_s1ap_port = mme_s1ap_port
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
 
         self.plmn_id_bytes = plmn_to_bytes(mcc, mnc)
 
@@ -85,6 +95,15 @@ class EnbNode:
 
         self._next_enb_ue_id = 1
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
+
+        self.air_client: Optional[Any] = None
+        self._mme_reader: Optional[asyncio.StreamReader] = None
+        self._mme_writer: Optional[asyncio.StreamWriter] = None
+        self._mme_recv_task: Optional[asyncio.Task] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._enb_to_ue_id: Dict[int, str] = {}
+        self._ue_to_enb_id: Dict[str, int] = {}
+        self._ue_to_mme_id: Dict[str, int] = {}
 
     def get_mib(self, sfn: int = 16) -> bytes:
         """Generate broadcast MIB."""
@@ -188,6 +207,27 @@ class EnbNode:
         """Gracefully stop eNB servers."""
         self.is_running = False
 
+        if self._mme_recv_task:
+            self._mme_recv_task.cancel()
+            try:
+                await self._mme_recv_task
+            except Exception:
+                pass
+            self._mme_recv_task = None
+
+        if self._mme_writer:
+            try:
+                self._mme_writer.close()
+                await asyncio.wait_for(self._mme_writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            self._mme_writer = None
+            self._mme_reader = None
+
+        if self.air_client:
+            self.air_client.close()
+            self.air_client = None
+
         for w in list(self.active_connections):
             try:
                 w.close()
@@ -216,6 +256,128 @@ class EnbNode:
             self._s1u_transport = None
 
         logger.info(f"eNB#{self.enb_id} stopped")
+
+    def setup_air(self, air_port: int, local_clock: Optional[Any] = None) -> None:
+        """Connect to AirProcess simulation medium as eNB."""
+        from emu5g.radio.air import AirClient
+        clock = local_clock or self.local_clock
+        self.air_client = AirClient(
+            entity_id=f"enb{self.enb_id}",
+            entity_type="enb",
+            air_port=air_port,
+            pci=self.cell_id,
+            local_clock=clock,
+        )
+        self.air_client.on_message_callback = self._handle_air_message
+        self.air_client.connect()
+
+    async def connect_mme(self) -> None:
+        """Connect to MME over S1AP TCP client connection."""
+        self._loop = asyncio.get_running_loop()
+        self._mme_reader, self._mme_writer = await asyncio.open_connection(
+            self.mme_ip, self.mme_s1ap_port
+        )
+        self._mme_recv_task = asyncio.create_task(self._mme_recv_loop())
+
+    def _send_to_mme(self, data: bytes) -> None:
+        if self._loop and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._do_write_mme, data)
+        elif self._mme_writer:
+            self._mme_writer.write(data)
+
+    def _do_write_mme(self, data: bytes) -> None:
+        if self._mme_writer:
+            self._mme_writer.write(data)
+            if self._loop and self._loop.is_running():
+                self._loop.create_task(self._mme_writer.drain())
+
+    def _handle_air_message(self, msg: Dict[str, Any]) -> None:
+        msg_type = msg.get("msg_type")
+        ue_id = msg.get("ue_id")
+        slot = msg.get("slot", 0)
+
+        if msg_type == "PRACH_MSG1":
+            preamble = msg.get("preamble_index", 0)
+            rar = {
+                "msg_type": "RAR_MSG2",
+                "pci": self.cell_id,
+                "slot": slot,
+                "rapid": preamble,
+                "tc_rnti": 10,
+            }
+            if self.air_client:
+                self.air_client.send(rar)
+
+        elif msg_type == "MSG3_RRC_SETUP_REQ":
+            sdu_hex = msg.get("sdu_hex", "")
+            raw_msg3 = bytes.fromhex(sdu_hex) if sdu_hex else b""
+            msg4_raw = self.process_rrc_connection_request(raw_msg3)
+            enb_ue_id = self._next_enb_ue_id - 1
+            if ue_id:
+                self._enb_to_ue_id[enb_ue_id] = ue_id
+                self._ue_to_enb_id[ue_id] = enb_ue_id
+
+            msg4 = {
+                "msg_type": "MSG4_RRC_SETUP",
+                "pci": self.cell_id,
+                "tc_rnti": 10,
+                "sdu_hex": msg4_raw.hex(),
+                "ue_id": ue_id,
+            }
+            if self.air_client:
+                self.air_client.send(msg4)
+
+        elif msg_type == "UL_DCCH_MESSAGE":
+            sdu_hex = msg.get("sdu_hex", "")
+            if not sdu_hex:
+                return
+            sdu_bytes = bytes.fromhex(sdu_hex)
+            enb_ue_id = self._ue_to_enb_id.get(ue_id, 1)
+
+            # Check if this is Msg5 (RRCConnectionSetupComplete)
+            if self.ue_contexts.get(enb_ue_id, {}).get("state") == "RRC_SETUP_SENT":
+                try:
+                    _, s1ap_pdu = self.process_rrc_connection_setup_complete(sdu_bytes, enb_ue_s1ap_id=enb_ue_id)
+                    self._send_to_mme(s1ap_pdu)
+                    return
+                except Exception as e:
+                    logger.debug(f"Msg5 decode failed: {e}")
+
+            # Otherwise, forward NAS over S1AP UplinkNASTransport
+            mme_ue_id = self._ue_to_mme_id.get(ue_id, enb_ue_id)
+            s1ap_pdu = self.forward_ul_nas(
+                enb_ue_s1ap_id=enb_ue_id,
+                mme_ue_s1ap_id=mme_ue_id,
+                nas_pdu=sdu_bytes,
+            )
+            self._send_to_mme(s1ap_pdu)
+
+    async def _mme_recv_loop(self) -> None:
+        try:
+            while self.is_running and self._mme_reader:
+                data = await self._mme_reader.read(4096)
+                if not data:
+                    break
+                pdu_info = decode_s1ap_pdu(data)
+                enb_ue_id = pdu_info.get("enb_ue_s1ap_id", 1)
+                mme_ue_id = pdu_info.get("mme_ue_s1ap_id")
+                ue_id = self._enb_to_ue_id.get(enb_ue_id)
+                if ue_id and mme_ue_id is not None:
+                    self._ue_to_mme_id[ue_id] = mme_ue_id
+
+                nas_pdu = pdu_info.get("nas_pdu")
+                if nas_pdu and self.air_client and ue_id:
+                    dl_dcch = {
+                        "msg_type": "DL_DCCH_MESSAGE",
+                        "ue_id": ue_id,
+                        "pci": self.cell_id,
+                        "sdu_hex": nas_pdu.hex(),
+                    }
+                    self.air_client.send(dl_dcch)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.debug(f"eNB MME recv loop error: {e}")
 
     async def _handle_s1ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
