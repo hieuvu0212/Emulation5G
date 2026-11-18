@@ -405,7 +405,10 @@ def test_3_edge_cases_security_and_burst_pings():
                 qfi_ext, gnb_ip = gnb_pdu.handle_ul_drb_packet(c_rnti, pdu_id, ul_drb_pdu)
                 gnb_n3.send_ul_data(c_rnti, pdu_id, gnb_ip, qfi=qfi_ext)
 
-            await asyncio.sleep(0.08)
+            for _ in range(50):
+                if len(ue_received_replies) >= num_pings:
+                    break
+                await asyncio.sleep(0.01)
 
             # Verify all 10 replies arrived in order with matching sequence numbers
             assert len(ue_received_replies) == num_pings

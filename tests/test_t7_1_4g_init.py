@@ -28,7 +28,10 @@ async def _probe_tcp(host: str, port: int, timeout_s: float = 1.0) -> bool:
     try:
         r, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout_s)
         w.close()
-        await w.wait_closed()
+        try:
+            await asyncio.wait_for(w.wait_closed(), timeout=0.5)
+        except Exception:
+            pass
         return True
     except Exception:
         return False
@@ -115,7 +118,7 @@ def test_1_individual_node_socket_bindings():
         await pcscf.stop()
         assert pcscf.is_running is False
 
-    asyncio.run(_test())
+    asyncio.run(asyncio.wait_for(_test(), timeout=15.0))
 
 
 def test_2_full_cluster_concurrent_startup_no_wsaeaddrinuse():
@@ -155,7 +158,7 @@ def test_2_full_cluster_concurrent_startup_no_wsaeaddrinuse():
         for name, node in cluster.nodes.items():
             assert node.is_running is False, f"Node {name} must be stopped"
 
-    asyncio.run(_test())
+    asyncio.run(asyncio.wait_for(_test(), timeout=15.0))
 
 
 def test_3_clean_restart_5_consecutive_runs():
@@ -172,4 +175,4 @@ def test_3_clean_restart_5_consecutive_runs():
 
             assert cluster.is_running is False
 
-    asyncio.run(_test())
+    asyncio.run(asyncio.wait_for(_test(), timeout=20.0))
