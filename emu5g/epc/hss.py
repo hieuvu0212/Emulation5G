@@ -168,17 +168,20 @@ class HssNode:
         """Gracefully stop HSS server."""
         self.is_running = False
 
-        for w in self.active_connections:
+        for w in list(self.active_connections):
             try:
                 w.close()
-                await w.wait_closed()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.2)
             except Exception:
                 pass
         self.active_connections.clear()
 
         if self._diameter_server:
             self._diameter_server.close()
-            await self._diameter_server.wait_closed()
+            try:
+                await asyncio.wait_for(self._diameter_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
             self._diameter_server = None
 
         logger.info(f"HSS#{self.hss_id} stopped")
@@ -205,5 +208,10 @@ class HssNode:
         except Exception as e:
             logger.debug(f"HSS conn error: {e}")
         finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
             if writer in self.active_connections:
                 self.active_connections.remove(writer)

@@ -188,28 +188,24 @@ class EnbNode:
         """Gracefully stop eNB servers."""
         self.is_running = False
 
-        for w in self.active_connections:
+        for w in list(self.active_connections):
             try:
                 w.close()
-                await w.wait_closed()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.2)
             except Exception:
                 pass
         self.active_connections.clear()
 
-        if self._s1ap_server:
-            self._s1ap_server.close()
-            await self._s1ap_server.wait_closed()
-            self._s1ap_server = None
-
-        if self._x2ap_server:
-            self._x2ap_server.close()
-            await self._x2ap_server.wait_closed()
-            self._x2ap_server = None
-
-        if self._uu_server:
-            self._uu_server.close()
-            await self._uu_server.wait_closed()
-            self._uu_server = None
+        for srv in (self._s1ap_server, self._x2ap_server, self._uu_server):
+            if srv:
+                srv.close()
+                try:
+                    await asyncio.wait_for(srv.wait_closed(), timeout=0.5)
+                except Exception:
+                    pass
+        self._s1ap_server = None
+        self._x2ap_server = None
+        self._uu_server = None
 
         if self._s1u_transport:
             self._s1u_transport.close()
@@ -219,9 +215,54 @@ class EnbNode:
 
     async def _handle_s1ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 
     async def _handle_x2ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 
     async def _handle_uu_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)

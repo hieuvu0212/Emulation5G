@@ -348,22 +348,28 @@ class MmeNode:
         """Gracefully stop MME servers."""
         self.is_running = False
 
-        for w in self.active_connections:
+        for w in list(self.active_connections):
             try:
                 w.close()
-                await w.wait_closed()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.2)
             except Exception:
                 pass
         self.active_connections.clear()
 
         if self._s1ap_server:
             self._s1ap_server.close()
-            await self._s1ap_server.wait_closed()
+            try:
+                await asyncio.wait_for(self._s1ap_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
             self._s1ap_server = None
 
         if self._s6a_server:
             self._s6a_server.close()
-            await self._s6a_server.wait_closed()
+            try:
+                await asyncio.wait_for(self._s6a_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
             self._s6a_server = None
 
         if self._s11_transport:
@@ -398,8 +404,28 @@ class MmeNode:
         except Exception as e:
             logger.debug(f"MME S1AP conn error: {e}")
         finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
 
     async def _handle_s6a_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)

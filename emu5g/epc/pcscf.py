@@ -77,22 +77,28 @@ class PcscfNode:
         """Gracefully stop P-CSCF servers and transports."""
         self.is_running = False
 
-        for w in self.active_connections:
+        for w in list(self.active_connections):
             try:
                 w.close()
-                await w.wait_closed()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.2)
             except Exception:
                 pass
         self.active_connections.clear()
 
         if self._sip_tcp_server:
             self._sip_tcp_server.close()
-            await self._sip_tcp_server.wait_closed()
+            try:
+                await asyncio.wait_for(self._sip_tcp_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
             self._sip_tcp_server = None
 
         if self._rx_server:
             self._rx_server.close()
-            await self._rx_server.wait_closed()
+            try:
+                await asyncio.wait_for(self._rx_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
             self._rx_server = None
 
         if self._sip_udp_transport:
@@ -103,9 +109,39 @@ class PcscfNode:
 
     async def _handle_sip_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 
     async def _handle_rx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 
     def on_udp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         pass
