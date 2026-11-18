@@ -103,6 +103,9 @@ class UeRrcConnController:
         air_client: Optional[AirClient] = None,
         require_ciphering: bool = False,
         capability_config_path: str = "data/ue_capability.yaml",
+        n310_max: int = 20,
+        t310_ms: int = 2000,
+        **kwargs: Any,
     ):
         self.ue_id = ue_id
         self.capability_config_path = capability_config_path
@@ -203,10 +206,10 @@ class UeRrcConnController:
         # NAS layer (Task T2.2 / Review 20 §4.3)
         # RLF and RRC Re-establishment (TS 38.331 §5.3.7, §5.3.10)
         self.n310_counter: int = 0
-        self.n310_max: int = 20
+        self.n310_max: int = n310_max
         self.n311_counter: int = 0
         self.n311_max: int = 1
-        self.t310_ms: int = 2000
+        self.t310_ms: int = t310_ms
         self.t301_ms: int = 1000
         self._t310_timer_handle = None
         self._t301_timer_handle = None

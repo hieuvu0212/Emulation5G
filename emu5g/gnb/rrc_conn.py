@@ -403,22 +403,28 @@ class GnbRrcConnController:
             ctx["k_up_enc"] = derive_k_up_enc(k_gnb_star, 2)
             ctx["k_up_int"] = derive_k_up_int(k_gnb_star, 2)
 
-            srb1_pdcp = ctx.get("srb1_pdcp")
-            if srb1_pdcp:
-                srb1_pdcp.set_security(
-                    key_int=ctx["k_rrc_int"],
-                    key_enc=ctx["k_rrc_enc"],
-                    enable_integrity=True,
-                    enable_ciphering=True,
-                    enable_tx_ciphering=True,
-                    enable_rx_ciphering=True,
-                )
+            srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="gnb")
+            srb1_pdcp.set_security(
+                key_int=ctx["k_rrc_int"],
+                key_enc=ctx["k_rrc_enc"],
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            ctx["srb1_pdcp"] = srb1_pdcp
 
             new_c_rnti = tc_rnti
             ctx["c_rnti"] = new_c_rnti
             ctx["tc_rnti"] = tc_rnti
             ctx["state"] = "RRC_CONNECTED"
             ctx["reestablishment_in_progress"] = True
+
+            if self.n2_client:
+                ran_id = self.n2_client.c_rnti_to_ran_id.get(source_c_rnti)
+                if ran_id is not None:
+                    self.n2_client.c_rnti_to_ran_id[new_c_rnti] = ran_id
+                    self.n2_client.ran_id_to_c_rnti[ran_id] = new_c_rnti
 
             if source_c_rnti != new_c_rnti and source_c_rnti in self.ue_contexts:
                 self.ue_contexts.pop(source_c_rnti, None)
