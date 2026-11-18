@@ -366,7 +366,6 @@ class AmfN2Server:
                             logger.warning(f"AMF: Service Request integrity failed: {e}")
                             return
 
-                    from emu5g.crypto.kdf import derive_k_gnb, derive_nh
                     k_amf = ctx.k_amf
                     ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
 

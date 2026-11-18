@@ -384,6 +384,24 @@ class UeRrcConnController:
 
         # PCCH Paging (Task T4.2 / TS 38.331 §5.3.2, TS 38.304 §7.1)
         if msg_type in ("BROADCAST", "PCCH_PAGING") or msg.get("channel") == "nr-rrc.pcch":
+            msg_pci = msg.get("pci")
+            rsrp_val = msg.get("rsrp_dbm")
+            if msg_pci is not None and rsrp_val is not None:
+                if not hasattr(self, "latest_cell_rsrp"):
+                    self.latest_cell_rsrp = {}
+                self.latest_cell_rsrp[int(msg_pci)] = float(rsrp_val)
+                if self.state == STATE_RRC_CONNECTED and self.pci in self.latest_cell_rsrp:
+                    serv_rsrp = self.latest_cell_rsrp[self.pci]
+                    neigh_list = [
+                        {"pci": p, "rsrp_dbm": r}
+                        for p, r in self.latest_cell_rsrp.items()
+                        if p != self.pci
+                    ]
+                    self.update_radio_measurements(
+                        serving_pci=self.pci,
+                        serving_rsrp_dbm=serv_rsrp,
+                        neighbor_measurements=neigh_list,
+                    )
             payload = msg.get("payload")
             paged_tmsis = []
             if payload:
@@ -1146,6 +1164,12 @@ class UeRrcConnController:
             self.pci = target_pci
             self.c_rnti = new_c_rnti
             self.tc_rnti = new_c_rnti
+            if self.air_client:
+                if hasattr(self.air_client, "update_pci"):
+                    self.air_client.update_pci(target_pci)
+                else:
+                    self.air_client.pci = target_pci
+                    self.air_client.send({"msg_type": "UPDATE_PCI", "pci": target_pci})
 
             # Re-initialize SRB1 with new security keys
             self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")

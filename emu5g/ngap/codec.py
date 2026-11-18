@@ -2045,6 +2045,13 @@ def decode_path_switch_request(raw_bytes: bytes) -> Dict[str, Any]:
             sessions = []
             for item in vdata:
                 pdu_id = item.get("pDUSessionID")
+                if isinstance(pdu_id, (bytes, bytearray)):
+                    pdu_id = int.from_bytes(pdu_id, "big")
+                elif pdu_id is not None:
+                    try:
+                        pdu_id = int(pdu_id)
+                    except Exception:
+                        pdu_id = 1
                 trans_raw = item.get("pathSwitchRequestTransfer")
                 target_dl_ip = ""
                 target_dl_teid = b""

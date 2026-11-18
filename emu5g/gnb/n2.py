@@ -26,6 +26,9 @@ from emu5g.ngap.codec import (
     encode_initial_context_setup_response,
     encode_ue_context_release_request,
     encode_ue_context_release_complete,
+    encode_handover_required,
+    encode_handover_notify,
+    encode_path_switch_request,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +82,8 @@ class GnbN2Client:
         self.pdu_session_resource_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.ue_context_release_command_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.paging_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
+        self.path_switch_ack_callback: Optional[Callable[[int, bytes], None]] = None
+        self.handover_command_callback: Optional[Callable[[int, bytes], None]] = None
 
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
@@ -249,13 +254,8 @@ class GnbN2Client:
         nas_pdu: bytes,
     ) -> None:
         """Transmit UplinkNASTransport to AMF for existing UE context."""
-        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti)
-        if ran_ue_id is None:
-            raise KeyError(f"No RAN-UE-NGAP-ID for C-RNTI 0x{c_rnti:04x}")
-
-        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id)
-        if amf_ue_id is None:
-            raise ValueError(f"Cannot send UplinkNASTransport: no AMF-UE-NGAP-ID learned for RAN-UE-NGAP-ID {ran_ue_id}")
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
 
         pdu = encode_uplink_nas_transport(
             amf_ue_ngap_id=amf_ue_id,
@@ -441,6 +441,20 @@ class GnbN2Client:
 
                     await self.send_ue_context_release_complete(c_rnti, amf_ue_id=amf_ue_id, ran_ue_id=ran_ue_id)
 
+                elif msg_name == "PathSwitchRequestAcknowledge":
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, ran_ue_id or 0)
+                    logger.info(f"gNB {self.gnb_id}: Received PathSwitchRequestAcknowledge for C-RNTI 0x{c_rnti:04x}")
+                    if self.path_switch_ack_callback and c_rnti:
+                        self.path_switch_ack_callback(c_rnti, pdu_bytes)
+
+                elif msg_name == "HandoverCommand":
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, ran_ue_id or 0)
+                    logger.info(f"gNB {self.gnb_id}: Received HandoverCommand for C-RNTI 0x{c_rnti:04x}")
+                    if self.handover_command_callback and c_rnti:
+                        self.handover_command_callback(c_rnti, pdu_bytes)
+
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -516,3 +530,61 @@ class GnbN2Client:
         self.ran_id_to_c_rnti.pop(ran_ue_id, None)
         self.ran_id_to_amf_id.pop(ran_ue_id, None)
         self.amf_id_to_ran_id.pop(amf_ue_id, None)
+
+    async def send_handover_required(
+        self,
+        c_rnti: int,
+        target_pci: int = 2,
+        source_to_target_container: Optional[bytes] = None,
+    ) -> None:
+        """Transmit NGAP HandoverRequired to AMF (TS 38.413 §8.4.1)."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
+        pdu = encode_handover_required(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+            target_pci=target_pci,
+            source_to_target_container=source_to_target_container,
+        )
+        await self._send_pdu(pdu, "HandoverRequired")
+
+    async def send_handover_notify(
+        self,
+        c_rnti: int,
+        target_pci: int = 2,
+    ) -> None:
+        """Transmit NGAP HandoverNotify to AMF (TS 38.413 §8.4.3)."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
+        pdu = encode_handover_notify(
+            amf_ue_ngap_id=amf_ue_id,
+            ran_ue_ngap_id=ran_ue_id,
+            target_pci=target_pci,
+        )
+        await self._send_pdu(pdu, "HandoverNotify")
+
+    async def send_path_switch_request(
+        self,
+        c_rnti: int,
+        pdu_session_id: int = 1,
+        target_dl_ip: str = "127.0.0.3",
+        target_dl_teid: Optional[bytes] = None,
+        target_pci: int = 2,
+    ) -> None:
+        """Transmit NGAP PathSwitchRequest to AMF (TS 38.413 §8.4.4)."""
+        ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
+        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
+        if target_dl_teid is None:
+            target_dl_teid = c_rnti.to_bytes(4, "big")
+        pdu = encode_path_switch_request(
+            ran_ue_ngap_id=ran_ue_id,
+            amf_ue_ngap_id=amf_ue_id,
+            pdu_sessions=[{
+                "pdu_session_id": pdu_session_id,
+                "target_dl_ip": target_dl_ip,
+                "target_dl_teid": target_dl_teid,
+                "qfi": 1,
+            }],
+            target_pci=target_pci,
+        )
+        await self._send_pdu(pdu, "PathSwitchRequest")

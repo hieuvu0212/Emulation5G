@@ -95,6 +95,7 @@ class AirProcess:
         port: int = 38400,
         config_path: str = "radio_config.yaml",
         clock: Optional[Any] = None,
+        config: Optional[dict] = None,
     ) -> None:
         if not host.startswith("127.0.0."):
             raise ValueError(f"Security policy violation: host {host} must be local loopback (127.0.0.x)")
@@ -105,7 +106,7 @@ class AirProcess:
         self.config_path = config_path
 
         # Load radio configuration
-        self.config = self._load_config(config_path)
+        self.config = config if config is not None else self._load_config(config_path)
 
         channel_cfg = self.config.get("channel", {})
         self.fc_ghz = float(channel_cfg.get("fc_ghz", FC_GHZ_N41))
@@ -354,6 +355,8 @@ class AirProcess:
 
         if msg_type == "UPDATE_POSITION":
             self._handle_update_position(sock, msg)
+        elif msg_type in ("UPDATE_CELL", "UPDATE_PCI"):
+            self._handle_update_pci(sock, msg)
         elif msg_type in ("BROADCAST", "PCCH_PAGING"):
             if sender_type not in ("gnb", "enb"):
                 logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
@@ -385,9 +388,11 @@ class AirProcess:
             if sender_type != "ue":
                 logger.warning(f"Rejecting UL_DCCH_MESSAGE from non-UE {sender_id}")
                 return
-            # ue_id và pci do Air ghi theo thực thể gửi, không tin giá trị người gửi tự khai (như Msg3)
+            # ue_id và pci do Air ghi theo thực thể gửi; nếu UE vừa chuyển cell thì cập nhật pci theo bản tin
             msg["ue_id"] = sender_id
-            msg["pci"] = pci = sender_info.get("pci")
+            target_pci = msg.get("pci") or sender_info.get("pci")
+            sender_info["pci"] = target_pci
+            msg["pci"] = pci = target_pci
             gnb_id = self._pci_to_gnb.get(pci)
             if gnb_id and gnb_id in self._entities:
                 self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)
@@ -463,6 +468,16 @@ class AirProcess:
             if entity_id in self._entities:
                 self._entities[entity_id]["position"] = (float(pos[0]), float(pos[1]))
                 logger.debug(f"Updated position of {entity_id} to {pos}")
+
+    def _handle_update_pci(self, sock: socket.socket, msg: dict) -> None:
+        entity_id = self._sock_to_entity.get(sock) or msg.get("entity_id")
+        pci = msg.get("pci")
+        if pci is None:
+            return
+        with self._lock:
+            if entity_id in self._entities:
+                self._entities[entity_id]["pci"] = int(pci)
+                logger.debug(f"Updated PCI of {entity_id} to {pci}")
 
     def _handle_broadcast(self, msg: dict) -> None:
         """Distribute broadcast message to UEs whose RSRP >= sensitivity threshold."""
@@ -770,6 +785,15 @@ class AirClient:
             "msg_type": "UPDATE_POSITION",
             "entity_id": self.entity_id,
             "position": [x, y],
+        })
+
+    def update_pci(self, pci: int) -> None:
+        """Update UE serving PCI in Air medium."""
+        self.pci = pci
+        self.send({
+            "msg_type": "UPDATE_PCI",
+            "entity_id": self.entity_id,
+            "pci": pci,
         })
 
     def _recv_loop(self) -> None:

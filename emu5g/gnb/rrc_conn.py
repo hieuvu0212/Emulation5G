@@ -197,8 +197,11 @@ class GnbRrcConnController:
         self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
         self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
         self.inactivity_timeout_s = 10.0
+        self.auto_handover = True
         if self.n2_client is not None:
             self.n2_client.ue_context_release_command_callback = self.handle_ue_context_release_command
+            self.n2_client.path_switch_ack_callback = self.handle_path_switch_ack
+            self.n2_client.handover_command_callback = self.handle_n2_handover_command
         self.nas_uplink_queue: list = []
 
     def handle_incoming_message(self, msg: dict) -> Any:
@@ -1435,6 +1438,15 @@ class GnbRrcConnController:
                             ts_sim_ms=self.clock.now_ms() if self.clock else 0,
                         )
                     )
+                if getattr(self, "auto_handover", True) and not ctx.get("handover_in_progress"):
+                    neigh_cells = decoded_meas.get("neigh_cells", [])
+                    if neigh_cells:
+                        best_neigh = max(neigh_cells, key=lambda c: c.get("rsrp_dbm") or -999)
+                        target_pci = best_neigh.get("pci")
+                        if target_pci and target_pci in self.xn_peers:
+                            logger.info(f"gNB {self.cell_id}: Triggering automatic Xn handover to target PCI {target_pci}")
+                            self.initiate_xn_handover(source_c_rnti=c_rnti, target_pci=target_pci)
+
                 return {
                     "status": "OK",
                     "c_rnti": c_rnti,
@@ -1660,7 +1672,7 @@ class GnbRrcConnController:
         if self.air_client:
             self.air_client.send({
                 "msg_type": "DL_DCCH_MESSAGE",
-                "ue_id": ctx.get("ue_id", 1),
+                "ue_id": ctx.get("ue_id", f"ue_{source_c_rnti}"),
                 "pci": self.pci,
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
@@ -1875,6 +1887,23 @@ class GnbRrcConnController:
 
         ctx["path_switch_sent"] = True
 
+        if self.n2_client:
+            loop = getattr(self.n2_client, "_loop", None)
+            coro = self.n2_client.send_path_switch_request(
+                c_rnti=c_rnti,
+                pdu_session_id=1,
+                target_dl_ip=getattr(self, "gtpu_ip", self.ip),
+                target_dl_teid=c_rnti.to_bytes(4, "big"),
+                target_pci=self.pci,
+            )
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(coro, loop)
+            else:
+                try:
+                    asyncio.get_running_loop().create_task(coro)
+                except RuntimeError:
+                    coro.close()
+
         # Call AMF handler if registered
         if self.amf_handler:
             try:
@@ -2005,6 +2034,19 @@ class GnbRrcConnController:
         ctx["target_pci"] = target_pci
 
         handler = amf_handler or getattr(self, "amf_handler", None)
+        if self.n2_client and not handler:
+            loop = getattr(self.n2_client, "_loop", None)
+            coro = self.n2_client.send_handover_required(
+                c_rnti=source_c_rnti,
+                target_pci=target_pci,
+            )
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(coro, loop)
+            else:
+                try:
+                    asyncio.get_running_loop().create_task(coro)
+                except RuntimeError:
+                    coro.close()
         cmd_bytes = None
         rrc_container = b""
         if handler:
@@ -2204,6 +2246,17 @@ class GnbRrcConnController:
             )
 
         ctx["handover_notify_sent"] = True
+
+        if self.n2_client:
+            loop = getattr(self.n2_client, "_loop", None)
+            coro = self.n2_client.send_handover_notify(c_rnti=c_rnti, target_pci=self.pci)
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(coro, loop)
+            else:
+                try:
+                    asyncio.get_running_loop().create_task(coro)
+                except RuntimeError:
+                    coro.close()
 
         if self.amf_handler:
             try:
