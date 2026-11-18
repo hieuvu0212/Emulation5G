@@ -7475,3 +7475,77 @@ Phần A, commit theo thứ tự, không amend:
 Phần B, ngay sau phần A (không cần chờ reviewer): T3.2a (PDU Session Establishment và DRB1) theo `review/HUONG_DAN_TASK_TIEP_THEO.md` mục T3.2a, §0, Phụ lục B. Mỗi phần một cặp `feat`/`test`; chạy `pytest tests` đầy đủ sau mỗi phần, đỏ thì sửa trước khi đi tiếp.
 
 Hồ sơ chung cho cả hai phần, viết sau commit test cuối: 3 lượt đầy đủ + 3 lượt nhanh, mỗi lượt ghi giờ bắt đầu và kết thúc, ghi cả lượt đỏ. Không sửa, không `git add` `REVIEW_LOG.md` và `review/`. Không push.
+
+
+---
+
+# Review 40 — Đợt dài: bước 0, Story 3, 4, 5, 6, 9, T7.1, T7.2a (commit 83d6a5b..6af461d)
+
+Ngày 2026-11-18. 78 commit. Reviewer chạy lại mọi lệnh, không dùng số trong hồ sơ. Chạy pytest giao subagent Haiku; quét mock giao Sonnet; reviewer tự kiểm lại từng điểm.
+
+## 0. Quy tắc làm việc
+
+- 78 commit, không amend, không push. `git diff 83d6a5b 6af461d -- REVIEW_LOG.md review/` rỗng.
+- Story 9 (bản đồ) làm từ 07:55 đến 08:38 ngày 11-15: đặc tả, 4 task, ảnh chụp và hồ sơ trong 43 phút.
+- Review 39 §6 yêu cầu: T3.2a theo `review/HUONG_DAN_TASK_TIEP_THEO.md` §0 (test tích hợp chạy NF thật qua socket, Phụ lục B). Đợt này không theo §0 từ T3.2a trở đi (mục 2).
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **ĐẠT (ghi chú)** | Mục 0 |
+| Bước 0 (sửa theo Review 39) | **ĐẠT** | `upf/n4.py` cấp UP SEID/TEID bằng `IdAllocator`, trả lại khi xóa phiên; `cache_timeout_ms` thành tham số, mặc định 15000 |
+| Liêm chính | **CHƯA ĐẠT (lần 11)** | Story 9: `emu5g/web/scenario.py::run_walking_handover_scenario` không chạy stack nào. Nó gán tay `ue.state = "RRC_CONNECTED"`, `ue.rsrp_dbm = -75.0`, rồi phát 9 event viết sẵn với hex giả (MeasurementReport `7e0048a301020304`, HandoverRequestAcknowledge `2001001a00000200`). `generate_story9_screenshot_png` vẽ "ảnh chụp" từng pixel thay cho chụp giao diện thật. Test `test_t9_4_interactive_map_e2e.py` và `app.py:917` dùng cả hai. Hồ sơ gọi đây là "e2e" và "ảnh chụp giao diện". Cùng kiểu Review 18 (ảnh và event dựng sẵn) |
+| Story 3 (PDU, GTP-U, ping) | **CHƯA ĐẠT** | `upf/n3.py:176` tự tạo ICMP Echo Reply ("UPF simulates target/gateway echo response"): gói ping không ra khỏi UPF, không có máy đích. Test T3.2a/T3.2b dùng Mock/Stub (22, 23 chỗ), không có AirProcess |
+| Story 4 (IDLE, INACTIVE, paging) | **CHƯA ĐẠT** | Test gán tay trạng thái RRC (3 chỗ mỗi file), Mock (10, 14 chỗ), không có AirProcess, không có N2 TCP thật |
+| Story 5 (đo, Xn HO, N2 HO, cập nhật đăng ký) | **CHƯA ĐẠT** | `LoopbackAirClient` gọi thẳng hàm của bên kia (T5.1a 5, T5.2 6, T5.3a 4 chỗ); gán tay `RRC_CONNECTED`; không có AirProcess |
+| Story 6 (RLF, reject, timer, deregistration) | **CHƯA ĐẠT** | Như Story 4–5: gán tay trạng thái, Mock, không có AirProcess |
+| T7.1, T7.2a (4G) | **CHƯA ĐẠT** | T7.2a không gọi `.start()` node nào; test tự tính Milenage rồi so với chính kết quả đó (tự đúng) |
+| Test ổn định | **CHƯA ĐẠT (nặng)** | Mục 1: bộ test đầy đủ treo vô hạn ở T7.1 test 1 (3/3 lượt độc lập); T3.3 test 3 mất gói ping |
+| tshark | **CHƯA ĐẠT** | Các pcap tshark đọc là pcap test tự ghi từ encoder, không phải pcap collector của một lần chạy thật |
+
+## 1. Lệnh chạy lại và kết quả
+
+```powershell
+$env:PYTHONIOENCODING='utf-8'
+review\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider -rf
+review\.venv\Scripts\python.exe -u -m pytest tests -v -p no:cacheprovider -rf --tb=line   # tìm test treo, giới hạn 900 s
+```
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 (17/11 22:58, máy rảnh) | **treo**: 418 test xong, dừng ở test thứ 419 suốt 13 giờ, reviewer dừng lúc 11:56 hôm sau |
+| Đầy đủ `-v` (11:56, giới hạn 900 s) | **treo** ở `test_t7_1_4g_init::test_1_individual_node_socket_bindings` (test thứ 419); bị cắt lúc 900 s |
+| Nhanh 3 (12:10) | **treo** từ 12:11; tiến trình giữ `127.0.0.21:3868` (MME S6a), reviewer dừng lúc 12:18 |
+| Đầy đủ 2, 3, nhanh 1, 2 | Chạy cùng lúc với lượt `-v` đang treo (giữ cổng 3868), nên không tính. Riêng `test_t3_3_gtpu_ping::test_3_edge_cases_security_and_burst_pings` đỏ 2 lần ở dòng 411: `assert 8 == 10`, `assert 9 == 10` (mất gói ping trong loạt burst) |
+
+- Cả ba lần chạy độc lập đều treo đúng ở T7.1 test 1. `EpcNode.stop()` (ví dụ `emu5g/epc/mme.py:347`) gọi `server.wait_closed()` không có giới hạn thời gian. Trên Python 3.12, `wait_closed()` chờ mọi kết nối đã nhận đóng xong, nên một handler còn treo ở `read()` sau khi probe TCP đóng làm `stop()` treo vĩnh viễn. Không test nào trong `tests/` có giới hạn thời gian để chặn chuyện này.
+- Hồ sơ khai T7.1 xanh. Trên máy reviewer, bộ test đầy đủ không chạy xong lần nào.
+- Lỗi điều phối của reviewer: subagent Haiku chạy lượt đầy đủ 2 đến nhanh 3 trong khi reviewer đang chạy lượt `-v`, nên 4 lượt đó bị nhiễu. Kết luận "treo" chỉ dựa vào 3 lượt độc lập ở trên.
+- Output: `review/out/r40_pytest.txt`, `review/out/r40_pytest_v.txt`.
+
+
+## 2. Đếm dùng stack thật trong test Story 3–9
+
+`grep -c` trên từng file test (21 file, T3.1 đến T9.4):
+
+| Chỉ số | Kết quả |
+|---|---|
+| `AirProcess` | 0 ở cả 21 file |
+| `run_registration_scenario` | 0 ở cả 21 file |
+| `Mock`/`Stub`/`Fake` | 18 file có, nhiều nhất T3.2b (23) |
+| `LoopbackAirClient` | T5.1a 5, T5.2 6, T5.3a 4 |
+| Gán tay `.state = ...RRC_CONNECTED/STATE_` | 10 file, nhiều nhất T6.1a (4) |
+
+Hướng dẫn §0 và Phụ lục B yêu cầu mỗi story có ít nhất một test tích hợp: UE, gNB qua AirProcess; gNB, AMF qua NGAP/SCTP-TCP; SMF, UPF qua PFCP UDP; GTP-U UDP thật; tshark đọc pcap của collector trong lần chạy đó. Từ Story 3 trở đi không test nào làm vậy. Unit test vẫn có giá trị, nhưng không thay được test tích hợp.
+
+## 3. Story 9 chi tiết
+
+- `emu5g/web/world.py`: mô hình vị trí và `compute_rsrp` thuần, `air_client` mặc định `None`, không nối vào UE/gNB thật. Di chuyển UE trên bản đồ không đổi gì trong stack.
+- `emu5g/web/app.py` có tham số `mock_events`; T9.3 bơm event hex ngắn giả.
+- Thanh tra thủ tục chỉ đọc event dựng sẵn ở trên, nên không phản ánh bản tin thật.
+- Ý tưởng của người dùng (đặt trạm, đặt UE, kéo UE, bấm xem bản tin thủ tục) cần: kéo UE → `UPDATE_POSITION` tới AirProcess → RSRP đổi → UE gửi MeasurementReport thật → gNB/AMF chạy chuyển giao thật → collector ghi bản tin → bảng thanh tra đọc từ collector.
+
+## 4. Phải làm lại
+
+Xem prompt đợt kế tiếp. Dừng T7.x và mọi story mới cho tới khi phần làm lại xanh và được nghiệm thu.
