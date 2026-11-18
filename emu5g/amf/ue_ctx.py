@@ -14,6 +14,8 @@ class AmfUeContext:
     suci: Optional[Dict[str, Any]] = None
     supi: Optional[str] = None
     fiveg_guti: Optional[Dict[str, Any]] = None
+    fiveg_s_tmsi: Optional[int] = None
+    cm_state: str = "CM-CONNECTED"
     ngksi: int = 7
     security_capabilities: Dict[str, Any] = field(default_factory=dict)
     user_location: Dict[str, Any] = field(default_factory=dict)

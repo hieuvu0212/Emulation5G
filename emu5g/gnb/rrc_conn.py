@@ -907,7 +907,7 @@ class GnbRrcConnController:
             "channel": "nr-rrc.pcch",
             "paging_frame": paging_frame,
             "s_tmsi": s_tmsi,
-            "payload": paging_bytes,
+            "payload": paging_bytes.hex() if isinstance(paging_bytes, (bytes, bytearray)) else paging_bytes,
         }
         self._send_over_air(msg)
         now_ms = self.clock.now_ms() if self.clock else 0
@@ -1516,9 +1516,11 @@ class GnbRrcConnController:
         if self.air_client:
             self.air_client.send({
                 "msg_type": "DL_DCCH_MESSAGE",
+                "ue_id": ctx.get("ue_id", f"ue_{c_rnti}"),
                 "cell_id": self.cell_id,
                 "pci": self.pci,
                 "c_rnti": c_rnti,
+                "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": pdcp_pdu.hex(),
             })
         return rrc_bytes

@@ -686,12 +686,14 @@ def decode_registration_accept(raw_bytes: bytes) -> Dict[str, Any]:
         guti_elt = acc["GUTI"]
         guti_obj = guti_elt["5GSID"] if "5GSID" in guti_elt._by_name else None
         if guti_obj:
+            tmsi_val = guti_obj["5GTMSI"].get_val()
             guti_info = {
                 "plmn": guti_obj["PLMN"].to_bytes().hex(),
                 "region_id": guti_obj["AMFRegionID"].get_val(),
                 "set_id": guti_obj["AMFSetID"].get_val(),
                 "pointer": guti_obj["AMFPtr"].get_val(),
-                "fiveg_tmsi": guti_obj["5GTMSI"].get_val(),
+                "fiveg_tmsi": tmsi_val,
+                "5g_s_tmsi": tmsi_val,
             }
 
     # TAI List

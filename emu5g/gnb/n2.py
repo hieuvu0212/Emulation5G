@@ -419,7 +419,8 @@ class GnbN2Client:
 
                 elif msg_name == "Paging":
                     s_tmsi = named_ies.get("fiveg_s_tmsi")
-                    logger.info(f"gNB {self.gnb_id}: Received NGAP Paging for 5G-S-TMSI=0x{s_tmsi:012x if s_tmsi else 0}")
+                    s_tmsi_hex = f"{s_tmsi:012x}" if s_tmsi else "0"
+                    logger.info(f"gNB {self.gnb_id}: Received NGAP Paging for 5G-S-TMSI=0x{s_tmsi_hex}")
                     if getattr(self, "paging_callback", None):
                         self.paging_callback(s_tmsi, named_ies)
 

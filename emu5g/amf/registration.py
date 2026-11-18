@@ -73,6 +73,7 @@ class AmfRegistrationController:
             "5g_s_tmsi": fiveg_tmsi,
             "5g_tmsi": fiveg_tmsi,
         }
+        ctx.fiveg_s_tmsi = fiveg_tmsi
 
         plain_accept = build_registration_accept(
             mcc=mcc,
