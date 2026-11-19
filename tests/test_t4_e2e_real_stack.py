@@ -13,6 +13,7 @@ Verifies:
 
 import asyncio
 import os
+import shutil
 import socket
 import subprocess
 import time
@@ -24,27 +25,24 @@ from emu5g.amf.pdu import AmfPduController
 from emu5g.ausf.ue_auth import AUSF_DEFAULT_IP, AUSF_DEFAULT_PORT, AusfServer
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
-from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
 from emu5g.dn.responder import DN_DEFAULT_IP, DN_DEFAULT_PORT, DataNetworkResponder
 from emu5g.gnb.n2 import GnbN2Client
 from emu5g.gnb.n3 import GnbN3Client
 from emu5g.gnb.pdu import GnbPduController
 from emu5g.gnb.rrc_conn import GnbRrcConnController
-from emu5g.protocols.pdcp import PdcpEntity
-from emu5g.protocols.sdap import SdapEntity
 from emu5g.radio.air import AirClient, AirProcess
 from emu5g.smf.ip_pool import IpPool
 from emu5g.smf.n4 import SmfN4Client
 from emu5g.smf.sbi import SmfServer
 from emu5g.udm.ueau import UDM_DEFAULT_IP, UDM_DEFAULT_PORT, UdmServer
-from emu5g.ue.ip import ICMP_TYPE_ECHO_REPLY, parse_icmp_packet, parse_ipv4_packet
-from emu5g.ue.pdu import UePduManager, UePduSession
+from emu5g.ue.ip import ICMP_TYPE_ECHO_REPLY, build_ipv4_packet, build_icmp_echo_request
+from emu5g.ue.pdu import UePduManager
 from emu5g.ue.rrc_conn import STATE_RRC_CONNECTED, STATE_RRC_IDLE, UeRrcConnController
 from emu5g.ue.usim import Usim
 from emu5g.upf.n3 import UpfN3Server
 from emu5g.upf.n4 import UpfN4Server
 
-TSHARK = r"C:\Program Files\Wireshark\tshark.exe"
+TSHARK = os.environ.get("TSHARK") or shutil.which("tshark") or r"D:\Tools\Wireshark\tshark.exe"
 
 
 def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
@@ -97,6 +95,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
 
         smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
         await smf_n4.start()
+        await smf_n4.setup_association()
 
         ip_pool = IpPool(network="10.45.0.0/16")
         smf = SmfServer(host="127.0.0.4", port=8002, ip_pool=ip_pool, n4_client=smf_n4, trace_callback=_on_trace)
@@ -104,6 +103,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
 
         amf_pdu = AmfPduController(n2_server=amf, smf_url="http://127.0.0.4:8002", trace_callback=_on_trace)
         amf.pdu_controller = amf_pdu
+        smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
 
         # 3. Start Air Process & gNodeB
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -139,6 +139,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
         gnb_pdu = GnbPduController(n2_client=gnb_n2, rrc_conn=gnb_rrc, gnb_ip="127.0.0.2", clock=clock, trace_callback=_on_trace)
         gnb_n3 = GnbN3Client(gnb_ip="127.0.0.2", port=2152, gnb_pdu=gnb_pdu, clock=clock, trace_callback=_on_trace)
         await gnb_n3.start()
+        gnb_pdu.n3_client = gnb_n3
         gnb_rrc.pdu_controller = gnb_pdu
 
         # 4. Connect UE
@@ -154,127 +155,127 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             trace_callback=_on_trace,
             require_ciphering=True,
         )
+        ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock)
 
         try:
             # 5. Execute Registration
             ue_rrc.start_connection(preamble_index=16)
             for _ in range(200):
-                if ue_rrc.state == STATE_RRC_CONNECTED and ue_rrc.fgmm_state == "5GMM-REGISTERED":
+                amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
+                if (
+                    ue_rrc.state == STATE_RRC_CONNECTED
+                    and ue_rrc.fgmm_state == "5GMM-REGISTERED"
+                    and amf_ctx
+                    and getattr(amf_ctx, "state", None) == "5GMM-REGISTERED"
+                ):
                     break
                 await asyncio.sleep(0.02)
                 clock.advance_by(20)
 
             assert ue_rrc.state == STATE_RRC_CONNECTED
+            assert ue_rrc.fgmm_state == "5GMM-REGISTERED"
             c_rnti = ue_rrc.c_rnti
+
+            # 6. PDU Session Establishment via Real NAS over Air
             pdu_id = 1
-            ue_ip = "10.45.0.2"
-
-            # 6. Establish PDU Session
-            ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock)
-            await smf_n4.setup_association()
-            pfcp_res = await smf_n4.establish_session(ue_ip=ue_ip, dnn="internet", qfi=1)
-            up_seid = pfcp_res["up_seid"]
-            cp_seid = pfcp_res["cp_seid"]
-            ul_teid = pfcp_res["allocated_teid"]
-
-            gnb_dl_teid = gnb_pdu.teid_allocator.allocate()
-            gnb_pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
-            k_up_enc = derive_k_up_enc(ue_rrc.k_gnb)
-            k_up_int = derive_k_up_int(ue_rrc.k_gnb)
-            gnb_pdcp.set_security(key_int=k_up_int, key_enc=k_up_enc)
-            gnb_sdap = SdapEntity(pdu_session_id=pdu_id, drb_id=1, has_ul_header=True, has_dl_header=False)
-            gnb_pdu.tunnels[c_rnti] = {
-                pdu_id: {
-                    "pdu_session_id": pdu_id,
-                    "drb_id": 1,
-                    "dl_teid": gnb_dl_teid,
-                    "ul_teid": ul_teid,
-                    "upf_ip": "127.0.0.7",
-                    "qfi": 1,
-                    "amf_ue_id": 1,
-                    "ran_ue_id": 1,
-                    "pdcp_entity": gnb_pdcp,
-                    "sdap_entity": gnb_sdap,
-                }
-            }
-            await smf_n4.modify_session_dl_far(
-                cp_seid=cp_seid,
-                up_seid=up_seid,
-                gnb_teid_dl=gnb_dl_teid,
-                gnb_ip="127.0.0.2",
-            )
-
-            ue_session = UePduSession(pdu_session_id=pdu_id, ue_ip=ue_ip, state="ACTIVE")
-            ue_pdu.sessions[pdu_id] = ue_session
-            ue_pdu.configure_drb1(pdu_session_id=pdu_id, drb_id=1, k_gnb=ue_rrc.k_gnb)
-
-            ue_received_replies: List[Dict[str, Any]] = []
-
-            def _on_gnb_dl(rx_c_rnti: int, rx_pdu_id: int, rx_qfi: int, rx_ip_payload: bytes):
-                dl_drb_pdu = gnb_pdu.build_dl_drb_packet(rx_c_rnti, rx_pdu_id, rx_ip_payload, rx_qfi)
-                qfi, ip_packet = ue_pdu.receive_drb_packet(rx_pdu_id, dl_drb_pdu)
-                ip_info = parse_ipv4_packet(ip_packet)
-                icmp_info = parse_icmp_packet(ip_info["payload"])
-                ue_received_replies.append({"ip": ip_info, "icmp": icmp_info, "qfi": qfi})
-
-            gnb_n3.dl_callback = _on_gnb_dl
-
-            # Initial Ping before release
-            ip_req, ul_drb = ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=1, seq=1, payload=b"pre-idle")
-            qfi_ext, gnb_ip = gnb_pdu.handle_ul_drb_packet(c_rnti, pdu_id, ul_drb)
-            gnb_n3.send_ul_data(c_rnti, pdu_id, gnb_ip, qfi=qfi_ext)
-            for _ in range(50):
-                if len(ue_received_replies) >= 1:
-                    break
-                await asyncio.sleep(0.01)
-            assert len(ue_received_replies) == 1
-
-            # 7. Release RRC connection to RRC_IDLE via real RRCRelease
-            gnb_rrc.send_rrc_release(c_rnti=c_rnti, suspend_config=None)
-            for _ in range(50):
-                if ue_rrc.state == STATE_RRC_IDLE:
-                    break
-                await asyncio.sleep(0.01)
-
-            assert ue_rrc.state == STATE_RRC_IDLE
-            assert ue_rrc.c_rnti is None, "C-RNTI must be cleared upon entering RRC_IDLE"
-
-            # 8. Trigger Paging via AMF -> gNB -> AirProcess
-            # AMF sends Paging for UE's 5G-S-TMSI over N2 to gNodeB
-            amf_ctx = list(amf.ue_contexts.values())[0]
-            amf_ctx.cm_state = "CM-IDLE"
-            amf.pdu_controller.trigger_paging(amf_ctx)
-
-            # 9. Wait for Paging -> RACH -> Service Request -> RRC_CONNECTED
+            ue_pdu.initiate_establishment(pdu_session_id=pdu_id, dnn="internet")
             for _ in range(200):
-                if ue_rrc.state == STATE_RRC_CONNECTED:
+                if pdu_id in ue_pdu.sessions and ue_pdu.sessions[pdu_id].state == "ACTIVE" and ue_pdu.sessions[pdu_id].ue_ip:
                     break
                 await asyncio.sleep(0.02)
                 clock.advance_by(20)
 
-            assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must re-enter RRC_CONNECTED following Service Request"
+            assert pdu_id in ue_pdu.sessions and ue_pdu.sessions[pdu_id].state == "ACTIVE"
+            allocated_ip = ue_pdu.sessions[pdu_id].ue_ip
+            assert allocated_ip is not None and allocated_ip.startswith("10.45.")
+
+            # Wait for SMF to complete DL FAR update on UPF
+            for _ in range(50):
+                smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
+                if smf_sess and (getattr(smf_sess, "gnb_teid_dl", None) or 0) > 0:
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            # Initial Ping to Data Network over AirProcess
+            ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=1, seq=1, payload=b"pre-idle")
+            for _ in range(50):
+                if len(ue_pdu.received_pings) >= 1:
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            assert len(ue_pdu.received_pings) == 1
+            assert ue_pdu.received_pings[0]["icmp"]["payload"] == b"pre-idle"
+
+            # 7. Release RRC to RRC_IDLE via real inactivity release over N2 & AirProcess
+            await gnb_rrc.trigger_inactivity_release(c_rnti)
+            for _ in range(100):
+                amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
+                if ue_rrc.state == STATE_RRC_IDLE and amf_ctx and getattr(amf_ctx, "cm_state", None) == "CM-IDLE":
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            assert ue_rrc.state == STATE_RRC_IDLE
+            assert ue_rrc.c_rnti is None, "C-RNTI must be cleared in RRC_IDLE"
+            amf_ctx = list(amf.ue_contexts.values())[0]
+            assert amf_ctx.cm_state == "CM-IDLE", "AMF context must transition to CM-IDLE naturally"
+
+            # Wait for SMF to mark UP connection deactivated
+            for _ in range(50):
+                smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
+                if smf_sess and getattr(smf_sess, "up_cnx_state", None) == "DEACTIVATED":
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            # 8. Downlink Data arrives at UPF N6 -> buffers -> SessionReport -> Paging -> Service Request
+            icmp_req = build_icmp_echo_request(ident=42, seq=1, payload=b"dl-paging-trigger")
+            dl_ip_pkt = build_ipv4_packet(src_ip=DN_DEFAULT_IP, dst_ip=allocated_ip, proto=1, payload=icmp_req)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s_n6:
+                s_n6.sendto(dl_ip_pkt, ("127.0.0.7", 2154))
+
+            # 9. Wait for Paging -> RACH -> Service Request -> RRC_CONNECTED & CM-CONNECTED
+            for _ in range(200):
+                amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
+                if (
+                    ue_rrc.state == STATE_RRC_CONNECTED
+                    and amf_ctx
+                    and getattr(amf_ctx, "cm_state", None) == "CM-CONNECTED"
+                    and getattr(amf_ctx, "state", None) == "5GMM-REGISTERED"
+                ):
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must re-enter RRC_CONNECTED"
+            assert amf_ctx.cm_state == "CM-CONNECTED", "AMF must re-enter CM-CONNECTED"
             new_c_rnti = ue_rrc.c_rnti
             assert new_c_rnti is not None
 
-            # Re-associate DRB1 tunnel for new C-RNTI
-            gnb_pdu.tunnels[new_c_rnti] = gnb_pdu.tunnels.get(c_rnti, {})
-            ue_received_replies.clear()
-
             # 10. Ping resumes successfully ("ping tiếp được")
-            ip_req2, ul_drb2 = ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=2, seq=2, payload=b"post-paging")
-            qfi_ext2, gnb_ip2 = gnb_pdu.handle_ul_drb_packet(new_c_rnti, pdu_id, ul_drb2)
-            gnb_n3.send_ul_data(new_c_rnti, pdu_id, gnb_ip2, qfi=qfi_ext2)
-
             for _ in range(50):
-                if len(ue_received_replies) >= 1:
+                smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
+                if smf_sess and (getattr(smf_sess, "gnb_teid_dl", None) or 0) > 0 and getattr(smf_sess, "up_cnx_state", None) == "ACTIVATED":
                     break
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
 
-            assert len(ue_received_replies) == 1, "Ping must succeed after Service Request"
-            assert ue_received_replies[0]["icmp"]["payload"] == b"post-paging"
+            # Ensure gNB tunnel mapping is active for new_c_rnti
+            if new_c_rnti not in gnb_pdu.tunnels and c_rnti in gnb_pdu.tunnels:
+                gnb_pdu.tunnels[new_c_rnti] = gnb_pdu.tunnels[c_rnti]
 
-            # 11. Cleanup session
-            await smf_n4.delete_session(cp_seid=cp_seid, up_seid=up_seid)
+            # Send ping 2 to confirm user plane connectivity
+            ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=2, seq=2, payload=b"post-paging")
+            for _ in range(100):
+                if any(p["icmp"]["payload"] == b"post-paging" for p in ue_pdu.received_pings):
+                    break
+                await asyncio.sleep(0.02)
+                clock.advance_by(20)
+
+            post_replies = [p for p in ue_pdu.received_pings if p["icmp"]["payload"] == b"post-paging"]
+            assert len(post_replies) == 1, "Ping must succeed after Service Request"
 
         finally:
             ue_rrc.stop()
@@ -283,6 +284,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             air_proc.stop()
             await gnb_n3.stop()
             await gnb_n2.disconnect()
+            await amf_pdu.stop()
             await amf.stop()
             await smf.stop()
             await smf_n4.stop()
@@ -294,15 +296,22 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             clock.close()
             writer.close()
 
-        # 12. Tshark validation
-        if os.path.exists(TSHARK) and os.path.exists(pcapng_path):
-            res = subprocess.run(
-                [TSHARK, "-r", pcapng_path, "-Y", "ngap || gtp || icmp", "-T", "fields", "-e", "frame.number", "-e", "_ws.col.Protocol", "-e", "_ws.col.Info"],
-                capture_output=True,
-                text=True,
-            )
-            assert res.returncode == 0
-            lines = res.stdout.strip().split("\n")
-            assert len(lines) >= 8
+        return pcapng_path
 
-    asyncio.run(asyncio.wait_for(_test(), timeout=30.0))
+    pcapng_path = asyncio.run(asyncio.wait_for(_test(), timeout=30.0))
+
+    # 11. Tshark validation
+    assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
+    assert os.path.exists(pcapng_path), f"PCAPNG not found at {pcapng_path}"
+
+    r_mal = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
+    assert not r_mal.stdout.strip(), f"Found malformed packets in tshark: {r_mal.stdout}"
+
+    res = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap || gtp || icmp", "-T", "fields", "-e", "frame.number", "-e", "_ws.col.Protocol", "-e", "_ws.col.Info"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0
+    lines = res.stdout.strip().splitlines()
+    assert len(lines) >= 8, f"Expected at least 8 packets on wire, got: {res.stdout}"
