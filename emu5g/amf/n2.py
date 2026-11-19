@@ -327,7 +327,7 @@ class AmfN2Server:
             if nas_pdu:
                 if len(nas_pdu) >= 3 and nas_pdu[0] == 0x7E and nas_pdu[2] == 0x4C:
                     is_service_req = True
-                elif len(nas_pdu) >= 8 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and nas_pdu[7] == 0x4C:
+                elif len(nas_pdu) >= 10 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and (nas_pdu[9] == 0x4C or nas_pdu[7] == 0x4C):
                     is_service_req = True
 
             if is_service_req:
@@ -365,7 +365,7 @@ class AmfN2Server:
                             ctx.last_rx_ul_count = rx_count
                         except Exception as e:
                             logger.warning(f"AMF: Service Request integrity failed: {e}")
-                            return
+                            return None, real_gnb_id, None
 
                     k_amf = ctx.k_amf
                     ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
@@ -393,7 +393,7 @@ class AmfN2Server:
                             pdu_session_resource_setup_list=pdu_setup_list,
                         )
                     )
-                    return
+                    return None, real_gnb_id, None
 
             is_reg_update = False
             reg_update_type = None
@@ -403,8 +403,8 @@ class AmfN2Server:
                     if r_type in (2, 3):
                         is_reg_update = True
                         reg_update_type = r_type
-                elif len(nas_pdu) >= 10 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and nas_pdu[7] == 0x41:
-                    r_type = nas_pdu[8] & 0x07
+                elif len(nas_pdu) >= 11 and nas_pdu[0] == 0x7E and nas_pdu[1] in (1, 2) and (nas_pdu[9] == 0x41 or nas_pdu[7] == 0x41):
+                    r_type = (nas_pdu[10] & 0x07) if nas_pdu[9] == 0x41 else (nas_pdu[8] & 0x07)
                     if r_type in (2, 3):
                         is_reg_update = True
                         reg_update_type = r_type
@@ -439,7 +439,6 @@ class AmfN2Server:
                             logger.warning(f"AMF: Registration update integrity failed: {e}")
                             return None, None, None
 
-                    from emu5g.crypto.kdf import derive_k_gnb
                     k_amf = ctx.k_amf
                     ctx.k_gnb = derive_k_gnb(k_amf=k_amf, count=rx_count, access_type=1)
 

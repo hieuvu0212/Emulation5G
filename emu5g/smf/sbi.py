@@ -686,11 +686,10 @@ class SmfServer:
 
         from emu5g.ngap.codec import encode_pdu_session_resource_setup_request_transfer
         n2_transfer = encode_pdu_session_resource_setup_request_transfer(
+            ul_teid=getattr(sess, 'upf_teid_ul', 0),
             upf_ip=sess.upf_ip or "127.0.0.7",
-            teid_ul=sess.teid_ul,
             qfi=1,
             five_qi=9,
-            pdu_session_type="ipv4",
         )
         logger.info(f"SMF: Forwarding DL data notification (N1N2MessageTransfer) for SUPI={sess.supi}, PDU={sess.pdu_session_id}")
         await self._send_n1_n2_transfer(

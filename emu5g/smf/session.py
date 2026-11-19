@@ -28,6 +28,14 @@ class SmSessionContext:
     state: str = "INITIAL"
     created_at: float = field(default_factory=time.time)
 
+    @property
+    def teid_ul(self) -> int:
+        return self.upf_teid_ul
+
+    @teid_ul.setter
+    def teid_ul(self, val: int) -> None:
+        self.upf_teid_ul = val
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert context to dictionary representation."""
         return {

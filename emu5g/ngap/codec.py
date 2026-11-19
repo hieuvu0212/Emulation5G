@@ -333,9 +333,34 @@ def encode_initial_ue_message(
     ]
 
     if fiveg_s_tmsi is not None:
-        set_id = fiveg_s_tmsi.get("set_id", 1)
-        ptr = fiveg_s_tmsi.get("pointer", 0)
-        tmsi_b = fiveg_s_tmsi.get("tmsi_bytes", b"\x00\x00\x00\x01")
+        if isinstance(fiveg_s_tmsi, tuple) and len(fiveg_s_tmsi) == 2 and isinstance(fiveg_s_tmsi[1], tuple):
+            val, _ = fiveg_s_tmsi[1]
+            fiveg_s_tmsi = val
+        if isinstance(fiveg_s_tmsi, int):
+            tmsi_val = fiveg_s_tmsi & 0xFFFFFFFF
+            tmsi_b = tmsi_val.to_bytes(4, "big")
+            ptr = (fiveg_s_tmsi >> 32) & 0x3F
+            set_id = (fiveg_s_tmsi >> 38) & 0x3FF
+        elif isinstance(fiveg_s_tmsi, (bytes, bytearray)):
+            if len(fiveg_s_tmsi) >= 6:
+                set_id = (fiveg_s_tmsi[0] << 2) | ((fiveg_s_tmsi[1] >> 6) & 0x03)
+                ptr = fiveg_s_tmsi[1] & 0x3F
+                tmsi_b = bytes(fiveg_s_tmsi[2:6])
+            else:
+                set_id = 1
+                ptr = 0
+                tmsi_b = bytes(fiveg_s_tmsi).rjust(4, b"\x00")
+        elif isinstance(fiveg_s_tmsi, dict):
+            set_id = fiveg_s_tmsi.get("set_id", 1)
+            ptr = fiveg_s_tmsi.get("pointer", 0)
+            tmsi_b = fiveg_s_tmsi.get("tmsi_bytes", b"\x00\x00\x00\x01")
+            if isinstance(tmsi_b, int):
+                tmsi_b = tmsi_b.to_bytes(4, "big")
+        else:
+            set_id = 1
+            ptr = 0
+            tmsi_b = b"\x00\x00\x00\x01"
+
         ies.append({
             "id": C.id_FiveG_S_TMSI.get_val(),
             "criticality": "reject",
@@ -780,7 +805,20 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
         elif ie_id == C.id_RRCEstablishmentCause.get_val():
             named_ies["rrc_establishment_cause"] = v
         elif ie_id == C.id_FiveG_S_TMSI.get_val():
-            named_ies["fiveg_s_tmsi"] = v
+            if isinstance(v, tuple) and len(v) == 2 and v[0] == "FiveG-S-TMSI":
+                st = v[1]
+            elif isinstance(v, dict):
+                st = v
+            else:
+                st = {}
+            if st:
+                set_id = st.get("aMFSetID", (0, 10))[0] if isinstance(st.get("aMFSetID"), tuple) else st.get("aMFSetID", 0)
+                ptr = st.get("aMFPointer", (0, 6))[0] if isinstance(st.get("aMFPointer"), tuple) else st.get("aMFPointer", 0)
+                tmsi_raw = st.get("fiveG-TMSI", b"\x00\x00\x00\x00")
+                tmsi = int.from_bytes(tmsi_raw, "big") if isinstance(tmsi_raw, (bytes, bytearray)) else int(tmsi_raw)
+                named_ies["fiveg_s_tmsi"] = (set_id << 38) | (ptr << 32) | tmsi
+            else:
+                named_ies["fiveg_s_tmsi"] = v
         elif ie_id == C.id_GUAMI.get_val():
             named_ies["guami"] = v
         elif ie_id == C.id_AllowedNSSAI.get_val():
@@ -824,6 +862,18 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
             named_ies["tai_list_for_paging"] = v
         elif ie_id == C.id_PDUSessionResourceSetupListCxtReq.get_val():
             named_ies["pdu_session_resource_setup_list_cxt_req"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceSetupRequestTransfer"),
+                            "nas_pdu": s.get("nAS-PDU") or s.get("pDUSessionNAS-PDU"),
+                            "sst": s.get("s-NSSAI", {}).get("sST", b"\x01")[0] if isinstance(s.get("s-NSSAI"), dict) and isinstance(s.get("s-NSSAI", {}).get("sST"), (bytes, bytearray)) else 1,
+                        })
+            if sessions_list:
+                named_ies["sessions"] = sessions_list
         elif ie_id == C.id_PDUSessionResourceSetupListSUReq.get_val():
             named_ies["pdu_session_resource_setup_list_su_req"] = v
             sessions_list = []

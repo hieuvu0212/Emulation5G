@@ -354,6 +354,7 @@ class UeRrcConnController:
         self.establishment_cause = establishment_cause
         self.state = STATE_WAIT_RAR
         self.contention_failed = False
+        self.as_security_active = False
         self._cancel_t300()
 
         # Generate Msg3 bytes
@@ -1474,6 +1475,7 @@ class UeRrcConnController:
             self.srb1_pdcp = None
             self.srb2_pdcp = None
             self.drb1_pdcp = None
+            self.as_security_active = False
             logger.info(f"UE {self.ue_id}: Entered RRC_IDLE per RRCRelease without suspendConfig")
             if self.trace_callback:
                 self.trace_callback(make_trace_event(

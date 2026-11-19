@@ -761,6 +761,8 @@ class GnbRrcConnController:
         ctx["k_gnb"] = k_gnb
         if named_ies.get("nas_pdu"):
             ctx["nas_pdu"] = named_ies["nas_pdu"]
+        if named_ies.get("sessions"):
+            ctx["pending_pdu_session_setup_msg"] = msg
         if named_ies.get("pdu_session_resource_setup_list_cxt_req"):
             ctx["pending_pdu_session_setup_list"] = named_ies["pdu_session_resource_setup_list_cxt_req"]
 
@@ -1200,7 +1202,13 @@ class GnbRrcConnController:
                     fiveg_s_tmsi=decoded.get("s_tmsi"),
                 )
                 if loop and loop.is_running():
-                    asyncio.run_coroutine_threadsafe(coro, loop)
+                    fut = asyncio.run_coroutine_threadsafe(coro, loop)
+                    def _log_err(f):
+                        try:
+                            f.result()
+                        except Exception as e:
+                            logger.error(f"gNB {self.cell_id}: Error dispatching N2 InitialUEMessage: {e}", exc_info=True)
+                    fut.add_done_callback(_log_err)
                 else:
                     try:
                         asyncio.get_running_loop().create_task(coro)
@@ -1260,6 +1268,9 @@ class GnbRrcConnController:
                 srb1_pdcp.rx_ciphering_enabled = True
                 if self.auto_capability_enquiry:
                     self.send_ue_capability_enquiry(c_rnti)
+                elif ctx.get("pending_pdu_session_setup_msg") and getattr(self, "pdu_controller", None):
+                    pdu_msg = ctx.pop("pending_pdu_session_setup_msg")
+                    self.pdu_controller.handle_pdu_session_resource_setup_request(c_rnti, pdu_msg)
                 elif ctx.get("pending_pdu_session_setup_list") and not ctx.get("reconfiguration_sent"):
                     ctx["reconfiguration_sent"] = True
                     pdu_list = ctx.get("pending_pdu_session_setup_list") or []
@@ -1355,7 +1366,13 @@ class GnbRrcConnController:
                     ue_radio_capability=internode_bytes,
                 )
                 if loop and loop.is_running():
-                    asyncio.run_coroutine_threadsafe(coro, loop)
+                    fut = asyncio.run_coroutine_threadsafe(coro, loop)
+                    def _log_err(f):
+                        try:
+                            f.result()
+                        except Exception as e:
+                            logger.error(f"gNB {self.cell_id}: Error dispatching N2 InitialUEMessage: {e}", exc_info=True)
+                    fut.add_done_callback(_log_err)
                 else:
                     try:
                         asyncio.get_running_loop().create_task(coro)
@@ -1365,13 +1382,21 @@ class GnbRrcConnController:
                         )
                         coro.close()
 
-            if ctx.get("nas_pdu") and not ctx.get("reconfiguration_sent"):
+            if ctx.get("pending_pdu_session_setup_msg") and getattr(self, "pdu_controller", None):
+                pdu_msg = ctx.pop("pending_pdu_session_setup_msg")
+                self.pdu_controller.handle_pdu_session_resource_setup_request(c_rnti, pdu_msg)
+            elif ctx.get("nas_pdu") and not ctx.get("reconfiguration_sent"):
                 ctx["reconfiguration_sent"] = True
+                pdu_list = ctx.get("pending_pdu_session_setup_list") or []
+                drb_id = 1 if pdu_list else None
+                psi = pdu_list[0].get("pdu_session_id", 1) if pdu_list else None
                 self.send_rrc_reconfiguration(
                     c_rnti=c_rnti,
                     tx_id=1,
                     srb_id=2,
                     dedicated_nas_list=[ctx["nas_pdu"]],
+                    drb_id=drb_id,
+                    pdu_session_id=psi,
                 )
 
             return {
@@ -1509,7 +1534,13 @@ class GnbRrcConnController:
                     nas_pdu=dedicated_nas,
                 )
                 if loop and loop.is_running():
-                    asyncio.run_coroutine_threadsafe(coro, loop)
+                    fut = asyncio.run_coroutine_threadsafe(coro, loop)
+                    def _log_err(f):
+                        try:
+                            f.result()
+                        except Exception as e:
+                            logger.error(f"gNB {self.cell_id}: Error dispatching N2 InitialUEMessage: {e}", exc_info=True)
+                    fut.add_done_callback(_log_err)
                 else:
                     try:
                         asyncio.get_running_loop().create_task(coro)
