@@ -7588,3 +7588,102 @@ Ghi chú:
 ## 2. Đợt kế tiếp
 
 Làm tiếp việc 1–6 của prompt Review 40 (Story 3–6, 9, T7.2a chạy NF thật), thêm: UE hủy mọi timer NAS/RRC khi dừng.
+
+
+---
+
+# Review 42 — Làm lại Story 3–6, 9, T7.2a (commit 2065114..0b5fa4f)
+
+Ngày 2026-11-19. 17 commit, 21:39–23:41 ngày 18/11. Pytest do subagent Haiku chạy (`review/t42_run.sh`); quét test Story 4, 6, T7.2a, T0b do subagent Sonnet đọc; reviewer tự đọc T3, T5, T9 và kiểm lại từng điểm Sonnet nêu.
+
+## 0. Quy tắc làm việc
+
+- 17 commit theo cặp feat/fix + test, không amend, không push, không đụng `REVIEW_LOG.md`, `review/`.
+- **Không có hồ sơ.** `REVIEW_REQUEST.md` không đổi từ f71384d (15/11). Prompt Review 40/41 yêu cầu 3 lượt đầy đủ + 3 lượt nhanh có giờ, tên test tích hợp, đoạn tshark, và danh sách commit gỡ phần giả.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **CHƯA ĐẠT** | Không có hồ sơ |
+| 0b hủy timer UE, log EPC | **ĐẠT (ghi chú)** | Test là unit: tự gán `_t3510_timer_handle` rồi kiểm bị xóa; `test_registration_interrupted_...` có hook `pass`, không ngắt gì |
+| Story 3 | **CHƯA ĐẠT** | Mục 2.1 |
+| Story 4 | **CHƯA ĐẠT** | Mục 2.2 |
+| Story 5 | **CHƯA ĐẠT** | Mục 2.3 |
+| Story 6 | **ĐẠT MỘT PHẦN** | Mục 2.4 |
+| Story 9 | **CHƯA ĐẠT** | Mục 2.5 |
+| T7.2a | **ĐẠT (ghi chú)** | Mục 2.6 |
+| tshark | **CHƯA ĐẠT (cao)** | Mục 3 |
+| Test ổn định | **ĐẠT (ghi chú)** | Mục 1 |
+
+Tiến bộ thật so với Review 40: UE–gNB báo hiệu RRC đi qua AirProcess; gNB–AMF qua NGAP TCP; AMF–AUSF–UDM qua HTTP; UPF chuyển gói ra N6 tới tiến trình DN riêng (`emu5g/dn/responder.py`), Echo Reply tự tạo trong UPF đã xóa; `web/scenario.py` (event, hex dựng sẵn) và ảnh vẽ pixel đã xóa; ảnh Story 9 nay chụp bằng Playwright; T6 dùng proxy TCP bỏ gói thật; T7.2a chạy eNB/MME/HSS qua socket.
+
+Nhưng phần **mặt phẳng người dùng và PDU session vẫn do test tự lắp bằng tay** trong T3, T4, T5, và các bước "mắt xích" của thủ tục (paging, Xn, path switch, TAU, N2 HO) do test gọi thẳng hàm. Đó đúng là phần prompt Review 40 cấm.
+
+## 1. Lệnh chạy lại và kết quả
+
+`bash review/t42_run.sh` (mỗi lượt giới hạn 900 s; output `review/out/r42_*.txt`):
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 (07:19) | 453 passed (150.01 s) |
+| Đầy đủ 2 (07:22) | 453 passed (129.07 s) |
+| Đầy đủ 3 (07:24) | 453 passed (123.94 s) |
+| Nhanh 1 (07:26) | 450 passed, 3 deselected (107.28 s) |
+| Nhanh 2 (07:28) | 450 passed, 3 deselected (111.85 s) |
+
+- Không lượt nào đỏ hay treo.
+- Ghi chú: `test_t9_4` ghi đè file đã commit `docs/story9_handover.pcapng` (và `docs/images/story9_map_inspector.png`) mỗi lần chạy, làm bẩn cây làm việc. Reviewer đã `git checkout` lại. Test phải ghi vào `tmp_path`; ảnh và pcap nghiệm thu sinh bằng script riêng.
+
+## 2. Chi tiết từng story
+
+### 2.1 Story 3 (`tests/test_t3_e2e_real_stack.py`)
+
+- PDU Session không qua NAS: test gọi thẳng `smf_n4.establish_session(ue_ip=..., dnn="internet", qfi=1)` rồi `smf_n4.modify_session_dl_far(...)`. UE không gửi PDU Session Establishment Request; `SmfServer`, `AmfPduController` được khởi động nhưng không dùng. `ue_ip = "10.45.0.2"` gán cứng, không do SMF cấp.
+- DRB1 không qua RRCReconfiguration: test tự điền `gnb_pdu.tunnels[c_rnti] = {...}`, tự tạo `PdcpEntity`, tự tính `derive_k_up_enc(ue_rrc.k_gnb)`, rồi `ue_pdu.configure_drb1(...)`.
+- Gói dữ liệu UE↔gNB không qua AirProcess: `ue_pdu.send_ping(...)` trả PDU, test gọi `gnb_pdu.handle_ul_drb_packet(...)`; chiều xuống `dl_callback` gọi thẳng `ue_pdu.receive_drb_packet(...)`.
+- Release chỉ là `smf_n4.delete_session(...)`, không có NAS PDU Session Release.
+- Phần thật: GTP-U gNB→UPF, N6 UPF→DN, DN trả Echo Reply thật. 10/10 gói.
+
+### 2.2 Story 4 (`tests/test_t4_e2e_real_stack.py`)
+
+- Như 2.1 cho PDU session, tunnels, dữ liệu.
+- RRCRelease do test gọi `gnb_rrc.send_rrc_release(...)` (bản tin đi qua Air), nhưng AMF không về CM-IDLE: test gán tay `amf_ctx.cm_state = "CM-IDLE"` (dòng 245).
+- Paging không do dữ liệu DL: test gọi thẳng `amf.pdu_controller.trigger_paging(amf_ctx)` (dòng 246); không gói DL nào tới UPF khi UE IDLE. `trigger_paging` có S-TMSI dự phòng gán cứng `0x004112345678` (`amf/pdu.py:344`).
+- Sau Service Request, test tự gán lại tunnel `gnb_pdu.tunnels[new_c_rnti] = gnb_pdu.tunnels.get(c_rnti, {})` (dòng 260) thay cho Initial Context Setup có PDU session.
+
+### 2.3 Story 5 (`tests/test_t5_e2e_real_stack.py`)
+
+- Xn không qua socket: `gnb1_rrc.register_xn_peer(2, gnb2_rrc)` truyền tham chiếu đối tượng Python; HandoverRequest/Ack là lời gọi hàm.
+- `ue_rrc.meas_config = {...}` gán tay, không qua RRCReconfiguration.
+- Broadcast do test tự gửi (`gnb1_air.send({"msg_type": "BROADCAST"...})`); gNB không tự phát định kỳ.
+- Sau handover, test tự điền tunnel ở gNB2 và tự gọi `smf_n4.modify_session_dl_far(... gnb_ip="127.0.0.3")` thay cho Path Switch Request qua AMF→SMF→UPF. "Ping không đứt" là 1 gói gửi sau khi test tự nối lại đường.
+- TAU: test gọi `ue_rrc.trigger_mobility_registration(new_tac)` rồi `gnb2_n2.send_uplink_nas_transport(...)` trực tiếp (bỏ qua Air); không assert Registration Accept.
+- N2 handover: test gọi thẳng `gnb1_rrc.initiate_n2_handover(...)`, không đo, chỉ assert `ue_rrc.pci == 2`.
+- Phần thật: MeasurementReport A3 sinh ra từ RSRP của AirProcess sau `UPDATE_POSITION`, RRCReconfiguration qua Air.
+
+### 2.4 Story 6 (`tests/test_t6_e2e_real_stack.py`)
+
+- Tốt: RLF do `UPDATE_POSITION` ra 1000 m; reject cause 3 do UDM thật trả 404 cho SUPI lạ; T3560/T3550 dùng proxy TCP bỏ gói thật, giờ ảo; không gán tay trạng thái; tshark bắt buộc chạy.
+- Còn: test gọi `ue_rrc.initiate_rrc_reestablishment()` nếu UE chưa tự khôi phục (dòng 271–272), nên không biết UE có tự làm hay không; assert RLF dạng `rlf_count >= 1 or rlf_declared`; không assert AMF đã gửi lại (chỉ assert proxy đã bỏ và UE cuối cùng REGISTERED); tshark chỉ assert output khác rỗng, bộ lọc dạng `A or B`.
+
+### 2.5 Story 9 (`tests/test_t9_4_interactive_map_e2e.py`, `emu5g/web/`)
+
+- Tốt: stack thật; kéo UE qua WebSocket → `ue_air.update_position` → AirProcess → MeasurementReport → handover thật; inspector đọc event thật; ảnh chụp Playwright.
+- Bản đồ chưa nối với node: `world.on_cell_added`/`on_ue_added` có nhưng không nơi nào truyền vào (kể cả `emu5g/web/__main__.py`); lỗi trong hook bị `except: pass`. Trong ứng dụng thật, đặt gNB/UE trên bản đồ không khởi động gì. Test tự khởi động node rồi tự thêm cell vào world (hai nguồn sự thật) và tự gán `app.world.ue_air_clients["ue1"] = ue_air`.
+- Bảng thông tin UE hiển thị mô hình riêng của world, không phải trạng thái node: ảnh `docs/images/story9_map_inspector.png` ghi "RRC_IDLE", "5GMM-DEREGISTERED", RSRP −68.8 dBm do `world.compute_rsrp` tính, trong khi UE thật lúc đó RRC_CONNECTED, REGISTERED ở PCI 2.
+- Xn, `meas_config`, broadcast như 2.3. Không có gì tự phát broadcast, nên kéo UE trong giao diện thật sẽ không gây handover.
+- So hex inspector với pcap: chỉ assert `"0000  " in hex_dump` và tshark output khác rỗng; không so byte.
+
+### 2.6 T7.2a (`tests/test_t7_2a_real_stack.py`)
+
+- eNB, MME, HSS chạy qua socket; UE 4G riêng gửi Attach qua Air; test không tự tính Milenage.
+- Ghi chú: dọn node không nằm trong `try/finally`; assert tshark dạng `"InitialUEMessage" in out or "procedureCode: 12" in out`; dòng `"expert info" not in out or "error" not in out` gần như luôn đúng; đọc `mme.ue_contexts[1]` (id gán cứng).
+
+## 3. tshark trong T3, T4, T5 không bao giờ chạy
+
+`tests/test_t3_e2e_real_stack.py:48`, `test_t4_e2e_real_stack.py:47`, `test_t5_e2e_real_stack.py:49` đặt `TSHARK = r"C:\Program Files\Wireshark\tshark.exe"`; đường dẫn này không tồn tại trên máy (tshark ở `D:\Tools\Wireshark`, như mọi test khác). Khối kiểm bọc trong `if os.path.exists(TSHARK) and ...:`, nên cả 4 test bỏ qua tshark mà vẫn xanh. Docstring T3 khai "tshark validation on collector pcapng (NGAP, PFCP, GTP-U, ICMP 0 malformed)". Khi chạy được, khối này cũng chỉ đếm số dòng.
+
+## 4. Đợt kế tiếp
+
+Xem prompt.
