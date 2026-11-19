@@ -824,6 +824,41 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
             named_ies["tai_list_for_paging"] = v
         elif ie_id == C.id_PDUSessionResourceSetupListCxtReq.get_val():
             named_ies["pdu_session_resource_setup_list_cxt_req"] = v
+        elif ie_id == C.id_PDUSessionResourceSetupListSUReq.get_val():
+            named_ies["pdu_session_resource_setup_list_su_req"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceSetupRequestTransfer"),
+                            "nas_pdu": s.get("pDUSessionNAS-PDU"),
+                            "sst": s.get("s-NSSAI", {}).get("sST", b"\x01")[0] if isinstance(s.get("s-NSSAI"), dict) and isinstance(s.get("s-NSSAI", {}).get("sST"), (bytes, bytearray)) else 1,
+                        })
+            named_ies["sessions"] = sessions_list
+        elif ie_id == C.id_PDUSessionResourceSetupListSURes.get_val():
+            named_ies["pdu_session_resource_setup_list_su_res"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceSetupResponseTransfer"),
+                        })
+            named_ies["sessions"] = sessions_list
+        elif ie_id == C.id_PDUSessionResourceToReleaseListRelCmd.get_val():
+            named_ies["pdu_session_resource_to_release_list_rel_cmd"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceReleaseCommandTransfer"),
+                        })
+            named_ies["sessions"] = sessions_list
 
     return {
         "msg_type": msg_type,
@@ -1009,12 +1044,17 @@ def encode_pdu_session_resource_setup_request_transfer(
         return transfer.to_aper()
 
 
-def decode_pdu_session_resource_setup_request_transfer(raw_bytes: bytes) -> Dict[str, Any]:
-    """Decode PDUSessionResourceSetupRequestTransfer APER bytes."""
-    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupRequestTransfer
-    with _ASN1_LOCK:
-        transfer.from_aper(raw_bytes)
-        val = transfer.get_val()
+def decode_pdu_session_resource_setup_request_transfer(raw_bytes: Any) -> Dict[str, Any]:
+    """Decode PDUSessionResourceSetupRequestTransfer APER bytes or parsed tuple/dict."""
+    if isinstance(raw_bytes, tuple):
+        val = raw_bytes[1] if len(raw_bytes) > 1 and isinstance(raw_bytes[1], dict) else {}
+    elif isinstance(raw_bytes, dict):
+        val = raw_bytes
+    else:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupRequestTransfer
+        with _ASN1_LOCK:
+            transfer.from_aper(raw_bytes)
+            val = transfer.get_val()
 
     ies = val.get("protocolIEs", [])
     ul_teid = 0
@@ -1079,12 +1119,17 @@ def encode_pdu_session_resource_setup_response_transfer(
         return transfer.to_aper()
 
 
-def decode_pdu_session_resource_setup_response_transfer(raw_bytes: bytes) -> Dict[str, Any]:
-    """Decode PDUSessionResourceSetupResponseTransfer APER bytes."""
-    transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupResponseTransfer
-    with _ASN1_LOCK:
-        transfer.from_aper(raw_bytes)
-        val = transfer.get_val()
+def decode_pdu_session_resource_setup_response_transfer(raw_bytes: Any) -> Dict[str, Any]:
+    """Decode PDUSessionResourceSetupResponseTransfer APER bytes or parsed tuple/dict."""
+    if isinstance(raw_bytes, tuple):
+        val = raw_bytes[1] if len(raw_bytes) > 1 and isinstance(raw_bytes[1], dict) else {}
+    elif isinstance(raw_bytes, dict):
+        val = raw_bytes
+    else:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceSetupResponseTransfer
+        with _ASN1_LOCK:
+            transfer.from_aper(raw_bytes)
+            val = transfer.get_val()
 
     dl_info = val.get("dLQosFlowPerTNLInformation", {})
     uptnl = dl_info.get("uPTransportLayerInformation", ())

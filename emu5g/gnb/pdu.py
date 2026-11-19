@@ -54,6 +54,10 @@ class GnbPduController:
         self.pending_modifies: Dict[int, List[Dict[str, Any]]] = {}
         self.pending_releases: Dict[int, List[Dict[str, Any]]] = {}
 
+        if self.n2_client:
+            self.n2_client.pdu_session_resource_setup_callback = self.handle_pdu_session_resource_setup_request
+            self.n2_client.pdu_session_resource_release_callback = self.handle_pdu_session_resource_release_command
+
     def handle_pdu_session_resource_setup_request(
         self,
         c_rnti: int,
@@ -84,7 +88,7 @@ class GnbPduController:
             upf_ip = "127.0.0.7"
             qfi = 1
 
-            if isinstance(transfer, (bytes, bytearray)):
+            if transfer is not None:
                 try:
                     dec = decode_pdu_session_resource_setup_request_transfer(transfer)
                     ul_teid = dec.get("ul_teid", 0)
@@ -95,6 +99,14 @@ class GnbPduController:
 
             dl_teid = self.teid_allocator.allocate()
             pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            k_gnb = None
+            if self.rrc_conn:
+                ue_ctx = getattr(self.rrc_conn, "ue_contexts", {}).get(c_rnti, {})
+                k_gnb = ue_ctx.get("k_gnb") or getattr(self.rrc_conn, "k_gnb", None)
+            if k_gnb:
+                k_up_enc = derive_k_up_enc(k_gnb)
+                k_up_int = derive_k_up_int(k_gnb)
+                pdcp.set_security(key_int=k_up_int, key_enc=k_up_enc)
             sdap = SdapEntity(pdu_session_id=pdu_id, drb_id=1, has_ul_header=True, has_dl_header=False)
             sess_entry = {
                 "pdu_session_id": pdu_id,
@@ -227,7 +239,25 @@ class GnbPduController:
                     f"gNB: Sent NGAP PDUSessionResourceSetupResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}, DL_TEID=0x{dl_teid:08x}"
                 )
 
-        # 2. Check pending modifies
+        # 2. Check pending releases
+        pending_releases = self.pending_releases.pop(c_rnti, [])
+        for sess in pending_releases:
+            pdu_id = sess["pdu_session_id"]
+            if c_rnti in self.tunnels and pdu_id in self.tunnels[c_rnti]:
+                tun = self.tunnels[c_rnti].pop(pdu_id)
+                self.teid_allocator.release(tun["dl_teid"])
+            if self.n2_client:
+                ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
+                amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
+                from emu5g.ngap.codec import encode_pdu_session_resource_release_response
+                pdu = encode_pdu_session_resource_release_response(
+                    amf_ue_ngap_id=amf_ue_id,
+                    ran_ue_ngap_id=ran_ue_id,
+                    pdu_session_id=pdu_id,
+                )
+                await self.n2_client._send_pdu(pdu, "PDUSessionResourceReleaseResponse")
+
+        # 3. Check pending modifies
         pending_modifies = self.pending_modifies.pop(c_rnti, [])
         for sess in pending_modifies:
             pdu_id = sess["pdu_session_id"]
@@ -304,3 +334,18 @@ class GnbPduController:
             tun["sdap_entity"] = sdap
         sdu = sdap.process_dl_tx(ip_packet, qfi=qfi)
         return pdcp.send(sdu)
+
+    def handle_ul_drb_air_message(self, msg: Dict[str, Any]) -> None:
+        """Handle incoming UL_DRB_MESSAGE from AirProcess, decode PDCP/SDAP and forward via N3 GTP-U."""
+        c_rnti = msg.get("c_rnti", 0)
+        pdu_id = msg.get("pdu_session_id", 1)
+        raw_pdu = msg.get("pdu", b"")
+        if isinstance(raw_pdu, str):
+            raw_pdu = bytes.fromhex(raw_pdu)
+        try:
+            qfi, ip_payload = self.handle_ul_drb_packet(c_rnti, pdu_id, raw_pdu)
+            n3 = getattr(self, "n3_client", None)
+            if n3 and ip_payload:
+                n3.send_ul_data(c_rnti, pdu_id, ip_payload, qfi=qfi)
+        except Exception as e:
+            logger.warning(f"gNB PDU: Error handling UL DRB air message for C-RNTI=0x{c_rnti:04x}: {e}")

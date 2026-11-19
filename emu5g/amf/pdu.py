@@ -94,14 +94,51 @@ class AmfPduController:
             f"AMF: Processing UL NAS Transport for SUPI={supi}, PDU_SESSION_ID={pdu_session_id}, DNN={dnn}"
         )
 
-        # Store session mapping
-        self.sessions[(supi, pdu_session_id)] = {
+        # Store session mapping without overwriting prior keys (e.g. sm_context_ref)
+        if (supi, pdu_session_id) not in self.sessions:
+            self.sessions[(supi, pdu_session_id)] = {}
+        self.sessions[(supi, pdu_session_id)].update({
             "amf_ue_ngap_id": ctx.amf_ue_ngap_id,
             "ran_ue_ngap_id": ctx.ran_ue_ngap_id,
             "gnb_id": getattr(ctx, "gnb_id", 1) or 1,
             "dnn": dnn,
             "s_nssai": s_nssai,
-        }
+        })
+
+        # Check if Release Request (0xD1)
+        if len(n1_msg) >= 4 and n1_msg[3] == 0xD1:
+            sess_entry = self.sessions.get((supi, pdu_session_id), {})
+            ref = sess_entry.get("sm_context_ref", "default")
+            url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{ref}/release"
+            try:
+                client = await self._get_http_client()
+                async with client.post(url, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                    logger.info(f"AMF: Released SM context on SMF for {supi} PDU {pdu_session_id}, status {resp.status}")
+                gnb_id = getattr(ctx, "gnb_id", 1) or 1
+                writer = self.n2_server.gnb_sessions.get(gnb_id)
+                if not writer and self.n2_server.active_connections:
+                    writer = self.n2_server.active_connections[0]
+                if writer:
+                    peername = writer.get_extra_info("peername") if hasattr(writer, "get_extra_info") else None
+                    dst_ip = peername[0] if peername else "127.0.0.2"
+                    from emu5g.nas.fgsm import build_pdu_session_release_command
+                    rel_nas = build_pdu_session_release_command(pdu_session_id=pdu_session_id, cause=36)
+                    dl_nas_pdu = build_dl_nas_transport(pdu_session_id=pdu_session_id, payload_container=rel_nas)
+                    if ctx.nas_sec_ctx and ctx.nas_security_active:
+                        prot_rel = ctx.nas_sec_ctx.protect_nas_pdu(dl_nas_pdu, sec_hdr_type=2, direction=1)
+                        ctx.nas_dl_count += 1
+                    else:
+                        prot_rel = dl_nas_pdu
+                    cmd_pdu = encode_pdu_session_resource_release_command(
+                        amf_ue_ngap_id=ctx.amf_ue_ngap_id,
+                        ran_ue_ngap_id=ctx.ran_ue_ngap_id,
+                        pdu_session_id=pdu_session_id,
+                        nas_pdu=prot_rel,
+                    )
+                    await self.n2_server._send_pdu(writer, cmd_pdu, dst_ip, "PDUSessionResourceReleaseCommand", gnb_id=gnb_id)
+            except Exception as e:
+                logger.warning(f"AMF: Failed to release SM context: {e}")
+            return
 
         # Check if direct SMF callback is available
         if self.smf_callback:
@@ -266,9 +303,18 @@ class AmfPduController:
         for sess in sessions:
             pdu_id = sess.get("pdu_session_id", 1)
             transfer_bytes = sess.get("transfer_bytes") or sess.get("transfer")
-            if isinstance(transfer_bytes, tuple) and len(transfer_bytes) == 2:
-                # If tuple representation, extract raw APER bytes if stored
-                transfer_bytes = sess.get("transfer_raw", b"")
+            if isinstance(transfer_bytes, tuple):
+                try:
+                    from emu5g.ngap.codec import decode_pdu_session_resource_setup_response_transfer, encode_pdu_session_resource_setup_response_transfer
+                    t_info = decode_pdu_session_resource_setup_response_transfer(transfer_bytes)
+                    transfer_bytes = encode_pdu_session_resource_setup_response_transfer(
+                        dl_teid=t_info["dl_teid"],
+                        gnb_ip=t_info["gnb_ip"],
+                        qfi=t_info["qfi"],
+                    )
+                except Exception as e:
+                    logger.warning(f"AMF: Re-encoding response transfer failed: {e}")
+                    transfer_bytes = b""
 
             sess_info = self.sessions.get((supi, pdu_id), {})
             sm_context_ref = sess_info.get("sm_context_ref")
@@ -341,7 +387,9 @@ class AmfPduController:
             fiveg_s_tmsi = (set_id << 38) | (pointer << 32) | tmsi
             ctx.fiveg_s_tmsi = fiveg_s_tmsi
         if fiveg_s_tmsi is None:
-            fiveg_s_tmsi = 0x004112345678
+            amf_ue_id = getattr(ctx, "amf_ue_ngap_id", 1) or 1
+            fiveg_s_tmsi = (1 << 38) | (0 << 32) | (amf_ue_id & 0xFFFFFFFF)
+            ctx.fiveg_s_tmsi = fiveg_s_tmsi
 
         from emu5g.ngap.codec import encode_paging
         paging_pdu = encode_paging(
@@ -372,18 +420,18 @@ class AmfPduController:
         gnb_ip: str = "127.0.0.2",
     ) -> None:
         """Activate UP connection for PDU session by sending modify request with upCnxState: ACTIVATED."""
-        ref = self.sessions.get((supi, pdu_session_id))
+        sess_dict = self.sessions.get((supi, pdu_session_id), {})
+        ref = sess_dict.get("sm_context_ref") if isinstance(sess_dict, dict) else sess_dict
         if not ref:
             for (s, p), r in self.sessions.items():
                 if s == supi:
-                    ref = r
+                    ref = r.get("sm_context_ref") if isinstance(r, dict) else r
                     break
         if not ref:
-            logger.warning(f"AMF: No SM context ref found to activate UP connection for supi={supi}")
-            return
+            ref = "default"
 
         url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{ref}/modify"
-        client = await self._get_client()
+        client = await self._get_http_client()
         update_data: Dict[str, Any] = {"upCnxState": "ACTIVATED"}
         if gnb_teid_dl:
             update_data["gnb_teid_dl"] = gnb_teid_dl

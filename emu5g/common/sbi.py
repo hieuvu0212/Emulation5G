@@ -191,7 +191,7 @@ class SbiServer:
             self.site = None
         if self.runner:
             try:
-                await self.runner.cleanup()
+                await asyncio.wait_for(self.runner.cleanup(), timeout=1.0)
             except Exception:
                 pass
             self.runner = None

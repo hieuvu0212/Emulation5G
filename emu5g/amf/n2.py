@@ -686,8 +686,9 @@ class AmfN2Server:
                 if getattr(ctx, "pending_n2_sm_info", None):
                     pdu_id, _ = ctx.pending_n2_sm_info
                     ctx.pending_n2_sm_info = None
-                    if getattr(self, "pdu_manager", None):
-                        asyncio.create_task(self.pdu_manager.activate_up_connection(ctx.supi, pdu_session_id=pdu_id))
+                    pdu_ctrl = getattr(self, "pdu_controller", None) or getattr(self, "pdu_manager", None)
+                    if pdu_ctrl and hasattr(pdu_ctrl, "activate_up_connection"):
+                        asyncio.create_task(pdu_ctrl.activate_up_connection(ctx.supi, pdu_session_id=pdu_id))
             return None, None, None
 
         elif msg_name == "UERadioCapabilityInfoIndication":

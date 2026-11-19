@@ -80,6 +80,7 @@ class GnbN2Client:
         self.dl_nas_callback = dl_nas_callback
         self.initial_context_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.pdu_session_resource_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
+        self.pdu_session_resource_release_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.ue_context_release_command_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.paging_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.path_switch_ack_callback: Optional[Callable[[int, bytes], None]] = None
@@ -416,6 +417,17 @@ class GnbN2Client:
                     )
                     if self.pdu_session_resource_setup_callback and c_rnti:
                         self.pdu_session_resource_setup_callback(c_rnti, msg)
+
+                elif msg_name == "PDUSessionResourceReleaseCommand":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    logger.info(
+                        f"gNB {self.gnb_id}: Received PDUSessionResourceReleaseCommand for "
+                        f"RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x}), AMF-UE-NGAP-ID={amf_ue_id}"
+                    )
+                    if self.pdu_session_resource_release_callback and c_rnti:
+                        self.pdu_session_resource_release_callback(c_rnti, msg)
 
                 elif msg_name == "Paging":
                     s_tmsi = named_ies.get("fiveg_s_tmsi")

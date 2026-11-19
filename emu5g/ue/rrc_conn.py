@@ -433,6 +433,15 @@ class UeRrcConnController:
                     self.start_connection(establishment_cause="mt-Access")
             return
 
+        # DL-DRB User Plane Data
+        if msg_type in ("DL_DRB_MESSAGE", "DL_DATA"):
+            c_rnti = msg.get("c_rnti")
+            if self.c_rnti is not None and c_rnti is not None and c_rnti != self.c_rnti:
+                return  # not for this UE
+            if getattr(self, "pdu_manager", None):
+                self.pdu_manager.handle_dl_drb_air_message(msg)
+            return
+
         # DL-DCCH (Task T2.2, T2.4 / TS 38.331 §5.3.4, §5.3.7)
         if msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
             c_rnti = msg.get("c_rnti")
@@ -1217,6 +1226,16 @@ class UeRrcConnController:
         if 1 in drb_ids:
             if getattr(self, "pdu_manager", None):
                 self.pdu_manager.configure_drb1(pdu_session_id=1, drb_id=1, k_gnb=getattr(self, "k_gnb", None))
+
+        # 1.5 Configure DRB1 on pdu_manager if present
+        if getattr(self, "pdu_manager", None):
+            drb_id = decoded.get("drb_id", 1)
+            pdu_id = decoded.get("pdu_session_id", 1)
+            if decoded.get("drb_id") or decoded.get("pdu_session_id") or decoded.get("drb_to_add_mod_list"):
+                k_gnb = getattr(self, "k_gnb", None)
+                if not k_gnb and self.nas:
+                    k_gnb = getattr(self.nas, "k_gnb", None)
+                self.pdu_manager.configure_drb1(pdu_session_id=pdu_id, drb_id=drb_id, k_gnb=k_gnb)
 
         # 2. Transmit RRCReconfigurationComplete over SRB1 (TS 38.331 §5.3.5.3)
         comp_rrc = encode_rrc_reconfiguration_complete(tx_id=tx_id)

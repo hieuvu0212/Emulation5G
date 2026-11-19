@@ -72,6 +72,11 @@ class UePduManager:
         self.trace_callback = trace_callback
 
         self.sessions: Dict[int, UePduSession] = {}
+        self.received_pings: list[Dict[str, Any]] = []
+        if self.ue_rrc:
+            self.ue_rrc.pdu_manager = self
+        if self.ue_nas:
+            self.ue_nas.pdu_manager = self
 
     def initiate_establishment(
         self,
@@ -102,15 +107,11 @@ class UePduManager:
             s_nssai=s_nssai,
         )
 
-        # Protect with active NAS security context
+        # Protect and dispatch with active NAS security context
         protected_nas = self.ue_nas.send_protected_ul_nas(
             plain_pdu=ul_nas,
             sec_hdr_type=2,  # Integrity and ciphered
         )
-
-        # Transmit via RRC SRB1/SRB2
-        if self.ue_rrc:
-            self.ue_rrc.send_ul_information_transfer(protected_nas)
 
         logger.info(
             f"UE: Initiated PDU Session Establishment for ID={pdu_session_id}, DNN='{dnn}', S-NSSAI={s_nssai}"
@@ -146,9 +147,6 @@ class UePduManager:
             plain_pdu=ul_nas,
             sec_hdr_type=2,
         )
-
-        if self.ue_rrc:
-            self.ue_rrc.send_ul_information_transfer(protected_nas)
 
         logger.info(
             f"UE: Initiated PDU Session Release for ID={pdu_session_id}, cause={cause}"
@@ -219,8 +217,6 @@ class UePduManager:
                     s_nssai=session.s_nssai,
                 )
                 prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
-                if self.ue_rrc:
-                    self.ue_rrc.send_ul_information_transfer(prot_nas)
             except Exception as e:
                 logger.warning(f"UE: Failed to process PDU Session Modification Command: {e}")
 
@@ -244,8 +240,6 @@ class UePduManager:
                     s_nssai=session.s_nssai,
                 )
                 prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
-                if self.ue_rrc:
-                    self.ue_rrc.send_ul_information_transfer(prot_nas)
             except Exception as e:
                 logger.warning(f"UE: Failed to process PDU Session Release Command: {e}")
 
@@ -351,5 +345,30 @@ class UePduManager:
             ident=ident,
         )
         drb_pdu = self.send_ip_packet(pdu_session_id=pdu_session_id, ip_bytes=ip_pkt, qfi=session.qfi)
+        if self.ue_rrc and getattr(self.ue_rrc, "air_client", None):
+            self.ue_rrc.air_client.send_ul_drb(
+                drb_id=session.drb_id or 1,
+                pdu_session_id=pdu_session_id,
+                pdu_bytes=drb_pdu,
+                c_rnti=getattr(self.ue_rrc, "c_rnti", 1) or 1,
+            )
         return ip_pkt, drb_pdu
+
+    def handle_dl_drb_air_message(self, msg: Dict[str, Any]) -> None:
+        """Handle incoming DL_DRB_MESSAGE from AirProcess, decode PDCP/SDAP and extract IP/ICMP."""
+        from emu5g.ue.ip import parse_icmp_packet, parse_ipv4_packet
+        pdu_id = msg.get("pdu_session_id", 1)
+        raw_pdu = msg.get("pdu", b"")
+        if isinstance(raw_pdu, str):
+            raw_pdu = bytes.fromhex(raw_pdu)
+        try:
+            qfi, ip_packet = self.receive_drb_packet(pdu_id, raw_pdu)
+            ip_info = parse_ipv4_packet(ip_packet)
+            icmp_info = parse_icmp_packet(ip_info["payload"])
+            entry = {"ip": ip_info, "icmp": icmp_info, "qfi": qfi, "raw": ip_packet}
+            self.received_pings.append(entry)
+            if getattr(self, "on_dl_packet", None):
+                self.on_dl_packet(pdu_id, qfi, ip_packet)
+        except Exception as e:
+            logger.warning(f"UE PDU: Error handling DL DRB packet: {e}")
 

@@ -915,6 +915,8 @@ class UeNas:
         # -------------------------------------------------------------
         elif msg_type == 0x68:
             logger.info(f"UE {self.ue_id}: Received DL NAS Transport ({len(raw_bytes)} bytes)")
+            if getattr(self, "pdu_manager", None):
+                self.pdu_manager.handle_dl_nas_sm(raw_bytes)
             if getattr(self, "on_dl_sm_callback", None):
                 try:
                     self.on_dl_sm_callback(raw_bytes)
@@ -990,6 +992,37 @@ class UeNas:
 
         self._dispatch_ul_nas(wire_req)
         return wire_req
+
+    def initiate_pdu_session_establishment(
+        self,
+        pdu_session_id: int = 1,
+        dnn: str = "internet",
+        sst: int = 1,
+        pti: int = 1,
+    ) -> bytes:
+        """Initiate PDU Session Establishment Request via NAS UL NAS Transport."""
+        if getattr(self, "pdu_manager", None):
+            return self.pdu_manager.initiate_establishment(pdu_session_id=pdu_session_id, dnn=dnn, s_nssai=sst, pti=pti)
+        from emu5g.nas.fgsm import build_pdu_session_establishment_request, build_ul_nas_transport
+        req = build_pdu_session_establishment_request(pdu_session_id=pdu_session_id, pti=pti)
+        ul_nas = build_ul_nas_transport(payload_container=req, pdu_session_id=pdu_session_id, dnn=dnn, sst=sst)
+        prot = self.send_protected_ul_nas(ul_nas)
+        return prot
+
+    def initiate_pdu_session_release(
+        self,
+        pdu_session_id: int = 1,
+        cause: int = 36,
+        pti: int = 1,
+    ) -> bytes:
+        """Initiate PDU Session Release Request via NAS UL NAS Transport."""
+        if getattr(self, "pdu_manager", None):
+            return self.pdu_manager.initiate_release(pdu_session_id=pdu_session_id, cause=cause, pti=pti)
+        from emu5g.nas.fgsm import build_pdu_session_release_request, build_ul_nas_transport
+        req = build_pdu_session_release_request(pdu_session_id=pdu_session_id, pti=pti, cause=cause)
+        ul_nas = build_ul_nas_transport(payload_container=req, pdu_session_id=pdu_session_id)
+        prot = self.send_protected_ul_nas(ul_nas)
+        return prot
 
     def initiate_mobility_registration(self, new_tac: Optional[bytes] = None) -> bytes:
         """Construct, protect, and transmit Mobility Registration Request (TS 24.501 §5.5.1.2)."""

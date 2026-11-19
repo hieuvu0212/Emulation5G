@@ -195,6 +195,7 @@ def build_pdu_session_establishment_request(
     if pdu_session_id < 1 or pdu_session_id > 15:
         raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
 
+
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
     buf.append(pdu_session_id & 0xFF)
@@ -265,12 +266,17 @@ def build_pdu_session_establishment_accept(
     pti: int = 1,
     pdu_session_type: int = 1,  # 1 = IPv4
     ssc_mode: int = 1,
-    ue_ip: str = "10.45.0.2",
+    ue_ip: Optional[str] = None,
     qfi: int = 1,
     dl_mbps: int = 100,
     ul_mbps: int = 50,
     dnn: Optional[str] = "internet",
-    sst: int = 1,
+    sst: Optional[int] = 1,
+    pdu_address_ipv4: Optional[str] = None,
+    s_nssai: Optional[int] = None,
+    session_ambr_dl_kbps: Optional[int] = None,
+    session_ambr_ul_kbps: Optional[int] = None,
+    **kwargs: Any,
 ) -> bytes:
     """Build PDU Session Establishment Accept (TS 24.501 §8.3.2).
 
@@ -289,6 +295,13 @@ def build_pdu_session_establishment_accept(
     """
     if pdu_session_id < 1 or pdu_session_id > 15:
         raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
+
+    actual_ip = pdu_address_ipv4 or ue_ip or "10.45.0.2"
+    actual_sst = s_nssai if s_nssai is not None else sst
+    if session_ambr_dl_kbps is not None:
+        dl_mbps = max(1, session_ambr_dl_kbps // 1000)
+    if session_ambr_ul_kbps is not None:
+        ul_mbps = max(1, session_ambr_ul_kbps // 1000)
 
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
@@ -312,8 +325,8 @@ def build_pdu_session_establishment_accept(
     buf.extend(ambr_bytes)
 
     # PDU address (O, IEI 0x29, TLV)
-    if ue_ip:
-        pdu_addr_val = build_pdu_address_ipv4(ue_ip)
+    if actual_ip:
+        pdu_addr_val = build_pdu_address_ipv4(actual_ip)
         buf.append(IEI_PDU_ADDRESS)
         buf.append(len(pdu_addr_val))
         buf.extend(pdu_addr_val)
@@ -326,10 +339,10 @@ def build_pdu_session_establishment_accept(
         buf.extend(dnn_val)
 
     # S-NSSAI (O, IEI 0x22, TLV)
-    if sst is not None:
+    if actual_sst is not None:
         buf.append(IEI_S_NSSAI)
         buf.append(1)  # Length
-        buf.append(sst & 0xFF)
+        buf.append(actual_sst & 0xFF)
 
     return bytes(buf)
 
@@ -437,6 +450,7 @@ def build_pdu_session_establishment_reject(
     actual_cause = cause if cause is not None else (cause_value if cause_value is not None else CAUSE_MISSING_OR_UNKNOWN_DNN)
     if pdu_session_id < 1 or pdu_session_id > 15:
         raise ValueError(f"pdu_session_id must be in range 1..15, got {pdu_session_id}")
+
 
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)

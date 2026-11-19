@@ -70,6 +70,8 @@ class GnbN3Client:
             local_addr=(self.gnb_ip, self.port),
         )
         self.transport = transport
+        if self.gnb_pdu and not getattr(self.gnb_pdu, "n3_client", None):
+            self.gnb_pdu.n3_client = self
         logger.info(f"gNodeB N3 listening on {self.gnb_ip}:{self.port}")
 
     async def stop(self) -> None:
@@ -184,3 +186,15 @@ class GnbN3Client:
         # Forward down to UE radio interface
         if self.dl_callback:
             self.dl_callback(matched_c_rnti, matched_pdu_id, qfi, inner_payload)
+        elif self.gnb_pdu and getattr(self.gnb_pdu, "rrc_conn", None) and getattr(self.gnb_pdu.rrc_conn, "air_client", None):
+            dl_drb_pdu = self.gnb_pdu.build_dl_drb_packet(matched_c_rnti, matched_pdu_id, inner_payload, qfi=qfi)
+            ue_id = getattr(self.gnb_pdu.rrc_conn, "c_rnti_to_ue_id", {}).get(matched_c_rnti, "ue1")
+            self.gnb_pdu.rrc_conn.air_client.send({
+                "msg_type": "DL_DRB_MESSAGE",
+                "ue_id": ue_id,
+                "c_rnti": matched_c_rnti,
+                "pci": self.gnb_pdu.rrc_conn.pci,
+                "pdu_session_id": matched_pdu_id,
+                "drb_id": 1,
+                "pdu": dl_drb_pdu.hex(),
+            })

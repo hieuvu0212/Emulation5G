@@ -414,6 +414,35 @@ class AirProcess:
                 logger.warning(f"DL_DCCH discarded: missing or unknown ue_id {ue_id}")
             if target_ue and target_ue in self._entities:
                 self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
+        elif msg_type == "UL_DRB_MESSAGE":
+            if sender_type != "ue":
+                logger.warning(f"Rejecting UL_DRB_MESSAGE from non-UE {sender_id}")
+                return
+            msg["ue_id"] = sender_id
+            msg["pci"] = pci = sender_info.get("pci")
+            gnb_id = self._pci_to_gnb.get(pci)
+            if gnb_id and gnb_id in self._entities:
+                self._enqueue_msg(self._entities[gnb_id]["sock"], msg, gnb_id)
+        elif msg_type in ("DL_DRB_MESSAGE", "DL_DATA"):
+            if sender_type not in ("gnb", "enb"):
+                logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
+                return
+            msg["pci"] = pci = sender_info.get("pci")
+            ue_id = msg.get("ue_id")
+            target_ue = None
+            with self._lock:
+                if ue_id and ue_id in self._entities:
+                    ue_info = self._entities[ue_id]
+                    if ue_info.get("type") == "ue" and ue_info.get("pci") == pci:
+                        target_ue = ue_id
+                else:
+                    c_rnti = msg.get("c_rnti")
+                    for u_id, u_info in self._entities.items():
+                        if u_info.get("type") == "ue" and u_info.get("pci") == pci:
+                            target_ue = u_id
+                            break
+            if target_ue and target_ue in self._entities:
+                self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
         elif msg_type == "UNICAST":
             msg["source_id"] = sender_id
             self._handle_unicast(msg)
@@ -792,6 +821,27 @@ class AirClient:
             "msg_type": "UPDATE_PCI",
             "entity_id": self.entity_id,
             "pci": pci,
+        })
+
+    def send_ul_drb(self, drb_id: int, pdu_session_id: int, pdu_bytes: bytes, c_rnti: int = 1) -> None:
+        """Send uplink DRB user plane data frame to serving gNB via Air."""
+        self.send({
+            "msg_type": "UL_DRB_MESSAGE",
+            "c_rnti": c_rnti,
+            "drb_id": drb_id,
+            "pdu_session_id": pdu_session_id,
+            "pdu": pdu_bytes.hex() if isinstance(pdu_bytes, (bytes, bytearray)) else pdu_bytes,
+        })
+
+    def send_dl_drb(self, ue_id: str, c_rnti: int, drb_id: int, pdu_session_id: int, pdu_bytes: bytes) -> None:
+        """Send downlink DRB user plane data frame to target UE via Air."""
+        self.send({
+            "msg_type": "DL_DRB_MESSAGE",
+            "ue_id": ue_id,
+            "c_rnti": c_rnti,
+            "drb_id": drb_id,
+            "pdu_session_id": pdu_session_id,
+            "pdu": pdu_bytes.hex() if isinstance(pdu_bytes, (bytes, bytearray)) else pdu_bytes,
         })
 
     def _recv_loop(self) -> None:

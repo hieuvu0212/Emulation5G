@@ -241,6 +241,9 @@ class GnbRrcConnController:
                 self._send_over_air(msg4)
         elif mtype == "UL_DCCH_MESSAGE":
             self.handle_ul_dcch(msg)
+        elif mtype == "UL_DRB_MESSAGE":
+            if getattr(self, "pdu_controller", None):
+                self.pdu_controller.handle_ul_drb_air_message(msg)
 
     def _send_over_air(self, msg: Dict[str, Any]) -> None:
         """Gửi bản tin qua Air; không có air_client thì raise thay vì bỏ lặng lẽ."""
@@ -968,6 +971,7 @@ class GnbRrcConnController:
         pdu_session_id: Optional[int] = None,
         qfi_list: Optional[List[int]] = None,
         meas_config: Optional[Dict[str, Any]] = None,
+        drb_to_release_list: Optional[List[int]] = None,
     ) -> bytes:
         """Transmit RRCReconfiguration over SRB1 (DL-DCCH) (TS 38.331 §5.3.5).
         
@@ -1024,6 +1028,7 @@ class GnbRrcConnController:
             pdu_session_id=pdu_session_id,
             qfi_list=qfi_list,
             meas_config=meas_config,
+            drb_to_release_list=drb_to_release_list,
         )
         pdcp_pdu = srb1_pdcp.send(reconf_rrc)
 

@@ -663,7 +663,10 @@ class SmfServer:
             await self._http_client.close()
             self._http_client = None
         if self.runner:
-            await self.runner.cleanup()
+            try:
+                await asyncio.wait_for(self.runner.cleanup(), timeout=1.0)
+            except Exception:
+                pass
             self.runner = None
             self.site = None
 
