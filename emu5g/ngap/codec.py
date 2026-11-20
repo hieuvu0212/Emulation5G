@@ -2468,43 +2468,69 @@ def encode_handover_required(
     tac: bytes = b"\x00\x00\x01",
     source_to_target_container: Optional[bytes] = None,
     pdu_session_id: int = 1,
+    handover_type: str = "intra5gs",
 ) -> bytes:
     """Encode NGAP HandoverRequired (TS 38.413 §9.1.5.6)."""
     plmn_b = plmn_to_bytes(mcc, mnc)
     if source_to_target_container is None:
-        source_to_target_container = build_source_to_target_container(target_pci=target_pci, mcc=mcc, mnc=mnc)
+        if handover_type == "fivegs-to-eps":
+            from emu5g.epc.s1ap import build_source_to_target_container as build_s1_container
+            source_to_target_container = build_s1_container(target_cell_id=target_pci, mcc=mcc, mnc=mnc)
+        else:
+            source_to_target_container = build_source_to_target_container(target_pci=target_pci, mcc=mcc, mnc=mnc)
 
     transfer = NGAP.NGAP_IEs.HandoverRequiredTransfer
     transfer.set_val({})
     transfer_bytes = transfer.to_aper()
 
+    if handover_type == "fivegs-to-eps":
+        eps_tac = tac[:2] if len(tac) >= 2 else (tac + b"\x00" * 2)[:2]
+        target_id_val = (
+            "TargetID",
+            (
+                "targeteNB-ID",
+                {
+                    "globalENB-ID": {
+                        "pLMNIdentity": plmn_b,
+                        "ngENB-ID": ("macroNgENB-ID", (target_pci, 20)),
+                    },
+                    "selected-EPS-TAI": {
+                        "pLMNIdentity": plmn_b,
+                        "ePS-TAC": eps_tac,
+                    },
+                },
+            ),
+        )
+    else:
+        target_id_val = (
+            "TargetID",
+            (
+                "targetRANNodeID",
+                {
+                    "globalRANNodeID": (
+                        "globalGNB-ID",
+                        {
+                            "pLMNIdentity": plmn_b,
+                            "gNB-ID": ("gNB-ID", (target_pci, 32)),
+                        },
+                    ),
+                    "selectedTAI": {
+                        "pLMNIdentity": plmn_b,
+                        "tAC": tac,
+                    },
+                },
+            ),
+        )
+
     ies = [
         {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
         {"id": C.id_RAN_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("RAN-UE-NGAP-ID", ran_ue_ngap_id)},
-        {"id": C.id_HandoverType.get_val(), "criticality": "reject", "value": ("HandoverType", "intra5gs")},
+        {"id": C.id_HandoverType.get_val(), "criticality": "reject", "value": ("HandoverType", handover_type)},
         {"id": C.id_Cause.get_val(), "criticality": "ignore", "value": ("Cause", ("radioNetwork", "handover-desirable-for-radio-reason"))},
         {
             "id": C.id_TargetID.get_val(),
             "criticality": "reject",
-            "value": (
-                "TargetID",
-                (
-                    "targetRANNodeID",
-                    {
-                        "globalRANNodeID": (
-                            "globalGNB-ID",
-                            {
-                                "pLMNIdentity": plmn_b,
-                                "gNB-ID": ("gNB-ID", (target_pci, 32)),
-                            },
-                        ),
-                        "selectedTAI": {
-                            "pLMNIdentity": plmn_b,
-                            "tAC": tac,
-                        },
-                    },
-                ),
-            ),
+            "value": target_id_val,
         },
         {
             "id": 61,  # id_PDUSessionResourceListHORqd
@@ -2570,9 +2596,18 @@ def decode_handover_required(raw_bytes: bytes) -> Dict[str, Any]:
         elif iid == C.id_Cause.get_val():
             res["cause"] = vdata
         elif iid == C.id_TargetID.get_val():
-            t_ran = vdata[1]
-            gnb_id_tuple = t_ran.get("globalRANNodeID", (None, {}))[1].get("gNB-ID", (None, (0, 32)))[1]
-            res["target_pci"] = gnb_id_tuple[0]
+            choice_name = vdata[0] if isinstance(vdata, (tuple, list)) and len(vdata) >= 1 else None
+            choice_val = vdata[1] if isinstance(vdata, (tuple, list)) and len(vdata) >= 2 else {}
+            if choice_name == "targetRANNodeID":
+                gnb_id_tuple = choice_val.get("globalRANNodeID", (None, {}))[1].get("gNB-ID", (None, (0, 32)))[1]
+                res["target_pci"] = gnb_id_tuple[0]
+                res["target_type"] = "ran"
+            elif choice_name == "targeteNB-ID":
+                enb_tuple = choice_val.get("globalENB-ID", {}).get("ngENB-ID", (None, (0, 20)))[1]
+                res["target_pci"] = enb_tuple[0] if isinstance(enb_tuple, tuple) else enb_tuple
+                res["target_type"] = "enb"
+            else:
+                res["target_pci"] = 0
         elif iid == C.id_SourceToTarget_TransparentContainer.get_val():
             res["source_to_target_container"] = vdata
     return res
