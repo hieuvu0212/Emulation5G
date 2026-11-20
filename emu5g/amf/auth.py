@@ -102,6 +102,7 @@ class AmfAuthController:
         self._send_nas_callbacks: Dict[int, Callable[[bytes], Any]] = {}
         self.reject_cause: Optional[int] = None
         self.reject_rules: Dict[str, int] = {}
+        self.total_t3560_retransmissions: int = 0
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _emit_trace(self, wire_req: bytes, name: str, src_ep: Tuple[str, int], dst_ep: Tuple[str, int]) -> None:
@@ -410,9 +411,11 @@ class AmfAuthController:
             targets = [ctx]
         else:
             targets = [c for c in list(self._active_ue_auth.values()) if c.t3560_deadline_ms <= now]
+        self.total_t3560_retransmissions += 1
         for target in targets:
             target.t3560_handle = None
             target.t3560_count += 1
+            target.t3560_total_retransmissions = getattr(target, "t3560_total_retransmissions", 0) + 1
             if target.t3560_count < 5:
                 if (
                     getattr(target, "smc_pending", False)

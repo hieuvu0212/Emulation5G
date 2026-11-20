@@ -396,7 +396,17 @@ class UeRrcConnController:
                 if not hasattr(self, "latest_cell_rsrp"):
                     self.latest_cell_rsrp = {}
                 self.latest_cell_rsrp[int(msg_pci)] = float(rsrp_val)
-                if self.state == STATE_RRC_CONNECTED and self.pci in self.latest_cell_rsrp:
+                if (
+                    float(rsrp_val) >= -120.0
+                    and self.rlf_declared
+                    and self.state != STATE_WAIT_MSG4
+                ):
+                    logger.info(
+                        f"UE {self.ue_id}: Cell selection found suitable cell (PCI={msg_pci}, RSRP={float(rsrp_val):.1f} dBm); "
+                        f"autonomously initiating RRC re-establishment"
+                    )
+                    self.initiate_rrc_reestablishment(target_pci=int(msg_pci))
+                elif self.state == STATE_RRC_CONNECTED and self.pci in self.latest_cell_rsrp:
                     serv_rsrp = self.latest_cell_rsrp[self.pci]
                     neigh_list = [
                         {"pci": p, "rsrp_dbm": r}
@@ -1938,7 +1948,11 @@ class UeRrcConnController:
                 kind="event",
                 state="RLF",
             ))
-        self.initiate_rrc_reestablishment()
+        # TS 38.331 §5.3.7.2: If suitable cell is currently available, initiate reestablishment.
+        # Otherwise wait for cell selection upon receiving suitable broadcast or measurements.
+        serv_rsrp = self.latest_cell_rsrp.get(self.pci, -140.0) if hasattr(self, "latest_cell_rsrp") else -140.0
+        if serv_rsrp >= -120.0:
+            self.initiate_rrc_reestablishment()
 
     def initiate_rrc_reestablishment(
         self,
