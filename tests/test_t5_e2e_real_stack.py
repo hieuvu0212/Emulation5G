@@ -106,11 +106,14 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
         await smf_n4.start()
         await smf_n4.setup_association()
 
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.4", 0))
+            smf_port = s.getsockname()[1]
         ip_pool = IpPool(network="10.45.0.0/16")
-        smf = SmfServer(host="127.0.0.4", port=8002, ip_pool=ip_pool, n4_client=smf_n4, trace_callback=_on_trace)
+        smf = SmfServer(host="127.0.0.4", port=smf_port, ip_pool=ip_pool, n4_client=smf_n4, trace_callback=_on_trace)
         await smf.start()
 
-        amf_pdu = AmfPduController(n2_server=amf, smf_url="http://127.0.0.4:8002", trace_callback=_on_trace)
+        amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace)
         amf.pdu_controller = amf_pdu
         smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
 
