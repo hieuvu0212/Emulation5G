@@ -43,10 +43,15 @@ NF_IP_MAP = {
     "UE#2": [127, 0, 0, 12],
     "ENB#1": [127, 0, 0, 20],
     "ENB": [127, 0, 0, 20],
+    "ENB1": [127, 0, 0, 20],
     "MME": [127, 0, 0, 21],
+    "MME1": [127, 0, 0, 21],
+    "MME#1": [127, 0, 0, 21],
     "SGW": [127, 0, 0, 22],
     "PGW": [127, 0, 0, 23],
     "HSS": [127, 0, 0, 24],
+    "HSS1": [127, 0, 0, 24],
+    "HSS#1": [127, 0, 0, 24],
     "P-CSCF": [127, 0, 0, 25],
     "S-CSCF": [127, 0, 0, 26],
 }
@@ -59,6 +64,8 @@ def resolve_ip(name: str, fallback_last_octet: int = 1) -> List[int]:
     key = name.strip().upper()
     if key in NF_IP_MAP:
         return list(NF_IP_MAP[key])
+    if key.startswith("UE"):
+        return [127, 0, 0, 11]
     # Deterministic fallback via crc32 across seeds and processes
     octet = 30 + (zlib.crc32(key.encode("utf-8")) % 60)
     logger.warning("Unrecognized entity name '%s', using deterministic IP 127.0.0.%d", name, octet)
