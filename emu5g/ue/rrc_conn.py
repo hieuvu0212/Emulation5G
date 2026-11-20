@@ -1164,10 +1164,13 @@ class UeRrcConnController:
             if old_k_gnb:
                 nr_arfcn = getattr(self, "nr_arfcn", 600000)
                 base_key = old_k_gnb
-                if getattr(self, "k_amf", None) is not None and getattr(self, "ncc", None) is not None:
+                k_amf = getattr(self, "k_amf", None) or (getattr(self.nas, "k_amf", None) if getattr(self, "nas", None) else None)
+                ncc = sync_cfg.get("ncc")
+                if ncc is not None and k_amf is not None:
                     from emu5g.crypto.kdf import derive_nh
-                    base_key = getattr(self, "nh", None) or derive_nh(self.k_amf, old_k_gnb)
+                    base_key = getattr(self, "nh", None) or derive_nh(k_amf, old_k_gnb)
                     self.nh = base_key
+                    self.ncc = ncc
                 k_gnb_star = derive_k_gnb_star(base_key, target_pci, nr_arfcn)
                 self.k_gnb = k_gnb_star
                 self.k_rrc_enc = derive_k_rrc_enc(k_gnb_star, 2)
@@ -1186,9 +1189,18 @@ class UeRrcConnController:
                     self.air_client.pci = target_pci
                     self.air_client.send({"msg_type": "UPDATE_PCI", "pci": target_pci})
 
-            # Re-initialize SRB1 with new security keys
+            # Re-initialize SRB1 and SRB2 with new security keys
             self.srb1_pdcp = PdcpEntity(rb_id=1, is_srb=True, entity_side="ue")
             self.srb1_pdcp.set_security(
+                key_int=self.k_rrc_int,
+                key_enc=self.k_rrc_enc,
+                enable_integrity=True,
+                enable_ciphering=True,
+                enable_tx_ciphering=True,
+                enable_rx_ciphering=True,
+            )
+            self.srb2_pdcp = PdcpEntity(rb_id=2, is_srb=True, entity_side="ue")
+            self.srb2_pdcp.set_security(
                 key_int=self.k_rrc_int,
                 key_enc=self.k_rrc_enc,
                 enable_integrity=True,

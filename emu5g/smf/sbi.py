@@ -571,11 +571,13 @@ class SmfServer:
                 )
             return web.Response(status=204)
 
-        if json_data.get("upCnxState") == "ACTIVATED":
+        if json_data.get("upCnxState") == "ACTIVATED" or json_data.get("gnb_teid_dl") is not None or json_data.get("gnb_ip") is not None:
             session.up_cnx_state = "ACTIVATED"
             session.state = "ACTIVE"
             gnb_teid = json_data.get("gnb_teid_dl", session.gnb_teid_dl)
             gnb_ip = json_data.get("gnb_ip", session.gnb_ip)
+            session.gnb_teid_dl = gnb_teid
+            session.gnb_ip = gnb_ip
             if self.n4_client and session.cp_seid and session.up_seid:
                 await self.n4_client.modify_session_dl_far(
                     cp_seid=session.cp_seid,

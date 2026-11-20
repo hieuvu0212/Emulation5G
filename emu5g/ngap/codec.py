@@ -2333,6 +2333,15 @@ def build_source_to_target_container(
         target_pci = rrc_container
         rrc_container = b"\x00"
     """Encode SourceNGRANNode-ToTargetNGRANNode-TransparentContainer (TS 38.413 §9.3.1.27)."""
+    if not rrc_container or rrc_container == b"\x00":
+        try:
+            from pycrate_asn1dir import RRCNR
+            IN = RRCNR.NR_InterNodeDefinitions
+            hpi = IN.HandoverPreparationInformation
+            hpi.set_val({'criticalExtensions': ('c1', ('handoverPreparationInformation', {'ue-CapabilityRAT-List': []}))})
+            rrc_container = hpi.to_aper()
+        except Exception:
+            rrc_container = b"\x00\x00"
     plmn_b = plmn_to_bytes(mcc, mnc)
     container = NGAP.NGAP_IEs.SourceNGRANNode_ToTargetNGRANNode_TransparentContainer
     container.set_val({
@@ -2368,6 +2377,26 @@ def build_source_to_target_container(
 
 def build_target_to_source_container(rrc_container: bytes = b"\x00") -> bytes:
     """Encode TargetNGRANNode-ToSourceNGRANNode-TransparentContainer (TS 38.413 §9.3.1.28)."""
+    if not rrc_container or rrc_container == b"\x00":
+        rrc_container = b"\x00\x01\x00"
+    else:
+        try:
+            from pycrate_asn1dir import RRCNR
+            IN = RRCNR.NR_InterNodeDefinitions
+            hc_chk = IN.HandoverCommand
+            hc_chk.from_aper(rrc_container)
+            val = hc_chk.get_val()
+            if val.get('criticalExtensions', ())[1][0] != 'handoverCommand':
+                raise ValueError("Not handoverCommand")
+        except Exception:
+            try:
+                from pycrate_asn1dir import RRCNR
+                IN = RRCNR.NR_InterNodeDefinitions
+                hc = IN.HandoverCommand
+                hc.set_val({'criticalExtensions': ('c1', ('handoverCommand', {'handoverCommandMessage': rrc_container}))})
+                rrc_container = hc.to_aper()
+            except Exception:
+                pass
     container = NGAP.NGAP_IEs.TargetNGRANNode_ToSourceNGRANNode_TransparentContainer
     container.set_val({
         "rRCContainer": rrc_container,

@@ -347,6 +347,39 @@ class AmfPduController:
             except Exception as e:
                 logger.warning(f"AMF failed to call SMF modify context at {url}: {e}")
 
+    async def handle_path_switch_sm_update(
+        self,
+        ctx: Any,
+        pdu_id: int,
+        gnb_teid_dl: int,
+        gnb_ip: str,
+    ) -> bool:
+        """Inform SMF of new downlink TEID and gNB IP following Path Switch Request."""
+        supi = getattr(ctx, "supi", "") or f"imsi-{ctx.amf_ue_ngap_id}"
+        sess_info = self.sessions.get((supi, pdu_id), {})
+        sm_context_ref = sess_info.get("sm_context_ref")
+
+        if not sm_context_ref:
+            if self.sessions:
+                sm_context_ref = list(self.sessions.values())[0].get("sm_context_ref", "default")
+            else:
+                sm_context_ref = "default"
+
+        payload = {
+            "gnb_teid_dl": gnb_teid_dl,
+            "gnb_ip": gnb_ip,
+            "upCnxState": "ACTIVATED",
+        }
+        url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify"
+        client = await self._get_http_client()
+        try:
+            async with client.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=2.0)) as resp:
+                logger.info(f"AMF: Path switch SMF modify returned status {resp.status}")
+                return resp.status in (200, 204)
+        except Exception as e:
+            logger.warning(f"AMF: Failed to notify SMF of path switch: {e}")
+            return False
+
     async def deactivate_up_connection(self, supi: str, pdu_session_id: Optional[int] = None) -> None:
         """Deactivate UP connection for PDU session(s) of supi by sending modify request with upCnxState: DEACTIVATED."""
         matching_sessions = []

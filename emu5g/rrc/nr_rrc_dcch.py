@@ -620,6 +620,7 @@ def encode_rrc_reconfiguration(
     drb_to_release_list: Optional[List[int]] = None,
     meas_config: Optional[Dict[str, Any]] = None,
     reconfiguration_with_sync: Optional[Dict[str, Any]] = None,
+    as_rrc_reconfiguration_only: bool = False,
 ) -> bytes:
     """Encode RRCReconfiguration into DL-DCCH-Message UPER bytes (TS 38.331 §5.3.5, §6.2.2).
     
@@ -699,22 +700,34 @@ def encode_rrc_reconfiguration(
             }
         })
         nce["masterCellGroup"] = cgc.to_uper()
+        ncc = reconfiguration_with_sync.get("ncc")
+        if ncc is not None:
+            nce["masterKeyUpdate"] = {
+                "keySetChangeIndicator": True,
+                "nextHopChainingCount": int(ncc),
+            }
 
     if nce:
         rrc_ies["nonCriticalExtension"] = nce
+
+    rrc_seq = {
+        "rrc-TransactionIdentifier": tx_id,
+        "criticalExtensions": (
+            "rrcReconfiguration",
+            rrc_ies,
+        ),
+    }
+    if as_rrc_reconfiguration_only:
+        with _ASN1_LOCK:
+            NR.RRCReconfiguration.set_val(rrc_seq)
+            return NR.RRCReconfiguration.to_uper()
 
     val = {
         "message": (
             "c1",
             (
                 "rrcReconfiguration",
-                {
-                    "rrc-TransactionIdentifier": tx_id,
-                    "criticalExtensions": (
-                        "rrcReconfiguration",
-                        rrc_ies,
-                    ),
-                },
+                rrc_seq,
             ),
         )
     }
@@ -730,19 +743,27 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
     if len(raw_bytes) > 65536:
         raise ValueError(f"DL-DCCH PDU size exceeds maximum limit: {len(raw_bytes)}")
 
+    body = None
     with _ASN1_LOCK:
-        NR.DL_DCCH_Message.from_uper(raw_bytes)
-        val = NR.DL_DCCH_Message.get_val()
+        try:
+            NR.DL_DCCH_Message.from_uper(raw_bytes)
+            val = NR.DL_DCCH_Message.get_val()
+            msg_choice = val.get("message", ())
+            if msg_choice and msg_choice[0] == "c1" and msg_choice[1][0] == "rrcReconfiguration":
+                body = msg_choice[1][1]
+        except Exception:
+            pass
 
-    msg_choice = val.get("message", ())
-    if not msg_choice or msg_choice[0] != "c1":
-        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
-
-    c1_choice = msg_choice[1]
-    if c1_choice[0] != "rrcReconfiguration":
-        raise ValueError(f"Expected rrcReconfiguration, got {c1_choice[0]}")
-
-    body = c1_choice[1]
+        if body is None:
+            try:
+                NR.RRCReconfiguration.from_uper(raw_bytes)
+                body = NR.RRCReconfiguration.get_val()
+            except Exception:
+                try:
+                    NR.RRCReconfiguration.from_aper(raw_bytes)
+                    body = NR.RRCReconfiguration.get_val()
+                except Exception as e:
+                    raise ValueError(f"Failed to decode RRCReconfiguration: {e}") from e
     tx_id = body.get("rrc-TransactionIdentifier", 0)
     crit = body.get("criticalExtensions", ())
 
@@ -782,11 +803,14 @@ def decode_rrc_reconfiguration(raw_bytes: bytes) -> Dict[str, Any]:
                     cgc_dict = {}
                 sync_val = cgc_dict.get("spCellConfig", {}).get("reconfigurationWithSync", {})
                 if sync_val:
+                    mku = nce.get("masterKeyUpdate")
                     reconfig_sync = {
                         "target_pci": sync_val.get("spCellConfigCommon", {}).get("physCellId"),
                         "new_c_rnti": sync_val.get("newUE-Identity"),
                         "t304": sync_val.get("t304"),
                     }
+                    if mku:
+                        reconfig_sync["ncc"] = mku.get("nextHopChainingCount")
 
     return {
         "message_type": "rrcReconfiguration",

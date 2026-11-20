@@ -436,6 +436,14 @@ class GnbN2Client:
                     if getattr(self, "paging_callback", None):
                         self.paging_callback(s_tmsi, named_ies)
 
+                elif msg_name == "HandoverRequest":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    logger.info(f"gNB {self.gnb_id}: Received HandoverRequest from AMF for AMF-UE-NGAP-ID={amf_ue_id}")
+                    if getattr(self, "handover_request_callback", None):
+                        ack_bytes = self.handover_request_callback(msg, pdu_bytes)
+                        if ack_bytes:
+                            await self._send_pdu(ack_bytes, "HandoverRequestAcknowledge")
+
                 elif msg_name == "UEContextReleaseCommand":
                     amf_ue_id = named_ies.get("amf_ue_ngap_id")
                     ran_ue_id = named_ies.get("ran_ue_ngap_id")
@@ -582,10 +590,12 @@ class GnbN2Client:
         target_dl_ip: str = "127.0.0.3",
         target_dl_teid: Optional[bytes] = None,
         target_pci: int = 2,
+        amf_ue_id: Optional[int] = None,
     ) -> None:
         """Transmit NGAP PathSwitchRequest to AMF (TS 38.413 §8.4.4)."""
         ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
-        amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
+        if amf_ue_id is None:
+            amf_ue_id = self.ran_id_to_amf_id.get(ran_ue_id, 1)
         if target_dl_teid is None:
             target_dl_teid = c_rnti.to_bytes(4, "big")
         pdu = encode_path_switch_request(

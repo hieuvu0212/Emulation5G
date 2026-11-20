@@ -741,7 +741,17 @@ class AmfN2Server:
                 pdu_id = s.get("pdu_session_id", 1)
                 target_dl_teid = s.get("target_dl_teid", b"\x00\x00\x00\x02")
                 target_dl_ip = s.get("target_dl_ip", "127.0.0.3")
-                if getattr(self, "smf_client", None):
+                dl_teid_int = int.from_bytes(target_dl_teid, "big") if isinstance(target_dl_teid, (bytes, bytearray)) else int(target_dl_teid)
+                if getattr(self, "pdu_controller", None) and ctx:
+                    asyncio.create_task(
+                        self.pdu_controller.handle_path_switch_sm_update(
+                            ctx=ctx,
+                            pdu_id=pdu_id,
+                            gnb_teid_dl=dl_teid_int,
+                            gnb_ip=target_dl_ip,
+                        )
+                    )
+                elif getattr(self, "smf_client", None):
                     try:
                         self.smf_client.update_sm_context(
                             ue_id=getattr(ctx, "supi", ""),
@@ -826,6 +836,13 @@ class AmfN2Server:
                 nh=nh,
             )
 
+            if target_pci in self.gnb_sessions:
+                target_writer = self.gnb_sessions[target_pci]
+                asyncio.create_task(
+                    self._send_pdu(target_writer, ho_req_bytes, target_writer.get_extra_info("peername")[0], "HandoverRequest", gnb_id=target_pci)
+                )
+                return None, current_gnb_id, None
+
             target_handler = getattr(self, "target_gnb_handler", None)
             t_to_s_container = b""
             if target_handler:
@@ -854,6 +871,28 @@ class AmfN2Server:
                 pdu_session_id=1,
             )
             return cmd_bytes, current_gnb_id, "HandoverCommand"
+
+        elif msg_name == "HandoverRequestAcknowledge":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            t_to_s = named_ies.get("target_to_source_container", b"")
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx:
+                ctx.target_ran_ue_ngap_id = ran_ue_id
+                source_gnb = getattr(ctx, "source_gnb_id", 1)
+                source_ran = getattr(ctx, "source_ran_ue_ngap_id", 1)
+                cmd_bytes = encode_handover_command(
+                    amf_ue_ngap_id=amf_ue_id,
+                    ran_ue_ngap_id=source_ran,
+                    target_to_source_container=t_to_s,
+                    pdu_session_id=1,
+                )
+                if source_gnb in self.gnb_sessions:
+                    writer = self.gnb_sessions[source_gnb]
+                    asyncio.create_task(
+                        self._send_pdu(writer, cmd_bytes, writer.get_extra_info("peername")[0], "HandoverCommand", gnb_id=source_gnb)
+                    )
+            return None, current_gnb_id, None
 
         elif msg_name == "HandoverNotify":
             amf_ue_id = named_ies.get("amf_ue_ngap_id")

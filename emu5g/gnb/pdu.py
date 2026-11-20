@@ -102,6 +102,8 @@ class GnbPduController:
             k_gnb = None
             if self.rrc_conn:
                 ue_ctx = getattr(self.rrc_conn, "ue_contexts", {}).get(c_rnti, {})
+                if ue_ctx and amf_ue_id is not None:
+                    ue_ctx["amf_ue_ngap_id"] = amf_ue_id
                 k_gnb = ue_ctx.get("k_gnb") or getattr(self.rrc_conn, "k_gnb", None)
             if k_gnb:
                 k_up_enc = derive_k_up_enc(k_gnb)
