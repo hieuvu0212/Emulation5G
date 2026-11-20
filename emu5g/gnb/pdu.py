@@ -247,7 +247,11 @@ class GnbPduController:
             pdu_id = sess["pdu_session_id"]
             if c_rnti in self.tunnels and pdu_id in self.tunnels[c_rnti]:
                 tun = self.tunnels[c_rnti].pop(pdu_id)
-                self.teid_allocator.release(tun["dl_teid"])
+                dl_teid = tun.get("dl_teid")
+                if dl_teid:
+                    self.teid_allocator.release(dl_teid)
+            if c_rnti in self.tunnels and not self.tunnels[c_rnti]:
+                self.tunnels.pop(c_rnti, None)
             if self.n2_client:
                 ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
                 amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
@@ -258,6 +262,9 @@ class GnbPduController:
                     pdu_session_id=pdu_id,
                 )
                 await self.n2_client._send_pdu(pdu, "PDUSessionResourceReleaseResponse")
+                logger.info(
+                    f"gNB: Sent NGAP PDUSessionResourceReleaseResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
+                )
 
         # 3. Check pending modifies
         pending_modifies = self.pending_modifies.pop(c_rnti, [])
@@ -275,33 +282,6 @@ class GnbPduController:
                 await self.n2_client._send_pdu(pdu, "PDUSessionResourceModifyResponse")
                 logger.info(
                     f"gNB: Sent NGAP PDUSessionResourceModifyResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
-                )
-
-        # 3. Check pending releases
-        pending_releases = self.pending_releases.pop(c_rnti, [])
-        for sess in pending_releases:
-            pdu_id = sess["pdu_session_id"]
-            # Release TEID and tunnel resources
-            if c_rnti in self.tunnels and pdu_id in self.tunnels[c_rnti]:
-                tun = self.tunnels[c_rnti].pop(pdu_id)
-                dl_teid = tun.get("dl_teid")
-                if dl_teid:
-                    self.teid_allocator.release(dl_teid)
-            if c_rnti in self.tunnels and not self.tunnels[c_rnti]:
-                self.tunnels.pop(c_rnti, None)
-
-            if self.n2_client:
-                ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
-                amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
-
-                pdu = encode_pdu_session_resource_release_response(
-                    amf_ue_ngap_id=amf_ue_id,
-                    ran_ue_ngap_id=ran_ue_id,
-                    pdu_session_id=pdu_id,
-                )
-                await self.n2_client._send_pdu(pdu, "PDUSessionResourceReleaseResponse")
-                logger.info(
-                    f"gNB: Sent NGAP PDUSessionResourceReleaseResponse for C-RNTI=0x{c_rnti:04x}, PDU-ID={pdu_id}"
                 )
 
     def handle_ul_drb_packet(self, c_rnti: int, pdu_session_id: int, drb_pdu: bytes) -> Tuple[int, bytes]:

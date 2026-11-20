@@ -112,6 +112,8 @@ class UePduManager:
             plain_pdu=ul_nas,
             sec_hdr_type=2,  # Integrity and ciphered
         )
+        if self.ue_rrc and not getattr(self.ue_nas, "send_ul_nas", None):
+            self.ue_rrc.send_ul_information_transfer(protected_nas)
 
         logger.info(
             f"UE: Initiated PDU Session Establishment for ID={pdu_session_id}, DNN='{dnn}', S-NSSAI={s_nssai}"
@@ -147,6 +149,8 @@ class UePduManager:
             plain_pdu=ul_nas,
             sec_hdr_type=2,
         )
+        if self.ue_rrc and not getattr(self.ue_nas, "send_ul_nas", None):
+            self.ue_rrc.send_ul_information_transfer(protected_nas)
 
         logger.info(
             f"UE: Initiated PDU Session Release for ID={pdu_session_id}, cause={cause}"
@@ -217,6 +221,8 @@ class UePduManager:
                     s_nssai=session.s_nssai,
                 )
                 prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
+                if self.ue_rrc and not getattr(self.ue_nas, "send_ul_nas", None):
+                    self.ue_rrc.send_ul_information_transfer(prot_nas)
             except Exception as e:
                 logger.warning(f"UE: Failed to process PDU Session Modification Command: {e}")
 
@@ -240,6 +246,8 @@ class UePduManager:
                     s_nssai=session.s_nssai,
                 )
                 prot_nas = self.ue_nas.send_protected_ul_nas(ul_nas)
+                if self.ue_rrc and not getattr(self.ue_nas, "send_ul_nas", None):
+                    self.ue_rrc.send_ul_information_transfer(prot_nas)
             except Exception as e:
                 logger.warning(f"UE: Failed to process PDU Session Release Command: {e}")
 

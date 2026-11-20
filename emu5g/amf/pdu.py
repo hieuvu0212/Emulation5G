@@ -65,7 +65,7 @@ class AmfPduController:
 
     async def _get_http_client(self) -> aiohttp.ClientSession:
         if self._http_client is None or self._http_client.closed:
-            self._http_client = aiohttp.ClientSession()
+            self._http_client = aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True))
         return self._http_client
 
     def _now_ms(self) -> int:
@@ -105,6 +105,16 @@ class AmfPduController:
             "s_nssai": s_nssai,
         })
 
+        # Check if direct SMF callback is available
+        if self.smf_callback:
+            try:
+                res = self.smf_callback(supi, pdu_session_id, dnn, s_nssai, n1_msg)
+                if asyncio.iscoroutine(res) or isinstance(res, asyncio.Future):
+                    await res
+                return
+            except Exception as e:
+                logger.warning(f"AMF direct SMF callback failed: {e}")
+
         # Check if Release Request (0xD1)
         if len(n1_msg) >= 4 and n1_msg[3] == 0xD1:
             sess_entry = self.sessions.get((supi, pdu_session_id), {})
@@ -139,16 +149,6 @@ class AmfPduController:
             except Exception as e:
                 logger.warning(f"AMF: Failed to release SM context: {e}")
             return
-
-        # Check if direct SMF callback is available
-        if self.smf_callback:
-            try:
-                res = self.smf_callback(supi, pdu_session_id, dnn, s_nssai, n1_msg)
-                if asyncio.iscoroutine(res) or isinstance(res, asyncio.Future):
-                    await res
-                return
-            except Exception as e:
-                logger.warning(f"AMF direct SMF callback failed: {e}")
 
         # Send multipart/related to SMF POST /nsmf-pdusession/v1/sm-contexts
         req_json = {
