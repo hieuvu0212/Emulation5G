@@ -261,22 +261,22 @@ def test_story6_e2e_rlf_and_reestablishment(tmp_path):
                 clock.advance_by(20)
                 await asyncio.sleep(0.01)
 
-            assert ue_rrc.rlf_count >= 1 or ue_rrc.rlf_declared is True, "UE must declare RLF upon T310 expiry"
+            assert ue_rrc.rlf_count >= 1, "UE must increment rlf_count upon T310 expiry"
+            assert ue_rrc.rlf_declared is True, "UE must declare RLF upon T310 expiry"
 
-            # 7. UE moves back into coverage (d=10m) to perform RRC Re-establishment
+            # 7. UE moves back into coverage (d=10m); gNB broadcasts and UE autonomously performs RRC Re-establishment
             ue_air.update_position(10.0, 0.0)
             await asyncio.sleep(0.02)
 
-            # Initiate RRC Re-establishment if not already restoring
-            if ue_rrc.state != STATE_RRC_CONNECTED:
-                ue_rrc.initiate_rrc_reestablishment()
+            gnb_air.send({"msg_type": "BROADCAST", "pci": 1, "source_id": "gnb1"})
+
             for _ in range(100):
                 if ue_rrc.state == STATE_RRC_CONNECTED and gnb_rrc.ue_contexts.get(ue_rrc.c_rnti, {}).get("reestablishment_completed"):
                     break
                 clock.advance_by(20)
                 await asyncio.sleep(0.02)
 
-            assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must restore RRC_CONNECTED state after re-establishment"
+            assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must autonomously restore RRC_CONNECTED state after re-establishment"
             assert gnb_rrc.ue_contexts[ue_rrc.c_rnti].get("reestablishment_completed") is True
 
         finally:
@@ -292,12 +292,32 @@ def test_story6_e2e_rlf_and_reestablishment(tmp_path):
 
         # Validate with tshark
         assert os.path.exists(pcapng_path)
-        out = subprocess.check_output(
-            [TSHARK, "-r", pcapng_path, "-Y", "nr-rrc.rrcReestablishmentRequest_element or nr-rrc.rrcReestablishment_element or nr-rrc.rrcReestablishmentComplete_element"],
+        req_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nr-rrc.rrcReestablishmentRequest_element"],
             text=True,
         )
-        print("Tshark RLF reestablishment trace:\n", out)
-        assert len(out.strip()) > 0, "Pcap must contain RRC Re-establishment messages"
+        assert len(req_out.strip()) > 0, "Pcap must contain RRCReestablishmentRequest"
+        assert "rrcReestablishmentRequest" in req_out or "RRC Reestablishment Request" in req_out
+
+        resp_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nr-rrc.rrcReestablishment_element"],
+            text=True,
+        )
+        assert len(resp_out.strip()) > 0, "Pcap must contain RRCReestablishment"
+        assert "rrcReestablishment" in resp_out or "RRC Reestablishment" in resp_out
+
+        comp_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nr-rrc.rrcReestablishmentComplete_element"],
+            text=True,
+        )
+        assert len(comp_out.strip()) > 0, "Pcap must contain RRCReestablishmentComplete"
+        assert "rrcReestablishmentComplete" in comp_out or "RRC Reestablishment Complete" in comp_out
+
+        malformed_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "_ws.malformed"],
+            text=True,
+        )
+        assert len(malformed_out.strip()) == 0, f"Pcap must contain 0 malformed frames: {malformed_out}"
 
     asyncio.run(asyncio.wait_for(_test(), timeout=20.0))
 
@@ -407,12 +427,18 @@ def test_story6_e2e_registration_reject_by_real_amf_udm(tmp_path):
 
         # Validate with tshark
         assert os.path.exists(pcapng_path)
-        out = subprocess.check_output(
-            [TSHARK, "-r", pcapng_path, "-Y", "nas_5gs.mm.message_type == 0x44 or http.response.code == 404"],
+        rej_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nas-5gs.mm.message_type == 0x44 and nas-5gs.mm.5gmm_cause == 3"],
             text=True,
         )
-        print("Tshark Registration Reject trace:\n", out)
-        assert len(out.strip()) > 0, "Pcap must show HTTP 404 and/or Registration Reject"
+        assert len(rej_out.strip()) > 0, "Pcap must contain Registration Reject with cause 3 (Illegal UE)"
+        assert "Registration reject" in rej_out or "Illegal UE" in rej_out
+
+        malformed_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "_ws.malformed"],
+            text=True,
+        )
+        assert len(malformed_out.strip()) == 0, f"Pcap must contain 0 malformed frames: {malformed_out}"
 
     asyncio.run(asyncio.wait_for(_test(), timeout=15.0))
 
@@ -542,6 +568,15 @@ def test_story6_e2e_t3560_and_t3550_drop_proxy_retransmission(tmp_path):
 
             assert ue_rrc.fgmm_state == "5GMM-REGISTERED", "Registration must complete after retransmissions"
 
+            # Assert AMF retransmitted both Auth Request (T3560) and Registration Accept (T3550)
+            amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
+            assert amf_ctx is not None, "AMF UE context must exist"
+            assert (
+                getattr(amf_ctx, "t3560_total_retransmissions", 0) >= 1
+                or getattr(amf.auth, "total_t3560_retransmissions", 0) >= 1
+            ), "AMF must have executed T3560 retransmission"
+            assert getattr(amf_ctx, "t3550_retransmission_count", 0) >= 1, "AMF must have executed T3550 retransmission"
+
         finally:
             ue_rrc.stop()
             ue_air.close()
@@ -556,12 +591,25 @@ def test_story6_e2e_t3560_and_t3550_drop_proxy_retransmission(tmp_path):
 
         # Validate with tshark
         assert os.path.exists(pcapng_path)
-        out = subprocess.check_output(
-            [TSHARK, "-r", pcapng_path, "-Y", "nas_5gs.mm.message_type == 0x56 or nas_5gs.mm.message_type == 0x42"],
+        auth_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nas-5gs.mm.message_type == 0x56"],
             text=True,
         )
-        print("Tshark Timers proxy trace:\n", out)
-        assert len(out.strip()) > 0, "Pcap must record NAS authentication/registration exchanges"
+        auth_lines = [l for l in auth_out.strip().splitlines() if l.strip()]
+        assert len(auth_lines) >= 2, f"Pcap must record >= 2 Auth Requests (initial + T3560 retransmission), got {len(auth_lines)}"
+
+        acc_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nas-5gs.mm.message_type == 0x42"],
+            text=True,
+        )
+        acc_lines = [l for l in acc_out.strip().splitlines() if l.strip()]
+        assert len(acc_lines) >= 2, f"Pcap must record >= 2 Registration Accepts (initial + T3550 retransmission), got {len(acc_lines)}"
+
+        malformed_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "_ws.malformed"],
+            text=True,
+        )
+        assert len(malformed_out.strip()) == 0, f"Pcap must contain 0 malformed frames: {malformed_out}"
 
     asyncio.run(asyncio.wait_for(_test(), timeout=20.0))
 
@@ -677,11 +725,24 @@ def test_story6_e2e_deregistration(tmp_path):
 
         # Validate with tshark
         assert os.path.exists(pcapng_path)
-        out = subprocess.check_output(
-            [TSHARK, "-r", pcapng_path, "-Y", "nas_5gs.mm.message_type == 0x45 or nas_5gs.mm.message_type == 0x46"],
+        req_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nas-5gs.mm.message_type == 0x45"],
             text=True,
         )
-        print("Tshark Deregistration trace:\n", out)
-        assert len(out.strip()) > 0, "Pcap must contain Deregistration Request and/or Deregistration Accept"
+        assert len(req_out.strip()) > 0, "Pcap must contain Deregistration Request"
+        assert "Deregistration request" in req_out
+
+        acc_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "nas-5gs.mm.message_type == 0x46"],
+            text=True,
+        )
+        assert len(acc_out.strip()) > 0, "Pcap must contain Deregistration Accept"
+        assert "Deregistration accept" in acc_out
+
+        malformed_out = subprocess.check_output(
+            [TSHARK, "-r", pcapng_path, "-Y", "_ws.malformed"],
+            text=True,
+        )
+        assert len(malformed_out.strip()) == 0, f"Pcap must contain 0 malformed frames: {malformed_out}"
 
     asyncio.run(asyncio.wait_for(_test(), timeout=15.0))
