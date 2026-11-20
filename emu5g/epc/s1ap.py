@@ -26,12 +26,22 @@ PROC_INITIAL_UE_MESSAGE = 12
 PROC_DOWNLINK_NAS_TRANSPORT = 11
 PROC_UPLINK_NAS_TRANSPORT = 13
 PROC_INITIAL_CONTEXT_SETUP = 9
+PROC_PAGING = 10
+PROC_UE_CONTEXT_RELEASE_REQUEST = 18
+PROC_UE_CONTEXT_RELEASE = 23
 
 ID_MME_UE_S1AP_ID = 0
+ID_CAUSE = 2
 ID_ENB_UE_S1AP_ID = 8
 ID_NAS_PDU = 26
+ID_UE_PAGING_ID = 43
+ID_TAI_LIST = 46
+ID_TAI_ITEM = 47
 ID_TAI = 67
 ID_EUTRAN_CGI = 100
+ID_UE_IDENTITY_INDEX_VALUE = 80
+ID_UE_S1AP_IDS = 99
+ID_CN_DOMAIN = 109
 ID_RRC_ESTABLISHMENT_CAUSE = 134
 ID_UE_AGGREGATE_MAX_BITRATE = 66
 ID_E_RAB_TO_BE_SETUP_LIST_CTXT_SU_REQ = 24
@@ -488,4 +498,157 @@ def decode_s1ap_pdu(raw: bytes) -> Dict[str, Any]:
             result["enb_ip"] = ".".join(str((tla_val >> (8 * (3 - i))) & 0xFF) for i in range(4))
             result["enb_teid"] = int.from_bytes(item.get("gTP-TEID", b"\x00\x00\x00\x00"), "big")
 
+    if ID_UE_S1AP_IDS in extracted_ies:
+        ue_ids = extracted_ies[ID_UE_S1AP_IDS]
+        if isinstance(ue_ids, tuple):
+            if ue_ids[0] == "mME-UE-S1AP-ID":
+                result["mme_ue_s1ap_id"] = ue_ids[1]
+            elif ue_ids[0] in ("uE-S1AP-ID-pair", "ue-S1AP-ID-pair"):
+                pair = ue_ids[1]
+                result["mme_ue_s1ap_id"] = pair.get("mME-UE-S1AP-ID")
+                result["enb_ue_s1ap_id"] = pair.get("eNB-UE-S1AP-ID")
+
+    if ID_CAUSE in extracted_ies:
+        cause_val = extracted_ies[ID_CAUSE]
+        if isinstance(cause_val, tuple):
+            result["cause_group"] = cause_val[0]
+            result["cause_value"] = cause_val[1]
+
+    if ID_UE_PAGING_ID in extracted_ies:
+        pag_id = extracted_ies[ID_UE_PAGING_ID]
+        if isinstance(pag_id, tuple) and pag_id[0] == "s-TMSI":
+            s_tmsi = pag_id[1]
+            result["mmec"] = int.from_bytes(s_tmsi.get("mMEC", b"\x00"), "big")
+            result["m_tmsi"] = int.from_bytes(s_tmsi.get("m-TMSI", b"\x00\x00\x00\x00"), "big")
+
     return result
+
+
+def build_ue_context_release_request(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    cause_group: str = "radioNetwork",
+    cause_value: str = "user-inactivity",
+) -> bytes:
+    """Encode S1AP UEContextReleaseRequest per TS 36.413 §9.1.4.15."""
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_UE_CONTEXT_RELEASE_REQUEST,
+                "criticality": "ignore",
+                "value": (
+                    "UEContextReleaseRequest",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "reject", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "reject", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                            {"id": ID_CAUSE, "criticality": "ignore", "value": ("Cause", (cause_group, cause_value))},
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_ue_context_release_command(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: Optional[int] = None,
+    cause_group: str = "nas",
+    cause_value: str = "normal-release",
+) -> bytes:
+    """Encode S1AP UEContextReleaseCommand per TS 36.413 §9.1.4.16."""
+    with _ASN1_LOCK:
+        if enb_ue_s1ap_id is not None:
+            ue_s1ap_ids = (
+                "UE-S1AP-IDs",
+                (
+                    "uE-S1AP-ID-pair",
+                    {
+                        "mME-UE-S1AP-ID": mme_ue_s1ap_id,
+                        "eNB-UE-S1AP-ID": enb_ue_s1ap_id,
+                    },
+                ),
+            )
+        else:
+            ue_s1ap_ids = ("UE-S1AP-IDs", ("mME-UE-S1AP-ID", mme_ue_s1ap_id))
+
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_UE_CONTEXT_RELEASE,
+                "criticality": "reject",
+                "value": (
+                    "UEContextReleaseCommand",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_UE_S1AP_IDS, "criticality": "reject", "value": ue_s1ap_ids},
+                            {"id": ID_CAUSE, "criticality": "ignore", "value": ("Cause", (cause_group, cause_value))},
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_ue_context_release_complete(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+) -> bytes:
+    """Encode S1AP UEContextReleaseComplete per TS 36.413 §9.1.4.17."""
+    with _ASN1_LOCK:
+        val = (
+            "successfulOutcome",
+            {
+                "procedureCode": PROC_UE_CONTEXT_RELEASE,
+                "criticality": "ignore",
+                "value": (
+                    "UEContextReleaseComplete",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "ignore", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "ignore", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_paging(
+    ue_identity_index: int = 123,
+    mmec: int = 1,
+    m_tmsi: int = 1,
+    mcc: str = "001",
+    mnc: str = "01",
+    tac: int = 1,
+) -> bytes:
+    """Encode S1AP Paging per TS 36.413 §9.1.6."""
+    with _ASN1_LOCK:
+        plmn_b = plmn_to_bytes(mcc, mnc)
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_PAGING,
+                "criticality": "ignore",
+                "value": (
+                    "Paging",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_UE_IDENTITY_INDEX_VALUE, "criticality": "ignore", "value": ("UEIdentityIndexValue", (ue_identity_index, 10))},
+                            {"id": ID_UE_PAGING_ID, "criticality": "ignore", "value": ("UEPagingID", ("s-TMSI", {"mMEC": bytes([mmec & 0xFF]), "m-TMSI": m_tmsi.to_bytes(4, "big")}))},
+                            {"id": ID_CN_DOMAIN, "criticality": "ignore", "value": ("CNDomain", "ps")},
+                            {"id": ID_TAI_LIST, "criticality": "ignore", "value": ("TAIList", [{"id": ID_TAI_ITEM, "criticality": "ignore", "value": ("TAIItem", {"tAI": {"pLMNidentity": plmn_b, "tAC": tac.to_bytes(2, "big")}})}])},
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()

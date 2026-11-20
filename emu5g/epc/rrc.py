@@ -551,3 +551,106 @@ def decode_rrc_connection_setup_complete(raw: bytes) -> Dict[str, Any]:
             "selected_plmn_identity": cmp_ie.get("selectedPLMN-Identity"),
             "dedicated_info_nas": bytes(cmp_ie.get("dedicatedInfoNAS", b"")),
         }
+
+
+def build_rrc_connection_release(
+    rrc_transaction_identifier: int = 0,
+    release_cause: str = "other",
+) -> bytes:
+    """Encode LTE RRCConnectionRelease on DL-DCCH per TS 36.331 §6.2.2."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionRelease",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "rrcConnectionRelease-r8",
+                                {
+                                    "releaseCause": release_cause,
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_rrc_connection_release(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE RRCConnectionRelease from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        rel_info = val["message"][1][1]
+        crit = rel_info["criticalExtensions"][1][1]
+        return {
+            "rrc_transaction_identifier": rel_info.get("rrc-TransactionIdentifier"),
+            "release_cause": crit.get("releaseCause"),
+        }
+
+
+def build_rrc_paging(
+    mmec: int = 1,
+    m_tmsi: int = 1,
+    cn_domain: str = "ps",
+) -> bytes:
+    """Encode LTE RRC Paging on PCCH per TS 36.331 §6.2.2."""
+    with _ASN1_LOCK:
+        msg = R.PCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "paging",
+                    {
+                        "pagingRecordList": [
+                            {
+                                "ue-Identity": (
+                                    "s-TMSI",
+                                    {
+                                        "mmec": (mmec & 0xFF, 8),
+                                        "m-TMSI": (m_tmsi & 0xFFFFFFFF, 32),
+                                    },
+                                ),
+                                "cn-Domain": cn_domain,
+                            }
+                        ]
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_rrc_paging(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE RRC Paging from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.PCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        pag_info = val["message"][1][1]
+        records = pag_info.get("pagingRecordList", [])
+        result_records = []
+        for rec in records:
+            ue_id_type, ue_id_val = rec.get("ue-Identity", (None, {}))
+            rec_dict = {
+                "ue_identity_type": ue_id_type,
+                "cn_domain": rec.get("cn-Domain"),
+            }
+            if ue_id_type == "s-TMSI":
+                rec_dict["mmec"] = ue_id_val.get("mmec", (0, 8))[0]
+                rec_dict["m_tmsi"] = ue_id_val.get("m-TMSI", (0, 32))[0]
+            result_records.append(rec_dict)
+        return {
+            "paging_record_list": result_records,
+        }

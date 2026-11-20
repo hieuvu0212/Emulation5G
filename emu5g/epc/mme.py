@@ -32,18 +32,24 @@ from emu5g.epc.diameter import (
     decode_s6a_ula,
 )
 from emu5g.epc.gtpv2 import (
+    CAUSE_REQUEST_ACCEPTED,
     IFACE_S11_MME_GTP_C,
     IFACE_S1_U_ENB_GTP_U,
     IE_BEARER_CONTEXT,
     IE_F_TEID,
     MSG_CREATE_SESSION_REQUEST,
+    MSG_DOWNLINK_DATA_NOTIFICATION,
+    MSG_DOWNLINK_DATA_NOTIFICATION_ACK,
     MSG_MODIFY_BEARER_REQUEST,
+    MSG_RELEASE_ACCESS_BEARERS_REQUEST,
+    MSG_RELEASE_ACCESS_BEARERS_RESPONSE,
     build_gtpv2_msg,
     decode_f_teid_ie,
     decode_paa_ie,
     make_apn_ie,
     make_bearer_context_ie,
     make_bearer_qos_ie,
+    make_cause_ie,
     make_ebi_ie,
     make_f_teid_ie,
     make_imsi_ie,
@@ -71,6 +77,7 @@ from emu5g.epc.nas import (
     PROT_DISC_ESM,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
+    SEC_HDR_SERVICE_REQUEST,
     build_activate_default_eps_bearer_context_request,
     build_attach_accept,
     build_auth_reject,
@@ -78,6 +85,7 @@ from emu5g.epc.nas import (
     build_esm_information_request,
     build_identity_request,
     build_security_mode_command,
+    build_service_request,
     decode_attach_complete,
     decode_attach_request,
     decode_auth_failure,
@@ -85,6 +93,7 @@ from emu5g.epc.nas import (
     decode_esm_information_response,
     decode_identity_response,
     decode_security_mode_command,
+    decode_service_request,
     unwrap_nas_security,
     wrap_nas_security,
 )
@@ -92,9 +101,14 @@ from emu5g.epc.s1ap import (
     PROC_DOWNLINK_NAS_TRANSPORT,
     PROC_INITIAL_CONTEXT_SETUP,
     PROC_INITIAL_UE_MESSAGE,
+    PROC_PAGING,
+    PROC_UE_CONTEXT_RELEASE,
+    PROC_UE_CONTEXT_RELEASE_REQUEST,
     PROC_UPLINK_NAS_TRANSPORT,
     build_downlink_nas_transport,
     build_initial_context_setup_request,
+    build_paging,
+    build_ue_context_release_command,
     decode_s1ap_pdu,
 )
 
@@ -130,6 +144,9 @@ class MmeNode:
         sgw_ip: str = "127.0.0.22",
         sgw_s11_port: int = 2123,
         enable_full_attach: bool = False,
+        mcc: str = "001",
+        mnc: str = "01",
+        tac: int = 1,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -140,6 +157,9 @@ class MmeNode:
         self.mme_id = mme_id
         self.mme_group_id = mme_group_id
         self.mme_code = mme_code
+        self.mcc = mcc
+        self.mnc = mnc
+        self.tac = tac
         self.hss_node = hss_node
         self.hss_ip = hss_ip
         self.hss_s6a_port = hss_s6a_port
@@ -158,6 +178,7 @@ class MmeNode:
 
         # UE Contexts: mme_ue_s1ap_id -> context dict
         self._next_mme_ue_id = 1
+        self._gtp_seq = 1
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
 
     def allocate_ue_context(self, enb_ue_s1ap_id: int) -> int:
@@ -285,6 +306,40 @@ class MmeNode:
             4. Derive K_NASenc and K_NASint from K_ASME.
             5. Return S1AP DownlinkNASTransport carrying EMM Authentication Request.
         """
+        # Check if this is a 4-byte EMM Service Request (TS 24.301 §8.2.25)
+        sec_hdr = (nas_pdu[0] >> 4) & 0x0F
+        if sec_hdr == SEC_HDR_SERVICE_REQUEST:
+            sr_info = decode_service_request(nas_pdu)
+            logger.info(f"MME: Received 4-byte Service Request from ENB-UE-ID {enb_ue_s1ap_id}, KSI={sr_info['ksi']}")
+            # Find existing UE context in ECM-IDLE or attached state
+            target_ue_id = None
+            for uid, c in self.ue_contexts.items():
+                if c.get("state") in ("ECM-IDLE", "SECURITY_ACTIVE", "ATTACHED", "INITIAL_CONTEXT_SETUP_ACK"):
+                    target_ue_id = uid
+                    break
+            if target_ue_id is None:
+                target_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
+            ctx = self.ue_contexts[target_ue_id]
+            ctx["enb_ue_s1ap_id"] = enb_ue_s1ap_id
+            ctx["state"] = "ECM-CONNECTED"
+            ctx["ecm_state"] = "ECM-CONNECTED"
+
+            k_enb = derive_k_enb(ctx.get("kasme", b"\xcc" * 32), nas_count=ctx.get("ul_nas_count", 0))
+            sgw_ip = ctx.get("sgw_s1u_ip", "127.0.0.22")
+            sgw_teid = ctx.get("sgw_s1u_teid", 1001)
+
+            s1ap_resp = build_initial_context_setup_request(
+                mme_ue_s1ap_id=target_ue_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                erab_id=5,
+                qci=9,
+                sgw_ip=sgw_ip,
+                sgw_teid=sgw_teid,
+                nas_pdu=None,
+                k_enb=k_enb,
+            )
+            return target_ue_id, s1ap_resp
+
         hss = hss_node or self.hss_node
         if hss is None:
             raise RuntimeError("HSS node not configured on MME")
@@ -670,6 +725,116 @@ class MmeNode:
                     "ts_sim_ms": ts,
                     "name": "ModifyBearerResponse",
                 })
+
+    def process_ue_context_release_request(
+        self,
+        mme_ue_s1ap_id: int,
+        enb_ue_s1ap_id: int,
+        cause_group: str = "radioNetwork",
+        cause_value: str = "user-inactivity",
+    ) -> Tuple[bytes, Optional[bytes]]:
+        """Handle S1AP UEContextReleaseRequest from eNodeB.
+
+        Per TS 23.401 §5.3.5:
+        1. Sends Release Access Bearers Request to SGW over S11.
+        2. Transitions UE state to ECM-IDLE.
+        3. Returns (S1AP UEContextReleaseCommand, GTPv2-C ReleaseAccessBearersRequest).
+        """
+        ctx = self.ue_contexts.get(mme_ue_s1ap_id)
+        gtpv2_rel_req = None
+        if ctx:
+            ctx["state"] = "ECM-IDLE"
+            ctx["ecm_state"] = "ECM-IDLE"
+            if self.sgw_node and ctx.get("sgw_s11_teid"):
+                gtpv2_rel_req = build_gtpv2_msg(
+                    msg_type=MSG_RELEASE_ACCESS_BEARERS_REQUEST,
+                    teid=ctx["sgw_s11_teid"],
+                    seq=self._gtp_seq,
+                )
+                self._gtp_seq += 1
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "gtpv2",
+                        "src": f"mme{self.mme_id}",
+                        "dst": "sgw",
+                        "raw_hex": gtpv2_rel_req.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "ReleaseAccessBearersRequest",
+                    })
+                rel_resp = self.sgw_node.handle_s11_message(gtpv2_rel_req, (self.ip, self.s11_port))
+                if rel_resp and self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "gtpv2",
+                        "src": "sgw",
+                        "dst": f"mme{self.mme_id}",
+                        "raw_hex": rel_resp.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "ReleaseAccessBearersResponse",
+                    })
+
+        s1ap_cmd = build_ue_context_release_command(
+            mme_ue_s1ap_id=mme_ue_s1ap_id,
+            enb_ue_s1ap_id=enb_ue_s1ap_id,
+            cause_group="nas",
+            cause_value="normal-release",
+        )
+        return s1ap_cmd, gtpv2_rel_req
+
+    def process_ue_context_release_complete(
+        self,
+        mme_ue_s1ap_id: int,
+        enb_ue_s1ap_id: int,
+    ) -> None:
+        """Handle S1AP UEContextReleaseComplete from eNodeB."""
+        ctx = self.ue_contexts.get(mme_ue_s1ap_id)
+        if ctx:
+            ctx["enb_ue_s1ap_id"] = None
+            ctx["state"] = "ECM-IDLE"
+            ctx["ecm_state"] = "ECM-IDLE"
+
+    def handle_downlink_data_notification(
+        self,
+        ddn_raw: bytes,
+    ) -> Tuple[bytes, bytes]:
+        """Handle GTPv2-C Downlink Data Notification from SGW.
+
+        Per TS 23.401 §5.3.4.3:
+        1. Sends Downlink Data Notification Acknowledge to SGW.
+        2. Sends S1AP Paging to eNodeB.
+        Returns (gtpv2_ddn_ack, s1ap_paging).
+        """
+        msg = parse_gtpv2_msg(ddn_raw)
+        mme_teid = msg["teid"]
+        seq = msg["seq"]
+
+        ctx = None
+        if mme_teid in self.ue_contexts:
+            ctx = self.ue_contexts[mme_teid]
+        else:
+            for c in self.ue_contexts.values():
+                if c.get("sgw_s11_teid"):
+                    ctx = c
+                    break
+
+        sgw_teid = ctx.get("sgw_s11_teid", 0) if ctx else 0
+        ddn_ack = build_gtpv2_msg(
+            msg_type=MSG_DOWNLINK_DATA_NOTIFICATION_ACK,
+            teid=sgw_teid,
+            seq=seq,
+            ies=[make_cause_ie(CAUSE_REQUEST_ACCEPTED)],
+        )
+
+        s1ap_paging = build_paging(
+            ue_identity_index=123,
+            mmec=self.mme_id,
+            m_tmsi=ctx.get("tmsi", 1) if ctx else 1,
+            mcc=self.mcc,
+            mnc=self.mnc,
+            tac=self.tac,
+        )
+        return ddn_ack, s1ap_paging
 
     def trigger_identity_request(self, mme_ue_s1ap_id: int) -> bytes:
         """Trigger Identity Request towards UE."""

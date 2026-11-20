@@ -36,6 +36,7 @@ from emu5g.epc.gtpv2 import (
     MSG_DELETE_SESSION_REQUEST,
     MSG_DELETE_SESSION_RESPONSE,
     MSG_DOWNLINK_DATA_NOTIFICATION,
+    MSG_DOWNLINK_DATA_NOTIFICATION_ACK,
     MSG_MODIFY_BEARER_REQUEST,
     MSG_MODIFY_BEARER_RESPONSE,
     MSG_RELEASE_ACCESS_BEARERS_REQUEST,
@@ -89,6 +90,7 @@ class SgwNode:
         self._next_s11_teid = 1001
         self._next_s1u_teid = 5001
         self._next_ue_ip_idx = 2
+        self._seq = 1
 
         # Sessions mapped by SGW S11 TEID
         self.sessions: Dict[int, Dict[str, Any]] = {}
@@ -306,4 +308,31 @@ class SgwNode:
                 self._s11_transport.sendto(resp, addr)
             return resp
 
+        # 5. Downlink Data Notification Acknowledge
+        elif msg_type == MSG_DOWNLINK_DATA_NOTIFICATION_ACK:
+            logger.info(f"SGW: Downlink Data Notification Ack received from MME TEID {rx_teid}")
+            return None
+
         return None
+
+    def trigger_downlink_data_notification(self, imsi: str, ebi: int = 5) -> Optional[bytes]:
+        """Trigger GTPv2-C Downlink Data Notification towards MME when DL data arrives for an IDLE UE."""
+        target_sess = None
+        for sess in self.sessions.values():
+            if sess.get("imsi") == imsi:
+                target_sess = sess
+                break
+        if not target_sess:
+            logger.warning(f"SGW: No session found for IMSI {imsi} to send DDN")
+            return None
+
+        ddn = build_gtpv2_msg(
+            msg_type=MSG_DOWNLINK_DATA_NOTIFICATION,
+            teid=target_sess["mme_s11_teid"],
+            seq=self._seq,
+            ies=[make_ebi_ie(ebi)],
+        )
+        self._seq += 1
+        if self._s11_transport and target_sess.get("mme_s11_ip") and target_sess.get("mme_s11_port"):
+            self._s11_transport.sendto(ddn, (target_sess["mme_s11_ip"], target_sess["mme_s11_port"]))
+        return ddn

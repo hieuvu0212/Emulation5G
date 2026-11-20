@@ -21,16 +21,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.epc.rrc import (
     build_mib,
+    build_rrc_connection_release,
     build_rrc_connection_setup,
+    build_rrc_paging,
     build_sib1,
     build_system_information,
     decode_rrc_connection_request,
     decode_rrc_connection_setup_complete,
+    decode_rrc_paging,
 )
 from emu5g.epc.s1ap import (
     PROC_INITIAL_CONTEXT_SETUP,
     build_initial_context_setup_response,
     build_initial_ue_message,
+    build_ue_context_release_complete,
+    build_ue_context_release_request,
     build_uplink_nas_transport,
     decode_s1ap_pdu,
     plmn_to_bytes,
@@ -400,6 +405,35 @@ class EnbNode:
             pass
         except Exception as e:
             logger.debug(f"eNB MME recv loop error: {e}")
+
+    def handle_ue_inactivity(self, mme_ue_s1ap_id: int, enb_ue_s1ap_id: int) -> bytes:
+        """Trigger S1AP UEContextReleaseRequest towards MME due to user inactivity."""
+        return build_ue_context_release_request(
+            mme_ue_s1ap_id=mme_ue_s1ap_id,
+            enb_ue_s1ap_id=enb_ue_s1ap_id,
+            cause_group="radioNetwork",
+            cause_value="user-inactivity",
+        )
+
+    def handle_ue_context_release_command(self, cmd_raw: bytes) -> Tuple[bytes, bytes]:
+        """Process S1AP UEContextReleaseCommand.
+
+        Returns (rrc_connection_release, s1ap_ue_context_release_complete).
+        """
+        dec = decode_s1ap_pdu(cmd_raw)
+        mme_ue_id = dec.get("mme_ue_s1ap_id", 1)
+        enb_ue_id = dec.get("enb_ue_s1ap_id", 1)
+
+        rrc_rel = build_rrc_connection_release(rrc_transaction_identifier=0, release_cause="other")
+        s1ap_cmp = build_ue_context_release_complete(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id)
+        return rrc_rel, s1ap_cmp
+
+    def handle_s1ap_paging(self, paging_raw: bytes) -> bytes:
+        """Process S1AP Paging and broadcast/transmit LTE RRC Paging on PCCH."""
+        dec = decode_s1ap_pdu(paging_raw)
+        mmec = dec.get("mmec", 1)
+        m_tmsi = dec.get("m_tmsi", 1)
+        return build_rrc_paging(mmec=mmec, m_tmsi=m_tmsi, cn_domain="ps")
 
     async def _handle_s1ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.active_connections.append(writer)

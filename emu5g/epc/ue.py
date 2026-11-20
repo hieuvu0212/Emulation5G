@@ -36,6 +36,7 @@ from emu5g.epc.nas import (
     build_auth_response,
     build_esm_information_response,
     build_security_mode_complete,
+    build_service_request,
     decode_activate_default_eps_bearer_context_request,
     decode_attach_accept,
     decode_auth_request,
@@ -46,7 +47,9 @@ from emu5g.epc.nas import (
 from emu5g.epc.rrc import (
     build_rrc_connection_request,
     build_rrc_connection_setup_complete,
+    decode_rrc_connection_release,
     decode_rrc_connection_setup,
+    decode_rrc_paging,
 )
 from emu5g.epc.s1ap import plmn_to_bytes
 
@@ -340,6 +343,27 @@ class Ue4gNode:
                     "pci": self.pci,
                     "sdu_hex": cmp_wire.hex(),
                 })
+
+    def handle_rrc_connection_release(self, raw: bytes) -> None:
+        """Handle RRCConnectionRelease and transition to ECM-IDLE."""
+        info = decode_rrc_connection_release(raw)
+        self.rrc_state = "RRC_IDLE"
+        self.ecm_state = "ECM-IDLE"
+        logger.info(f"UE {self.imsi}: Transitioned to ECM-IDLE (cause: {info.get('release_cause')})")
+
+    def handle_rrc_paging(self, raw: bytes) -> bytes:
+        """Handle LTE RRC Paging on PCCH and generate compact 4-byte NAS Service Request."""
+        info = decode_rrc_paging(raw)
+        logger.info(f"UE {self.imsi}: Received Paging on PCCH: {info}")
+        self.rrc_state = "RRC_CONNECTED"
+        self.ecm_state = "ECM-CONNECTED"
+        sr_bytes = build_service_request(
+            ksi=self.ksi if hasattr(self, "ksi") else 1,
+            seq_short=(self.ul_nas_count & 0x0F),
+            mac_short=b"\x12\x34",
+        )
+        self.ul_nas_count += 1
+        return sr_bytes
 
     def stop(self) -> None:
         """Close AirClient connection."""

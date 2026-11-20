@@ -42,6 +42,7 @@ SEC_HDR_INTEGRITY = 1
 SEC_HDR_INTEGRITY_CIPHERED = 2
 SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT = 3
 SEC_HDR_INTEGRITY_CIPHERED_NEW_SECURITY_CONTEXT = 4
+SEC_HDR_SERVICE_REQUEST = 12
 
 # EMM Message Types
 MSG_ATTACH_REQUEST = 0x41
@@ -654,4 +655,36 @@ def decode_attach_complete(raw: bytes) -> Dict[str, Any]:
     return {
         "type": cmp_msg["EMMHeader"]["Type"].get_val(),
         "esm_pdu": esm_pdu,
+    }
+
+
+def build_service_request(
+    ksi: int = 1,
+    seq_short: int = 0,
+    mac_short: bytes = b"\x00\x00",
+) -> bytes:
+    """Encode compact 4-byte EMM Service Request per 3GPP TS 24.301 §8.2.25."""
+    sr = emm.EMMServiceRequest()
+    sr["KSI"].set_val(ksi & 0x07)
+    sr["SeqnShort"].set_val(seq_short & 0x0F)
+    if isinstance(mac_short, int):
+        mac_short = mac_short.to_bytes(2, "big")
+    elif len(mac_short) < 2:
+        mac_short = mac_short.rjust(2, b"\x00")
+    sr["MACShort"].set_val(mac_short[:2])
+    return sr.to_bytes()
+
+
+def decode_service_request(raw: bytes) -> Dict[str, Any]:
+    """Decode compact 4-byte EMM Service Request per 3GPP TS 24.301 §8.2.25."""
+    if len(raw) < 4:
+        raise ValueError(f"Service Request must be at least 4 bytes, got {len(raw)}")
+    sr = emm.EMMServiceRequest()
+    sr.from_bytes(raw[:4])
+    return {
+        "sec_hdr": sr["EMMHeaderServ"]["SecHdr"].get_val(),
+        "prot_disc": sr["EMMHeaderServ"]["ProtDisc"].get_val(),
+        "ksi": sr["KSI"].get_val(),
+        "seq_short": sr["SeqnShort"].get_val(),
+        "mac_short": sr["MACShort"].get_val(),
     }
