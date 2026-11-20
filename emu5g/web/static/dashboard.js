@@ -208,11 +208,20 @@
                 ctx.textBaseline = "middle";
                 ctx.fillText("📡", cx, cy);
 
-                // Label
-                ctx.font = "bold 12px 'Times New Roman', serif";
-                ctx.fillStyle = "#111111";
+                // Label with clean background pill
+                ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
                 const label = `${cell.id.toUpperCase()} (PCI: ${cell.pci}, ${cell.band})`;
-                ctx.fillText(label, cx, cy - 20);
+                const metrics = ctx.measureText(label);
+                const textWidth = metrics.width;
+                ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+                ctx.fillRect(cx - textWidth / 2 - 6, cy - 27, textWidth + 12, 16);
+                ctx.strokeStyle = "#cbd5e1";
+                ctx.lineWidth = 0.8;
+                ctx.strokeRect(cx - textWidth / 2 - 6, cy - 27, textWidth + 12, 16);
+                ctx.fillStyle = "#0f172a";
+                ctx.fillText(label, cx, cy - 19);
 
                 if (this.selectedEntity && this.selectedEntity.type === "cell" && this.selectedEntity.id === cell.id) {
                     ctx.strokeStyle = "#FF8C00";
@@ -256,11 +265,20 @@
                     ctx.stroke();
                 }
 
-                // Label
-                ctx.font = "bold 11px 'Times New Roman', serif";
-                ctx.fillStyle = "#222222";
+                // Label with clean background pill
+                ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
                 ctx.textAlign = "center";
-                ctx.fillText(`${ue.id} (${ue.rsrp_dbm ? ue.rsrp_dbm.toFixed(1) : '-'} dBm)`, ux, uy + 20);
+                ctx.textBaseline = "middle";
+                const ueLabel = `${ue.id} (${ue.rsrp_dbm ? ue.rsrp_dbm.toFixed(1) : '-'} dBm)`;
+                const ueMetrics = ctx.measureText(ueLabel);
+                const ueTextWidth = ueMetrics.width;
+                ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+                ctx.fillRect(ux - ueTextWidth / 2 - 6, uy + 14, ueTextWidth + 12, 16);
+                ctx.strokeStyle = "#cbd5e1";
+                ctx.lineWidth = 0.8;
+                ctx.strokeRect(ux - ueTextWidth / 2 - 6, uy + 14, ueTextWidth + 12, 16);
+                ctx.fillStyle = "#0f172a";
+                ctx.fillText(ueLabel, ux, uy + 22);
                 ctx.restore();
             });
         }

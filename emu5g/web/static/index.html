@@ -3,23 +3,50 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Emu5G - 5G & 4G Protocol Emulation & Visualization Dashboard</title>
+    <title>Emu5G - 5G SA & 4G EPC Protocol Emulation Studio</title>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
     <div class="header">
-        <div class="header-title">
-            <h1>Emu5G Protocol Emulation & Real-time Visualization</h1>
-            <div class="nav-tabs">
-                <button id="tab-btn-map" class="tab-btn active">Bản đồ Không gian (Simulation Map)</button>
-                <button id="tab-btn-procedures" class="tab-btn">Bảng Thủ tục (Procedure Inspector)</button>
-                <button id="tab-btn-sequence" class="tab-btn">Sơ đồ Tuần tự (Sequence Diagram)</button>
+        <div class="header-left">
+            <div class="brand-line">
+                <span class="system-badge">3GPP Rel-16</span>
+                <span class="system-badge badge-subtle">5G SA & 4G EPC</span>
+                <div class="live-indicator"><span class="pulse-dot"></span> LIVE</div>
+            </div>
+            <div class="header-title">
+                <h1>Emu5G Protocol Emulation & Real-time Visualization</h1>
+                <div class="nav-tabs">
+                    <button id="tab-btn-map" class="tab-btn active">
+                        <span class="tab-icon">🧭</span>
+                        <span class="tab-text">Bản đồ Không gian (Simulation Map)</span>
+                    </button>
+                    <button id="tab-btn-procedures" class="tab-btn">
+                        <span class="tab-icon">📋</span>
+                        <span class="tab-text">Bảng Thủ tục (Procedure Inspector)</span>
+                    </button>
+                    <button id="tab-btn-sequence" class="tab-btn">
+                        <span class="tab-icon">⚡</span>
+                        <span class="tab-text">Sơ đồ Tuần tự (Sequence Diagram)</span>
+                    </button>
+                </div>
             </div>
         </div>
         <div class="controls">
-            <button id="btn-step" class="btn btn-primary">Tiếp (Step)</button>
-            <button id="btn-export-svg" class="btn btn-secondary" onclick="window.open('/export/svg', '_blank')">Xuất SVG</button>
-            <button id="btn-export-png" class="btn btn-secondary" onclick="window.open('/export/png', '_blank')">Xuất PNG</button>
+            <button id="btn-step" class="btn btn-primary" title="Chuyển bước sự kiện tiếp theo (Step Forward)">
+                <span class="btn-symbol">▶</span>
+                <span>Tiếp (Step)</span>
+            </button>
+            <div class="btn-group-export">
+                <button id="btn-export-svg" class="btn btn-secondary" onclick="window.open('/export/svg', '_blank')" title="Xuất toàn bộ sơ đồ dưới dạng Vector SVG">
+                    <span class="btn-symbol">⤓</span>
+                    <span>Xuất SVG</span>
+                </button>
+                <button id="btn-export-png" class="btn btn-secondary" onclick="window.open('/export/png', '_blank')" title="Xuất toàn bộ sơ đồ dưới dạng hình ảnh PNG">
+                    <span class="btn-symbol">⤓</span>
+                    <span>Xuất PNG</span>
+                </button>
+            </div>
             <span id="connection-status" class="badge">Đang kết nối...</span>
         </div>
     </div>
@@ -29,24 +56,32 @@
         <div class="map-toolbar">
             <div class="toolbar-group">
                 <span class="group-label">Hiển thị:</span>
-                <button id="btn-heatmap-toggle" class="btn btn-toggle">Lớp phủ RSRP: Tắt</button>
-                <button id="btn-zoom-in" class="btn btn-tool" title="Phóng to (Zoom In)">+</button>
-                <button id="btn-zoom-out" class="btn btn-tool" title="Thu nhỏ (Zoom Out)">-</button>
-                <button id="btn-reset-view" class="btn btn-tool">Về Tâm (0,0)</button>
+                <button id="btn-heatmap-toggle" class="btn btn-toggle" title="Bật/Tắt bản đồ nhiệt phân bố cường độ sóng RSRP">
+                    <span class="btn-symbol">📶</span>
+                    <span>Lớp phủ RSRP: Tắt</span>
+                </button>
+                <div class="btn-group-nav">
+                    <button id="btn-zoom-in" class="btn btn-tool" title="Phóng to bản đồ (Zoom In)">+</button>
+                    <button id="btn-zoom-out" class="btn btn-tool" title="Thu nhỏ bản đồ (Zoom Out)">−</button>
+                    <button id="btn-reset-view" class="btn btn-tool" title="Căn giữa về tọa độ gốc (0,0)">⌂ Về Tâm (0,0)</button>
+                </div>
             </div>
             <div class="toolbar-group">
                 <span class="group-label">Điều khiển UE:</span>
                 <select id="select-active-ue" class="ue-select">
                     <option value="">-- Chọn UE để điều khiển --</option>
                 </select>
-                <button id="btn-waypoint-mode" class="btn btn-toggle">Chế độ Lộ trình: Tắt</button>
-                <button id="btn-clear-waypoints" class="btn btn-tool">Xóa Waypoints</button>
+                <button id="btn-waypoint-mode" class="btn btn-toggle" title="Click chuột trên bản đồ để đặt các điểm hành trình cho UE">
+                    <span class="btn-symbol">📍</span>
+                    <span>Chế độ Lộ trình: Tắt</span>
+                </button>
+                <button id="btn-clear-waypoints" class="btn btn-tool" title="Xóa toàn bộ các điểm lộ trình đã đặt">✕ Xóa Waypoints</button>
             </div>
             <div class="toolbar-group">
                 <span class="group-label">Đồng hồ ảo:</span>
-                <button id="btn-clock-run" class="btn btn-success">Chạy (Run)</button>
-                <button id="btn-clock-pause" class="btn btn-warning">Tạm dừng (Pause)</button>
-                <button id="btn-clock-step" class="btn btn-primary">Bước +10ms</button>
+                <button id="btn-clock-run" class="btn btn-success" title="Chạy mô phỏng thời gian thực">▶ Chạy (Run)</button>
+                <button id="btn-clock-pause" class="btn btn-warning" title="Tạm dừng bước đếm đồng hồ ảo">⏸ Tạm dừng (Pause)</button>
+                <button id="btn-clock-step" class="btn btn-primary" title="Tăng đồng hồ ảo thêm 10 mili-giây">⏭ Bước +10ms</button>
             </div>
             <div class="toolbar-status">
                 <span id="cursor-coords" class="coord-badge">Tọa độ: X=0 m, Y=0 m</span>
@@ -58,26 +93,32 @@
             <div class="map-canvas-wrapper" id="map-canvas-container">
                 <canvas id="sim-map-canvas" width="1200" height="700"></canvas>
                 <div class="map-legend">
-                    <div class="legend-item"><span class="legend-dot gnb-dot"></span> gNB (3.5 GHz/2.55 GHz)</div>
-                    <div class="legend-item"><span class="legend-dot enb-dot"></span> eNB (1.8 GHz)</div>
-                    <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
-                    <div class="legend-item"><span class="legend-dot ue-inact-dot"></span> UE INACTIVE</div>
-                    <div class="legend-item"><span class="legend-dot ue-idle-dot"></span> UE IDLE</div>
-                    <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
+                    <div class="legend-header">Chú giải Bản đồ Không gian</div>
+                    <div class="legend-grid">
+                        <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (3.5 GHz / 2.55 GHz)</div>
+                        <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (1.8 GHz LTE)</div>
+                        <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
+                        <div class="legend-item"><span class="legend-dot ue-inact-dot"></span> UE INACTIVE</div>
+                        <div class="legend-item"><span class="legend-dot ue-idle-dot"></span> UE IDLE</div>
+                        <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
+                    </div>
                 </div>
             </div>
             <div class="map-info-panel" id="entity-info-panel">
-                <h3>Thông tin Thực thể Không gian</h3>
+                <div class="panel-header">
+                    <h3>Thông tin Thực thể Không gian</h3>
+                    <span class="panel-tag">Telemetry</span>
+                </div>
                 <div id="entity-details">
                     <p class="placeholder-text">Nhấp chuột vào trạm phát (gNB/eNB) hoặc thuê bao (UE) trên bản đồ để xem chi tiết hoặc kéo thả để di chuyển vị trí.</p>
                 </div>
                 <div class="keyboard-guide">
-                    <h4>Phím tắt Điều khiển:</h4>
+                    <h4>Phím tắt Điều khiển Nhanh:</h4>
                     <ul>
-                        <li><b>Mũi tên / WASD:</b> Lái UE đang chọn di chuyển (+10 m)</li>
-                        <li><b>Cuộn chuột (Wheel):</b> Thu phóng bản đồ (Zoom In/Out)</li>
-                        <li><b>Kéo chuột trái:</b> Di chuyển vùng nhìn bản đồ (Pan) hoặc kéo thả đối tượng</li>
-                        <li><b>Click chuột (Waypoint Mode):</b> Thêm điểm hành trình tiếp theo cho UE</li>
+                        <li><kbd>Mũi tên</kbd> / <kbd>WASD</kbd>: Lái UE đang chọn di chuyển (+10 m)</li>
+                        <li><kbd>Cuộn chuột</kbd>: Thu phóng bản đồ không gian (Zoom In/Out)</li>
+                        <li><kbd>Kéo chuột trái</kbd>: Di chuyển vùng nhìn bản đồ (Pan) hoặc kéo thả đối tượng</li>
+                        <li><kbd>Click chuột</kbd> (Waypoint Mode): Thêm điểm hành trình tiếp theo cho UE</li>
                     </ul>
                 </div>
             </div>
@@ -89,22 +130,34 @@
         <div class="procedure-container-layout">
             <div class="proc-sidebar">
                 <div class="proc-filter-box">
-                    <label><b>Lọc theo UE:</b></label>
+                    <label>Lọc theo Thuê bao:</label>
                     <select id="select-proc-ue" class="ue-select">
                         <option value="">-- Tất cả thuê bao --</option>
                     </select>
                 </div>
-                <h3>Danh sách Thủ tục Mạng</h3>
+                <div class="sidebar-header">
+                    <h3>Danh sách Thủ tục Mạng</h3>
+                    <span class="count-badge" id="proc-count-badge">0</span>
+                </div>
                 <div id="procedure-list" class="procedure-list">
                     <p class="placeholder-text">Chưa ghi nhận thủ tục nào.</p>
                 </div>
             </div>
             <div class="proc-main-panel">
                 <div class="proc-header">
-                    <h3 id="current-proc-title">Chi tiết Thủ tục: Chưa chọn</h3>
+                    <div class="proc-title-wrap">
+                        <span class="proc-label-sub">Thủ tục Hiện tại</span>
+                        <h3 id="current-proc-title">Chi tiết Thủ tục: Chưa chọn</h3>
+                    </div>
                     <div class="proc-export-tools">
-                        <button id="btn-export-proc-svg" class="btn btn-secondary">Xuất SVG Thủ tục</button>
-                        <button id="btn-export-proc-png" class="btn btn-secondary">Xuất PNG Thủ tục</button>
+                        <button id="btn-export-proc-svg" class="btn btn-secondary">
+                            <span class="btn-symbol">⤓</span>
+                            <span>Xuất SVG Thủ tục</span>
+                        </button>
+                        <button id="btn-export-proc-png" class="btn btn-secondary">
+                            <span class="btn-symbol">⤓</span>
+                            <span>Xuất PNG Thủ tục</span>
+                        </button>
                     </div>
                 </div>
                 <div class="proc-body-split">
@@ -139,24 +192,32 @@
     <div id="tab-content-sequence" class="tab-view">
         <div class="main-container">
             <div class="diagram-panel" id="diagram-panel">
-                <h2>Sơ đồ Tuần tự (Sequence Diagram)</h2>
+                <div class="diagram-header-bar">
+                    <h2>Sơ đồ Tuần tự (Sequence Diagram)</h2>
+                    <span class="diagram-meta">Đồng bộ theo Thời gian thực · PCAPNG Collector</span>
+                </div>
                 <div id="diagram-container">
                     <svg id="sequence-svg" width="100%" height="800" xmlns="http://www.w3.org/2000/svg"></svg>
                 </div>
             </div>
             <div class="inspector-panel" id="inspector-panel">
-                <h2>Chi tiết Bản tin (Message Inspector)</h2>
+                <div class="panel-header">
+                    <h2>Chi tiết Bản tin (Message Inspector)</h2>
+                    <span class="panel-tag">Wireshark Dissection</span>
+                </div>
                 <div class="field-group">
                     <label>Tên bản tin:</label>
                     <div id="msg-name" class="field-val">-</div>
                 </div>
-                <div class="field-group">
-                    <label>Giao diện (Interface):</label>
-                    <div id="msg-iface" class="field-val">-</div>
-                </div>
-                <div class="field-group">
-                    <label>Giao thức (Protocol):</label>
-                    <div id="msg-proto" class="field-val">-</div>
+                <div class="field-row-split">
+                    <div class="field-group">
+                        <label>Giao diện (Interface):</label>
+                        <div id="msg-iface" class="field-val">-</div>
+                    </div>
+                    <div class="field-group">
+                        <label>Giao thức (Protocol):</label>
+                        <div id="msg-proto" class="field-val">-</div>
+                    </div>
                 </div>
                 <div class="field-group">
                     <label>Giải thích Tiếng Việt (Từ điển Chuẩn 3GPP):</label>
