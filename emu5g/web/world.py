@@ -119,16 +119,33 @@ class UserEquipment:
         self.rsrp_dbm: float = -140.0
 
     def to_dict(self) -> Dict[str, Any]:
+        node = getattr(self, "real_node", None)
+        state = self.state
+        fgmm_state = self.fgmm_state
+        serving_cell = self.serving_cell
+        rsrp_dbm = self.rsrp_dbm
+
+        if node is not None:
+            state = getattr(node, "state", state)
+            if hasattr(node, "fgmm_state") and node.fgmm_state:
+                fgmm_state = node.fgmm_state
+            elif hasattr(node, "nas") and hasattr(node.nas, "state") and node.nas.state:
+                fgmm_state = node.nas.state
+            if hasattr(node, "pci") and node.pci is not None:
+                serving_cell = node.pci
+            if hasattr(node, "latest_cell_rsrp") and serving_cell in node.latest_cell_rsrp:
+                rsrp_dbm = node.latest_cell_rsrp[serving_cell]
+
         return {
             "id": self.id,
             "supi": self.supi,
             "pos": [self.pos[0], self.pos[1]],
             "velocity": [self.velocity[0], self.velocity[1]],
             "waypoints": [[p[0], p[1]] for p in self.waypoints],
-            "state": self.state,
-            "fgmm_state": self.fgmm_state,
-            "serving_cell": self.serving_cell,
-            "rsrp_dbm": round(self.rsrp_dbm, 2),
+            "state": state,
+            "fgmm_state": fgmm_state,
+            "serving_cell": serving_cell,
+            "rsrp_dbm": round(rsrp_dbm, 2),
         }
 
 
@@ -163,6 +180,20 @@ class SimulationWorld:
             "tx_power_dbm": 46.0,
             "cell_type": "gnb",
         })
+
+    def link_ue_node(self, ue_id: str, node: Any, air_client: Optional[Any] = None) -> None:
+        """Link a real UE node entity and optional AirClient to this world entity."""
+        with self._lock:
+            if ue_id in self.ues:
+                self.ues[ue_id].real_node = node
+            if air_client is not None:
+                self.ue_air_clients[ue_id] = air_client
+
+    def link_cell_node(self, cell_id: str, node: Any, air_client: Optional[Any] = None) -> None:
+        """Link a real gNB/eNB node entity and optional AirClient to this cell entity."""
+        with self._lock:
+            if cell_id in self.cells:
+                self.cells[cell_id].real_node = node
 
     def _validate_coord(self, val: float, name: str) -> float:
         if not math.isfinite(val):

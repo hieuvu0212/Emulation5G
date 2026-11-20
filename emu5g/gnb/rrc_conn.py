@@ -115,6 +115,8 @@ class GnbRrcConnController:
         ciph_algos: Tuple[str, ...] = ("nea2", "nea0"),
         auto_capability_enquiry: bool = False,
         nr_arfcn: int = 600000,
+        auto_meas_config: bool = False,
+        default_meas_config: Optional[Dict[str, Any]] = None,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -178,6 +180,12 @@ class GnbRrcConnController:
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
         self.nr_arfcn = nr_arfcn
+        self.auto_meas_config = auto_meas_config
+        if default_meas_config is not None:
+            self.default_meas_config = default_meas_config
+        else:
+            from emu5g.rrc.nr_rrc_dcch import build_meas_config
+            self.default_meas_config = build_meas_config(event_type="eventA3", a3_offset_db=2, time_to_trigger="ms40")
 
         if self.air_client is not None:
             self.air_client.on_message_callback = self._handle_air_message
@@ -1283,6 +1291,7 @@ class GnbRrcConnController:
                     drb_id = 1 if pdu_list else None
                     psi = pdu_list[0].get("pdu_session_id", 1) if pdu_list else None
                     nas_list = [ctx["nas_pdu"]] if ctx.get("nas_pdu") else None
+                    meas_cfg = self.default_meas_config if getattr(self, "auto_meas_config", False) else None
                     self.send_rrc_reconfiguration(
                         c_rnti=c_rnti,
                         tx_id=1,
@@ -1290,6 +1299,7 @@ class GnbRrcConnController:
                         dedicated_nas_list=nas_list,
                         drb_id=drb_id,
                         pdu_session_id=psi,
+                        meas_config=meas_cfg,
                     )
                 return {
                     "status": "OK",
@@ -1396,6 +1406,7 @@ class GnbRrcConnController:
                 pdu_list = ctx.get("pending_pdu_session_setup_list") or []
                 drb_id = 1 if pdu_list else None
                 psi = pdu_list[0].get("pdu_session_id", 1) if pdu_list else None
+                meas_cfg = self.default_meas_config if getattr(self, "auto_meas_config", False) else None
                 self.send_rrc_reconfiguration(
                     c_rnti=c_rnti,
                     tx_id=1,
@@ -1403,6 +1414,7 @@ class GnbRrcConnController:
                     dedicated_nas_list=[ctx["nas_pdu"]],
                     drb_id=drb_id,
                     pdu_session_id=psi,
+                    meas_config=meas_cfg,
                 )
 
             return {
@@ -1503,7 +1515,6 @@ class GnbRrcConnController:
                     raw_hex=rrc_bytes.hex(),
                     plain_hex=rrc_bytes.hex(),
                     ue=format_node_name(ctx_ue_id or f"UE#{c_rnti}"),
-                    l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
                 )
                 self._emit_trace_event(meas_ev)
                 if getattr(self, "auto_handover", True) and not ctx.get("handover_in_progress"):
@@ -1878,7 +1889,6 @@ class GnbRrcConnController:
                     channel="nr-rrc.dl.dcch",
                     raw_hex=rrc_container.hex(),
                     plain_hex=rrc_container.hex(),
-                    l4={"src": f"{self.ip}:0", "dst": f"{self.ip}:0", "ppid": 0},
                 )
             )
 
