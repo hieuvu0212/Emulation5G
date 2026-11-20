@@ -123,9 +123,19 @@ from emu5g.epc.s1ap import (
     PROC_UE_CONTEXT_RELEASE_REQUEST,
     PROC_UPLINK_NAS_TRANSPORT,
     build_downlink_nas_transport,
+    build_enb_status_transfer,
+    build_handover_command,
+    build_handover_notify,
+    build_handover_request,
+    build_handover_request_ack,
+    build_handover_required,
     build_initial_context_setup_request,
+    build_mme_status_transfer,
     build_paging,
+    build_path_switch_request,
+    build_path_switch_request_ack,
     build_ue_context_release_command,
+    build_ue_context_release_complete,
     decode_s1ap_pdu,
 )
 
@@ -1114,6 +1124,190 @@ class MmeNode:
         self._s11_transport = t
         self.is_running = True
         logger.info(f"MME#{self.mme_id} started on {self.ip}")
+
+    def process_path_switch_request(
+        self,
+        new_enb_ue_s1ap_id: int,
+        source_mme_ue_s1ap_id: int,
+        target_enb_ip: str,
+        target_enb_teid: int,
+    ) -> Tuple[bytes, bytes, Optional[bytes]]:
+        """Handle S1AP PathSwitchRequest for X2 Handover per TS 36.413 §9.1.5.11 & TS 23.401 §5.5.1.1.2.
+
+        Steps:
+        1. MME updates UE context with Target eNB endpoint.
+        2. MME sends GTPv2-C Modify Bearer Request to SGW to switch downlink GTP-U tunnel.
+        3. SGW replies with Modify Bearer Response.
+        4. MME replies with S1AP PathSwitchRequestAcknowledge.
+        Returns (s1ap_path_switch_ack, gtpv2_modify_req, gtpv2_modify_resp).
+        """
+        ctx = self.ue_contexts.get(source_mme_ue_s1ap_id)
+        if not ctx:
+            for c in self.ue_contexts.values():
+                if c.get("state") == "ATTACHED":
+                    ctx = c
+                    break
+
+        mme_ue_id = ctx["mme_ue_s1ap_id"] if ctx else source_mme_ue_s1ap_id
+        if ctx:
+            ctx["enb_ue_s1ap_id"] = new_enb_ue_s1ap_id
+            ctx["enb_s1u_ip"] = target_enb_ip
+            ctx["enb_s1u_teid"] = target_enb_teid
+
+        sgw_teid = ctx.get("sgw_s11_teid", 100) if ctx else 100
+        mb_b_ctx = make_bearer_context_ie(
+            make_ebi_ie(5) + make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, target_enb_teid, target_enb_ip)
+        )
+        mb_req = build_gtpv2_msg(
+            msg_type=MSG_MODIFY_BEARER_REQUEST,
+            teid=sgw_teid,
+            seq=self._gtp_seq,
+            ies=[mb_b_ctx],
+        )
+        self._gtp_seq += 1
+
+        mb_resp = None
+        if self.sgw_node:
+            mb_resp = self.sgw_node.handle_s11_message(mb_req, (self.ip, self.s11_port))
+
+        s1ap_ack = build_path_switch_request_ack(
+            mme_ue_s1ap_id=mme_ue_id,
+            enb_ue_s1ap_id=new_enb_ue_s1ap_id,
+            k_enb_star=ctx.get("kasme", b"\xaa" * 32) if ctx else b"\xaa" * 32,
+        )
+        return s1ap_ack, mb_req, mb_resp
+
+    def process_s1_handover_flow(
+        self,
+        source_enb_ue_s1ap_id: int,
+        mme_ue_s1ap_id: int,
+        target_cell_id: int = 2,
+        target_enb_ip: str = "127.0.0.30",
+        target_enb_teid: int = 2001,
+        target_enb_ue_s1ap_id: int = 2,
+    ) -> Dict[str, bytes]:
+        """Perform S1-based Handover per TS 23.401 §5.5.1.2.2.
+
+        Strict Order per 3GPP Specification:
+        1. S1AP HandoverRequired (Source eNB -> MME)
+        2. S1AP HandoverRequest (MME -> Target eNB)
+        3. S1AP HandoverRequestAcknowledge (Target eNB -> MME)
+        4. S1AP HandoverCommand (MME -> Source eNB)
+        5. S1AP eNBStatusTransfer (Source eNB -> MME)
+        6. S1AP MMEStatusTransfer (MME -> Target eNB)
+        7. S1AP HandoverNotify (Target eNB -> MME)
+        8. GTPv2-C Modify Bearer Request/Response (MME <-> SGW)
+        9. S1AP UEContextReleaseCommand/Complete (MME <-> Source eNB)
+        """
+        ctx = self.ue_contexts.get(mme_ue_s1ap_id)
+        if not ctx:
+            for c in self.ue_contexts.values():
+                if c.get("state") == "ATTACHED":
+                    ctx = c
+                    break
+        mme_id = ctx["mme_ue_s1ap_id"] if ctx else mme_ue_s1ap_id
+        sgw_teid = ctx.get("sgw_s11_teid", 100) if ctx else 100
+        kasme = ctx.get("kasme", b"\xaa" * 32) if ctx else b"\xaa" * 32
+
+        # 1. Source eNB -> MME: HandoverRequired
+        h_req_src = build_handover_required(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=source_enb_ue_s1ap_id,
+            target_cell_id=target_cell_id,
+        )
+
+        # 2. MME -> Target eNB: HandoverRequest
+        h_req_tgt = build_handover_request(
+            mme_ue_s1ap_id=mme_id,
+            erab_id=5,
+            qci=9,
+            sgw_ip="127.0.0.22",
+            sgw_teid=1001,
+            k_enb_star=kasme,
+        )
+
+        # 3. Target eNB -> MME: HandoverRequestAcknowledge
+        h_ack_tgt = build_handover_request_ack(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=target_enb_ue_s1ap_id,
+            erab_id=5,
+            enb_ip=target_enb_ip,
+            enb_teid=target_enb_teid,
+        )
+
+        # 4. MME -> Source eNB: HandoverCommand
+        h_cmd_src = build_handover_command(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=source_enb_ue_s1ap_id,
+        )
+
+        # 5. Source eNB -> MME: eNBStatusTransfer
+        enb_st = build_enb_status_transfer(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=source_enb_ue_s1ap_id,
+            erab_id=5,
+        )
+
+        # 6. MME -> Target eNB: MMEStatusTransfer
+        mme_st = build_mme_status_transfer(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=target_enb_ue_s1ap_id,
+            erab_id=5,
+        )
+
+        # 7. Target eNB -> MME: HandoverNotify
+        h_not = build_handover_notify(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=target_enb_ue_s1ap_id,
+            cell_id=target_cell_id,
+        )
+
+        # 8. MME -> SGW: Modify Bearer Request / Response
+        mb_b_ctx = make_bearer_context_ie(
+            make_ebi_ie(5) + make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, target_enb_teid, target_enb_ip)
+        )
+        mb_req = build_gtpv2_msg(
+            msg_type=MSG_MODIFY_BEARER_REQUEST,
+            teid=sgw_teid,
+            seq=self._gtp_seq,
+            ies=[mb_b_ctx],
+        )
+        self._gtp_seq += 1
+        mb_resp = None
+        if self.sgw_node:
+            mb_resp = self.sgw_node.handle_s11_message(mb_req, (self.ip, self.s11_port))
+
+        # 9. MME -> Source eNB: UEContextReleaseCommand / Complete
+        rel_cmd = build_ue_context_release_command(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=source_enb_ue_s1ap_id,
+            cause_group="nas",
+            cause_value="normal-release",
+        )
+        rel_cmp = build_ue_context_release_complete(
+            mme_ue_s1ap_id=mme_id,
+            enb_ue_s1ap_id=source_enb_ue_s1ap_id,
+        )
+
+        # Update context
+        if ctx:
+            ctx["enb_ue_s1ap_id"] = target_enb_ue_s1ap_id
+            ctx["enb_s1u_ip"] = target_enb_ip
+            ctx["enb_s1u_teid"] = target_enb_teid
+
+        return {
+            "handover_required": h_req_src,
+            "handover_request": h_req_tgt,
+            "handover_request_ack": h_ack_tgt,
+            "handover_command": h_cmd_src,
+            "enb_status_transfer": enb_st,
+            "mme_status_transfer": mme_st,
+            "handover_notify": h_not,
+            "modify_bearer_request": mb_req,
+            "modify_bearer_response": mb_resp,
+            "ue_context_release_command": rel_cmd,
+            "ue_context_release_complete": rel_cmp,
+        }
 
     async def stop(self) -> None:
         """Gracefully stop MME servers."""

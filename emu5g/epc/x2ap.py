@@ -1,0 +1,232 @@
+"""4G LTE X2 Application Protocol (X2AP) Codec per 3GPP TS 36.423.
+
+Provides thread-safe APER encoding and decoding for:
+- HandoverRequest (InitiatingMessage, procedureCode 0, PPID 27)
+- HandoverRequestAcknowledge (SuccessfulOutcome, procedureCode 0, PPID 27)
+- SNStatusTransfer (InitiatingMessage, procedureCode 4, PPID 27)
+- UEContextRelease (InitiatingMessage, procedureCode 5, PPID 27)
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+import pycrate_asn1dir.X2AP as x2ap
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK as _ASN1_LOCK
+from emu5g.epc.s1ap import plmn_to_bytes
+
+logger = logging.getLogger(__name__)
+
+PDU = x2ap.X2AP_PDU_Descriptions.X2AP_PDU
+
+PROC_HANDOVER_PREPARATION = 0
+PROC_SN_STATUS_TRANSFER = 4
+PROC_UE_CONTEXT_RELEASE = 5
+
+ID_E_RABS_ADMITTED_LIST = 1
+ID_E_RABS_TO_BE_SETUP_ITEM = 4
+ID_CAUSE = 5
+ID_NEW_ENB_UE_X2AP_ID = 9
+ID_OLD_ENB_UE_X2AP_ID = 10
+ID_TARGET_CELL_ID = 11
+ID_TARGET_ENB_TO_SOURCE_CONTAINER = 12
+ID_UE_CONTEXT_INFORMATION = 14
+ID_UE_HISTORY_INFORMATION = 15
+ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_LIST = 18
+ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_ITEM = 19
+ID_GUMMEI = 23
+
+
+def build_x2ap_handover_request(
+    old_enb_ue_x2ap_id: int,
+    mme_ue_s1ap_id: int,
+    target_cell_id: int = 2,
+    erab_id: int = 5,
+    qci: int = 9,
+    sgw_ip: str = "127.0.0.22",
+    sgw_teid: int = 1001,
+    mcc: str = "001",
+    mnc: str = "01",
+    k_enb_star: bytes = b"\xaa" * 32,
+    rrc_context: bytes = b"\x22\x08\x00\x05\x44",
+) -> bytes:
+    """Encode X2AP HandoverRequest (TS 36.423 §9.1.1.1)."""
+    plmn_b = plmn_to_bytes(mcc, mnc)
+    with _ASN1_LOCK:
+        ip_parts = [int(p) for p in sgw_ip.split(".")]
+        ip_int = (ip_parts[0] << 24) | (ip_parts[1] << 16) | (ip_parts[2] << 8) | ip_parts[3]
+
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_HANDOVER_PREPARATION,
+                "criticality": "reject",
+                "value": (
+                    "HandoverRequest",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_OLD_ENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", old_enb_ue_x2ap_id)},
+                            {"id": ID_CAUSE, "criticality": "ignore", "value": ("Cause", ("radioNetwork", "handover-desirable-for-radio-reasons"))},
+                            {"id": ID_TARGET_CELL_ID, "criticality": "reject", "value": ("ECGI", {"pLMN-Identity": plmn_b, "eUTRANcellIdentifier": (target_cell_id & 0x0FFFFFFF, 28)})},
+                            {"id": ID_GUMMEI, "criticality": "reject", "value": ("GUMMEI", {"gU-Group-ID": {"pLMN-Identity": plmn_b, "mME-Group-ID": b"\x00\x01"}, "mME-Code": b"\x01"})},
+                            {"id": ID_UE_CONTEXT_INFORMATION, "criticality": "reject", "value": ("UE-ContextInformation", {
+                                "mME-UE-S1AP-ID": mme_ue_s1ap_id,
+                                "uESecurityCapabilities": {"encryptionAlgorithms": (0, 16), "integrityProtectionAlgorithms": (0x4000, 16)},
+                                "aS-SecurityInformation": {"key-eNodeB-star": (int.from_bytes(k_enb_star, "big"), 256), "nextHopChainingCount": 0},
+                                "uEaggregateMaximumBitRate": {"uEaggregateMaximumBitRateDownlink": 100000000, "uEaggregateMaximumBitRateUplink": 50000000},
+                                "e-RABs-ToBeSetup-List": [
+                                    {"id": ID_E_RABS_TO_BE_SETUP_ITEM, "criticality": "ignore", "value": ("E-RABs-ToBeSetup-Item", {
+                                        "e-RAB-ID": erab_id,
+                                        "e-RAB-Level-QoS-Parameters": {"qCI": qci, "allocationAndRetentionPriority": {"priorityLevel": 1, "pre-emptionCapability": "shall-not-trigger-pre-emption", "pre-emptionVulnerability": "not-pre-emptable"}},
+                                        "uL-GTPtunnelEndpoint": {"transportLayerAddress": (ip_int, 32), "gTP-TEID": sgw_teid.to_bytes(4, "big")}
+                                    })}
+                                ],
+                                "rRC-Context": rrc_context,
+                            })},
+                            {"id": ID_UE_HISTORY_INFORMATION, "criticality": "ignore", "value": ("UE-HistoryInformation", [
+                                ("e-UTRAN-Cell", {"global-Cell-ID": {"pLMN-Identity": plmn_b, "eUTRANcellIdentifier": (1, 28)}, "cellType": {"cell-Size": "verysmall"}, "time-UE-StayedInCell": 100})
+                            ])}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_x2ap_handover_request_ack(
+    old_enb_ue_x2ap_id: int,
+    new_enb_ue_x2ap_id: int,
+    erab_id: int = 5,
+    target_enb_ip: str = "127.0.0.30",
+    target_enb_teid: int = 2001,
+    rrc_container: bytes = b"\x22\x08\x00\x05\x44",
+) -> bytes:
+    """Encode X2AP HandoverRequestAcknowledge (TS 36.423 §9.1.1.2)."""
+    with _ASN1_LOCK:
+        ip_parts = [int(p) for p in target_enb_ip.split(".")]
+        ip_int = (ip_parts[0] << 24) | (ip_parts[1] << 16) | (ip_parts[2] << 8) | ip_parts[3]
+
+        val = (
+            "successfulOutcome",
+            {
+                "procedureCode": PROC_HANDOVER_PREPARATION,
+                "criticality": "reject",
+                "value": (
+                    "HandoverRequestAcknowledge",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_OLD_ENB_UE_X2AP_ID, "criticality": "ignore", "value": ("UE-X2AP-ID", old_enb_ue_x2ap_id)},
+                            {"id": ID_NEW_ENB_UE_X2AP_ID, "criticality": "ignore", "value": ("UE-X2AP-ID", new_enb_ue_x2ap_id)},
+                            {"id": ID_E_RABS_ADMITTED_LIST, "criticality": "ignore", "value": ("E-RABs-Admitted-List", [
+                                {"id": 0, "criticality": "ignore", "value": ("E-RABs-Admitted-Item", {
+                                    "e-RAB-ID": erab_id,
+                                    "uL-GTP-TunnelEndpoint": {"transportLayerAddress": (ip_int, 32), "gTP-TEID": target_enb_teid.to_bytes(4, "big")}
+                                })}
+                            ])},
+                            {"id": ID_TARGET_ENB_TO_SOURCE_CONTAINER, "criticality": "ignore", "value": ("TargeteNBtoSource-eNBTransparentContainer", rrc_container)}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_x2ap_sn_status_transfer(
+    old_enb_ue_x2ap_id: int,
+    new_enb_ue_x2ap_id: int,
+    erab_id: int = 5,
+    ul_pdcp_sn: int = 0,
+    dl_pdcp_sn: int = 0,
+) -> bytes:
+    """Encode X2AP SNStatusTransfer (TS 36.423 §9.1.1.4)."""
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_SN_STATUS_TRANSFER,
+                "criticality": "ignore",
+                "value": (
+                    "SNStatusTransfer",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_OLD_ENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", old_enb_ue_x2ap_id)},
+                            {"id": ID_NEW_ENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", new_enb_ue_x2ap_id)},
+                            {"id": ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_LIST, "criticality": "ignore", "value": ("E-RABs-SubjectToStatusTransfer-List", [
+                                {"id": ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_ITEM, "criticality": "ignore", "value": ("E-RABs-SubjectToStatusTransfer-Item", {
+                                    "e-RAB-ID": erab_id,
+                                    "uL-COUNTvalue": {"pDCP-SN": ul_pdcp_sn, "hFN": 0},
+                                    "dL-COUNTvalue": {"pDCP-SN": dl_pdcp_sn, "hFN": 0}
+                                })}
+                            ])}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_x2ap_ue_context_release(
+    old_enb_ue_x2ap_id: int,
+    new_enb_ue_x2ap_id: int,
+) -> bytes:
+    """Encode X2AP UEContextRelease (TS 36.423 §9.1.1.5)."""
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_UE_CONTEXT_RELEASE,
+                "criticality": "ignore",
+                "value": (
+                    "UEContextRelease",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_OLD_ENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", old_enb_ue_x2ap_id)},
+                            {"id": ID_NEW_ENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", new_enb_ue_x2ap_id)}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def decode_x2ap_pdu(raw: bytes) -> Dict[str, Any]:
+    """Decode raw APER X2AP PDU into human-readable dictionary."""
+    with _ASN1_LOCK:
+        PDU.from_aper(raw)
+        val = PDU.get_val()
+        msg_choice = val[0]
+        body = val[1]
+        proc_code = body["procedureCode"]
+        msg_name = body["value"][0]
+        ies = body["value"][1].get("protocolIEs", [])
+
+        result: Dict[str, Any] = {
+            "pdu_type": msg_choice,
+            "procedure_code": proc_code,
+            "message_name": msg_name,
+        }
+
+        for ie in ies:
+            ie_id = ie["id"]
+            ie_val = ie["value"][1]
+            if ie_id == ID_OLD_ENB_UE_X2AP_ID:
+                result["old_enb_ue_x2ap_id"] = ie_val
+            elif ie_id == ID_NEW_ENB_UE_X2AP_ID:
+                result["new_enb_ue_x2ap_id"] = ie_val
+            elif ie_id == ID_CAUSE:
+                result["cause"] = ie_val
+            elif ie_id == ID_TARGET_CELL_ID:
+                result["target_cell_id"] = ie_val
+            elif ie_id == ID_TARGET_ENB_TO_SOURCE_CONTAINER:
+                result["target_to_source_container"] = ie_val
+
+        return result

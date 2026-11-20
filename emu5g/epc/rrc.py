@@ -654,3 +654,179 @@ def decode_rrc_paging(raw: bytes) -> Dict[str, Any]:
         return {
             "paging_record_list": result_records,
         }
+
+
+def build_rrc_connection_reconfiguration_meas_config(
+    rrc_transaction_identifier: int = 0,
+    gap_pattern: str = "gp0",
+    gap_offset: int = 0,
+) -> bytes:
+    """Encode LTE RRCConnectionReconfiguration with measConfig (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionReconfiguration",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "rrcConnectionReconfiguration-r8",
+                                {
+                                    "measConfig": {
+                                        "measGapConfig": (
+                                            "setup",
+                                            {"gapOffset": (gap_pattern, gap_offset)},
+                                        )
+                                    }
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def build_rrc_connection_reconfiguration_mobility(
+    rrc_transaction_identifier: int = 1,
+    target_phys_cell_id: int = 2,
+    c_rnti: int = 0x1234,
+) -> bytes:
+    """Encode LTE RRCConnectionReconfiguration with mobilityControlInfo (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionReconfiguration",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "rrcConnectionReconfiguration-r8",
+                                {
+                                    "mobilityControlInfo": {
+                                        "targetPhysCellId": target_phys_cell_id,
+                                        "t304": "ms1000",
+                                        "newUE-Identity": (c_rnti & 0xFFFF, 16),
+                                        "radioResourceConfigCommon": {
+                                            "prach-Config": {
+                                                "rootSequenceIndex": 22,
+                                                "prach-ConfigInfo": {
+                                                    "prach-ConfigIndex": 0,
+                                                    "highSpeedFlag": False,
+                                                    "zeroCorrelationZoneConfig": 5,
+                                                    "prach-FreqOffset": 2,
+                                                },
+                                            },
+                                            "pusch-ConfigCommon": {
+                                                "pusch-ConfigBasic": {
+                                                    "n-SB": 1,
+                                                    "hoppingMode": "interSubFrame",
+                                                    "pusch-HoppingOffset": 2,
+                                                    "enable64QAM": False,
+                                                },
+                                                "ul-ReferenceSignalsPUSCH": {
+                                                    "groupHoppingEnabled": False,
+                                                    "groupAssignmentPUSCH": 0,
+                                                    "sequenceHoppingEnabled": False,
+                                                    "cyclicShift": 0,
+                                                },
+                                            },
+                                            "ul-CyclicPrefixLength": "len1",
+                                        },
+                                    }
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def build_measurement_report(
+    meas_id: int = 1,
+    pcell_rsrp: int = 60,
+    pcell_rsrq: int = 20,
+    target_phys_cell_id: int = 2,
+    target_rsrp: int = 75,
+    target_rsrq: int = 25,
+) -> bytes:
+    """Encode LTE MeasurementReport on UL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        val = {
+            "message": (
+                "c1",
+                (
+                    "measurementReport",
+                    {
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "measurementReport-r8",
+                                {
+                                    "measResults": {
+                                        "measId": meas_id,
+                                        "measResultPCell": {
+                                            "rsrpResult": pcell_rsrp,
+                                            "rsrqResult": pcell_rsrq,
+                                        },
+                                        "measResultNeighCells": (
+                                            "measResultListEUTRA",
+                                            [
+                                                {
+                                                    "physCellId": target_phys_cell_id,
+                                                    "measResult": {
+                                                        "rsrpResult": target_rsrp,
+                                                        "rsrqResult": target_rsrq,
+                                                    },
+                                                }
+                                            ],
+                                        ),
+                                    }
+                                },
+                            ),
+                        )
+                    },
+                ),
+            )
+        }
+        msg.set_val(val)
+        return msg.to_uper()
+
+
+def decode_measurement_report(raw: bytes) -> Dict[str, Any]:
+    """Decode LTE MeasurementReport from UPER bytes."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        r8 = val["message"][1][1]["criticalExtensions"][1][1]["measResults"]
+        meas_id = r8.get("measId")
+        pcell = r8.get("measResultPCell", {})
+        neigh = r8.get("measResultNeighCells")
+        target_pci = None
+        target_rsrp = None
+        if neigh and neigh[0] == "measResultListEUTRA" and neigh[1]:
+            first_neigh = neigh[1][0]
+            target_pci = first_neigh.get("physCellId")
+            target_rsrp = first_neigh.get("measResult", {}).get("rsrpResult")
+        return {
+            "meas_id": meas_id,
+            "pcell_rsrp": pcell.get("rsrpResult"),
+            "pcell_rsrq": pcell.get("rsrqResult"),
+            "target_pci": target_pci,
+            "target_rsrp": target_rsrp,
+        }
