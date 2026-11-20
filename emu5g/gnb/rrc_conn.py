@@ -2196,7 +2196,10 @@ class GnbRrcConnController:
         ctx["path_switch_ack_received"] = True
 
         source_ue_id = ctx.get("source_ue_id")
-        source_pci = 1 if self.pci == 2 else 2
+        source_ctrl = ctx.get("source_controller")
+        source_pci = getattr(source_ctrl, "pci", None) if source_ctrl else (1 if self.pci == 2 else 2)
+        if not source_ctrl and source_pci in self.xn_peers:
+            source_ctrl = self.xn_peers[source_pci]
         if source_ue_id and getattr(self, "xn_server", None):
             rel_bytes = encode_ue_context_release(
                 source_ue_id=source_ue_id,

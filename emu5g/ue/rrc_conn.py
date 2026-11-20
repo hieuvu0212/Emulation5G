@@ -1950,8 +1950,8 @@ class UeRrcConnController:
             ))
         # TS 38.331 §5.3.7.2: If suitable cell is currently available, initiate reestablishment.
         # Otherwise wait for cell selection upon receiving suitable broadcast or measurements.
-        serv_rsrp = self.latest_cell_rsrp.get(self.pci, -140.0) if hasattr(self, "latest_cell_rsrp") else -140.0
-        if serv_rsrp >= -120.0:
+        serv_rsrp = self.latest_cell_rsrp.get(self.pci) if getattr(self, "latest_cell_rsrp", None) else None
+        if serv_rsrp is None or serv_rsrp >= -120.0:
             self.initiate_rrc_reestablishment()
 
     def initiate_rrc_reestablishment(
