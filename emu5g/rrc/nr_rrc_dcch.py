@@ -4,6 +4,7 @@ Implements encoding and decoding for UL-DCCH-Message:
 - RRCSetupComplete carrying dedicatedNAS-Message (Registration Request).
 - Selected PLMN identity.
 - Optional registeredAMF (GUAMI) and ng-5G-S-TMSI (only present when UE has prior 5G-GUTI).
+- Task T8.1: 5G VoNR QoS Flow 5QI 1 DRB and SDAP configuration.
 Thread-safe pycrate ASN.1 UPER codec with _ASN1_LOCK.
 """
 
