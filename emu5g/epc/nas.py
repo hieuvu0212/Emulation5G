@@ -49,6 +49,12 @@ MSG_ATTACH_REQUEST = 0x41
 MSG_ATTACH_ACCEPT = 0x42
 MSG_ATTACH_COMPLETE = 0x43
 MSG_ATTACH_REJECT = 0x44
+MSG_DETACH_REQUEST = 0x45
+MSG_DETACH_ACCEPT = 0x46
+MSG_TRACKING_AREA_UPDATE_REQUEST = 0x48
+MSG_TRACKING_AREA_UPDATE_ACCEPT = 0x49
+MSG_TRACKING_AREA_UPDATE_COMPLETE = 0x4A
+MSG_TRACKING_AREA_UPDATE_REJECT = 0x4B
 MSG_AUTHENTICATION_REQUEST = 0x52
 MSG_AUTHENTICATION_RESPONSE = 0x53
 MSG_AUTHENTICATION_REJECT = 0x54
@@ -687,4 +693,175 @@ def decode_service_request(raw: bytes) -> Dict[str, Any]:
         "ksi": sr["KSI"].get_val(),
         "seq_short": sr["SeqnShort"].get_val(),
         "mac_short": sr["MACShort"].get_val(),
+    }
+
+
+def build_tracking_area_update_request(
+    imsi: str = "001010000000001",
+    ksi: int = 1,
+    update_type: int = 0,  # 0 = TA updating
+) -> bytes:
+    """Encode EMM Tracking Area Update Request per TS 24.301 §8.2.29."""
+    tau = emm.EMMTrackingAreaUpdateRequest()
+    tau["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    tau["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    tau["EMMHeader"]["Type"].set_val(MSG_TRACKING_AREA_UPDATE_REQUEST)
+    tau["NAS_KSI"]["V"].set_val(ksi & 0x07)
+    tau["EPSUpdateType"]["V"].set_val(update_type & 0x07)
+
+    eps = emm.EPSID()
+    eps.encode(emm.IDTYPE_IMSI, imsi)
+    tau["OldGUTI"]["V"].set_val(eps.to_bytes())
+    return tau.to_bytes()
+
+
+def decode_tracking_area_update_request(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Tracking Area Update Request."""
+    tau = emm.EMMTrackingAreaUpdateRequest()
+    tau.from_bytes(raw)
+    imsi = None
+    if "EPSID" in tau["OldGUTI"]._by_name:
+        imsi = tau["OldGUTI"]["EPSID"].decode()[1]
+
+    ksi = tau["NAS_KSI"]["NAS_KSI"]["Value"].get_val() if "NAS_KSI" in tau["NAS_KSI"]._by_name else tau["NAS_KSI"]["V"].get_val()
+    upd_type = tau["EPSUpdateType"]["EPSUpdateType"]["Value"].get_val() if "EPSUpdateType" in tau["EPSUpdateType"]._by_name else tau["EPSUpdateType"]["V"].get_val()
+
+    return {
+        "type": tau["EMMHeader"]["Type"].get_val(),
+        "ksi": ksi,
+        "update_type": upd_type,
+        "imsi": imsi,
+    }
+
+
+def build_tracking_area_update_accept(
+    update_result: int = 0,  # 0 = TA updated
+    t3412_val: bytes = b"\x1e",
+) -> bytes:
+    """Encode EMM Tracking Area Update Accept per TS 24.301 §8.2.26."""
+    acc = emm.EMMTrackingAreaUpdateAccept()
+    acc["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    acc["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    acc["EMMHeader"]["Type"].set_val(MSG_TRACKING_AREA_UPDATE_ACCEPT)
+    acc["EPSUpdateResult"]["V"].set_val(update_result & 0x07)
+    acc["T3412"]["V"].set_val(t3412_val)
+    return acc.to_bytes()
+
+
+def decode_tracking_area_update_accept(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Tracking Area Update Accept."""
+    acc = emm.EMMTrackingAreaUpdateAccept()
+    acc.from_bytes(raw)
+    return {
+        "type": acc["EMMHeader"]["Type"].get_val(),
+        "update_result": acc["EPSUpdateResult"]["V"].get_val(),
+    }
+
+
+def build_tracking_area_update_complete() -> bytes:
+    """Encode EMM Tracking Area Update Complete per TS 24.301 §8.2.27."""
+    cmp_msg = emm.EMMTrackingAreaUpdateComplete()
+    cmp_msg["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    cmp_msg["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    cmp_msg["EMMHeader"]["Type"].set_val(MSG_TRACKING_AREA_UPDATE_COMPLETE)
+    return cmp_msg.to_bytes()
+
+
+def decode_tracking_area_update_complete(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Tracking Area Update Complete."""
+    cmp_msg = emm.EMMTrackingAreaUpdateComplete()
+    cmp_msg.from_bytes(raw)
+    return {
+        "type": cmp_msg["EMMHeader"]["Type"].get_val(),
+    }
+
+
+def build_detach_request_mo(
+    imsi: str = "001010000000001",
+    ksi: int = 1,
+    switch_off: int = 0,
+    detach_type: int = 1,
+) -> bytes:
+    """Encode UE-initiated EMM Detach Request (TS 24.301 §8.2.11)."""
+    det = emm.EMMDetachRequestMO()
+    det["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    det["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    det["EMMHeader"]["Type"].set_val(MSG_DETACH_REQUEST)
+    det["NAS_KSI"]["V"].set_val(ksi & 0x07)
+
+    # Bit 4: SwitchOff (1 bit), Bits 3-1: EPSDetachType (3 bits)
+    det_val = ((switch_off & 0x01) << 3) | (detach_type & 0x07)
+    det["EPSDetachType"]["V"].set_val(det_val)
+
+    eps = emm.EPSID()
+    eps.encode(emm.IDTYPE_IMSI, imsi)
+    det["EPSID"]["V"].set_val(eps.to_bytes())
+    return det.to_bytes()
+
+
+def decode_detach_request_mo(raw: bytes) -> Dict[str, Any]:
+    """Decode UE-initiated EMM Detach Request."""
+    det = emm.EMMDetachRequestMO()
+    det.from_bytes(raw)
+    if "EPSDetachTypeMO" in det["EPSDetachType"]._by_name:
+        switch_off = det["EPSDetachType"]["EPSDetachTypeMO"]["SwitchOff"].get_val()
+        detach_type = det["EPSDetachType"]["EPSDetachTypeMO"]["Type"].get_val()
+    else:
+        val = det["EPSDetachType"]["V"].get_val()
+        switch_off = (val >> 3) & 0x01
+        detach_type = val & 0x07
+
+    imsi = None
+    if "EPSID" in det["EPSID"]._by_name:
+        imsi = det["EPSID"]["EPSID"].decode()[1]
+    return {
+        "type": det["EMMHeader"]["Type"].get_val(),
+        "switch_off": switch_off,
+        "detach_type": detach_type,
+        "imsi": imsi,
+    }
+
+
+def build_detach_request_mt(
+    detach_type: int = 1,  # 1 = re-attach required
+    cause: int = 36,
+) -> bytes:
+    """Encode Network-initiated EMM Detach Request (TS 24.301 §8.2.12)."""
+    det = emm.EMMDetachRequestMT()
+    det["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    det["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    det["EMMHeader"]["Type"].set_val(MSG_DETACH_REQUEST)
+    det["EPSDetachType"]["V"].set_val(detach_type & 0x07)
+    return det.to_bytes()
+
+
+def decode_detach_request_mt(raw: bytes) -> Dict[str, Any]:
+    """Decode Network-initiated EMM Detach Request."""
+    det = emm.EMMDetachRequestMT()
+    det.from_bytes(raw)
+    if "EPSDetachTypeMT" in det["EPSDetachType"]._by_name:
+        detach_type = det["EPSDetachType"]["EPSDetachTypeMT"]["Type"].get_val()
+    else:
+        detach_type = det["EPSDetachType"]["V"].get_val() & 0x07
+    return {
+        "type": det["EMMHeader"]["Type"].get_val(),
+        "detach_type": detach_type,
+    }
+
+
+def build_detach_accept() -> bytes:
+    """Encode EMM Detach Accept (TS 24.301 §8.2.10)."""
+    acc = emm.EMMDetachAccept()
+    acc["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    acc["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    acc["EMMHeader"]["Type"].set_val(MSG_DETACH_ACCEPT)
+    return acc.to_bytes()
+
+
+def decode_detach_accept(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Detach Accept."""
+    acc = emm.EMMDetachAccept()
+    acc.from_bytes(raw)
+    return {
+        "type": acc["EMMHeader"]["Type"].get_val(),
     }

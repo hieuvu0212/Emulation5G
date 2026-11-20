@@ -34,13 +34,18 @@ from emu5g.epc.nas import (
     build_attach_complete,
     build_attach_request,
     build_auth_response,
+    build_detach_accept,
+    build_detach_request_mo,
     build_esm_information_response,
     build_security_mode_complete,
     build_service_request,
+    build_tracking_area_update_complete,
     decode_activate_default_eps_bearer_context_request,
     decode_attach_accept,
     decode_auth_request,
+    decode_detach_request_mt,
     decode_security_mode_command,
+    decode_tracking_area_update_accept,
     unwrap_nas_security,
     wrap_nas_security,
 )
@@ -364,6 +369,31 @@ class Ue4gNode:
         )
         self.ul_nas_count += 1
         return sr_bytes
+
+    def handle_tracking_area_update_accept(self, raw: bytes) -> bytes:
+        """Handle Tracking Area Update Accept and return Tracking Area Update Complete."""
+        info = decode_tracking_area_update_accept(raw)
+        logger.info(f"UE {self.imsi}: Received TAU Accept (result={info.get('update_result')})")
+        self.state = "ATTACHED"
+        return build_tracking_area_update_complete()
+
+    def trigger_detach_mo(self, switch_off: int = 0) -> bytes:
+        """Trigger UE-initiated Detach Request (TS 24.301 §8.2.11)."""
+        det_nas = build_detach_request_mo(
+            imsi=self.imsi,
+            ksi=self.ksi if hasattr(self, "ksi") else 1,
+            switch_off=switch_off,
+            detach_type=1,
+        )
+        self.state = "DETACHED"
+        return det_nas
+
+    def handle_detach_request_mt(self, raw: bytes) -> bytes:
+        """Handle Network-initiated Detach Request and return Detach Accept."""
+        info = decode_detach_request_mt(raw)
+        logger.info(f"UE {self.imsi}: Received Network Detach Request (type={info.get('detach_type')})")
+        self.state = "DETACHED"
+        return build_detach_accept()
 
     def stop(self) -> None:
         """Close AirClient connection."""

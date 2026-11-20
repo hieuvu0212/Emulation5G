@@ -33,11 +33,17 @@ from emu5g.epc.diameter import (
 )
 from emu5g.epc.gtpv2 import (
     CAUSE_REQUEST_ACCEPTED,
+    IFACE_S10_MME_GTP_C,
     IFACE_S11_MME_GTP_C,
+    IFACE_S11_SGW_GTP_C,
     IFACE_S1_U_ENB_GTP_U,
     IE_BEARER_CONTEXT,
     IE_F_TEID,
+    MSG_CONTEXT_ACKNOWLEDGE,
+    MSG_CONTEXT_REQUEST,
+    MSG_CONTEXT_RESPONSE,
     MSG_CREATE_SESSION_REQUEST,
+    MSG_DELETE_SESSION_REQUEST,
     MSG_DOWNLINK_DATA_NOTIFICATION,
     MSG_DOWNLINK_DATA_NOTIFICATION_ACK,
     MSG_MODIFY_BEARER_REQUEST,
@@ -69,11 +75,16 @@ from emu5g.epc.nas import (
     MSG_ATTACH_REQUEST,
     MSG_AUTHENTICATION_FAILURE,
     MSG_AUTHENTICATION_RESPONSE,
+    MSG_DETACH_ACCEPT,
+    MSG_DETACH_REQUEST,
     MSG_ESM_INFORMATION_REQUEST,
     MSG_ESM_INFORMATION_RESPONSE,
     MSG_IDENTITY_RESPONSE,
     MSG_SECURITY_MODE_COMPLETE,
     MSG_SECURITY_MODE_REJECT,
+    MSG_TRACKING_AREA_UPDATE_ACCEPT,
+    MSG_TRACKING_AREA_UPDATE_COMPLETE,
+    MSG_TRACKING_AREA_UPDATE_REQUEST,
     PROT_DISC_ESM,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
@@ -82,18 +93,24 @@ from emu5g.epc.nas import (
     build_attach_accept,
     build_auth_reject,
     build_auth_request,
+    build_detach_accept,
+    build_detach_request_mt,
     build_esm_information_request,
     build_identity_request,
     build_security_mode_command,
     build_service_request,
+    build_tracking_area_update_accept,
     decode_attach_complete,
     decode_attach_request,
     decode_auth_failure,
     decode_auth_response,
+    decode_detach_accept,
+    decode_detach_request_mo,
     decode_esm_information_response,
     decode_identity_response,
     decode_security_mode_command,
     decode_service_request,
+    decode_tracking_area_update_request,
     unwrap_nas_security,
     wrap_nas_security,
 )
@@ -676,6 +693,93 @@ class MmeNode:
             logger.info(f"Identity Response received IMSI {ctx['imsi']}")
             return None
 
+        # 6. EMM Tracking Area Update Request (Intra-MME TAU)
+        elif msg_type == MSG_TRACKING_AREA_UPDATE_REQUEST:
+            tau_info = decode_tracking_area_update_request(plain_nas)
+            logger.info(f"MME: Received Tracking Area Update Request from IMSI {ctx.get('imsi')}")
+            ctx["state"] = "ATTACHED"
+            tau_acc = build_tracking_area_update_accept(update_result=0)
+            if ctx.get("security_active"):
+                tau_acc_wire = wrap_nas_security(
+                    plain_nas=tau_acc,
+                    k_nas_int=ctx["k_nas_int"],
+                    k_nas_enc=ctx["k_nas_enc"],
+                    count=ctx["dl_nas_count"],
+                    bearer=0,
+                    direction=1,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=ctx["selected_cipher_alg"],
+                    integ_alg=ctx["selected_integ_alg"],
+                )
+                ctx["dl_nas_count"] += 1
+            else:
+                tau_acc_wire = tau_acc
+            return build_downlink_nas_transport(
+                mme_ue_s1ap_id=mme_ue_s1ap_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                nas_pdu=tau_acc_wire,
+            )
+
+        # 6b. EMM Tracking Area Update Complete
+        elif msg_type == MSG_TRACKING_AREA_UPDATE_COMPLETE:
+            logger.info(f"MME: Tracking Area Update Complete received for IMSI {ctx.get('imsi')}")
+            ctx["state"] = "ATTACHED"
+            return None
+
+        # 7. EMM Detach Request (UE-initiated / MO Detach)
+        elif msg_type == MSG_DETACH_REQUEST:
+            det_info = decode_detach_request_mo(plain_nas)
+            switch_off = det_info.get("switch_off", 0)
+            logger.info(f"MME: Received Detach Request MO (switch_off={switch_off}) for IMSI {ctx.get('imsi')}")
+            ctx["state"] = "DETACHED"
+
+            # Delete Session at SGW
+            if self.sgw_node and ctx.get("sgw_s11_teid"):
+                del_req = build_gtpv2_msg(
+                    msg_type=MSG_DELETE_SESSION_REQUEST,
+                    teid=ctx["sgw_s11_teid"],
+                    seq=self._gtp_seq,
+                )
+                self._gtp_seq += 1
+                self.sgw_node.handle_s11_message(del_req, (self.ip, self.s11_port))
+
+            if switch_off == 1:
+                return None
+            else:
+                det_acc = build_detach_accept()
+                if ctx.get("security_active"):
+                    det_acc = wrap_nas_security(
+                        plain_nas=det_acc,
+                        k_nas_int=ctx["k_nas_int"],
+                        k_nas_enc=ctx["k_nas_enc"],
+                        count=ctx["dl_nas_count"],
+                        bearer=0,
+                        direction=1,
+                        sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                        cipher_alg=ctx["selected_cipher_alg"],
+                        integ_alg=ctx["selected_integ_alg"],
+                    )
+                    ctx["dl_nas_count"] += 1
+                return build_downlink_nas_transport(
+                    mme_ue_s1ap_id=mme_ue_s1ap_id,
+                    enb_ue_s1ap_id=enb_ue_s1ap_id,
+                    nas_pdu=det_acc,
+                )
+
+        # 7b. EMM Detach Accept (UE response to Network-initiated Detach)
+        elif msg_type == MSG_DETACH_ACCEPT:
+            logger.info(f"MME: Received Detach Accept from UE {ctx.get('imsi')}")
+            ctx["state"] = "DETACHED"
+            if self.sgw_node and ctx.get("sgw_s11_teid"):
+                del_req = build_gtpv2_msg(
+                    msg_type=MSG_DELETE_SESSION_REQUEST,
+                    teid=ctx["sgw_s11_teid"],
+                    seq=self._gtp_seq,
+                )
+                self._gtp_seq += 1
+                self.sgw_node.handle_s11_message(del_req, (self.ip, self.s11_port))
+            return None
+
         return None
 
     def process_initial_context_setup_response(
@@ -835,6 +939,142 @@ class MmeNode:
             tac=self.tac,
         )
         return ddn_ack, s1ap_paging
+
+    def process_inter_mme_tau(
+        self,
+        old_mme: "MmeNode",
+        enb_ue_s1ap_id: int,
+        tau_req_nas: bytes,
+    ) -> Tuple[int, bytes, bytes, bytes, bytes]:
+        """Perform Inter-MME Tracking Area Update per TS 23.401 §5.3.3.1.
+
+        Steps:
+        1. New MME allocates context and sends GTPv2-C S10 Context Request to Old MME.
+        2. Old MME replies with S10 Context Response carrying IMSI, K_ASME, SGW S11 TEID.
+        3. New MME sends S10 Context Acknowledge to Old MME.
+        4. New MME sends S11 Modify Bearer Request to SGW to update MME F-TEID.
+        5. New MME returns (new_mme_ue_id, s10_ctx_req, s10_ctx_resp, s10_ctx_ack, s1ap_tau_acc).
+        """
+        tau_info = decode_tracking_area_update_request(tau_req_nas)
+        imsi = tau_info.get("imsi") or "001010000000001"
+
+        new_mme_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
+        ctx = self.ue_contexts[new_mme_ue_id]
+        ctx["imsi"] = imsi
+
+        # 1. S10 Context Request (New MME -> Old MME)
+        old_mme_teid = 0
+        old_ctx = None
+        for uid, c in old_mme.ue_contexts.items():
+            if c.get("imsi") == imsi:
+                old_mme_teid = uid
+                old_ctx = c
+                break
+
+        ctx_req = build_gtpv2_msg(
+            msg_type=MSG_CONTEXT_REQUEST,
+            teid=old_mme_teid,
+            seq=self._gtp_seq,
+            ies=[
+                make_imsi_ie(imsi),
+                make_f_teid_ie(IFACE_S10_MME_GTP_C, new_mme_ue_id, self.ip),
+            ],
+        )
+        self._gtp_seq += 1
+
+        # 2. S10 Context Response (Old MME -> New MME)
+        sgw_s11_teid = old_ctx.get("sgw_s11_teid", 1001) if old_ctx else 1001
+        kasme = old_ctx.get("kasme", b"\xcc" * 32) if old_ctx else b"\xcc" * 32
+        ctx["kasme"] = kasme
+        ctx["sgw_s11_teid"] = sgw_s11_teid
+        ctx["k_nas_enc"] = derive_k_nas_enc_eps(kasme, ctx["selected_cipher_alg"])
+        ctx["k_nas_int"] = derive_k_nas_int_eps(kasme, ctx["selected_integ_alg"])
+        ctx["security_active"] = True
+
+        ctx_resp = build_gtpv2_msg(
+            msg_type=MSG_CONTEXT_RESPONSE,
+            teid=new_mme_ue_id,
+            seq=self._gtp_seq,
+            ies=[
+                make_cause_ie(CAUSE_REQUEST_ACCEPTED),
+                make_imsi_ie(imsi),
+                make_f_teid_ie(IFACE_S10_MME_GTP_C, old_mme_teid, old_mme.ip),
+                make_f_teid_ie(IFACE_S11_SGW_GTP_C, sgw_s11_teid, "127.0.0.22"),
+            ],
+        )
+
+        # 3. S10 Context Acknowledge (New MME -> Old MME)
+        ctx_ack = build_gtpv2_msg(
+            msg_type=MSG_CONTEXT_ACKNOWLEDGE,
+            teid=old_mme_teid,
+            seq=self._gtp_seq,
+            ies=[make_cause_ie(CAUSE_REQUEST_ACCEPTED)],
+        )
+
+        # 4. S11 Modify Bearer Request (New MME -> SGW)
+        if self.sgw_node:
+            mb_req = build_gtpv2_msg(
+                msg_type=MSG_MODIFY_BEARER_REQUEST,
+                teid=sgw_s11_teid,
+                seq=self._gtp_seq,
+                ies=[make_f_teid_ie(IFACE_S11_MME_GTP_C, new_mme_ue_id, self.ip)],
+            )
+            self.sgw_node.handle_s11_message(mb_req, (self.ip, self.s11_port))
+
+        ctx["state"] = "ATTACHED"
+
+        # 5. S1AP DownlinkNASTransport carrying Tracking Area Update Accept
+        tau_acc = build_tracking_area_update_accept(update_result=0)
+        tau_acc_wire = wrap_nas_security(
+            plain_nas=tau_acc,
+            k_nas_int=ctx["k_nas_int"],
+            k_nas_enc=ctx["k_nas_enc"],
+            count=ctx["dl_nas_count"],
+            bearer=0,
+            direction=1,
+            sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+            cipher_alg=ctx["selected_cipher_alg"],
+            integ_alg=ctx["selected_integ_alg"],
+        )
+        ctx["dl_nas_count"] += 1
+
+        s1ap_tau_acc = build_downlink_nas_transport(
+            mme_ue_s1ap_id=new_mme_ue_id,
+            enb_ue_s1ap_id=enb_ue_s1ap_id,
+            nas_pdu=tau_acc_wire,
+        )
+        return new_mme_ue_id, ctx_req, ctx_resp, ctx_ack, s1ap_tau_acc
+
+    def trigger_network_initiated_detach(
+        self,
+        mme_ue_s1ap_id: int,
+        detach_type: int = 1,
+    ) -> bytes:
+        """Trigger Network-initiated Detach towards UE (TS 23.401 §5.3.8.3)."""
+        ctx = self.ue_contexts[mme_ue_s1ap_id]
+        enb_ue_id = ctx.get("enb_ue_s1ap_id", 1)
+        det_mt = build_detach_request_mt(detach_type=detach_type)
+        if ctx.get("security_active"):
+            det_mt_wire = wrap_nas_security(
+                plain_nas=det_mt,
+                k_nas_int=ctx["k_nas_int"],
+                k_nas_enc=ctx["k_nas_enc"],
+                count=ctx["dl_nas_count"],
+                bearer=0,
+                direction=1,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=ctx["selected_cipher_alg"],
+                integ_alg=ctx["selected_integ_alg"],
+            )
+            ctx["dl_nas_count"] += 1
+        else:
+            det_mt_wire = det_mt
+        ctx["state"] = "DETACH_REQUEST_SENT"
+        return build_downlink_nas_transport(
+            mme_ue_s1ap_id=mme_ue_s1ap_id,
+            enb_ue_s1ap_id=enb_ue_id,
+            nas_pdu=det_mt_wire,
+        )
 
     def trigger_identity_request(self, mme_ue_s1ap_id: int) -> bytes:
         """Trigger Identity Request towards UE."""
