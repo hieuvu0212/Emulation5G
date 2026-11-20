@@ -26,6 +26,7 @@ APP_S6A = 16777251  # 3GPP S6a/S6d Application-Id
 
 # Commands
 CMD_AUTHENTICATION_INFORMATION = 318
+CMD_UPDATE_LOCATION = 316
 
 # Result Codes (RFC 6733 §7.1)
 DIAMETER_SUCCESS = 2001
@@ -302,6 +303,113 @@ def decode_s6a_aia(raw: bytes) -> Dict[str, Any]:
         "autn": autn,
         "xres": xres,
         "kasme": kasme,
+        "hop_by_hop_id": msg["hop_by_hop_id"],
+        "end_to_end_id": msg["end_to_end_id"],
+    }
+
+
+def build_s6a_ulr(
+    imsi: str,
+    plmn_id: bytes = b"\x00\xf1\x10",
+    hbid: int = 1,
+    eeid: int = 1,
+    origin_host: str = "mme.epc.mnc001.mcc001.3gppnetwork.org",
+    origin_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    dest_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+) -> bytes:
+    """Build S6a Update-Location-Request (ULR) per TS 29.272 §5.2.1.1."""
+    session_id = f"{origin_host};98765432;{eeid}".encode("utf-8")
+    avps = [
+        make_avp(AVP_SESSION_ID, session_id, mandatory=True),
+        make_avp(AVP_AUTH_SESSION_STATE, struct.pack(">I", 1), mandatory=True),
+        make_avp(AVP_ORIGIN_HOST, origin_host.encode("utf-8"), mandatory=True),
+        make_avp(AVP_ORIGIN_REALM, origin_realm.encode("utf-8"), mandatory=True),
+        make_avp(AVP_DESTINATION_REALM, dest_realm.encode("utf-8"), mandatory=True),
+        make_avp(AVP_USER_NAME, imsi.encode("utf-8"), mandatory=True),
+        make_avp(AVP_VISITED_PLMN_ID, plmn_id, vendor_id=VENDOR_3GPP, mandatory=True),
+        make_avp(1032, struct.pack(">I", 1004), vendor_id=VENDOR_3GPP, mandatory=True),  # RAT-Type: EUTRAN
+        make_avp(1405, struct.pack(">I", 1), vendor_id=VENDOR_3GPP, mandatory=True),     # ULR-Flags
+    ]
+    return build_diameter_msg(
+        cmd_code=CMD_UPDATE_LOCATION,
+        app_id=APP_S6A,
+        avps=avps,
+        is_request=True,
+        hbid=hbid,
+        eeid=eeid,
+    )
+
+
+def decode_s6a_ulr(raw: bytes) -> Dict[str, Any]:
+    """Decode S6a ULR message."""
+    msg = decode_diameter_msg(raw)
+    imsi = None
+    plmn_id = None
+    session_id = None
+
+    for a in msg["avps"]:
+        code = a["code"]
+        data = a["data"]
+        if code == AVP_USER_NAME:
+            imsi = data.decode("utf-8")
+        elif code == AVP_VISITED_PLMN_ID and a["vendor_id"] == VENDOR_3GPP:
+            plmn_id = data
+        elif code == AVP_SESSION_ID:
+            session_id = data.decode("utf-8", errors="ignore")
+
+    return {
+        "imsi": imsi,
+        "plmn_id": plmn_id,
+        "session_id": session_id,
+        "hop_by_hop_id": msg["hop_by_hop_id"],
+        "end_to_end_id": msg["end_to_end_id"],
+    }
+
+
+def build_s6a_ula(
+    result_code: int = DIAMETER_SUCCESS,
+    hbid: int = 1,
+    eeid: int = 1,
+    origin_host: str = "hss.epc.mnc001.mcc001.3gppnetwork.org",
+    origin_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    session_id: Optional[str] = None,
+) -> bytes:
+    """Build S6a Update-Location-Answer (ULA) per TS 29.272 §5.2.1.2."""
+    sess = (session_id or f"{origin_host};98765432;{eeid}").encode("utf-8")
+    avps = [
+        make_avp(AVP_SESSION_ID, sess, mandatory=True),
+        make_avp(AVP_AUTH_SESSION_STATE, struct.pack(">I", 1), mandatory=True),
+        make_avp(AVP_ORIGIN_HOST, origin_host.encode("utf-8"), mandatory=True),
+        make_avp(AVP_ORIGIN_REALM, origin_realm.encode("utf-8"), mandatory=True),
+        make_avp(AVP_RESULT_CODE, struct.pack(">I", result_code), mandatory=True),
+    ]
+    return build_diameter_msg(
+        cmd_code=CMD_UPDATE_LOCATION,
+        app_id=APP_S6A,
+        avps=avps,
+        is_request=False,
+        hbid=hbid,
+        eeid=eeid,
+    )
+
+
+def decode_s6a_ula(raw: bytes) -> Dict[str, Any]:
+    """Decode S6a ULA message."""
+    msg = decode_diameter_msg(raw)
+    result_code = None
+    session_id = None
+
+    for a in msg["avps"]:
+        code = a["code"]
+        data = a["data"]
+        if code == AVP_RESULT_CODE:
+            result_code = struct.unpack(">I", data)[0]
+        elif code == AVP_SESSION_ID:
+            session_id = data.decode("utf-8", errors="ignore")
+
+    return {
+        "result_code": result_code,
+        "session_id": session_id,
         "hop_by_hop_id": msg["hop_by_hop_id"],
         "end_to_end_id": msg["end_to_end_id"],
     }

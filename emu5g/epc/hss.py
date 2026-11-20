@@ -19,10 +19,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from emu5g.crypto.kdf import derive_k_asme
 from emu5g.crypto.milenage import milenage_generate_vector
 from emu5g.epc.diameter import (
+    CMD_AUTHENTICATION_INFORMATION,
+    CMD_UPDATE_LOCATION,
     DIAMETER_ERROR_USER_UNKNOWN,
     DIAMETER_SUCCESS,
     build_s6a_aia,
+    build_s6a_ula,
+    decode_diameter_msg,
     decode_s6a_air,
+    decode_s6a_ulr,
 )
 
 logger = logging.getLogger(__name__)
@@ -127,6 +132,33 @@ class HssNode:
 
     def handle_diameter_message(self, raw: bytes) -> bytes:
         """Handle incoming Diameter S6a message and return response bytes."""
+        msg = decode_diameter_msg(raw)
+        cmd_code = msg.get("command_code")
+
+        if cmd_code == CMD_UPDATE_LOCATION:
+            ulr_info = decode_s6a_ulr(raw)
+            imsi = ulr_info.get("imsi")
+            hbid = ulr_info.get("hop_by_hop_id", 1)
+            eeid = ulr_info.get("end_to_end_id", 1)
+            sess = ulr_info.get("session_id")
+
+            if not imsi or imsi not in self.subscribers:
+                logger.warning(f"HSS: ULR for unknown subscriber {imsi}")
+                return build_s6a_ula(
+                    result_code=DIAMETER_ERROR_USER_UNKNOWN,
+                    hbid=hbid,
+                    eeid=eeid,
+                    session_id=sess,
+                )
+
+            logger.info(f"HSS: Update Location successful for IMSI {imsi}")
+            return build_s6a_ula(
+                result_code=DIAMETER_SUCCESS,
+                hbid=hbid,
+                eeid=eeid,
+                session_id=sess,
+            )
+
         air_info = decode_s6a_air(raw)
         imsi = air_info.get("imsi")
         plmn_id = air_info.get("plmn_id") or b"\x00\xf1\x10"

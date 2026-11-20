@@ -14,14 +14,42 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import struct
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from emu5g.crypto.kdf import derive_k_asme, derive_k_nas_enc_eps, derive_k_nas_int_eps
+from emu5g.crypto.kdf import (
+    derive_k_asme,
+    derive_k_enb,
+    derive_k_nas_enc_eps,
+    derive_k_nas_int_eps,
+)
 from emu5g.epc.diameter import (
     DIAMETER_SUCCESS,
     build_s6a_air,
+    build_s6a_ulr,
     decode_s6a_aia,
+    decode_s6a_ula,
+)
+from emu5g.epc.gtpv2 import (
+    IFACE_S11_MME_GTP_C,
+    IFACE_S1_U_ENB_GTP_U,
+    IE_BEARER_CONTEXT,
+    IE_F_TEID,
+    MSG_CREATE_SESSION_REQUEST,
+    MSG_MODIFY_BEARER_REQUEST,
+    build_gtpv2_msg,
+    decode_f_teid_ie,
+    decode_paa_ie,
+    make_apn_ie,
+    make_bearer_context_ie,
+    make_bearer_qos_ie,
+    make_ebi_ie,
+    make_f_teid_ie,
+    make_imsi_ie,
+    make_rat_type_ie,
+    make_serving_network_ie,
+    parse_gtpv2_msg,
 )
 from emu5g.epc.hss import HssNode
 from emu5g.epc.nas import (
@@ -29,20 +57,32 @@ from emu5g.epc.nas import (
     CAUSE_MAC_FAILURE,
     CAUSE_SECURITY_MODE_REJECTED,
     CAUSE_SYNCH_FAILURE,
+    MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_REQUEST,
+    MSG_ATTACH_ACCEPT,
+    MSG_ATTACH_COMPLETE,
     MSG_ATTACH_REQUEST,
     MSG_AUTHENTICATION_FAILURE,
     MSG_AUTHENTICATION_RESPONSE,
+    MSG_ESM_INFORMATION_REQUEST,
+    MSG_ESM_INFORMATION_RESPONSE,
     MSG_IDENTITY_RESPONSE,
     MSG_SECURITY_MODE_COMPLETE,
     MSG_SECURITY_MODE_REJECT,
+    PROT_DISC_ESM,
+    SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
+    build_activate_default_eps_bearer_context_request,
+    build_attach_accept,
     build_auth_reject,
     build_auth_request,
+    build_esm_information_request,
     build_identity_request,
     build_security_mode_command,
+    decode_attach_complete,
     decode_attach_request,
     decode_auth_failure,
     decode_auth_response,
+    decode_esm_information_response,
     decode_identity_response,
     decode_security_mode_command,
     unwrap_nas_security,
@@ -50,9 +90,11 @@ from emu5g.epc.nas import (
 )
 from emu5g.epc.s1ap import (
     PROC_DOWNLINK_NAS_TRANSPORT,
+    PROC_INITIAL_CONTEXT_SETUP,
     PROC_INITIAL_UE_MESSAGE,
     PROC_UPLINK_NAS_TRANSPORT,
     build_downlink_nas_transport,
+    build_initial_context_setup_request,
     decode_s1ap_pdu,
 )
 
@@ -84,6 +126,10 @@ class MmeNode:
         hss_node: Optional[HssNode] = None,
         hss_ip: Optional[str] = None,
         hss_s6a_port: int = 3868,
+        sgw_node: Optional[Any] = None,
+        sgw_ip: str = "127.0.0.22",
+        sgw_s11_port: int = 2123,
+        enable_full_attach: bool = False,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -97,6 +143,10 @@ class MmeNode:
         self.hss_node = hss_node
         self.hss_ip = hss_ip
         self.hss_s6a_port = hss_s6a_port
+        self.sgw_node = sgw_node
+        self.sgw_ip = sgw_ip
+        self.sgw_s11_port = sgw_s11_port
+        self.enable_full_attach = enable_full_attach or (sgw_node is not None)
         self.trace_callback = trace_callback
         self.local_clock = local_clock
 
@@ -321,7 +371,13 @@ class MmeNode:
                 return None
             ctx["ul_nas_count"] += 1
 
-        msg_type = plain_nas[1] if len(plain_nas) > 1 else plain_nas[0]
+        pd = plain_nas[0] & 0x0F
+        if pd == PROT_DISC_ESM and len(plain_nas) >= 3:
+            msg_type = plain_nas[2]
+        elif len(plain_nas) > 1:
+            msg_type = plain_nas[1]
+        else:
+            msg_type = plain_nas[0]
 
         # 1. EMM Authentication Response
         if msg_type == MSG_AUTHENTICATION_RESPONSE:
@@ -373,11 +429,181 @@ class MmeNode:
             logger.warning(f"UE reported Auth Failure: cause={cause}")
             return None
 
-        # 3. EMM Security Mode Complete
+        # 3. EMM Security Mode Complete -> Send ESM Information Request if full attach enabled
         elif msg_type == MSG_SECURITY_MODE_COMPLETE:
             logger.info(f"Security Mode Complete received for IMSI {ctx['imsi']}")
             ctx["security_active"] = True
             ctx["state"] = "SECURITY_ACTIVE"
+            if not self.enable_full_attach:
+                return None
+
+            esm_req_plain = build_esm_information_request(ebi=5, pti=1)
+            esm_req_wire = wrap_nas_security(
+                plain_nas=esm_req_plain,
+                k_nas_int=ctx["k_nas_int"],
+                k_nas_enc=ctx["k_nas_enc"],
+                count=ctx["dl_nas_count"],
+                bearer=0,
+                direction=1,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=ctx["selected_cipher_alg"],
+                integ_alg=ctx["selected_integ_alg"],
+            )
+            ctx["dl_nas_count"] += 1
+            ctx["state"] = "ESM_INFO_REQUESTED"
+            return build_downlink_nas_transport(
+                mme_ue_s1ap_id=mme_ue_s1ap_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                nas_pdu=esm_req_wire,
+            )
+
+        # 3b. ESM Information Response -> Send S6a ULR, GTPv2 CreateSession, and S1AP InitialContextSetupRequest
+        elif msg_type == MSG_ESM_INFORMATION_RESPONSE:
+            esm_info = decode_esm_information_response(plain_nas)
+            apn = esm_info.get("apn") or "internet"
+            ctx["apn"] = apn
+            logger.info(f"ESM Information Response: APN={apn} for IMSI {ctx['imsi']}")
+
+            # Step A: Update Location to HSS (TS 23.401: ESM Information BEFORE ULR/ULA)
+            ulr_bytes = build_s6a_ulr(imsi=ctx["imsi"], plmn_id=ctx.get("plmn_bytes", b"\x00\xf1\x10"))
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "diameter",
+                    "src": f"mme{self.mme_id}",
+                    "dst": "hss",
+                    "raw_hex": ulr_bytes.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "Update-Location-Request",
+                })
+            if self.hss_node:
+                ula_bytes = self.hss_node.handle_diameter_message(ulr_bytes)
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "diameter",
+                        "src": "hss",
+                        "dst": f"mme{self.mme_id}",
+                        "raw_hex": ula_bytes.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "Update-Location-Answer",
+                    })
+
+            # Step B: Create Session Request to SGW (GTPv2-C S11)
+            b_ctx_req = make_bearer_context_ie(make_ebi_ie(5) + make_bearer_qos_ie(9))
+            mme_s11_teid = mme_ue_s1ap_id
+            cs_req = build_gtpv2_msg(
+                msg_type=MSG_CREATE_SESSION_REQUEST,
+                teid=0,
+                seq=1,
+                ies=[
+                    make_imsi_ie(ctx["imsi"]),
+                    make_serving_network_ie("001", "01"),
+                    make_rat_type_ie(6),
+                    make_f_teid_ie(IFACE_S11_MME_GTP_C, mme_s11_teid, self.ip),
+                    make_apn_ie(apn),
+                    b_ctx_req,
+                ],
+            )
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "gtpv2",
+                    "src": f"mme{self.mme_id}",
+                    "dst": "sgw",
+                    "raw_hex": cs_req.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "CreateSessionRequest",
+                })
+
+            sgw_s1u_teid = 1001
+            sgw_s11_teid = 2001
+            ue_ip = "10.45.0.2"
+
+            if self.sgw_node:
+                cs_resp = self.sgw_node.handle_s11_message(cs_req, (self.ip, self.s11_port))
+                if cs_resp:
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "gtpv2",
+                            "src": "sgw",
+                            "dst": f"mme{self.mme_id}",
+                            "raw_hex": cs_resp.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "CreateSessionResponse",
+                        })
+                    resp_info = parse_gtpv2_msg(cs_resp)
+                    for ie in resp_info["ies"]:
+                        if ie["type"] == IE_F_TEID:
+                            f_info = decode_f_teid_ie(ie["val"])
+                            sgw_s11_teid = f_info.get("teid", sgw_s11_teid)
+                        elif ie["type"] == IE_BEARER_CONTEXT:
+                            b_val = ie["val"]
+                            idx = 0
+                            while idx + 4 <= len(b_val):
+                                t = b_val[idx]
+                                l = struct.unpack(">H", b_val[idx + 1 : idx + 3])[0]
+                                v = b_val[idx + 4 : idx + 4 + l]
+                                if t == IE_F_TEID:
+                                    f_info = decode_f_teid_ie(v)
+                                    sgw_s1u_teid = f_info.get("teid", sgw_s1u_teid)
+                                idx += 4 + l
+
+            ctx["sgw_s11_teid"] = sgw_s11_teid
+            ctx["sgw_s1u_teid"] = sgw_s1u_teid
+            ctx["ue_ip"] = ue_ip
+
+            # Step C: Derive K_eNB and Build Attach Accept + Activate Default Bearer Request
+            k_enb = derive_k_enb(ctx["kasme"], nas_count=ctx["ul_nas_count"])
+            ctx["k_enb"] = k_enb
+
+            esm_act_req = build_activate_default_eps_bearer_context_request(
+                ebi=5,
+                pti=1,
+                qci=9,
+                apn=apn,
+                ipv4_addr=ue_ip,
+            )
+            attach_acc_plain = build_attach_accept(
+                mcc="001",
+                mnc="01",
+                tac=1,
+                attach_result=1,
+                esm_pdu=esm_act_req,
+            )
+            attach_acc_wire = wrap_nas_security(
+                plain_nas=attach_acc_plain,
+                k_nas_int=ctx["k_nas_int"],
+                k_nas_enc=ctx["k_nas_enc"],
+                count=ctx["dl_nas_count"],
+                bearer=0,
+                direction=1,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=ctx["selected_cipher_alg"],
+                integ_alg=ctx["selected_integ_alg"],
+            )
+            ctx["dl_nas_count"] += 1
+            ctx["state"] = "INITIAL_CONTEXT_SETUP_SENT"
+
+            # Step D: Send S1AP InitialContextSetupRequest
+            init_ctxt_req = build_initial_context_setup_request(
+                mme_ue_s1ap_id=mme_ue_s1ap_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                erab_id=5,
+                qci=9,
+                sgw_ip=self.sgw_ip,
+                sgw_teid=sgw_s1u_teid,
+                nas_pdu=attach_acc_wire,
+                k_enb=k_enb,
+            )
+            return init_ctxt_req
+
+        # 3c. EMM Attach Complete
+        elif msg_type == MSG_ATTACH_COMPLETE:
+            logger.info(f"Attach Complete received for IMSI {ctx['imsi']}")
+            ctx["state"] = "ATTACHED"
+            ctx["bearer_active"] = True
             return None
 
         # 4. EMM Security Mode Reject
@@ -396,6 +622,54 @@ class MmeNode:
             return None
 
         return None
+
+    def process_initial_context_setup_response(
+        self,
+        mme_ue_s1ap_id: int,
+        enb_ue_s1ap_id: int,
+        enb_ip: str,
+        enb_teid: int,
+    ) -> None:
+        """Handle S1AP InitialContextSetupResponse from eNodeB and trigger Modify Bearer."""
+        if mme_ue_s1ap_id not in self.ue_contexts:
+            return
+        ctx = self.ue_contexts[mme_ue_s1ap_id]
+        ctx["enb_s1u_ip"] = enb_ip
+        ctx["enb_s1u_teid"] = enb_teid
+        ctx["state"] = "INITIAL_CONTEXT_SETUP_ACK"
+
+        # Trigger Modify Bearer Request to SGW
+        if self.sgw_node and ctx.get("sgw_s11_teid"):
+            mb_b_ctx = make_bearer_context_ie(
+                make_ebi_ie(5) + make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, enb_teid, enb_ip)
+            )
+            mb_req = build_gtpv2_msg(
+                msg_type=MSG_MODIFY_BEARER_REQUEST,
+                teid=ctx["sgw_s11_teid"],
+                seq=2,
+                ies=[mb_b_ctx],
+            )
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "gtpv2",
+                    "src": f"mme{self.mme_id}",
+                    "dst": "sgw",
+                    "raw_hex": mb_req.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "ModifyBearerRequest",
+                })
+            mb_resp = self.sgw_node.handle_s11_message(mb_req, (self.ip, self.s11_port))
+            if mb_resp and self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "gtpv2",
+                    "src": "sgw",
+                    "dst": f"mme{self.mme_id}",
+                    "raw_hex": mb_resp.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "ModifyBearerResponse",
+                })
 
     def trigger_identity_request(self, mme_ue_s1ap_id: int) -> bytes:
         """Trigger Identity Request towards UE."""
@@ -518,6 +792,7 @@ class MmeNode:
                     nas_pdu = pdu_info.get("nas_pdu", b"")
                     resp = self.process_uplink_nas_transport(mme_ue_id, enb_ue_id, nas_pdu)
                     if resp:
+                        resp_name = "InitialContextSetupRequest" if "InitialContext" in decode_s1ap_pdu(resp).get("message_name", "") else "DownlinkNASTransport"
                         if self.trace_callback:
                             ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
                             self.trace_callback({
@@ -526,10 +801,14 @@ class MmeNode:
                                 "dst": f"enb{enb_ue_id}",
                                 "raw_hex": resp.hex(),
                                 "ts_sim_ms": ts,
-                                "name": "DownlinkNASTransport",
+                                "name": resp_name,
                             })
                         writer.write(resp)
                         await writer.drain()
+                elif proc_code == PROC_INITIAL_CONTEXT_SETUP:
+                    enb_ip = pdu_info.get("enb_ip", "127.0.0.20")
+                    enb_teid = pdu_info.get("enb_teid", 2001)
+                    self.process_initial_context_setup_response(mme_ue_id, enb_ue_id, enb_ip, enb_teid)
         except Exception as e:
             logger.debug(f"MME S1AP conn error: {e}")
         finally:

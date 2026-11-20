@@ -25,6 +25,7 @@ S1AP_PPID = 18
 PROC_INITIAL_UE_MESSAGE = 12
 PROC_DOWNLINK_NAS_TRANSPORT = 11
 PROC_UPLINK_NAS_TRANSPORT = 13
+PROC_INITIAL_CONTEXT_SETUP = 9
 
 ID_MME_UE_S1AP_ID = 0
 ID_ENB_UE_S1AP_ID = 8
@@ -32,6 +33,11 @@ ID_NAS_PDU = 26
 ID_TAI = 67
 ID_EUTRAN_CGI = 100
 ID_RRC_ESTABLISHMENT_CAUSE = 134
+ID_UE_AGGREGATE_MAX_BITRATE = 66
+ID_E_RAB_TO_BE_SETUP_LIST_CTXT_SU_REQ = 24
+ID_E_RAB_SETUP_LIST_CTXT_SU_RES = 51
+ID_UE_SECURITY_CAPABILITIES = 107
+ID_SECURITY_KEY = 73
 
 
 def plmn_to_bytes(mcc: str, mnc: str) -> bytes:
@@ -271,6 +277,154 @@ def build_uplink_nas_transport(
         return PDU.to_aper()
 
 
+def build_initial_context_setup_request(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    erab_id: int = 5,
+    qci: int = 9,
+    sgw_ip: str = "127.0.0.22",
+    sgw_teid: int = 1001,
+    nas_pdu: Optional[bytes] = None,
+    k_enb: Optional[bytes] = None,
+    dl_ambr: int = 100000000,
+    ul_ambr: int = 50000000,
+) -> bytes:
+    """Encode S1AP InitialContextSetupRequest (TS 36.413 §9.1.4.1)."""
+    sgw_ip_int = int.from_bytes(bytes([int(x) for x in sgw_ip.split(".")]), "big")
+    k_enb_int = int.from_bytes(k_enb or (b"\xaa" * 32), "big")
+    teid_bytes = sgw_teid.to_bytes(4, "big")
+
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_INITIAL_CONTEXT_SETUP,
+                "criticality": "reject",
+                "value": (
+                    "InitialContextSetupRequest",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "reject", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "reject", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                            {
+                                "id": ID_UE_AGGREGATE_MAX_BITRATE,
+                                "criticality": "reject",
+                                "value": (
+                                    "UEAggregateMaximumBitrate",
+                                    {
+                                        "uEaggregateMaximumBitRateDL": dl_ambr,
+                                        "uEaggregateMaximumBitRateUL": ul_ambr,
+                                    },
+                                ),
+                            },
+                            {
+                                "id": ID_E_RAB_TO_BE_SETUP_LIST_CTXT_SU_REQ,
+                                "criticality": "reject",
+                                "value": (
+                                    "E-RABToBeSetupListCtxtSUReq",
+                                    [
+                                        {
+                                            "id": 52,
+                                            "criticality": "reject",
+                                            "value": (
+                                                "E-RABToBeSetupItemCtxtSUReq",
+                                                {
+                                                    "e-RAB-ID": erab_id,
+                                                    "e-RABlevelQoSParameters": {
+                                                        "qCI": qci,
+                                                        "allocationRetentionPriority": {
+                                                            "priorityLevel": 1,
+                                                            "pre-emptionCapability": "shall-not-trigger-pre-emption",
+                                                            "pre-emptionVulnerability": "not-pre-emptable",
+                                                        },
+                                                    },
+                                                    "transportLayerAddress": (sgw_ip_int, 32),
+                                                    "gTP-TEID": teid_bytes,
+                                                    "nAS-PDU": nas_pdu or b"",
+                                                },
+                                            ),
+                                        }
+                                    ],
+                                ),
+                            },
+                            {
+                                "id": ID_UE_SECURITY_CAPABILITIES,
+                                "criticality": "reject",
+                                "value": (
+                                    "UESecurityCapabilities",
+                                    {
+                                        "encryptionAlgorithms": (0b1100000000000000, 16),
+                                        "integrityProtectionAlgorithms": (0b1100000000000000, 16),
+                                    },
+                                ),
+                            },
+                            {
+                                "id": ID_SECURITY_KEY,
+                                "criticality": "reject",
+                                "value": ("SecurityKey", (k_enb_int, 256)),
+                            },
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_initial_context_setup_response(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    erab_id: int = 5,
+    enb_ip: str = "127.0.0.20",
+    enb_teid: int = 2001,
+) -> bytes:
+    """Encode S1AP InitialContextSetupResponse (TS 36.413 §9.1.4.2)."""
+    enb_ip_int = int.from_bytes(bytes([int(x) for x in enb_ip.split(".")]), "big")
+    teid_bytes = enb_teid.to_bytes(4, "big")
+
+    with _ASN1_LOCK:
+        val = (
+            "successfulOutcome",
+            {
+                "procedureCode": PROC_INITIAL_CONTEXT_SETUP,
+                "criticality": "reject",
+                "value": (
+                    "InitialContextSetupResponse",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "ignore", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "ignore", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                            {
+                                "id": ID_E_RAB_SETUP_LIST_CTXT_SU_RES,
+                                "criticality": "ignore",
+                                "value": (
+                                    "E-RABSetupListCtxtSURes",
+                                    [
+                                        {
+                                            "id": 50,
+                                            "criticality": "ignore",
+                                            "value": (
+                                                "E-RABSetupItemCtxtSURes",
+                                                {
+                                                    "e-RAB-ID": erab_id,
+                                                    "transportLayerAddress": (enb_ip_int, 32),
+                                                    "gTP-TEID": teid_bytes,
+                                                },
+                                            ),
+                                        }
+                                    ],
+                                ),
+                            },
+                        ]
+                    },
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
 def decode_s1ap_pdu(raw: bytes) -> Dict[str, Any]:
     """Decode S1AP PDU from APER bytes into a structured dict."""
     with _ASN1_LOCK:
@@ -309,5 +463,29 @@ def decode_s1ap_pdu(raw: bytes) -> Dict[str, Any]:
         cgi_info = extracted_ies[ID_EUTRAN_CGI]
         cell_id_val, _ = cgi_info.get("cell-ID", (0, 28))
         result["cell_id"] = cell_id_val
+
+    if ID_SECURITY_KEY in extracted_ies:
+        sk_val, _ = extracted_ies[ID_SECURITY_KEY]
+        result["k_enb"] = sk_val.to_bytes(32, "big")
+
+    if ID_E_RAB_TO_BE_SETUP_LIST_CTXT_SU_REQ in extracted_ies:
+        erab_list = extracted_ies[ID_E_RAB_TO_BE_SETUP_LIST_CTXT_SU_REQ]
+        if isinstance(erab_list, list) and erab_list:
+            item = erab_list[0].get("value", (None, {}))[1]
+            result["erab_id"] = item.get("e-RAB-ID")
+            tla_val, _ = item.get("transportLayerAddress", (0, 32))
+            result["sgw_ip"] = ".".join(str((tla_val >> (8 * (3 - i))) & 0xFF) for i in range(4))
+            result["sgw_teid"] = int.from_bytes(item.get("gTP-TEID", b"\x00\x00\x00\x00"), "big")
+            if item.get("nAS-PDU"):
+                result["nas_pdu"] = bytes(item.get("nAS-PDU"))
+
+    if ID_E_RAB_SETUP_LIST_CTXT_SU_RES in extracted_ies:
+        erab_res_list = extracted_ies[ID_E_RAB_SETUP_LIST_CTXT_SU_RES]
+        if isinstance(erab_res_list, list) and erab_res_list:
+            item = erab_res_list[0].get("value", (None, {}))[1]
+            result["erab_id"] = item.get("e-RAB-ID")
+            tla_val, _ = item.get("transportLayerAddress", (0, 32))
+            result["enb_ip"] = ".".join(str((tla_val >> (8 * (3 - i))) & 0xFF) for i in range(4))
+            result["enb_teid"] = int.from_bytes(item.get("gTP-TEID", b"\x00\x00\x00\x00"), "big")
 
     return result

@@ -28,6 +28,8 @@ from emu5g.epc.rrc import (
     decode_rrc_connection_setup_complete,
 )
 from emu5g.epc.s1ap import (
+    PROC_INITIAL_CONTEXT_SETUP,
+    build_initial_context_setup_response,
     build_initial_ue_message,
     build_uplink_nas_transport,
     decode_s1ap_pdu,
@@ -366,6 +368,26 @@ class EnbNode:
                     self._ue_to_mme_id[ue_id] = mme_ue_id
 
                 nas_pdu = pdu_info.get("nas_pdu")
+                proc_code = pdu_info.get("procedure_code")
+
+                if proc_code == PROC_INITIAL_CONTEXT_SETUP and mme_ue_id is not None:
+                    # Initial Context Setup Request: reply with InitialContextSetupResponse
+                    enb_teid = 2000 + enb_ue_id
+                    ctx = self.ue_contexts.get(enb_ue_id, {})
+                    ctx["sgw_ip"] = pdu_info.get("sgw_ip")
+                    ctx["sgw_teid"] = pdu_info.get("sgw_teid")
+                    ctx["k_enb"] = pdu_info.get("k_enb")
+                    ctx["enb_s1u_teid"] = enb_teid
+
+                    init_ctxt_resp = build_initial_context_setup_response(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=enb_ue_id,
+                        erab_id=pdu_info.get("erab_id", 5),
+                        enb_ip=self.ip,
+                        enb_teid=enb_teid,
+                    )
+                    self._send_to_mme(init_ctxt_resp)
+
                 if nas_pdu and self.air_client and ue_id:
                     dl_dcch = {
                         "msg_type": "DL_DCCH_MESSAGE",

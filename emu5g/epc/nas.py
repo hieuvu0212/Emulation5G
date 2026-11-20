@@ -22,6 +22,7 @@ Provides codecs and security protection for EMM and ESM:
 from __future__ import annotations
 
 import logging
+import socket
 from typing import Any, Dict, List, Optional, Tuple
 
 import pycrate_mobile.TS24301_EMM as emm
@@ -61,6 +62,8 @@ MSG_SECURITY_MODE_REJECT = 0x5F
 MSG_PDN_CONNECTIVITY_REQUEST = 0xD0
 MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_REQUEST = 0xC1
 MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_ACCEPT = 0xC2
+MSG_ESM_INFORMATION_REQUEST = 0xD9
+MSG_ESM_INFORMATION_RESPONSE = 0xDA
 
 # EMM Causes (TS 24.301 §Annex A)
 CAUSE_ILLEGAL_UE = 3
@@ -452,3 +455,203 @@ def unwrap_nas_security(
         plain_nas = payload
 
     return is_valid, plain_nas, sec_hdr_type
+
+
+# --- Task T7.2b Codecs: ESM Information, Attach Accept & Default Bearer ---
+
+def build_esm_information_request(ebi: int = 5, pti: int = 1) -> bytes:
+    """Encode ESM Information Request (TS 24.301 §8.3.13)."""
+    req = esm.ESMInformationRequest()
+    req["ESMHeader"]["EPSBearerId"].set_val(ebi & 0x0F)
+    req["ESMHeader"]["ProtDisc"].set_val(PROT_DISC_ESM)
+    req["ESMHeader"]["PTI"].set_val(pti & 0xFF)
+    req["ESMHeader"]["Type"].set_val(MSG_ESM_INFORMATION_REQUEST)
+    return req.to_bytes()
+
+
+def decode_esm_information_request(raw: bytes) -> Dict[str, Any]:
+    """Decode ESM Information Request."""
+    req = esm.ESMInformationRequest()
+    req.from_bytes(raw)
+    return {
+        "ebi": req["ESMHeader"]["EPSBearerId"].get_val(),
+        "pti": req["ESMHeader"]["PTI"].get_val(),
+        "type": req["ESMHeader"]["Type"].get_val(),
+    }
+
+
+def build_esm_information_response(
+    ebi: int = 5,
+    pti: int = 1,
+    apn: str = "internet",
+) -> bytes:
+    """Encode ESM Information Response (TS 24.301 §8.3.14)."""
+    resp = esm.ESMInformationResponse()
+    resp["ESMHeader"]["EPSBearerId"].set_val(ebi & 0x0F)
+    resp["ESMHeader"]["ProtDisc"].set_val(PROT_DISC_ESM)
+    resp["ESMHeader"]["PTI"].set_val(pti & 0xFF)
+    resp["ESMHeader"]["Type"].set_val(MSG_ESM_INFORMATION_RESPONSE)
+    if apn:
+        resp["APN"].set_trans(False)
+        apn_obj = esm.APN()
+        apn_obj.encode(apn)
+        resp["APN"]["V"].set_val(apn_obj.to_bytes())
+    return resp.to_bytes()
+
+
+def decode_esm_information_response(raw: bytes) -> Dict[str, Any]:
+    """Decode ESM Information Response."""
+    resp = esm.ESMInformationResponse()
+    resp.from_bytes(raw)
+    apn = None
+    if not resp["APN"].get_trans():
+        apn = resp["APN"]["APN"].decode()
+    return {
+        "ebi": resp["ESMHeader"]["EPSBearerId"].get_val(),
+        "pti": resp["ESMHeader"]["PTI"].get_val(),
+        "apn": apn,
+    }
+
+
+def build_activate_default_eps_bearer_context_request(
+    ebi: int = 5,
+    pti: int = 1,
+    qci: int = 9,
+    apn: str = "internet",
+    ipv4_addr: str = "10.45.0.2",
+) -> bytes:
+    """Encode Activate Default EPS Bearer Context Request (TS 24.301 §8.3.6)."""
+    msg = esm.ESMActDefaultEPSBearerCtxtRequest()
+    msg["ESMHeader"]["EPSBearerId"].set_val(ebi & 0x0F)
+    msg["ESMHeader"]["ProtDisc"].set_val(PROT_DISC_ESM)
+    msg["ESMHeader"]["PTI"].set_val(pti & 0xFF)
+    msg["ESMHeader"]["Type"].set_val(MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_REQUEST)
+    msg["EPSQoS"]["V"].set_val(bytes([qci & 0xFF]))
+
+    apn_obj = esm.APN()
+    apn_obj.encode(apn)
+    msg["APN"]["V"].set_val(apn_obj.to_bytes())
+
+    addr = esm.PDNAddr()
+    addr["Type"].set_val(1)  # IPv4
+    addr["Addr"].set_val(bytes([int(x) for x in ipv4_addr.split(".")]))
+    msg["PDNAddr"]["V"].set_val(addr.to_bytes())
+
+    return msg.to_bytes()
+
+
+def decode_activate_default_eps_bearer_context_request(raw: bytes) -> Dict[str, Any]:
+    """Decode Activate Default EPS Bearer Context Request."""
+    msg = esm.ESMActDefaultEPSBearerCtxtRequest()
+    msg.from_bytes(raw)
+    if "EPSQoS" in msg["EPSQoS"]._by_name:
+        qci = msg["EPSQoS"]["EPSQoS"]["QCI"].get_val()
+    else:
+        qci = msg["EPSQoS"]["V"].get_val()[0]
+
+    apn = msg["APN"]["APN"].decode() if "APN" in msg["APN"]._by_name else ""
+
+    ip_str = None
+    if "PDNAddr" in msg["PDNAddr"]._by_name:
+        addr_bytes = msg["PDNAddr"]["PDNAddr"]["Addr"].to_bytes()
+        if len(addr_bytes) == 4:
+            ip_str = socket.inet_ntoa(addr_bytes)
+    return {
+        "ebi": msg["ESMHeader"]["EPSBearerId"].get_val(),
+        "pti": msg["ESMHeader"]["PTI"].get_val(),
+        "qci": qci,
+        "apn": apn,
+        "ip_addr": ip_str,
+    }
+
+
+def build_attach_accept(
+    mcc: str = "001",
+    mnc: str = "01",
+    tac: int = 1,
+    attach_result: int = 1,  # 1 = EPS only
+    t3412_val: bytes = b"\x1e",
+    esm_pdu: Optional[bytes] = None,
+) -> bytes:
+    """Encode EMM Attach Accept (TS 24.301 §8.2.1)."""
+    acc = emm.EMMAttachAccept()
+    acc["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    acc["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    acc["EMMHeader"]["Type"].set_val(MSG_ATTACH_ACCEPT)
+    acc["EPSAttachResult"]["V"].set_val(attach_result & 0x07)
+    acc["T3412"]["V"].set_val(t3412_val)
+
+    # Encode TAI
+    t = emm.TAI()
+    plmn_digits = [int(d) for d in str(mcc)] + [int(d) for d in str(mnc)]
+    if len(str(mnc)) == 2:
+        b1 = (plmn_digits[1] << 4) | plmn_digits[0]
+        b2 = (0x0F << 4) | plmn_digits[2]
+        b3 = (plmn_digits[4] << 4) | plmn_digits[3]
+    else:
+        b1 = (plmn_digits[1] << 4) | plmn_digits[0]
+        b2 = (plmn_digits[5] << 4) | plmn_digits[2]
+        b3 = (plmn_digits[4] << 4) | plmn_digits[3]
+    t["PLMN"].set_val(bytes([b1, b2, b3]))
+    t["TAC"].set_val(tac & 0xFFFF)
+    acc["TAIList"]["V"].set_val(bytes([0x00]) + t.to_bytes())
+
+    if esm_pdu:
+        acc["ESMContainer"]["V"].set_val(esm_pdu)
+
+    return acc.to_bytes()
+
+
+def decode_attach_accept(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Attach Accept."""
+    acc = emm.EMMAttachAccept()
+    acc.from_bytes(raw)
+    attach_result = acc["EPSAttachResult"]["V"].get_val()
+    esm_pdu = acc["ESMContainer"]["V"].get_val() if not acc["ESMContainer"].get_trans() else None
+    return {
+        "attach_result": attach_result,
+        "esm_pdu": esm_pdu,
+    }
+
+
+def build_activate_default_eps_bearer_context_accept(ebi: int = 5, pti: int = 1) -> bytes:
+    """Encode Activate Default EPS Bearer Context Accept (TS 24.301 §8.3.7)."""
+    esm_acc = esm.ESMActDefaultEPSBearerCtxtAccept()
+    esm_acc["ESMHeader"]["EPSBearerId"].set_val(ebi & 0x0F)
+    esm_acc["ESMHeader"]["ProtDisc"].set_val(PROT_DISC_ESM)
+    esm_acc["ESMHeader"]["PTI"].set_val(pti & 0xFF)
+    esm_acc["ESMHeader"]["Type"].set_val(MSG_ACTIVATE_DEFAULT_EPS_BEARER_CONTEXT_ACCEPT)
+    return esm_acc.to_bytes()
+
+
+def decode_activate_default_eps_bearer_context_accept(raw: bytes) -> Dict[str, Any]:
+    """Decode Activate Default EPS Bearer Context Accept."""
+    esm_acc = esm.ESMActDefaultEPSBearerCtxtAccept()
+    esm_acc.from_bytes(raw)
+    return {
+        "ebi": esm_acc["ESMHeader"]["EPSBearerId"].get_val(),
+        "pti": esm_acc["ESMHeader"]["PTI"].get_val(),
+        "type": esm_acc["ESMHeader"]["Type"].get_val(),
+    }
+
+
+def build_attach_complete(esm_pdu: Optional[bytes] = None) -> bytes:
+    """Encode EMM Attach Complete (TS 24.301 §8.2.2)."""
+    cmp_msg = emm.EMMAttachComplete()
+    cmp_msg["EMMHeader"]["SecHdr"].set_val(SEC_HDR_PLAIN)
+    cmp_msg["EMMHeader"]["ProtDisc"].set_val(PROT_DISC_EMM)
+    cmp_msg["EMMHeader"]["Type"].set_val(MSG_ATTACH_COMPLETE)
+    if esm_pdu:
+        cmp_msg["ESMContainer"]["V"].set_val(esm_pdu)
+    return cmp_msg.to_bytes()
+
+
+def decode_attach_complete(raw: bytes) -> Dict[str, Any]:
+    """Decode EMM Attach Complete."""
+    cmp_msg = emm.EMMAttachComplete()
+    cmp_msg.from_bytes(raw)
+    esm_pdu = cmp_msg["ESMContainer"]["V"].get_val() if not cmp_msg["ESMContainer"].get_trans() else None
+    return {
+        "type": cmp_msg["EMMHeader"]["Type"].get_val(),
+        "esm_pdu": esm_pdu,
+    }

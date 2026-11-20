@@ -24,12 +24,20 @@ from emu5g.crypto.kdf import (
 )
 from emu5g.crypto.milenage import milenage_generate_vector
 from emu5g.epc.nas import (
+    MSG_ATTACH_ACCEPT,
     MSG_AUTHENTICATION_REQUEST,
+    MSG_ESM_INFORMATION_REQUEST,
     MSG_SECURITY_MODE_COMMAND,
+    SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
+    build_activate_default_eps_bearer_context_accept,
+    build_attach_complete,
     build_attach_request,
     build_auth_response,
+    build_esm_information_response,
     build_security_mode_complete,
+    decode_activate_default_eps_bearer_context_request,
+    decode_attach_accept,
     decode_auth_request,
     decode_security_mode_command,
     unwrap_nas_security,
@@ -56,6 +64,7 @@ class Ue4gNode:
         sqn: int = 32,
         pci: int = 1,
         air_port: int = 36000,
+        enable_full_attach: bool = False,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -65,6 +74,7 @@ class Ue4gNode:
         self.sqn = sqn
         self.pci = pci
         self.air_port = air_port
+        self.enable_full_attach = enable_full_attach
         self.trace_callback = trace_callback
         self.local_clock = local_clock
 
@@ -270,12 +280,65 @@ class Ue4gNode:
                 )
                 self.ul_nas_count += 1
                 self.security_active = True
-                self.state = "ATTACHED"
+                self.state = "ATTACHED" if not self.enable_full_attach else "SECURITY_ACTIVE"
                 self.air_client.send({
                     "msg_type": "UL_DCCH_MESSAGE",
                     "ue_id": self.ue_id,
                     "pci": self.pci,
                     "sdu_hex": smc_wire.hex(),
+                })
+
+            elif msg_type_id == MSG_ESM_INFORMATION_REQUEST:
+                esm_resp = build_esm_information_response(ebi=5, pti=1, apn="internet")
+                esm_wire = wrap_nas_security(
+                    plain_nas=esm_resp,
+                    k_nas_int=self.k_nas_int,
+                    k_nas_enc=self.k_nas_enc,
+                    count=self.ul_nas_count,
+                    bearer=0,
+                    direction=0,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=self.selected_cipher_alg,
+                    integ_alg=self.selected_integ_alg,
+                )
+                self.ul_nas_count += 1
+                self.state = "WAIT_ATTACH_ACCEPT"
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "sdu_hex": esm_wire.hex(),
+                })
+
+            elif msg_type_id == MSG_ATTACH_ACCEPT:
+                acc_info = decode_attach_accept(plain_nas)
+                esm_pdu = acc_info.get("esm_pdu")
+                if esm_pdu:
+                    esm_req_info = decode_activate_default_eps_bearer_context_request(esm_pdu)
+                    self.allocated_ip = esm_req_info.get("ip_addr")
+                    self.ebi = esm_req_info.get("ebi", 5)
+
+                esm_acc = build_activate_default_eps_bearer_context_accept(ebi=5, pti=1)
+                cmp_msg = build_attach_complete(esm_pdu=esm_acc)
+                cmp_wire = wrap_nas_security(
+                    plain_nas=cmp_msg,
+                    k_nas_int=self.k_nas_int,
+                    k_nas_enc=self.k_nas_enc,
+                    count=self.ul_nas_count,
+                    bearer=0,
+                    direction=0,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=self.selected_cipher_alg,
+                    integ_alg=self.selected_integ_alg,
+                )
+                self.ul_nas_count += 1
+                self.state = "ATTACHED"
+                self.bearer_active = True
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "sdu_hex": cmp_wire.hex(),
                 })
 
     def stop(self) -> None:
