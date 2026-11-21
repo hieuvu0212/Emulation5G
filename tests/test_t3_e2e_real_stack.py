@@ -95,7 +95,6 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
 
         smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
         await smf_n4.start()
-        await smf_n4.setup_association()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.4", 0))
@@ -158,7 +157,7 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
             trace_callback=_on_trace,
             require_ciphering=True,
         )
-        ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock)
+        ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock, trace_callback=_on_trace)
 
         try:
             # 5. Execute 5GS Registration
@@ -295,3 +294,39 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
 
     r_icmp = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "icmp"], capture_output=True, text=True)
     assert len(r_icmp.stdout.strip().splitlines()) >= 20, f"Expected at least 20 ICMP packets (10 req + 10 rep), got: {r_icmp.stdout}"
+
+    # Assert individual messages in chronological order via tshark
+    r_pdu_req = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "nas_5gs.sm.message_type == 0xc1", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_pdu_req = [int(f.strip()) for f in r_pdu_req.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pdu_req) >= 1, f"Missing PDU Session Establishment Request on pcap: {r_pdu_req.stderr}"
+
+    r_pfcp_est = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "pfcp.msg_type == 50 || pfcp.msg_type == 51", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_pfcp_est = [int(f.strip()) for f in r_pfcp_est.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pfcp_est) >= 1, f"Missing PFCP Session Establishment on pcap: {r_pfcp_est.stderr}"
+
+    r_ngap_setup = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.procedureCode == 29", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_ngap_setup = [int(f.strip()) for f in r_ngap_setup.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_ngap_setup) >= 1, f"Missing NGAP PDUSessionResourceSetup on pcap: {r_ngap_setup.stderr}"
+
+    r_pdu_acc = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "nas_5gs.sm.message_type == 0xc2", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_pdu_acc = [int(f.strip()) for f in r_pdu_acc.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pdu_acc) >= 1, f"Missing PDU Session Establishment Accept on pcap: {r_pdu_acc.stderr}"
+
+    # Strict chronological order check: Request -> PFCP -> NGAP Setup -> Accept
+    assert frames_pdu_req[0] < frames_pfcp_est[0] < frames_ngap_setup[0] < frames_pdu_acc[0], (
+        f"Out of order signaling: PDU Req frame {frames_pdu_req[0]}, "
+        f"PFCP frame {frames_pfcp_est[0]}, NGAP Setup frame {frames_ngap_setup[0]}, "
+        f"PDU Acc frame {frames_pdu_acc[0]}"
+    )
