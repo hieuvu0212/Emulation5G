@@ -1,7 +1,7 @@
 # Emu5G — Trình Giả lập Hệ thống Báo hiệu 5G SA & 4G LTE
 
 ## Trạng thái Dự án
-> **TRẠNG THÁI HIỆN TẠI: Hoàn tất 100% toàn bộ các Story và Task trong dự án Emu5G từ Story 0 đến Story 9 (bao gồm toàn bộ 4G EPC đối chiếu, 5G VoNR & EPS Fallback, Bản đồ Không gian Tương tác & Procedure Inspector). Bộ kiểm thử đạt 485/485 tests PASSED (0 failed, 0 skipped). 100% file trace PCAPNG sinh ra đạt chuẩn Wireshark / tshark (0 malformed, 0 warning, 0 data fallback). Zero mock count (đúng chính xác 7 entrypoints trong mã nguồn). Giao diện web được tinh chỉnh theo tiêu chuẩn viễn thông công nghiệp (/impeccable), 100% Zero External Dependencies. DỰ ÁN HOÀN TẤT VÀ SẴN SÀNG BÀN GIAO TOÀN DIỆN.**
+> **TRẠNG THÁI HIỆN TẠI: Hoàn tất các Story 0 đến 6 và Story 9 với stack socket thật (AirProcess, gNB, AMF, AUSF, UDM, SMF, UPF, DN); Story 7 và 8 đã triển khai các bộ codec giao thức 4G EPC / VoNR / Fallback. Đang tiến hành chuẩn hóa đóng socket sản phẩm, gỡ vá IOCP và hoàn thiện các bước kiểm thử theo Review 43.**
 
 ---
 
