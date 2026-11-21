@@ -55,6 +55,7 @@ class HssNode:
         self._diameter_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: set[asyncio.Task] = set()
 
         # Subscriber database: imsi -> {"k": bytes, "opc": bytes, "sqn": int}
         self.subscribers: Dict[str, Dict[str, Any]] = {}
@@ -207,6 +208,13 @@ class HssNode:
         """Gracefully stop HSS server."""
         self.is_running = False
 
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
+
         for w in list(self.active_connections):
             try:
                 w.close()
@@ -226,10 +234,14 @@ class HssNode:
             except Exception as e:
                 logger.warning(f"HSS#{self.hss_id}: diameter server wait_closed error: {e}")
             self._diameter_server = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"HSS#{self.hss_id} stopped")
 
     async def _handle_diameter_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -271,6 +283,8 @@ class HssNode:
         except Exception as e:
             logger.debug(f"HSS conn error: {e}")
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)

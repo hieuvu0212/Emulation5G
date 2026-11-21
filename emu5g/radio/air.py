@@ -232,6 +232,9 @@ class AirProcess:
                 q.put_nowait(None)
             except Exception:
                 pass
+        for t in list(self._send_threads.values()):
+            if t.is_alive():
+                t.join(timeout=0.5)
         self._send_queues.clear()
         self._send_threads.clear()
 
@@ -239,6 +242,10 @@ class AirProcess:
             for entity in list(self._entities.values()):
                 sock = entity.get("sock")
                 if sock:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                     try:
                         sock.close()
                     except OSError:
@@ -846,7 +853,10 @@ class AirClient:
 
     def _recv_loop(self) -> None:
         while self._running and self.sock:
-            msg = recv_framed_msg(self.sock)
+            try:
+                msg = recv_framed_msg(self.sock)
+            except Exception:
+                break
             if msg is None:
                 break
             if self.on_message_callback:
@@ -866,12 +876,17 @@ class AirClient:
                     pass
         if self.sock:
             try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
                 self.sock.close()
             except OSError:
                 pass
             self.sock = None
         if self._recv_thread and self._recv_thread.is_alive():
-            self._recv_thread.join(timeout=0.5)
+            self._recv_thread.join(timeout=1.0)
+            self._recv_thread = None
 
 
 class UeRachController:

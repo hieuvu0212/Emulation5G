@@ -128,6 +128,7 @@ class UpfN3Server:
         if self.n6_transport and not self.n6_transport.is_closing():
             self.n6_transport.close()
         self.n6_transport = None
+        await asyncio.sleep(0.05)
         logger.info("UPF N3 and N6 stopped")
 
     def handle_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:

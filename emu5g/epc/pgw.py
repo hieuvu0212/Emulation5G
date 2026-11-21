@@ -48,6 +48,7 @@ class PgwNode:
         self._gx_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: set[asyncio.Task] = set()
 
     async def start(self) -> None:
         """Start listening on PGW interfaces."""
@@ -81,6 +82,13 @@ class PgwNode:
         """Gracefully stop PGW servers and transports."""
         self.is_running = False
 
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
+
         for w in list(self.active_connections):
             try:
                 w.close()
@@ -108,10 +116,14 @@ class PgwNode:
         if self._s5u_transport:
             self._s5u_transport.close()
             self._s5u_transport = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"PGW#{self.pgw_id} stopped")
 
     async def _handle_gx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -121,6 +133,8 @@ class PgwNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)

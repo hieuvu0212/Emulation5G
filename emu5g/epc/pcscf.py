@@ -46,6 +46,7 @@ class PcscfNode:
         self._sip_udp_transport: Optional[asyncio.DatagramTransport] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: set[asyncio.Task] = set()
 
     async def start(self) -> None:
         """Start listening on P-CSCF interfaces."""
@@ -76,6 +77,13 @@ class PcscfNode:
     async def stop(self) -> None:
         """Gracefully stop P-CSCF servers and transports."""
         self.is_running = False
+
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
 
         for w in list(self.active_connections):
             try:
@@ -110,10 +118,14 @@ class PcscfNode:
         if self._sip_udp_transport:
             self._sip_udp_transport.close()
             self._sip_udp_transport = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"P-CSCF#{self.pcscf_id} stopped")
 
     async def _handle_sip_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -123,6 +135,8 @@ class PcscfNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
@@ -132,6 +146,9 @@ class PcscfNode:
                 self.active_connections.remove(writer)
 
     async def _handle_rx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -141,6 +158,8 @@ class PcscfNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)

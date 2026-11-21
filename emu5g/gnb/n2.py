@@ -123,18 +123,23 @@ class GnbN2Client:
         self.is_ng_setup_complete = False
         if self._retry_task and not self._retry_task.done():
             self._retry_task.cancel()
+            self._retry_task = None
         if self._read_task:
             self._read_task.cancel()
             try:
                 await self._read_task
             except (asyncio.CancelledError, Exception):
                 pass
+            self._read_task = None
         if self.writer:
             try:
                 self.writer.close()
                 await asyncio.wait_for(self.writer.wait_closed(), timeout=0.5)
             except Exception:
                 pass
+            self.writer = None
+            self.reader = None
+        await asyncio.sleep(0.05)
         logger.info(f"gNB {self.gnb_id} disconnected from AMF")
 
     async def setup(self) -> bool:

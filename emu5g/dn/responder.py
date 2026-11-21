@@ -76,6 +76,7 @@ class DataNetworkResponder:
         if self.transport and not self.transport.is_closing():
             self.transport.close()
         self.transport = None
+        await asyncio.sleep(0.05)
         logger.info("Data Network Responder stopped")
 
     def handle_ip_packet(self, data: bytes, sender_addr: Tuple[str, int]) -> None:

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import signal
+import sys
 
 from emu5g.smf.n4 import SmfN4Client
 from emu5g.smf.sbi import SmfServer
@@ -16,9 +18,22 @@ async def main() -> None:
     server = SmfServer(n4_client=n4)
     await server.start()
     logger.info("SMF running...")
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _on_signal(*_args) -> None:
+        loop.call_soon_threadsafe(stop_event.set)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):
+        if sig is not None:
+            try:
+                signal.signal(sig, _on_signal)
+            except Exception:
+                pass
+
     try:
-        while True:
-            await asyncio.sleep(3600)
+        await stop_event.wait()
     except asyncio.CancelledError:
         pass
     finally:
@@ -27,4 +42,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

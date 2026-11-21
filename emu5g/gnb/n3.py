@@ -79,6 +79,7 @@ class GnbN3Client:
         if self.transport and not self.transport.is_closing():
             self.transport.close()
         self.transport = None
+        await asyncio.sleep(0.05)
         logger.info("gNodeB N3 stopped")
 
     def send_ul_data(

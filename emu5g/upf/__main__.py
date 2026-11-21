@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import signal
 import sys
 
 from emu5g.upf.n4 import UpfN4Server
@@ -21,9 +22,22 @@ async def main() -> None:
     server = UpfN4Server(ip=ip, port=port)
     await server.start()
     logger.info("UPF running on %s:%d. Press Ctrl+C to terminate.", ip, port)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _on_signal(*_args) -> None:
+        loop.call_soon_threadsafe(stop_event.set)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):
+        if sig is not None:
+            try:
+                signal.signal(sig, _on_signal)
+            except Exception:
+                pass
+
     try:
-        while True:
-            await asyncio.sleep(3600)
+        await stop_event.wait()
     except asyncio.CancelledError:
         pass
     finally:

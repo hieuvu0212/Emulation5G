@@ -119,6 +119,7 @@ class AmfN2Server:
         # Connected gNodeB sessions: gnb_id -> writer
         self.gnb_sessions: Dict[int, asyncio.StreamWriter] = {}
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: Set[asyncio.Task] = set()
         self._running = False
 
     async def start(self) -> None:
@@ -146,6 +147,12 @@ class AmfN2Server:
         for ctx in list(self.ue_contexts.values()):
             if hasattr(self.auth, "_cancel_t3560"):
                 self.auth._cancel_t3560(ctx)
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
         if self.server:
             self.server.close()
             try:
@@ -160,6 +167,7 @@ class AmfN2Server:
                 pass
         self.active_connections.clear()
         self.gnb_sessions.clear()
+        await asyncio.sleep(0.05)
         logger.info("AMF N2 server stopped")
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -174,6 +182,9 @@ class AmfN2Server:
             await writer.wait_closed()
             return
 
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         gnb_id: Optional[int] = None
 
@@ -211,6 +222,8 @@ class AmfN2Server:
         except Exception as exc:
             logger.warning(f"AMF: Client handler exception for {client_ip}: {exc}")
         finally:
+            if cur_task is not None:
+                self._client_tasks.discard(cur_task)
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
             if gnb_id and gnb_id in self.gnb_sessions:

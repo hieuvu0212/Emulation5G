@@ -932,7 +932,19 @@ class EmuWebApp:
                 ready_ev.set()
 
             self._loop.run_until_complete(_start())
-            self._loop.run_forever()
+            try:
+                self._loop.run_forever()
+            finally:
+                try:
+                    tasks = [t for t in asyncio.all_tasks(self._loop) if not t.done()]
+                    for t in tasks:
+                        t.cancel()
+                    if tasks:
+                        self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+                    self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+                except Exception:
+                    pass
+                self._loop.close()
 
         self._thread = threading.Thread(target=run_thread, daemon=True, name="EmuWebAppThread")
         self._thread.start()
@@ -955,6 +967,15 @@ class EmuWebApp:
 
         if self._loop and self._loop.is_running():
             async def _stop():
+                with self._ws_lock:
+                    ws_list = list(self._ws_clients)
+                for ws in ws_list:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+                with self._ws_lock:
+                    self._ws_clients.clear()
                 if self._site:
                     await self._site.stop()
                 if self._runner:

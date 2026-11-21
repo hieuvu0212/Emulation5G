@@ -160,6 +160,7 @@ class UpfN4Server:
         if self.transport and not self.transport.is_closing():
             self.transport.close()
         self.transport = None
+        await asyncio.sleep(0.05)
 
     def _emit_trace(
         self,

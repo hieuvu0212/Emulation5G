@@ -131,6 +131,7 @@ class SgwNode:
         if self._s1u_transport:
             self._s1u_transport.close()
             self._s1u_transport = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"SGW#{self.sgw_id} stopped")
 

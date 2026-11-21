@@ -35,6 +35,7 @@ class PcrfNode:
         self._rx_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: set[asyncio.Task] = set()
 
     async def start(self) -> None:
         """Start listening on PCRF Diameter interfaces."""
@@ -53,6 +54,13 @@ class PcrfNode:
     async def stop(self) -> None:
         """Gracefully stop PCRF servers."""
         self.is_running = False
+
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
 
         for w in list(self.active_connections):
             try:
@@ -83,10 +91,14 @@ class PcrfNode:
             except Exception as e:
                 logger.warning(f"PCRF#{self.pcrf_id}: rx server wait_closed error: {e}")
             self._rx_server = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"PCRF#{self.pcrf_id} stopped")
 
     async def _handle_gx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -96,6 +108,8 @@ class PcrfNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
@@ -105,6 +119,9 @@ class PcrfNode:
                 self.active_connections.remove(writer)
 
     async def _handle_rx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -114,6 +131,8 @@ class PcrfNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)

@@ -99,6 +99,7 @@ class EnbNode:
         self._s1u_transport: Optional[asyncio.DatagramTransport] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
+        self._client_tasks: set[asyncio.Task] = set()
 
         self._next_enb_ue_id = 1
         self.ue_contexts: Dict[int, Dict[str, Any]] = {}
@@ -214,6 +215,13 @@ class EnbNode:
         """Gracefully stop eNB servers."""
         self.is_running = False
 
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
+
         if self._mme_recv_task:
             self._mme_recv_task.cancel()
             try:
@@ -261,6 +269,7 @@ class EnbNode:
         if self._s1u_transport:
             self._s1u_transport.close()
             self._s1u_transport = None
+        await asyncio.sleep(0.05)
 
         logger.info(f"eNB#{self.enb_id} stopped")
 
@@ -436,6 +445,9 @@ class EnbNode:
         return build_rrc_paging(mmec=mmec, m_tmsi=m_tmsi, cn_domain="ps")
 
     async def _handle_s1ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -445,6 +457,8 @@ class EnbNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
@@ -454,6 +468,9 @@ class EnbNode:
                 self.active_connections.remove(writer)
 
     async def _handle_x2ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -463,6 +480,8 @@ class EnbNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
@@ -472,6 +491,9 @@ class EnbNode:
                 self.active_connections.remove(writer)
 
     async def _handle_uu_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
         try:
             while self.is_running:
@@ -481,6 +503,8 @@ class EnbNode:
         except Exception:
             pass
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.2)

@@ -49,6 +49,8 @@ class GnbXnServer:
         self.server: Optional[asyncio.Server] = None
         self.peers: Dict[int, Dict[str, Any]] = {}
         self._peer_connections: Dict[int, Tuple[asyncio.StreamReader, asyncio.StreamWriter]] = {}
+        self._client_tasks: set[asyncio.Task] = set()
+        self._incoming_writers: set[asyncio.StreamWriter] = set()
 
     def register_peer(self, peer_pci: int, host: str, port: int) -> None:
         """Register a peer gNB for Xn communication."""
@@ -65,6 +67,19 @@ class GnbXnServer:
 
     async def stop(self) -> None:
         """Stop Xn server and close connections."""
+        for t in list(self._client_tasks):
+            if not t.done():
+                t.cancel()
+        if self._client_tasks:
+            await asyncio.gather(*self._client_tasks, return_exceptions=True)
+            self._client_tasks.clear()
+        for w in list(self._incoming_writers):
+            try:
+                w.close()
+                await asyncio.wait_for(w.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
+        self._incoming_writers.clear()
         for pci, (reader, writer) in list(self._peer_connections.items()):
             try:
                 writer.close()
@@ -79,9 +94,14 @@ class GnbXnServer:
             except Exception:
                 pass
             self.server = None
+        await asyncio.sleep(0.05)
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Handle incoming Xn connections from peer gNBs."""
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
+        self._incoming_writers.add(writer)
         peer_addr = writer.get_extra_info("peername")
         logger.info(f"gNB {self.gnb_pci}: Accepted Xn connection from {peer_addr}")
         try:
@@ -147,6 +167,9 @@ class GnbXnServer:
         except Exception as e:
             logger.warning(f"gNB {self.gnb_pci}: Error handling Xn connection from {peer_addr}: {e}")
         finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
+            self._incoming_writers.discard(writer)
             writer.close()
             try:
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
