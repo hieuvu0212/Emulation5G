@@ -93,6 +93,8 @@ class UpfN3Server:
         self.dn_ip = dn_ip
         self.dn_port = dn_port
         self.upf_n4 = upf_n4
+        if self.upf_n4 is not None:
+            self.upf_n4.n3_server = self
         self.mtu = mtu
         self.clock = clock
         self.trace_callback = trace_callback

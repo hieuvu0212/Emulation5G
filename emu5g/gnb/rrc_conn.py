@@ -117,6 +117,7 @@ class GnbRrcConnController:
         nr_arfcn: int = 600000,
         auto_meas_config: bool = False,
         default_meas_config: Optional[Dict[str, Any]] = None,
+        inactivity_timeout_s: Optional[float] = None,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -216,7 +217,7 @@ class GnbRrcConnController:
         self.id_allocator_c_rnti = IdAllocator("c_rnti", start=0x4601, max_val=0xFFEF)
         self.id_allocator_short_irnti = IdAllocator("short_i_rnti", start=0x100001, max_val=0xFFFFFF)
         self.id_allocator_full_irnti = IdAllocator("full_i_rnti", start=0x1000000001, max_val=(1 << 40) - 1)
-        self.inactivity_timeout_s = 10.0
+        self.inactivity_timeout_s = inactivity_timeout_s if inactivity_timeout_s is not None else 10.0
         self.auto_handover = True
         if self.n2_client is not None:
             self.n2_client.ue_context_release_command_callback = self.handle_ue_context_release_command
@@ -225,6 +226,38 @@ class GnbRrcConnController:
             self.n2_client.handover_request_callback = self.handle_n2_handover_request
         self.pdu_controller = None
         self.nas_uplink_queue: list = []
+
+    def _reset_inactivity_timer(self, c_rnti: int) -> None:
+        if self.inactivity_timeout_s is None or self.inactivity_timeout_s <= 0:
+            return
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return
+        handle = ctx.get("inactivity_timer_handle")
+        if handle:
+            try:
+                if self.clock and hasattr(self.clock, "cancel"):
+                    self.clock.cancel(handle)
+                elif hasattr(handle, "cancel"):
+                    handle.cancel()
+            except Exception:
+                pass
+            ctx["inactivity_timer_handle"] = None
+
+        if self.clock and hasattr(self.clock, "call_later"):
+            delay_ms = int(self.inactivity_timeout_s * 1000)
+
+            def _on_timeout() -> None:
+                if c_rnti in self.ue_contexts:
+                    logger.info(
+                        "gNB %s: Inactivity timer expired for C-RNTI 0x%04x (%.1f s)",
+                        self.cell_id,
+                        c_rnti,
+                        self.inactivity_timeout_s,
+                    )
+                    asyncio.create_task(self.trigger_inactivity_release(c_rnti))
+
+            ctx["inactivity_timer_handle"] = self.clock.call_later(delay_ms, _on_timeout)
 
     def _emit_trace_event(self, ev: Dict[str, Any]) -> None:
         if self.trace_callback:
@@ -243,6 +276,9 @@ class GnbRrcConnController:
 
     def _handle_air_message(self, msg: dict) -> None:
         """Process messages received over AirClient from Air medium."""
+        c_rnti = msg.get("c_rnti")
+        if c_rnti and c_rnti in self.ue_contexts:
+            self._reset_inactivity_timer(c_rnti)
         mtype = msg.get("msg_type")
         if mtype == "PRACH_MSG1":
             rar = self._handle_msg1(msg)
@@ -261,6 +297,9 @@ class GnbRrcConnController:
         """Gửi bản tin qua Air; không có air_client thì raise thay vì bỏ lặng lẽ."""
         if self.air_client is None:
             raise ConnectionError(f"gNB {self.cell_id}: no air_client; cannot send {msg.get('msg_type')}")
+        c_rnti = msg.get("c_rnti")
+        if c_rnti and c_rnti in self.ue_contexts:
+            self._reset_inactivity_timer(c_rnti)
         self.air_client.send(msg)
 
     def _allocate_rnti(self) -> int:
@@ -658,6 +697,7 @@ class GnbRrcConnController:
         logger.info(
             f"gNB {self.cell_id}: RRCSetup granted to {ue_id} (C-RNTI=0x{c_rnti:04x}, rand={decoded.get('random_value')})"
         )
+        self._reset_inactivity_timer(c_rnti)
 
         if self.trace_callback:
             # Emit single Msg4 MAC PDU DL-SCH event (LCID 62 CE + LCID 0 CCCH RRCSetup)
@@ -1668,6 +1708,16 @@ class GnbRrcConnController:
     def handle_ue_context_release_command(self, c_rnti: int, msg: Dict[str, Any]) -> None:
         """Handle NGAP UEContextReleaseCommand by releasing RRC and clearing context."""
         if c_rnti in self.ue_contexts:
+            ctx = self.ue_contexts.get(c_rnti)
+            handle = ctx.get("inactivity_timer_handle") if ctx else None
+            if handle:
+                try:
+                    if self.clock and hasattr(self.clock, "cancel"):
+                        self.clock.cancel(handle)
+                    elif hasattr(handle, "cancel"):
+                        handle.cancel()
+                except Exception:
+                    pass
             try:
                 self.send_rrc_release(c_rnti=c_rnti, suspend_config=None)
             except Exception as e:

@@ -562,6 +562,7 @@ class SmfServer:
         if json_data.get("upCnxState") == "DEACTIVATED":
             session.up_cnx_state = "DEACTIVATED"
             session.state = "DEACTIVATED"
+
             if self.n4_client and session.cp_seid and session.up_seid:
                 await self.n4_client.modify_session_dl_far(
                     cp_seid=session.cp_seid,
@@ -574,9 +575,12 @@ class SmfServer:
         if json_data.get("upCnxState") == "ACTIVATED" or json_data.get("gnb_teid_dl") is not None or json_data.get("gnb_ip") is not None:
             session.up_cnx_state = "ACTIVATED"
             session.state = "ACTIVE"
-            gnb_teid = json_data.get("gnb_teid_dl", session.gnb_teid_dl)
+            gnb_teid = json_data.get("gnb_teid_dl")
             gnb_ip = json_data.get("gnb_ip", session.gnb_ip)
-            session.gnb_teid_dl = gnb_teid
+            if gnb_teid is not None:
+                session.gnb_teid_dl = gnb_teid
+            else:
+                return web.Response(status=204)
             session.gnb_ip = gnb_ip
             if self.n4_client and session.cp_seid and session.up_seid:
                 await self.n4_client.modify_session_dl_far(
