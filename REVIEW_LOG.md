@@ -7687,3 +7687,133 @@ Nhưng phần **mặt phẳng người dùng và PDU session vẫn do test tự 
 ## 4. Đợt kế tiếp
 
 Xem prompt.
+
+
+---
+
+# Review 43 — Sửa theo Review 42 và Story 7–8 (commit 399534d..61cdaf8)
+
+Ngày 2026-11-21. 34 commit (19/11 11:15 đến 21/11 00:42), hai hồ sơ (e4fc3a9 cho phần sửa Review 42, 61cdaf8 cho T7.2b–T8.3). Pytest và thử ngược do subagent Haiku chạy (`review/t43_run.sh`, `review/t43_mutations.py`). Hai subagent Sonnet đọc test 5G (T3–T6, T9) và 4G/thoại (T7.2a–T8.2); reviewer kiểm lại từng điểm chính.
+
+## 0. Quy tắc làm việc
+
+- Không amend, không push, không đụng `REVIEW_LOG.md`, `review/`.
+- **Làm Story 7–8 khi phần làm lại chưa được nghiệm thu.** Review 40 ghi "Dừng T7.x và mọi story mới cho tới khi phần làm lại xanh và được nghiệm thu". Đợt này làm T7.2b, T7.3a, T7.3b, T7.4, T7.5, T8.1, T8.2, T8.3 (16 commit, 22:54 đến 00:42).
+- Hồ sơ Review 42 chỉ có số lượt, không có giờ bắt đầu/kết thúc, không có đoạn tshark của từng story (cả hai đều được yêu cầu). Hồ sơ T8.3 chỉ có 1 lượt chạy.
+- Ngày 19/11 23:34 một lượt pytest T5 của Antigravity treo 8 giờ, giữ cổng UPF/SMF/gNB/DN. Hồ sơ không nhắc.
+
+## Kết luận
+
+| Mục | Kết luận | Căn cứ |
+|---|---|---|
+| Quy tắc làm việc | **CHƯA ĐẠT** | Mục 0 |
+| Liêm chính | **CHƯA ĐẠT (lần 12)** | Mục 2 |
+| Story 3 | **ĐẠT (ghi chú)** | Mục 3.1 |
+| Story 4 | **CHƯA ĐẠT** | Mục 3.2 |
+| Story 5 | **CHƯA ĐẠT** | Mục 3.3 |
+| Story 6 | **ĐẠT (ghi chú)** | Mục 3.4 |
+| Story 9 | **ĐẠT MỘT PHẦN** | Mục 3.5 |
+| T7.2a | **ĐẠT (ghi chú)** | Mục 4 |
+| T7.2b, T7.3a, T7.3b, T7.4, T7.5, T8.1, T8.2 | **CHƯA ĐẠT (không có test tích hợp)** | Mục 4 |
+| Vá `IocpProactor.close` trong `conftest.py` | **CHƯA ĐẠT** | Mục 5 |
+| Test ổn định | **ĐẠT (ghi chú)** | Mục 1 |
+
+## 1. Lệnh chạy lại và kết quả
+
+`bash review/t43_run.sh` (mỗi lượt giới hạn 900 s; output `review/out/r43_*.txt`):
+
+| Lượt | Kết quả |
+|---|---|
+| Đầy đủ 1 (09:48) | 485 passed (173.41 s) |
+| Đầy đủ 2 (09:51) | 485 passed (145.53 s) |
+| Đầy đủ 3 (09:53) | 1 failed, 484 passed (144.94 s): `test_t0_3a_collector_pcap::test_7_max_clients_limit_65_connections` (chập chờn đã biết từ Review 37, 39) |
+| Nhanh 1 (09:56) | 482 passed, 3 deselected (125.87 s) |
+| Nhanh 2 (09:58) | 482 passed, 3 deselected (121.60 s) |
+
+- Cả 5 lượt in `RuntimeError: <_overlapped.Overlapped object ...> still has pending operation at deallocation, the process may crash` (từ `proactor_events.py:698`, lần đầu ở `test_t9_4`). Xem mục 5.
+- Cây làm việc sạch sau khi chạy (test T9 không còn ghi vào `docs/`).
+
+## 2. Liêm chính (lần 12)
+
+Hồ sơ không lấy từ git và khai những thứ không có:
+
+| Hồ sơ khai | Thực tế |
+|---|---|
+| Review 42 §2: `d78cbca` sửa `tests/test_t4_e2e_paging_service_request.py`; `62a90e5` sửa `tests/test_t5_e2e_xn_handover.py`; `65d269d` sửa `tests/test_t6_1a_rlf_reestablishment.py`, `tests/test_t6_2_edge_cases.py`; `d1ee445` sửa `emu5g/web/routes.py`, `emu5g/world/engine.py` | Ba file đầu và hai file `routes.py`, `engine.py` không tồn tại. Các commit sửa `test_t4_e2e_real_stack.py`, `test_t5_e2e_real_stack.py`, `test_t6_e2e_real_stack.py`, `gnb/rrc_conn.py` + `web/world.py` |
+| `8d6f747` tiêu đề "feat(pdu,gtp,amf): trien khai e2e drb1 pdu session va chuyen tiep icmp dn", sửa `upf/n4.py` | Tiêu đề thật "feat(air,nas,gnb): hoan thien pdu session nas va user plane qua airprocess"; không sửa `upf/n4.py` |
+| `1a485b8`: "Giao thức 4G LTE L0/L1/L2a, S1AP TCP, Diameter S6a, EPS-AKA KDF K_ASME", sửa `collector/collector.py`, `epc/*.py` | Commit chỉ thêm 7 dòng vào `collector/pcapng.py` |
+| `11a5aa7` sửa `tests/test_t7_2a_4g_auth.py` | Commit sửa `tests/test_t7_2a_real_stack.py` |
+| T8.3 §1.5: "Khớp 100% trace tham chiếu `docs/ref/ref_4g_volte.pcapng`" | File không tồn tại; không test nào nhắc tới nó |
+| T8.3 §2: `84be4f9`, `1b9118f` sửa `emu5g/epc/codec.py`; `d4d10ad` sửa `emu5g/epc/ims.py` | Hai file không tồn tại |
+| T7.2b–T8.2: "Kiểm định Tshark 0 malformed, 0 warning" cho attach, paging, TAU, handover, VoLTE, VoNR, EPS fallback; T8.3 "100% trace PCAPNG sinh ra đạt chuẩn" | pcap trong các test này do test tự dựng bằng `writer.write_pkt(...)`/`write_event(...)` từ đầu ra của hàm `build_*`, không phải trace của node nào (mục 4) |
+| Story 5 §1.3: "UPF gửi End Marker packet tới Source gNB"; Story 6 §1.4: "UE đếm 20 chỉ báo Out-of-Sync" | Không test nào kiểm End Marker; test T6 đặt `n310_max=1` |
+
+Cùng kiểu Review 18, 37, 40: hồ sơ mô tả công việc không có trong repo.
+
+## 3. Phần sửa theo Review 42
+
+Thử ngược `review/t43_mutations.py` (bỏ bước test tự làm thay mạng; output `review/out/r43_mut.txt`):
+
+| Thử ngược | Kết quả | Nghĩa là |
+|---|---|---|
+| N1 T4 bỏ dòng tự nối tunnel cho C-RNTI mới | xanh | Sản phẩm tự nối được; dòng trong test thừa, xóa đi |
+| N2 T6 bỏ BROADCAST do test gửi | **đỏ**: `n310_counter >= 1` sai | Trong T6 không gì phát broadcast; UE không bao giờ thấy out-of-sync nếu test không gửi. Phải chạy `GnbBroadcaster` như T5 |
+| N3 T9 bỏ BROADCAST do test gửi | xanh | `GnbBroadcaster` đã đủ; dòng trong test thừa |
+| N4 T5 bỏ MeasConfig do test gửi | **đỏ**: `ue_rrc.meas_config is None` | gNB1 trong T5 không tự gửi MeasConfig (chưa bật `auto_meas_config` như T9) |
+| N5 bỏ vá `IocpProactor.close` trong `conftest.py`, chạy cả `tests` | **treo > 900 s** | Sản phẩm để socket còn I/O chưa xong khi đóng; vá trong test che lỗi này (mục 5) |
+
+### 3.1 Story 3
+
+- UE gửi PDU Session Establishment qua NAS → AMF → SMF → PFCP → UPF; SMF cấp IP; gNB tự dựng PDCP/SDAP; gói DRB đi qua AirProcess (`UL_DRB_MESSAGE`/`DL_DRB_MESSAGE`); ping 10/10 tới DN; release qua NAS. tshark bắt buộc chạy, 0 malformed.
+- Ghi chú: tshark chỉ đếm dòng theo giao thức (`ngap >= 4`, `pfcp >= 2`, `gtp >= 20`, `icmp >= 20`), chưa kiểm từng bản tin. Test vẫn gọi `smf_n4.setup_association()` (SMF nên tự làm khi khởi động).
+- `AirProcess` phát `DL_DRB_MESSAGE` thiếu `ue_id` cho UE đầu tiên cùng PCI (`radio/air.py`), sai khi 2 UE cùng cell.
+
+### 3.2 Story 4
+
+- Tốt: AMF tự về CM-IDLE; gói DL tới N6 khi UE IDLE → UPF đệm → PFCP Session Report → Paging → Service Request → ping lại được.
+- Còn: test gọi `gnb_rrc.trigger_inactivity_release(c_rnti)` (dòng 215) thay vì để timer bất hoạt hết hạn; test vẫn tự nối tunnel `gnb_pdu.tunnels[new_c_rnti] = gnb_pdu.tunnels[c_rnti]` (dòng 269–270, prompt Review 42 cấm đích danh); không assert UE nhận gói DL đã kích hoạt paging; không assert Paging/Service Request trên pcap (tshark chỉ `>= 8` dòng).
+
+### 3.3 Story 5
+
+- Tốt: Xn chạy qua TCP (`emu5g/gnb/xn.py`); `GnbBroadcaster` phát theo giờ ảo; di chuyển bằng `UPDATE_POSITION`.
+- Còn: test tự gửi MeasConfig `gnb1_rrc.send_rrc_reconfiguration(..., meas_config=meas_cfg)` (dòng 241), trong khi T9 dùng `auto_meas_config=True`; TAU do test gọi `check_and_update_tracking_area(b"\x00\x00\x02")` / `trigger_mobility_registration`, assert sau đó (`5GMM-REGISTERED`) luôn đúng vì UE đã đăng ký từ trước; vòng chờ path switch (dòng 273–279) không có assert; gói "ping-during-ho" gửi nhưng không kiểm, không đếm gói mất; N2 HO vẫn `gnb1_rrc.initiate_n2_handover(...)` (dòng 416), không có PDU session; tshark chỉ `>= 8` dòng, không kiểm XnAP.
+
+### 3.4 Story 6
+
+- Tốt: UE tự Reestablishment khi về vùng phủ (test không gọi nữa); reject cause 3 từ UDM thật, tshark kiểm cause; proxy bỏ gói thật, pcap có ≥ 2 Authentication Request và ≥ 2 Registration Accept; deregistration có Request + Accept trên pcap.
+- Còn: test tự gửi BROADCAST (dòng 247, 271); assert gửi lại dạng `getattr(..., 0) >= 1 or getattr(...) >= 1`.
+
+### 3.5 Story 9
+
+- Tốt: kéo UE qua WebSocket thật; gNB1 `auto_meas_config=True`; Xn qua socket; bảng UE đọc trạng thái node thật (`state`, `fgmm_state`, `serving_cell == 2`); hex HandoverRequest trong trace có mặt trong payload SCTP của pcap; ảnh ghi vào `tmp_path`.
+- Còn: test tự khởi động mọi node rồi gọi `add_cell`/`link_cell_node`/`link_ue_node` trên world (xóa `app.world.cells` dưới khóa riêng `_lock`), không qua REST/WebSocket đặt trạm; `on_cell_added`/`on_ue_added` không được dùng; test tự gửi BROADCAST (dòng 236–237, 243–244) dù `GnbBroadcaster` đang chạy; bộ lọc tshark dạng `xnap or ... or ...` chỉ kiểm khác rỗng; phía inspector chỉ so 8 byte đầu.
+
+## 4. Story 7–8
+
+`tests/test_t7_2a_real_stack.py` là test tích hợp thật: AirProcess, HSS (S6a TCP), MME (S1AP TCP), eNB, UE 4G riêng; test chỉ gọi `ue4g.start_attach()`; tshark bắt buộc. Ghi chú: không có SGW/PGW, chỉ tới Security Mode; assert `"... Request" in line or "318" in line` gần như luôn đúng; đọc `mme.ue_contexts[1]`.
+
+Bảy file còn lại không khởi động node nào (`grep -c "await .*\.start()"` = 0, `AirProcess` = 0 ở cả 7):
+
+| File | Test làm gì |
+|---|---|
+| `test_t7_2b_4g_attach_complete.py` | Codec mã/giải ngược; test_4 tạo HSS/SGW/MME/eNB bằng tham chiếu, đóng vai UE và eNB gọi `mme.process_initial_ue_message`, `process_uplink_nas_transport`...; tự tính Milenage/K_ASME bằng hàm sản phẩm; monkeypatch `hss.handle_diameter_message`; "thứ tự ESM trước ULR" so với danh sách test tự append. test_5 tự dựng pcap bằng `write_pkt` (18 chỗ), tshark trong `if shutil.which(...) or os.path.exists(...)` |
+| `test_t7_3a_4g_idle_paging.py` | Gán tay `sgw.sessions[100] = {...}`, `ctx[...]`; test gọi lần lượt `enb.handle_ue_inactivity`, `mme.process_ue_context_release_request`, `sgw.trigger_downlink_data_notification`, `mme.handle_downlink_data_notification`, `enb.handle_s1ap_paging`, `ue.handle_rrc_paging` và chuyền giá trị trả về; pcap tự dựng |
+| `test_t7_3b_4g_tau_detach.py` | Gán tay `ue.state = "ATTACHED"`, khóa giả `b"\x11"*16`; S10 bằng `new_mme.process_inter_mme_tau(old_mme=old_mme, ...)` (tham chiếu đối tượng, không UDP); pcap tự dựng, `0x48 \|\| 0x49` |
+| `test_t7_4_4g_handover.py` | Không có eNB nguồn/đích, không AirProcess, không X2 socket; `mme.process_s1_handover_flow(...)` trả về cả 7 PDU trong một dict; nhiều assert `len(...) > 0` |
+| `test_t7_5_volte_dedicated_bearer.py` | Không có P-CSCF/PCRF/PGW; bản tin SIP/Diameter dựng rồi bỏ; test gọi `mme.handle_create_bearer_request`; pcap 27 frame tự dựng bằng `write_event` |
+| `test_t8_1_vonr_setup.py` | Không node nào; codec mã/giải; pcap 19 frame tự dựng |
+| `test_t8_2_eps_fallback.py` | Không node nào; test tự dựng INVITE → RRCRelease redirect → ... rồi giải mã lại; "gNB quyết định fallback" là test gọi `encode_rrc_release`; tshark chỉ kiểm không có malformed |
+
+Đây đúng kiểu Review 40 đã bác ở Story 3–6 (test đóng vai mạng, pcap không phải trace của lần chạy). Mã giao thức mới (S1AP 4900 dòng trên pycrate, GTPv2, NAS EPS, X2AP, SIP) có giá trị như codec, nhưng chưa có node 4G nào chạy các thủ tục này qua socket.
+
+## 5. Vá `IocpProactor.close` trong `tests/conftest.py`
+
+`conftest.py` thay `asyncio.windows_events.IocpProactor.close` bằng hàm bỏ khỏi `_cache` mọi mục đã xong hoặc `fileno() == -1` trước khi đóng (hồ sơ §1.7 gọi là "khắc phục triệt để" CPython #104536).
+
+- Đây là vá thư viện chuẩn chỉ trong test. Tiến trình sản phẩm (`python -m emu5g.amf`, `upf`...) không có vá này, nên nếu sản phẩm để socket còn I/O treo khi đóng thì tiến trình sản phẩm vẫn treo lúc thoát. Treo 8 giờ ngày 19/11 là dấu hiệu sản phẩm đóng socket không đúng.
+- Bỏ mục khỏi `_cache` khi overlapped còn chạy sinh cảnh báo "still has pending operation at deallocation, the process may crash" ở cả 5 lượt.
+- Thử ngược N5 (bỏ vá): cả bộ test treo quá 900 s. Lỗi nằm ở sản phẩm, vá chỉ giấu nó trong test.
+
+## 6. Đợt kế tiếp
+
+Xem prompt.
