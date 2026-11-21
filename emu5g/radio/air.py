@@ -436,18 +436,15 @@ class AirProcess:
                 return
             msg["pci"] = pci = sender_info.get("pci")
             ue_id = msg.get("ue_id")
+            if not ue_id:
+                logger.warning(f"AirProcess: Dropping {msg_type} missing ue_id from {sender_id}")
+                return
             target_ue = None
             with self._lock:
-                if ue_id and ue_id in self._entities:
+                if ue_id in self._entities:
                     ue_info = self._entities[ue_id]
                     if ue_info.get("type") == "ue" and ue_info.get("pci") == pci:
                         target_ue = ue_id
-                else:
-                    c_rnti = msg.get("c_rnti")
-                    for u_id, u_info in self._entities.items():
-                        if u_info.get("type") == "ue" and u_info.get("pci") == pci:
-                            target_ue = u_id
-                            break
             if target_ue and target_ue in self._entities:
                 self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
         elif msg_type == "UNICAST":
