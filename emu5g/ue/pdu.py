@@ -12,6 +12,7 @@ import logging
 from typing import Any, Callable, Dict, Optional, Tuple
 import uuid
 
+from emu5g.common.trace import make_trace_event
 from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
 from emu5g.nas.fgsm import (
     build_pdu_session_establishment_request,
@@ -118,6 +119,21 @@ class UePduManager:
         logger.info(
             f"UE: Initiated PDU Session Establishment for ID={pdu_session_id}, DNN='{dnn}', S-NSSAI={s_nssai}"
         )
+        if self.trace_callback:
+            now_ms = self.clock.now_ms() if self.clock else 0
+            ev = make_trace_event(
+                run_id=getattr(self.ue_rrc, "run_id", "pdu"),
+                ts_sim_ms=now_ms,
+                src="UE",
+                dst="AMF",
+                iface="Uu",
+                proto="nas-5gs",
+                name="PduSessionEstablishmentRequest",
+                kind="msg",
+                raw_hex=protected_nas.hex(),
+                plain_hex=ul_nas.hex(),
+            )
+            self.trace_callback(ev)
         return protected_nas
 
     def initiate_release(
@@ -190,6 +206,21 @@ class UePduManager:
                 )
             except Exception as e:
                 logger.warning(f"UE: Failed to decode PDU Session Establishment Accept: {e}")
+            if self.trace_callback:
+                now_ms = self.clock.now_ms() if self.clock else 0
+                ev = make_trace_event(
+                    run_id=getattr(self.ue_rrc, "run_id", "pdu"),
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst="UE",
+                    iface="Uu",
+                    proto="nas-5gs",
+                    name="PduSessionEstablishmentAccept",
+                    kind="msg",
+                    raw_hex=raw_nas_bytes.hex(),
+                    plain_hex=raw_nas_bytes.hex(),
+                )
+                self.trace_callback(ev)
 
         # PDU Session Establishment Reject (0xC3)
         elif msg_type == 0xC3:
