@@ -137,6 +137,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             air_client=gnb_air,
             require_ciphering=True,
             auto_capability_enquiry=True,
+            inactivity_timeout_s=1.0,
         )
 
         gnb_pdu = GnbPduController(n2_client=gnb_n2, rrc_conn=gnb_rrc, gnb_ip="127.0.0.2", clock=clock, trace_callback=_on_trace)
@@ -158,7 +159,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             trace_callback=_on_trace,
             require_ciphering=True,
         )
-        ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock)
+        ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock, trace_callback=_on_trace)
 
         try:
             # 5. Execute Registration
@@ -211,13 +212,12 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             assert len(ue_pdu.received_pings) == 1
             assert ue_pdu.received_pings[0]["icmp"]["payload"] == b"pre-idle"
 
-            # 7. Release RRC to RRC_IDLE via real inactivity release over N2 & AirProcess
-            await gnb_rrc.trigger_inactivity_release(c_rnti)
-            for _ in range(100):
+            # 7. Release RRC to RRC_IDLE via gNB inactivity timer expiry over virtual clock
+            for _ in range(150):
                 amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
                 if ue_rrc.state == STATE_RRC_IDLE and amf_ctx and getattr(amf_ctx, "cm_state", None) == "CM-IDLE":
                     break
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 clock.advance_by(20)
 
             assert ue_rrc.state == STATE_RRC_IDLE
@@ -230,7 +230,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                 smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
                 if smf_sess and getattr(smf_sess, "up_cnx_state", None) == "DEACTIVATED":
                     break
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 clock.advance_by(20)
 
             # 8. Downlink Data arrives at UPF N6 -> buffers -> SessionReport -> Paging -> Service Request
@@ -249,7 +249,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                     and getattr(amf_ctx, "state", None) == "5GMM-REGISTERED"
                 ):
                     break
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 clock.advance_by(20)
 
             assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must re-enter RRC_CONNECTED"
@@ -262,19 +262,25 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                 smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
                 if smf_sess and (getattr(smf_sess, "gnb_teid_dl", None) or 0) > 0 and getattr(smf_sess, "up_cnx_state", None) == "ACTIVATED":
                     break
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 clock.advance_by(20)
 
-            # Ensure gNB tunnel mapping is active for new_c_rnti
-            if new_c_rnti not in gnb_pdu.tunnels and c_rnti in gnb_pdu.tunnels:
-                gnb_pdu.tunnels[new_c_rnti] = gnb_pdu.tunnels[c_rnti]
+            # Assert UE received the buffered DL packet that triggered paging
+            for _ in range(50):
+                if any(p.get("icmp", {}).get("payload") == b"dl-paging-trigger" for p in ue_pdu.received_pings):
+                    break
+                await asyncio.sleep(0.01)
+                clock.advance_by(20)
+
+            dl_paging_pings = [p for p in ue_pdu.received_pings if p.get("icmp", {}).get("payload") == b"dl-paging-trigger"]
+            assert len(dl_paging_pings) == 1, f"UE must receive buffered 'dl-paging-trigger' packet! Received: {ue_pdu.received_pings}"
 
             # Send ping 2 to confirm user plane connectivity
             ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=2, seq=2, payload=b"post-paging")
             for _ in range(100):
                 if any(p["icmp"]["payload"] == b"post-paging" for p in ue_pdu.received_pings):
                     break
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
                 clock.advance_by(20)
 
             post_replies = [p for p in ue_pdu.received_pings if p["icmp"]["payload"] == b"post-paging"]
@@ -318,3 +324,45 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
     assert res.returncode == 0
     lines = res.stdout.strip().splitlines()
     assert len(lines) >= 8, f"Expected at least 8 packets on wire, got: {res.stdout}"
+
+    # Assert individual messages in chronological order via tshark:
+    # 1. PFCP Session Report (UPF -> SMF)
+    r_pfcp_rep = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "pfcp.msg_type == 56 || pfcp.msg_type == 57", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_pfcp_rep = [int(f.strip()) for f in r_pfcp_rep.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pfcp_rep) >= 1, f"Missing PFCP Session Report on pcap: {r_pfcp_rep.stderr}"
+
+    # 2. NGAP Paging (AMF -> gNB)
+    r_ngap_paging = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.procedureCode == 24", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_ngap_paging = [int(f.strip()) for f in r_ngap_paging.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_ngap_paging) >= 1, f"Missing NGAP Paging on pcap: {r_ngap_paging.stderr}"
+
+    # 3. RRC Paging (gNB -> UE over Uu)
+    r_rrc_paging = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "nr-rrc.paging_element", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_rrc_paging = [int(f.strip()) for f in r_rrc_paging.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_rrc_paging) >= 1, f"Missing RRC Paging on pcap: {r_rrc_paging.stderr}"
+
+    # 4. InitialUEMessage containing Service Request (UE/gNB -> AMF)
+    r_init_ue = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.procedureCode == 15", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_init_ue = [int(f.strip()) for f in r_init_ue.stdout.strip().splitlines() if f.strip()]
+    frames_init_ue_sr = [f for f in frames_init_ue if f > frames_rrc_paging[0]]
+    assert len(frames_init_ue_sr) >= 1, f"Missing NGAP InitialUEMessage for Service Request on pcap: {r_init_ue.stderr}"
+
+    # Strict chronological order check:
+    # PFCP Session Report -> NGAP Paging -> RRC Paging -> InitialUEMessage (carrying Service Request)
+    assert frames_pfcp_rep[0] < frames_ngap_paging[0] < frames_rrc_paging[0] < frames_init_ue_sr[0], (
+        f"Out of order paging sequence: PFCP Report frame {frames_pfcp_rep[0]}, "
+        f"NGAP Paging frame {frames_ngap_paging[0]}, RRC Paging frame {frames_rrc_paging[0]}, "
+        f"InitialUEMessage (Service Request) frame {frames_init_ue_sr[0]}"
+    )
