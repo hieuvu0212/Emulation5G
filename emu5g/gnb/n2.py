@@ -385,7 +385,7 @@ class GnbN2Client:
                         self.ran_id_to_amf_id[ran_ue_id] = amf_ue_id
                         self.amf_id_to_ran_id[amf_ue_id] = ran_ue_id
 
-                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, ran_ue_id or 0)
                     logger.info(
                         f"gNB {self.gnb_id}: Received DownlinkNASTransport for "
                         f"RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x}), AMF-UE-NGAP-ID={amf_ue_id}"

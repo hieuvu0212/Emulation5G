@@ -84,7 +84,13 @@ class AmfN2Server:
         self.allowed_gnb_ips = allowed_gnb_ips or {"127.0.0.2", "127.0.0.3"}
         self.supported_mcc = supported_mcc
         self.supported_mnc = supported_mnc
-        self.supported_tac = supported_tac
+        if isinstance(supported_tac, (list, tuple, set)):
+            self.supported_tacs = set(supported_tac)
+            self.supported_tac = list(supported_tac)[0] if supported_tac else b"\x00\x00\x01"
+        else:
+            self.supported_tac = supported_tac
+            self.supported_tacs = {supported_tac}
+        self.gnb_tacs: Dict[int, bytes] = {}
         self.amf_name = amf_name
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
@@ -256,7 +262,7 @@ class AmfN2Server:
                 tac = ta_item.get("tAC", b"")
                 bplmn_list = ta_item.get("broadcastPLMNList", [])
                 has_plmn = any(bp.get("pLMNIdentity") == expected_plmn for bp in bplmn_list)
-                if tac == self.supported_tac and has_plmn:
+                if (tac == self.supported_tac or tac in getattr(self, "supported_tacs", set())) and has_plmn:
                     valid_config = True
                     break
 
@@ -269,6 +275,8 @@ class AmfN2Server:
                 if gnb_id_choice and isinstance(gnb_id_choice, tuple) and len(gnb_id_choice) == 2:
                     gnb_num = gnb_id_choice[1][0] if isinstance(gnb_id_choice[1], tuple) else gnb_id_choice[1]
             gnb_id_detected = gnb_num
+            if valid_config and gnb_num and "tac" in locals():
+                self.gnb_tacs[gnb_num] = tac
 
             # Check for duplicate active gNB-ID
             if gnb_num in self.gnb_sessions and self.gnb_sessions[gnb_num] != writer:
@@ -458,7 +466,7 @@ class AmfN2Server:
                     ctx.cm_state = "CM-CONNECTED"
                     ctx.state = "5GMM-REGISTERED"
 
-                    tac_to_send = self.supported_tac
+                    tac_to_send = self.gnb_tacs.get(real_gnb_id, self.supported_tac)
                     if reg_update_type == 2:
                         nr_cgi = user_loc.get("userLocationInformationNR", {}) if isinstance(user_loc, dict) else {}
                         tai_obj = nr_cgi.get("tAI", {}) if isinstance(nr_cgi, dict) else {}
@@ -626,6 +634,19 @@ class AmfN2Server:
                             ctx.nas_dl_count += 1
                         else:
                             protected_acc = plain_acc
+                        if self.trace_callback:
+                            self.trace_callback(make_trace_event(
+                                run_id=getattr(self, "run_id", ""),
+                                ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                                src="AMF",
+                                dst=f"UE#{ctx.amf_ue_ngap_id}",
+                                iface="N1",
+                                proto="nas-5gs",
+                                name="Registration accept",
+                                kind="msg",
+                                raw_hex=protected_acc.hex(),
+                                plain_hex=plain_acc.hex(),
+                            ))
                         await self.send_downlink_nas_transport(
                             amf_ue_ngap_id=ctx.amf_ue_ngap_id,
                             nas_pdu=protected_acc,
@@ -834,11 +855,13 @@ class AmfN2Server:
                         target_pci = gnb_choice[1][0] if isinstance(gnb_choice[1], tuple) else gnb_choice[1]
 
             s_to_t_container = named_ies.get("source_to_target_container", b"")
+            upf_ip_ho = getattr(ctx, "upf_ip", getattr(self, "upf_ip", "127.0.0.7"))
+            upf_teid_ho = getattr(ctx, "upf_teid", getattr(self, "upf_teid", b"\x00\x00\x00\x01"))
             pdu_sessions_ho = [{
                 "pdu_session_id": 1,
                 "sst": 1,
-                "upf_ip": getattr(self, "upf_ip", "127.0.0.10"),
-                "upf_teid": getattr(self, "upf_teid", b"\x00\x00\x00\x01"),
+                "upf_ip": upf_ip_ho,
+                "upf_teid": upf_teid_ho,
             }]
 
             ho_req_bytes = encode_handover_request(
@@ -847,6 +870,8 @@ class AmfN2Server:
                 pdu_sessions=pdu_sessions_ho,
                 ncc=next_ncc,
                 nh=nh,
+                upf_ip=upf_ip_ho,
+                upf_teid=upf_teid_ho,
             )
 
             if target_pci in self.gnb_sessions:
@@ -892,6 +917,15 @@ class AmfN2Server:
             ctx = self.ue_contexts.get(amf_ue_id)
             if ctx:
                 ctx.target_ran_ue_ngap_id = ran_ue_id
+                try:
+                    from emu5g.ngap.codec import decode_handover_request_ack
+                    ack_dec = decode_handover_request_ack(raw_bytes)
+                    pdu_sessions = ack_dec.get("pdu_sessions", [])
+                    if pdu_sessions:
+                        ctx.target_dl_ip = pdu_sessions[0].get("target_dl_ip", "127.0.0.3")
+                        ctx.target_dl_teid = pdu_sessions[0].get("target_dl_teid", b"")
+                except Exception:
+                    pass
                 source_gnb = getattr(ctx, "source_gnb_id", 1)
                 source_ran = getattr(ctx, "source_ran_ue_ngap_id", 1)
                 cmd_bytes = encode_handover_command(
@@ -918,13 +952,27 @@ class AmfN2Server:
                 ctx.ran_ue_ngap_id = ran_ue_id
                 if current_gnb_id:
                     ctx.gnb_id = current_gnb_id
-                if getattr(self, "smf_client", None):
+
+                target_dl_ip = getattr(ctx, "target_dl_ip", getattr(self, "target_dl_ip", "127.0.0.3")) or "127.0.0.3"
+                target_teid_raw = getattr(ctx, "target_dl_teid", None) or (ran_ue_id.to_bytes(4, "big") if isinstance(ran_ue_id, int) else b"\x00\x00\x00\x02")
+                target_teid_int = int.from_bytes(target_teid_raw, "big") if isinstance(target_teid_raw, (bytes, bytearray)) else int(target_teid_raw)
+
+                if getattr(self, "pdu_controller", None):
+                    asyncio.create_task(
+                        self.pdu_controller.handle_path_switch_sm_update(
+                            ctx=ctx,
+                            pdu_id=1,
+                            gnb_teid_dl=target_teid_int,
+                            gnb_ip=target_dl_ip,
+                        )
+                    )
+                elif getattr(self, "smf_client", None):
                     try:
                         self.smf_client.update_sm_context(
                             ue_id=getattr(ctx, "supi", ""),
                             pdu_session_id=1,
-                            dl_teid=ran_ue_id.to_bytes(4, "big") if isinstance(ran_ue_id, int) else b"\x00\x00\x00\x02",
-                            dl_ip=getattr(self, "target_dl_ip", "127.0.0.3"),
+                            dl_teid=target_teid_raw,
+                            dl_ip=target_dl_ip,
                         )
                     except Exception:
                         pass
@@ -944,7 +992,7 @@ class AmfN2Server:
                         )
                     elif getattr(self, "source_gnb_handler", None):
                         self.source_gnb_handler(rel_cmd)
-                    return rel_cmd, source_gnb_id, "UEContextReleaseCommand"
+                    return None, None, None
 
             return None, None, None
 
@@ -1322,11 +1370,13 @@ class AmfN2Server:
                         target_pci = gnb_choice[1][0] if isinstance(gnb_choice[1], tuple) else gnb_choice[1]
 
             s_to_t_container = named_ies.get("source_to_target_container", b"")
+            upf_ip_ho = getattr(ctx, "upf_ip", getattr(self, "upf_ip", "127.0.0.7"))
+            upf_teid_ho = getattr(ctx, "upf_teid", getattr(self, "upf_teid", b"\x00\x00\x00\x01"))
             pdu_sessions_ho = [{
                 "pdu_session_id": 1,
                 "sst": 1,
-                "upf_ip": getattr(self, "upf_ip", "127.0.0.10"),
-                "upf_teid": getattr(self, "upf_teid", b"\x00\x00\x00\x01"),
+                "upf_ip": upf_ip_ho,
+                "upf_teid": upf_teid_ho,
             }]
 
             ho_req_bytes = encode_handover_request(
@@ -1335,6 +1385,8 @@ class AmfN2Server:
                 pdu_sessions=pdu_sessions_ho,
                 ncc=next_ncc,
                 nh=nh,
+                upf_ip=upf_ip_ho,
+                upf_teid=upf_teid_ho,
             )
 
             target_handler = getattr(self, "target_gnb_handler", None)

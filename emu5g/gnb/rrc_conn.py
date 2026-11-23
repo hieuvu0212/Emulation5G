@@ -1076,6 +1076,8 @@ class GnbRrcConnController:
                 )
             ctx["drb1_pdcp"] = drb1_pdcp
 
+        if meas_config is None and getattr(self, "auto_meas_config", False):
+            meas_config = self.default_meas_config
         reconf_rrc = encode_rrc_reconfiguration(
             tx_id=tx_id,
             srb_id=srb_id,
@@ -1582,6 +1584,9 @@ class GnbRrcConnController:
                                         self.initiate_xn_handover(source_c_rnti=c_rnti, target_pci=target_pci)
                             else:
                                 self.initiate_xn_handover(source_c_rnti=c_rnti, target_pci=target_pci)
+                        elif target_pci and getattr(self, "n2_client", None):
+                            logger.info(f"gNB {self.cell_id}: No Xn peer for PCI {target_pci}; triggering automatic N2 handover via AMF")
+                            self.initiate_n2_handover(source_c_rnti=c_rnti, target_pci=target_pci)
 
                 return {
                     "status": "OK",
@@ -2032,6 +2037,7 @@ class GnbRrcConnController:
         amf_ue_id_val = req.get("amf_ue_ngap_id", 1)
         if getattr(self, "n2_client", None):
             self.n2_client.c_rnti_to_ran_id[target_c_rnti] = target_c_rnti
+            self.n2_client.ran_id_to_c_rnti[target_c_rnti] = target_c_rnti
             self.n2_client.ran_id_to_amf_id[target_c_rnti] = amf_ue_id_val
             self.n2_client.amf_id_to_ran_id[amf_ue_id_val] = target_c_rnti
 
@@ -2384,18 +2390,21 @@ class GnbRrcConnController:
     def handle_n2_handover_request(self, msg: Any, pdu_bytes: Optional[bytes] = None) -> bytes:
         """Target gNB handles HandoverRequest from AMF (TS 38.413 8.4.2)."""
         from emu5g.ngap.codec import encode_handover_request_ack, build_target_to_source_container, decode_handover_request
-        if isinstance(msg, bytes):
-            req_bytes = msg
-            req = decode_handover_request(req_bytes)
+        raw_pdu = pdu_bytes if pdu_bytes else (msg if isinstance(msg, (bytes, bytearray)) else None)
+        if raw_pdu:
+            req = decode_handover_request(raw_pdu)
             named_ies = req
         else:
-            req_bytes = pdu_bytes or b""
             named_ies = msg.get("named_ies", {}) if isinstance(msg, dict) else {}
         amf_ue_id = named_ies.get("amf_ue_ngap_id", 1)
         target_c_rnti = self.id_allocator_c_rnti.allocate()
-        nh = named_ies.get("security_key") or named_ies.get("nh") or (b"\x00" * 32)
-        if len(nh) != 32:
-            nh = nh.ljust(32, b"\x00")[:32]
+        nh = named_ies.get("nh") or named_ies.get("security_key")
+        if not nh and "security_context" in named_ies:
+            sec_ctx = named_ies["security_context"]
+            nh_val = sec_ctx.get("nextHopNH", (0, 256))[0]
+            nh = nh_val.to_bytes(32, "big") if isinstance(nh_val, int) else nh_val
+        if not nh or len(nh) != 32:
+            nh = (nh or b"").ljust(32, b"\x00")[:32]
 
         from emu5g.crypto.kdf import derive_k_gnb_star, derive_k_rrc_enc, derive_k_rrc_int, derive_k_up_enc, derive_k_up_int
         k_gnb_star = derive_k_gnb_star(nh, self.pci, getattr(self, "nr_arfcn", 600000))
@@ -2444,17 +2453,30 @@ class GnbRrcConnController:
             "as_security_active": True,
         }
 
+        pdu_sess_list = named_ies.get("pdu_sessions", [])
+        ul_teid_val = 1
+        upf_ip_val = "127.0.0.7"
+        if pdu_sess_list:
+            ul_teid_val = pdu_sess_list[0].get("ul_teid", 1)
+            upf_ip_val = pdu_sess_list[0].get("upf_ip", "127.0.0.7")
+
         if getattr(self, "pdu_controller", None):
+            pdcp_ent = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+            pdcp_ent.set_security(key_int=k_up_int, key_enc=k_up_enc)
+            sdap_ent = SdapEntity(pdu_session_id=1, drb_id=1, has_ul_header=True, has_dl_header=False)
             self.pdu_controller.tunnels[target_c_rnti] = {
                 1: {
                     "pdu_session_id": 1,
+                    "drb_id": 1,
                     "qfi": 1,
                     "dl_teid": target_c_rnti,
-                    "ul_teid": 1,
-                    "upf_ip": "127.0.0.7",
+                    "ul_teid": ul_teid_val,
+                    "upf_ip": upf_ip_val,
                     "upf_port": 2152,
                     "ue_ip": "10.45.0.2",
                     "k_up_enc": k_up_enc,
+                    "pdcp_entity": pdcp_ent,
+                    "sdap_entity": sdap_ent,
                 }
             }
 
@@ -2479,7 +2501,7 @@ class GnbRrcConnController:
         )
         now_ms = self.clock.now_ms() if self.clock else 0
         if getattr(self, "trace_collector", None):
-            if req_bytes:
+            if raw_pdu:
                 self.trace_collector.write_event(
                     make_trace_event(
                         run_id=self.run_id,
@@ -2490,8 +2512,8 @@ class GnbRrcConnController:
                         name="HandoverRequest",
                         proto="ngap",
                         iface="N2",
-                        raw_hex=req_bytes.hex(),
-                        plain_hex=req_bytes.hex(),
+                        raw_hex=raw_pdu.hex(),
+                        plain_hex=raw_pdu.hex(),
                         l4={"src": "127.0.0.5:38412", "dst": f"{self.ip}:38412", "ppid": 60},
                     )
                 )

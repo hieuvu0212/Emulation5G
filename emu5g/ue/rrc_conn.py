@@ -418,6 +418,28 @@ class UeRrcConnController:
                         serving_rsrp_dbm=serv_rsrp,
                         neighbor_measurements=neigh_list,
                     )
+            if msg.get("channel") == "nr-rrc.bcch.dl.sch" or msg.get("name") == "NR SIB1":
+                msg_pci = msg.get("pci")
+                if self.state == STATE_RRC_CONNECTED and msg_pci == self.pci:
+                    raw_hex = msg.get("raw_hex")
+                    if raw_hex:
+                        try:
+                            from emu5g.rrc.nr_broadcast import decode_sib1
+                            raw_bytes = unhexlify(raw_hex)
+                            val = decode_sib1(raw_bytes)
+                            choice_type = val.get("message", [None])[1][0]
+                            if choice_type == "systemInformationBlockType1":
+                                sib1_inner = val["message"][1][1]
+                                plmn_list = sib1_inner.get("cellAccessRelatedInfo", {}).get("plmn-IdentityInfoList", [])
+                                if plmn_list:
+                                    tac_tuple = plmn_list[0].get("trackingAreaCode")
+                                    if tac_tuple:
+                                        tac_val = tac_tuple[0] if isinstance(tac_tuple, tuple) else tac_tuple
+                                        tac_bytes = tac_val.to_bytes(3, "big") if isinstance(tac_val, int) else tac_val
+                                        self.check_and_update_tracking_area(tac_bytes)
+                        except Exception as e:
+                            logger.warning(f"UE {self.ue_id}: Error parsing SIB1 for TAC: {e}")
+
             payload = msg.get("payload")
             paged_tmsis = []
             if payload:

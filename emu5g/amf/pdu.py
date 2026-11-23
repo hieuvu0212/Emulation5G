@@ -231,6 +231,17 @@ class AmfPduController:
             protected_nas = dl_nas_pdu
 
         if n2_transfer is not None:
+            try:
+                from emu5g.ngap.codec import decode_pdu_session_resource_setup_request_transfer
+                dec_tr = decode_pdu_session_resource_setup_request_transfer(n2_transfer)
+                ctx.upf_ip = dec_tr.get("upf_ip", "127.0.0.7")
+                u_teid = dec_tr.get("ul_teid", 1)
+                ctx.upf_teid = u_teid.to_bytes(4, "big") if isinstance(u_teid, int) else u_teid
+                if self.n2_server:
+                    self.n2_server.upf_ip = ctx.upf_ip
+                    self.n2_server.upf_teid = ctx.upf_teid
+            except Exception:
+                pass
             # Send NGAP message to gNodeB based on 5GSM message type
             gnb_id = getattr(ctx, "gnb_id", 1) or 1
             writer = self.n2_server.gnb_sessions.get(gnb_id)

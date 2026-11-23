@@ -118,8 +118,19 @@ class GnbN3Client:
         )
 
         if self.transport:
-            self.transport.sendto(gtp_packet, (upf_ip, GTPU_PORT))
             self.sent_packets.append({"teid": ul_teid, "dest": (upf_ip, GTPU_PORT), "data": gtp_packet})
+            loop = getattr(self.transport, "_loop", None)
+            if loop and loop.is_running():
+                try:
+                    cur_loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    cur_loop = None
+                if cur_loop is loop:
+                    self.transport.sendto(gtp_packet, (upf_ip, GTPU_PORT))
+                else:
+                    loop.call_soon_threadsafe(self.transport.sendto, gtp_packet, (upf_ip, GTPU_PORT))
+            else:
+                self.transport.sendto(gtp_packet, (upf_ip, GTPU_PORT))
             logger.info(
                 f"gNB N3: Forwarded UL packet ({len(ip_payload)} bytes) via GTP-U (TEID 0x{ul_teid:08X}) to {upf_ip}:{GTPU_PORT}"
             )

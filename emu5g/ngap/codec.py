@@ -2624,17 +2624,21 @@ def encode_handover_request(
     mcc: str = "001",
     mnc: str = "01",
     pdu_sessions: Optional[List[Dict[str, Any]]] = None,
+    upf_ip: str = "127.0.0.7",
+    upf_teid: bytes = b"\x00\x00\x00\x01",
 ) -> bytes:
     """Encode NGAP HandoverRequest (TS 38.413 §9.1.5.1)."""
     if pdu_sessions:
         pdu_session_id = pdu_sessions[0].get("pdu_session_id", pdu_session_id)
         sst = pdu_sessions[0].get("sst", sst)
+        upf_ip = pdu_sessions[0].get("upf_ip", upf_ip)
+        upf_teid = pdu_sessions[0].get("upf_teid", upf_teid)
     plmn_b = plmn_to_bytes(mcc, mnc)
     if source_to_target_container is None:
         source_to_target_container = build_source_to_target_container(target_pci=target_pci, mcc=mcc, mnc=mnc)
 
     int_nh = int.from_bytes(nh, "big")
-    transfer_bytes = build_pdu_session_setup_req_transfer()
+    transfer_bytes = build_pdu_session_setup_req_transfer(upf_ip=upf_ip, upf_teid=upf_teid)
 
     ies = [
         {"id": C.id_AMF_UE_NGAP_ID.get_val(), "criticality": "reject", "value": ("AMF-UE-NGAP-ID", amf_ue_ngap_id)},
@@ -2769,9 +2773,22 @@ def decode_handover_request(raw_bytes: bytes) -> Dict[str, Any]:
         elif iid == 73:  # id_PDUSessionResourceSetupListHOReq
             items = []
             for it in vdata:
+                tr_bytes = it.get("handoverRequestTransfer")
+                u_ip = "127.0.0.7"
+                u_teid = 1
+                if tr_bytes:
+                    try:
+                        dec_tr = decode_pdu_session_resource_setup_request_transfer(tr_bytes)
+                        u_ip = dec_tr.get("upf_ip", u_ip)
+                        u_teid = dec_tr.get("ul_teid", u_teid)
+                    except Exception:
+                        pass
                 items.append({
                     "pdu_session_id": it.get("pDUSessionID", 1),
                     "sst": it.get("s-NSSAI", {}).get("sST", b"\x01")[0],
+                    "transfer": tr_bytes,
+                    "upf_ip": u_ip,
+                    "ul_teid": u_teid,
                 })
             res["pdu_sessions"] = items
         elif iid == C.id_SourceToTarget_TransparentContainer.get_val():
