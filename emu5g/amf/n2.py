@@ -323,10 +323,22 @@ class AmfN2Server:
             ran_ue_id = named_ies.get("ran_ue_ngap_id")
             if amf_ue_id in self.ue_contexts:
                 ctx = self.ue_contexts[amf_ue_id]
-                ctx.cm_state = "CM-IDLE"
-                ctx.n2_connected = False
                 real_gnb_id = current_gnb_id or ctx.gnb_id or 1
                 self.ran_to_amf_map.pop((real_gnb_id, ran_ue_id or ctx.ran_ue_ngap_id), None)
+                # TS 23.502 §4.9.1.3.3: UEContextReleaseComplete from the old source gNB after N2 handover
+                # releases only source RAN resources; keep the UE CM-CONNECTED on the target gNB.
+                if (
+                    (current_gnb_id is not None and ctx.gnb_id is not None and current_gnb_id != ctx.gnb_id)
+                    or (ran_ue_id is not None and ctx.ran_ue_ngap_id is not None and ran_ue_id != ctx.ran_ue_ngap_id)
+                ):
+                    logger.info(
+                        f"AMF: Received source-gNB UEContextReleaseComplete for AMF-UE-NGAP-ID={amf_ue_id} "
+                        f"(old gNB={current_gnb_id}/RAN-ID={ran_ue_id}, active gNB={ctx.gnb_id}/RAN-ID={ctx.ran_ue_ngap_id}); "
+                        "keeping UE CM-CONNECTED"
+                    )
+                    return None, None, None
+                ctx.cm_state = "CM-IDLE"
+                ctx.n2_connected = False
                 logger.info(f"AMF: Received UEContextReleaseComplete for AMF-UE-NGAP-ID={amf_ue_id}, UE is now CM-IDLE")
                 if self.pdu_controller:
                     supi = getattr(ctx, "supi", None) or f"imsi-{ctx.amf_ue_ngap_id}"
