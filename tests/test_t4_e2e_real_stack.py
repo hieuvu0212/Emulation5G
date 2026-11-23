@@ -164,7 +164,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
         try:
             # 5. Execute Registration
             ue_rrc.start_connection(preamble_index=16)
-            for _ in range(200):
+            for _ in range(400):
                 amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
                 if (
                     ue_rrc.state == STATE_RRC_CONNECTED
@@ -174,7 +174,8 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                 ):
                     break
                 await asyncio.sleep(0.02)
-                clock.advance_by(20)
+                if not air_proc.has_messages_in_flight():
+                    clock.advance_by(5)
 
             assert ue_rrc.state == STATE_RRC_CONNECTED
             assert ue_rrc.fgmm_state == "5GMM-REGISTERED"
@@ -240,7 +241,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                 s_n6.sendto(dl_ip_pkt, ("127.0.0.7", 2154))
 
             # 9. Wait for Paging -> RACH -> Service Request -> RRC_CONNECTED & CM-CONNECTED
-            for _ in range(200):
+            for _ in range(400):
                 amf_ctx = list(amf.ue_contexts.values())[0] if amf.ue_contexts else None
                 if (
                     ue_rrc.state == STATE_RRC_CONNECTED
@@ -249,8 +250,9 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
                     and getattr(amf_ctx, "state", None) == "5GMM-REGISTERED"
                 ):
                     break
-                await asyncio.sleep(0.01)
-                clock.advance_by(20)
+                await asyncio.sleep(0.02)
+                if not air_proc.has_messages_in_flight():
+                    clock.advance_by(5)
 
             assert ue_rrc.state == STATE_RRC_CONNECTED, "UE must re-enter RRC_CONNECTED"
             assert amf_ctx.cm_state == "CM-CONNECTED", "AMF must re-enter CM-CONNECTED"
@@ -287,6 +289,7 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
             assert len(post_replies) == 1, "Ping must succeed after Service Request"
 
         finally:
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
