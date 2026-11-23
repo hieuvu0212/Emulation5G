@@ -176,8 +176,8 @@ class SmfN4Client:
     def _send(self, data: bytes, msg_name: str) -> None:
         """Send datagram to configured UPF address."""
         if self.transport and not self.transport.is_closing():
-            self.transport.sendto(data, (self.upf_ip, self.upf_port))
             self._emit_trace(msg_name, data)
+            self.transport.sendto(data, (self.upf_ip, self.upf_port))
 
     def handle_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Receive and process responses from UPF."""

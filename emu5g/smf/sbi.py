@@ -71,6 +71,8 @@ class SmfServer:
         self.n4_client = n4_client
         if self.n4_client is not None:
             self.n4_client.session_report_callback = self._handle_session_report
+            if self.n4_client.trace_callback is None and trace_callback is not None:
+                self.n4_client.trace_callback = trace_callback
         self.amf_url = amf_url
         self.pcf_url = pcf_url
         self.clock = clock
