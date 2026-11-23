@@ -287,6 +287,7 @@ def test_story6_e2e_rlf_and_reestablishment(tmp_path):
 
         finally:
             gnb_bcast.stop()
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
@@ -295,6 +296,7 @@ def test_story6_e2e_rlf_and_reestablishment(tmp_path):
             await amf.stop()
             await ausf.stop()
             await udm.stop()
+            clock.close()
             writer.close()
             await asyncio.sleep(0.05)
             await asyncio.sleep(0.05)
@@ -424,6 +426,7 @@ def test_story6_e2e_registration_reject_by_real_amf_udm(tmp_path):
             assert unknown_usim.is_valid is False
 
         finally:
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
@@ -432,6 +435,7 @@ def test_story6_e2e_registration_reject_by_real_amf_udm(tmp_path):
             await amf.stop()
             await ausf.stop()
             await udm.stop()
+            clock.close()
             writer.close()
             await asyncio.sleep(0.05)
 
@@ -579,6 +583,7 @@ def test_story6_e2e_t3560_and_t3550_drop_proxy_retransmission(tmp_path):
             assert ue_rrc.fgmm_state == "5GMM-REGISTERED", "Registration must complete after retransmissions"
 
         finally:
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
@@ -588,6 +593,7 @@ def test_story6_e2e_t3560_and_t3550_drop_proxy_retransmission(tmp_path):
             await amf.stop()
             await ausf.stop()
             await udm.stop()
+            clock.close()
             writer.close()
             await asyncio.sleep(0.05)
             await asyncio.sleep(0.05)
@@ -716,6 +722,7 @@ def test_story6_e2e_deregistration(tmp_path):
             assert ue_rrc.nas.state == "5GMM-DEREGISTERED", "UE state must become 5GMM-DEREGISTERED"
 
         finally:
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
@@ -724,6 +731,7 @@ def test_story6_e2e_deregistration(tmp_path):
             await amf.stop()
             await ausf.stop()
             await udm.stop()
+            clock.close()
             writer.close()
             await asyncio.sleep(0.05)
 

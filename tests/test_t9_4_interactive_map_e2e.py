@@ -374,6 +374,10 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
                 except Exception:
                     pass
                 try:
+                    ginfo["rrc"].stop()
+                except Exception:
+                    pass
+                try:
                     ginfo["air"].close()
                 except Exception:
                     pass
@@ -401,6 +405,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             await ausf.stop()
             await udm.stop()
             app.stop()
+            clock.close()
             writer.close()
             await asyncio.sleep(0.05)
 
