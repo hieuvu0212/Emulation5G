@@ -226,9 +226,25 @@ class GnbRrcConnController:
             self.n2_client.handover_request_callback = self.handle_n2_handover_request
         self.pdu_controller = None
         self.nas_uplink_queue: list = []
+        self._stopped: bool = False
+
+    def stop(self) -> None:
+        """Cancel all active inactivity timers to prevent leaks after shutdown."""
+        self._stopped = True
+        for ctx in list(self.ue_contexts.values()):
+            handle = ctx.get("inactivity_timer_handle")
+            if handle:
+                try:
+                    if self.clock and hasattr(self.clock, "cancel"):
+                        self.clock.cancel(handle)
+                    elif hasattr(handle, "cancel"):
+                        handle.cancel()
+                except Exception:
+                    pass
+                ctx["inactivity_timer_handle"] = None
 
     def _reset_inactivity_timer(self, c_rnti: int) -> None:
-        if self.inactivity_timeout_s is None or self.inactivity_timeout_s <= 0:
+        if self._stopped or self.inactivity_timeout_s is None or self.inactivity_timeout_s <= 0:
             return
         ctx = self.ue_contexts.get(c_rnti)
         if not ctx:
@@ -248,6 +264,8 @@ class GnbRrcConnController:
             delay_ms = int(self.inactivity_timeout_s * 1000)
 
             def _on_timeout() -> None:
+                if self._stopped:
+                    return
                 if c_rnti in self.ue_contexts:
                     logger.info(
                         "gNB %s: Inactivity timer expired for C-RNTI 0x%04x (%.1f s)",
@@ -255,7 +273,18 @@ class GnbRrcConnController:
                         c_rnti,
                         self.inactivity_timeout_s,
                     )
-                    asyncio.create_task(self.trigger_inactivity_release(c_rnti))
+                    coro = self.trigger_inactivity_release(c_rnti)
+                    loop = getattr(self.n2_client, "_loop", None)
+                    if loop and loop.is_running():
+                        try:
+                            asyncio.run_coroutine_threadsafe(coro, loop)
+                        except RuntimeError:
+                            coro.close()
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(coro)
+                        except RuntimeError:
+                            coro.close()
 
             ctx["inactivity_timer_handle"] = self.clock.call_later(delay_ms, _on_timeout)
 
