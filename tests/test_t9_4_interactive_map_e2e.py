@@ -7,8 +7,8 @@ Strict Compliance (Review 40/41/43):
 4. No mock_events.
 5. Real 5GS socket stack: UDM, AUSF, AMF over HTTP/NGAP TCP; 2 real gNBs sharing AirProcess;
    real UE with USIM; Event A3 measurement report; real Xn Handover.
-6. Test does NOT start nodes directly: 2 gNBs and 1 UE are configured via REST/WebSocket,
-   app starts nodes via on_cell_added and on_ue_added.
+6. Test does NOT start nodes or call ue_rrc.start_connection directly: 2 gNBs and 1 UE are added
+   via REST API (/api/world/cells, /api/world/ues), and EmuWebApp starts/links/connects all nodes.
 7. Periodic GnbBroadcaster used throughout: no manual test BROADCAST messages sent.
 8. Real map interaction: Dragging UE sends update_ue_position over WebSocket to app world & AirProcess.
 9. Inspector reads trace collector: Entire hex dump matches collector event byte-for-byte.
@@ -19,13 +19,9 @@ Strict Compliance (Review 40/41/43):
 import asyncio
 import json
 import os
-from pathlib import Path
-import shutil
 import socket
 import subprocess
-import time
 from typing import Any, Dict, List, Optional
-import pytest
 import aiohttp
 from playwright.async_api import async_playwright
 
@@ -33,14 +29,8 @@ from emu5g.amf.n2 import AMF_DEFAULT_IP, AMF_DEFAULT_PORT, AmfN2Server
 from emu5g.ausf.ue_auth import AUSF_DEFAULT_IP, AUSF_DEFAULT_PORT, AusfServer
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
-from emu5g.gnb.broadcast import GnbBroadcaster
-from emu5g.gnb.n2 import GnbN2Client
-from emu5g.gnb.rrc_conn import GnbRrcConnController
-from emu5g.gnb.xn import GnbXnServer
-from emu5g.radio.air import AirClient, AirProcess
+from emu5g.radio.air import AirProcess
 from emu5g.udm.ueau import UDM_DEFAULT_IP, UDM_DEFAULT_PORT, UdmServer
-from emu5g.ue.rrc_conn import STATE_RRC_CONNECTED, UeRrcConnController
-from emu5g.ue.usim import Usim
 from emu5g.web.app import EmuWebApp
 
 TSHARK = os.environ.get("TSHARK", r"D:\Tools\Wireshark\tshark.exe")
@@ -54,26 +44,21 @@ def get_free_port() -> int:
 
 
 def test_story9_e2e_real_interactive_map_handover(tmp_path):
-    """End-to-end integration test: 2 real gNBs + 1 real UE started via on_cell_added/on_ue_added, dragging UE triggers real handover, inspector verified with tshark, Playwright screenshot."""
+    """End-to-end integration test: add 2 gNBs + 1 UE via REST API, EmuWebApp starts/connects real nodes, dragging UE triggers real handover, inspector verified with tshark, Playwright screenshot."""
     async def _test():
         clock = LocalClock()
         pcapng_path = str(tmp_path / "story9_handover.pcapng")
         writer = PcapNGWriter(pcapng_path)
+        app: Optional[EmuWebApp] = None
 
         # 1. Allocate ports
         web_port = get_free_port()
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
             air_port = s.getsockname()[1]
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s1, socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s2:
-            s1.bind(("127.0.0.2", 0))
-            s2.bind(("127.0.0.3", 0))
-            xn1_port = s1.getsockname()[1]
-            xn2_port = s2.getsockname()[1]
-        xn_ports = {1: xn1_port, 2: xn2_port}
 
         # 2. Start Core NFs (UDM, AUSF, AMF)
-        def _on_trace(event: Dict[str, Any]) -> None:
+        def _on_amf_trace(event: Dict[str, Any]) -> None:
             writer.write_event(event)
             if app:
                 app.add_event(event)
@@ -89,7 +74,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             port=AMF_DEFAULT_PORT,
             clock=clock,
             ausf_url=f"http://{AUSF_DEFAULT_IP}:{AUSF_DEFAULT_PORT}",
-            trace_callback=_on_trace,
+            trace_callback=_on_amf_trace,
             auto_smc=True,
             auto_ics=True,
             auto_accept=True,
@@ -113,116 +98,17 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
         air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config=air_config)
         air_proc.start()
 
-        # 4. Define node lifecycle hooks for the web app (app starts nodes via on_cell_added / on_ue_added)
-        started_gnbs: Dict[int, Dict[str, Any]] = {}
-        started_ues: Dict[str, Dict[str, Any]] = {}
-
-        async def _on_cell_added(cell: Any) -> None:
-            pci = cell.pci
-            local_ip = f"127.0.0.{pci + 1}"
-            n2 = GnbN2Client(
-                gnb_id=pci,
-                local_ip=local_ip,
-                amf_ip=AMF_DEFAULT_IP,
-                amf_port=AMF_DEFAULT_PORT,
-                clock=clock,
-                trace_callback=_on_trace,
-            )
-            assert await n2.setup() is True
-
-            air = AirClient(
-                entity_id=cell.id,
-                entity_type="gnb",
-                air_port=air_port,
-                pci=pci,
-                local_clock=clock,
-            )
-            air.connect()
-
-            rrc = GnbRrcConnController(
-                cell_id=pci,
-                clock=clock,
-                pci=pci,
-                ip=local_ip,
-                trace_callback=_on_trace,
-                n2_client=n2,
-                air_client=air,
-                require_ciphering=True,
-                auto_capability_enquiry=True,
-                auto_meas_config=(pci == 1),
-            )
-
-            xn = GnbXnServer(
-                gnb_pci=pci,
-                host=local_ip,
-                port=xn_ports[pci],
-                rrc_conn=rrc,
-                clock=clock,
-                trace_callback=_on_trace,
-            )
-            await xn.start()
-            rrc.xn_server = xn
-
-            bc = GnbBroadcaster(
-                cell_id=cell.id,
-                clock=clock,
-                pci=pci,
-                tac=1,
-                broadcast_callback=lambda ev, a=air: a.send(ev),
-                trace_callback=_on_trace,
-            )
-            bc.start()
-
-            app.world.link_cell_node(cell.id, rrc, air_client=air)
-            started_gnbs[pci] = {
-                "n2": n2,
-                "air": air,
-                "rrc": rrc,
-                "xn": xn,
-                "bc": bc,
-            }
-
-            # Once both gNBs are added and running, register Xn peers
-            if 1 in started_gnbs and 2 in started_gnbs:
-                started_gnbs[1]["xn"].register_peer(peer_pci=2, host="127.0.0.3", port=xn_ports[2])
-                started_gnbs[2]["xn"].register_peer(peer_pci=1, host="127.0.0.2", port=xn_ports[1])
-
-        async def _on_ue_added(ue: Any) -> None:
-            ue_air = AirClient(
-                entity_id=ue.id,
-                entity_type="ue",
-                air_port=air_port,
-                pci=1,
-                local_clock=clock,
-            )
-            ue_air.connect()
-            ue_air.update_position(ue.pos[0], ue.pos[1])
-
-            usim = Usim(supi=ue.supi, subscribers_path="data/subscribers.yaml")
-            ue_rrc = UeRrcConnController(
-                ue_id=ue.id,
-                clock=clock,
-                pci=1,
-                usim=usim,
-                air_client=ue_air,
-                trace_callback=_on_trace,
-                require_ciphering=True,
-            )
-
-            app.world.air_client = ue_air
-            app.world.link_ue_node(ue.id, ue_rrc, air_client=ue_air)
-            started_ues[ue.id] = {
-                "air": ue_air,
-                "rrc": ue_rrc,
-                "usim": usim,
-            }
-
-        # 5. Start Web Dashboard with on_cell_added / on_ue_added hooks and clean empty world
+        # 4. Start Web Dashboard with built-in live node lifecycle management
         app = EmuWebApp(
             host="127.0.0.100",
             port=web_port,
-            on_cell_added=_on_cell_added,
-            on_ue_added=_on_ue_added,
+            enable_live_nodes=True,
+            air_host="127.0.0.1",
+            air_port=air_port,
+            amf_ip=AMF_DEFAULT_IP,
+            amf_port=AMF_DEFAULT_PORT,
+            clock=clock,
+            trace_callback=writer.write_event,
             init_default_cells=False,
         )
         app.start()
@@ -231,7 +117,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
         session = aiohttp.ClientSession()
 
         try:
-            # 6. Configure 2 gNBs and 1 UE via REST/WebSocket (test does NOT start nodes directly)
+            # 5. Add 2 gNBs and 1 UE via REST API (EmuWebApp starts and connects real nodes automatically)
             async with session.post(
                 f"http://127.0.0.100:{web_port}/api/world/cells",
                 headers=headers,
@@ -253,10 +139,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             ) as resp:
                 assert resp.status == 201
 
-            assert 1 in started_gnbs and 2 in started_gnbs, "App must start both gNB nodes via on_cell_added"
-            assert "ue1" in started_ues, "App must start UE node via on_ue_added"
-
-            # 7. Connect WebSocket client to web dashboard
+            # 6. Connect WebSocket client to web dashboard
             ws = await session.ws_connect(f"http://127.0.0.100:{web_port}/ws", headers=headers)
             ws_received_events: List[Dict[str, Any]] = []
 
@@ -272,21 +155,24 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
 
             ws_task = asyncio.create_task(_ws_reader())
 
-            # 8. Start UE Initial Registration to gNB1
-            ue_rrc = started_ues["ue1"]["rrc"]
-            ue_rrc.start_connection(preamble_index=16)
-
+            # 7. Wait for UE to autonomously complete Initial Registration to gNB1
             for _ in range(200):
-                if ue_rrc.state == STATE_RRC_CONNECTED and ue_rrc.fgmm_state == "5GMM-REGISTERED":
+                ue_dict = app.world.ues["ue1"].to_dict()
+                if ue_dict["state"] == "RRC_CONNECTED" and ue_dict["fgmm_state"] == "5GMM-REGISTERED":
                     break
                 await asyncio.sleep(0.02)
                 clock.advance_by(10)
 
-            assert ue_rrc.state == STATE_RRC_CONNECTED
-            assert ue_rrc.fgmm_state == "5GMM-REGISTERED"
-            assert ue_rrc.pci == 1
+            async with session.get(f"http://127.0.0.100:{web_port}/api/world", headers=headers) as resp:
+                assert resp.status == 200
+                world_state = await resp.json()
+            ue_world = next((u for u in world_state["ues"] if u["id"] == "ue1"), None)
+            assert ue_world is not None
+            assert ue_world["state"] == "RRC_CONNECTED", f"UE must be RRC_CONNECTED: {ue_world}"
+            assert ue_world["fgmm_state"] == "5GMM-REGISTERED", f"UE must be 5GMM-REGISTERED: {ue_world}"
+            assert ue_world["serving_cell"] == 1, f"UE must initially serve on PCI=1: {ue_world}"
 
-            # 9. Drag UE towards gNB2 via WebSocket action (moving from 10m to 190m)
+            # 8. Drag UE towards gNB2 via WebSocket action (moving from 10m to 190m)
             # Periodic GnbBroadcaster is running: NO test manual BROADCAST messages sent
             await ws.send_str(json.dumps({
                 "action": "update_ue_position",
@@ -295,29 +181,27 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             }))
             await asyncio.sleep(0.05)
 
-            # 10. Advance virtual clock; GnbBroadcasters periodically broadcast MIB/SIB1
+            # 9. Advance virtual clock; GnbBroadcasters periodically broadcast MIB/SIB1
             # UE detects serving RSRP < neighbor RSRP, enters Event A3 condition, transmits MeasurementReport,
             # gNB1 initiates Xn Handover to gNB2.
             for _ in range(120):
-                if ue_rrc.pci == 2:
+                if app.world.ues["ue1"].to_dict()["serving_cell"] == 2:
                     break
                 clock.advance_by(20)
                 await asyncio.sleep(0.02)
 
-            assert ue_rrc.pci == 2, "UE must have completed real handover to gNB2 (PCI=2)"
-
-            # Verify world UE entity reflects real running node state
+            # Verify world UE entity reflects real running node state after handover
             ue_entity = app.world.ues.get("ue1")
             assert ue_entity is not None
             ue_dict = ue_entity.to_dict()
             assert ue_dict["state"] == "RRC_CONNECTED", f"World state must match real UE: {ue_dict}"
             assert ue_dict["fgmm_state"] == "5GMM-REGISTERED", f"World fgmm_state must match real UE: {ue_dict}"
-            assert ue_dict["serving_cell"] == 2, f"World serving_cell must match real UE: {ue_dict}"
+            assert ue_dict["serving_cell"] == 2, f"UE must have completed real handover to gNB2 (PCI=2): {ue_dict}"
 
-            # 11. Allow events to flush to WebSocket
+            # 10. Allow events to flush to WebSocket
             await asyncio.sleep(0.1)
 
-            # 12. Verify Inspector Trace Collector events via REST
+            # 11. Verify Inspector Trace Collector events via REST
             async with session.get(f"http://127.0.0.100:{web_port}/api/procedures", headers=headers) as resp:
                 assert resp.status == 200
                 procs = await resp.json()
@@ -333,7 +217,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             assert any("HandoverRequestAcknowledge" in name or "HandoverRequestAck" in name for name in event_names)
             assert any("RRCReconfiguration" in name for name in event_names), "Inspector must record real RRCReconfiguration"
 
-            # 13. Check deep inspection on HandoverRequest event: Full hex dump byte-for-byte match
+            # 12. Check deep inspection on HandoverRequest event: Full hex dump byte-for-byte match
             ho_ev = next(e for e in app.events if e.get("name") == "HandoverRequest")
             ho_seq = ho_ev["seq"]
             async with session.get(f"http://127.0.0.100:{web_port}/api/events/{ho_seq}/inspect", headers=headers) as resp:
@@ -350,7 +234,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
                 ).lower()
                 assert dump_hex == ho_raw_hex, "Full HandoverRequest raw hex must match inspector hex dump byte-for-byte"
 
-            # 14. Real browser screenshot with Playwright written strictly to tmp_path (do not touch docs/)
+            # 13. Real browser screenshot with Playwright written strictly to tmp_path (do not touch docs/)
             screenshot_path = tmp_path / "story9_map_inspector.png"
             async with async_playwright() as p:
                 browser = await p.chromium.launch(executable_path=CHROME_PATH, headless=True)
@@ -368,48 +252,17 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             await session.close()
 
         finally:
-            for ginfo in started_gnbs.values():
-                try:
-                    ginfo["bc"].stop()
-                except Exception:
-                    pass
-                try:
-                    ginfo["rrc"].stop()
-                except Exception:
-                    pass
-                try:
-                    ginfo["air"].close()
-                except Exception:
-                    pass
-                try:
-                    await ginfo["xn"].stop()
-                except Exception:
-                    pass
-                try:
-                    await ginfo["n2"].disconnect()
-                except Exception:
-                    pass
-
-            for uinfo in started_ues.values():
-                try:
-                    uinfo["rrc"].stop()
-                except Exception:
-                    pass
-                try:
-                    uinfo["air"].close()
-                except Exception:
-                    pass
-
+            if app is not None:
+                app.stop()
             air_proc.stop()
             await amf.stop()
             await ausf.stop()
             await udm.stop()
-            app.stop()
             clock.close()
             writer.close()
             await asyncio.sleep(0.05)
 
-        # 15. Verify with tshark: strictly check individual messages without "or"
+        # 14. Verify with tshark: strictly check individual messages without "or"
         assert os.path.exists(pcapng_path)
 
         # Extract raw SCTP XnAP payload from pcapng and verify byte-for-byte match
