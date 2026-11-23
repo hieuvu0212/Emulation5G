@@ -14,6 +14,7 @@ Features:
 
 import asyncio
 import html
+import inspect
 import ipaddress
 import json
 import logging
@@ -434,6 +435,7 @@ class EmuWebApp:
         subscribers_file: Optional[Union[str, Path]] = None,
         on_cell_added: Optional[Callable[[Any], Any]] = None,
         on_ue_added: Optional[Callable[[Any], Any]] = None,
+        init_default_cells: bool = True,
     ):
         # Security: Bind exclusively to loopback addresses
         if not is_loopback(host):
@@ -465,6 +467,7 @@ class EmuWebApp:
             subscribers_file=subscribers_file,
             on_cell_added=on_cell_added,
             on_ue_added=on_ue_added,
+            init_default_cells=init_default_cells,
         )
         self.classifier = ProcedureClassifier()
 
@@ -637,6 +640,20 @@ class EmuWebApp:
                         vel = data.get("velocity")
                         if ue_id and vel and len(vel) >= 2:
                             await loop.run_in_executor(None, self.world.update_ue_motion, ue_id, tuple(vel))
+                    elif action == "add_cell":
+                        cell_data = data.get("cell") or data
+                        cell = self.world.add_cell(cell_data)
+                        hook_task = getattr(cell, "_on_added_task", None)
+                        if hook_task and (inspect.isawaitable(hook_task) or asyncio.iscoroutine(hook_task)):
+                            await hook_task
+                        self._broadcast_ws({"type": "cell_added", "cell": cell.to_dict()})
+                    elif action == "add_ue":
+                        ue_data = data.get("ue") or data
+                        ue = self.world.add_ue(ue_data)
+                        hook_task = getattr(ue, "_on_added_task", None)
+                        if hook_task and (inspect.isawaitable(hook_task) or asyncio.iscoroutine(hook_task)):
+                            await hook_task
+                        self._broadcast_ws({"type": "ue_added", "ue": ue.to_dict()})
                     else:
                         logger.warning(f"Unknown WS action: {action!r}")
                 elif msg.type == aiohttp.WSMsgType.ERROR:
@@ -691,6 +708,9 @@ class EmuWebApp:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         try:
             cell = self.world.add_cell(data)
+            hook_task = getattr(cell, "_on_added_task", None)
+            if hook_task and (inspect.isawaitable(hook_task) or asyncio.iscoroutine(hook_task)):
+                await hook_task
             self._broadcast_ws({"type": "cell_added", "cell": cell.to_dict()})
             return web.json_response(cell.to_dict(), status=201)
         except ValueError as e:
@@ -730,6 +750,9 @@ class EmuWebApp:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         try:
             ue = self.world.add_ue(data)
+            hook_task = getattr(ue, "_on_added_task", None)
+            if hook_task and (inspect.isawaitable(hook_task) or asyncio.iscoroutine(hook_task)):
+                await hook_task
             self._broadcast_ws({"type": "ue_added", "ue": ue.to_dict()})
             return web.json_response(ue.to_dict(), status=201)
         except ValueError as e:

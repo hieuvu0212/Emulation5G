@@ -5,6 +5,9 @@ RSRP calculation per 3GPP TR 38.901 UMa model, and positions synchronization
 with AirProcess.
 """
 
+import asyncio
+import inspect
+import logging
 import math
 import os
 from pathlib import Path
@@ -13,6 +16,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import yaml
 
 from emu5g.radio.channel import compute_rsrp, FC_GHZ_N41, P_TX_DBM_DEFAULT
+
+logger = logging.getLogger(__name__)
 
 # Band to carrier frequency mapping in GHz
 BAND_FREQUENCIES: Dict[str, float] = {
@@ -159,6 +164,7 @@ class SimulationWorld:
         subscribers_file: Optional[Union[str, Path]] = None,
         on_cell_added: Optional[Callable[[BaseStation], Any]] = None,
         on_ue_added: Optional[Callable[[UserEquipment], Any]] = None,
+        init_default_cells: bool = True,
     ):
         self.air_client = air_client
         self.on_ue_position_changed = on_ue_position_changed
@@ -171,15 +177,16 @@ class SimulationWorld:
         self.ues: Dict[str, UserEquipment] = {}
         self._lock = threading.Lock()
 
-        # Add default standard cell for initial convenience
-        self.add_cell({
-            "id": "gnb1",
-            "pci": 1,
-            "band": "n41",
-            "pos": [0.0, 0.0],
-            "tx_power_dbm": 46.0,
-            "cell_type": "gnb",
-        })
+        if init_default_cells:
+            # Add default standard cell for initial convenience
+            self.add_cell({
+                "id": "gnb1",
+                "pci": 1,
+                "band": "n41",
+                "pos": [0.0, 0.0],
+                "tx_power_dbm": 46.0,
+                "cell_type": "gnb",
+            })
 
     def link_ue_node(self, ue_id: str, node: Any, air_client: Optional[Any] = None) -> None:
         """Link a real UE node entity and optional AirClient to this world entity."""
@@ -256,9 +263,11 @@ class SimulationWorld:
 
         if self.on_cell_added:
             try:
-                self.on_cell_added(cell)
+                res = self.on_cell_added(cell)
+                if inspect.isawaitable(res) or asyncio.iscoroutine(res):
+                    cell._on_added_task = res
             except Exception as e:
-                pass
+                logger.error(f"Error in on_cell_added hook: {e}")
 
         return cell
 
@@ -360,9 +369,11 @@ class SimulationWorld:
 
         if self.on_ue_added:
             try:
-                self.on_ue_added(ue)
+                res = self.on_ue_added(ue)
+                if inspect.isawaitable(res) or asyncio.iscoroutine(res):
+                    ue._on_added_task = res
             except Exception as e:
-                pass
+                logger.error(f"Error in on_ue_added hook: {e}")
         return ue
 
     def update_ue_position(self, ue_id: str, x: float, y: float) -> UserEquipment:
