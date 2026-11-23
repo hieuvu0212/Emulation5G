@@ -1,13 +1,12 @@
-"""Comprehensive tests for Task T7.2b: Complete 4G Initial Attach and Default EPS Bearer.
+"""Unit and codec tests for Task T7.2b: 4G Initial Attach and Default EPS Bearer Codecs.
 
-Requirements per TASKS.md:
+Requirements:
 1. ESM Information Request/Response: APN negotiation.
 2. Diameter S6a Update-Location-Request (ULR) / Answer (ULA): MUST occur AFTER ESM Information.
 3. GTPv2-C Create Session Request/Response over S11 (UDP 2123): IP allocation (10.45.0.2).
 4. S1AP InitialContextSetupRequest / Response carrying Attach Accept and Activate Default Bearer.
 5. S1AP UplinkNASTransport carrying Attach Complete and Activate Default Bearer Accept.
 6. GTPv2-C Modify Bearer Request/Response updating eNodeB S1-U GTP-U endpoint.
-7. Full PCAPNG trace validation with tshark (0 malformed, 0 warning, 0 data fallback).
 """
 
 from __future__ import annotations
@@ -304,7 +303,7 @@ def test_3_s1ap_initial_context_setup_codecs() -> None:
     assert dec_resp["enb_teid"] == 2001
 
 
-def test_4_e2e_4g_initial_attach_complete_flow() -> None:
+def test_4_4g_initial_attach_complete_flow() -> None:
     """Test 4: Complete Initial Attach flow verifying ESM Information BEFORE ULR/ULA (TS 23.401 §5.3.2.1)."""
     imsi = "001010000000001"
     k = bytes.fromhex("00112233445566778899aabbccddeeff")

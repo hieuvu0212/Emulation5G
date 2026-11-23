@@ -1,10 +1,9 @@
-"""Test T8.2: 5G to 4G EPS Fallback via Redirection and Handover (Story 8).
+"""Unit and codec tests for Task T8.2: 5G to 4G EPS Fallback Codecs via Redirection and Handover (Story 8).
 
 Verifies:
 1. RRCRelease with eutra redirectedCarrierInfo (EARFCN 1800, cnType 'epc') per TS 38.331.
 2. NGAP HandoverRequired with handoverType 'fivegs-to-eps' and LTE transparent container per TS 38.413.
-3. E2E EPS Fallback: 5G voice attempt redirected to 4G LTE eNB, TAU, and VoLTE QCI 1 bearer established.
-4. PCAPNG trace generation and Wireshark tshark validation (0 malformed, 0 warning).
+3. EPS Fallback codecs: 5G voice attempt redirected to 4G LTE eNB, TAU, and VoLTE QCI 1 bearer established.
 """
 
 import os
@@ -133,8 +132,8 @@ def test_2_ngap_handover_required_fivegs_to_eps_codec():
     assert dec_intra["target_pci"] == 200
 
 
-def test_3_eps_fallback_e2e_redirection_and_lte_volte_connection():
-    """Test 3: E2E EPS Fallback redirection, 4G connection setup, and VoLTE bearer."""
+def test_3_eps_fallback_redirection_and_lte_volte_connection():
+    """Test 3: EPS Fallback redirection, 4G connection setup, and VoLTE bearer."""
     imsi = "001010000000001"
     target_earfcn = 1800
 

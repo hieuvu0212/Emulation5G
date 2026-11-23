@@ -1,12 +1,12 @@
-"""Comprehensive tests for Task T7.3a: 4G ECM-IDLE, Paging & Service Request (L3).
+"""Unit and codec tests for Task T7.3a: 4G ECM-IDLE, Paging & Service Request Codecs.
 
-Requirements per TASKS.md:
+Requirements:
 1. eNB sends S1AP UEContextReleaseRequest -> MME sends GTPv2-C Release Access Bearers Request/Response to SGW
    -> MME sends S1AP UEContextReleaseCommand -> eNB sends RRCConnectionRelease transitioning UE to ECM-IDLE.
 2. When DL data arrives: SGW sends GTPv2-C Downlink Data Notification (DDN) -> MME sends S1AP Paging
    -> eNB broadcasts LTE RRC Paging -> UE sends compact 4-byte NAS Service Request to restore connection.
-3. 4-byte Service Request decoded properly per TS 24.301 §8.2.25 in tshark.
-4. S1-U GTP-U bearer re-activated, 0 malformed, 0 warning in tshark.
+3. 4-byte Service Request decoded properly per TS 24.301 §8.2.25.
+4. S1-U GTP-U bearer re-activated.
 """
 
 from __future__ import annotations
@@ -158,8 +158,8 @@ def test_2_lte_compact_4byte_service_request_codec() -> None:
         decode_service_request(b"\xc7\x12")
 
 
-def test_3_e2e_ecm_idle_release_and_paging_service_request_flow() -> None:
-    """Test 3: E2E transition to ECM-IDLE and subsequent Paging & Service Request connection restoration."""
+def test_3_ecm_idle_release_and_paging_service_request_flow() -> None:
+    """Test 3: Transition to ECM-IDLE and subsequent Paging & Service Request connection restoration."""
     imsi = "001010000000001"
     hss = HssNode()
     sgw = SgwNode(ip="127.0.0.22", s11_port=2123)

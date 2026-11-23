@@ -1,10 +1,9 @@
-"""Test suite for Task T8.1: 5G VoNR SIP Service & QoS Flow 5QI 1 Setup.
+"""Unit and codec tests for Task T8.1: 5G VoNR SIP Service & QoS Flow 5QI 1 Codecs.
 
 Covers:
 1. SIP RFC 3261 codecs over 5G IMS PDU Session (DNN 'ims').
 2. 5GS NAS FGSM PDU Session Modification Command/Complete for QoS Flow 5QI 1.
 3. NGAP PDU Session Resource Modify & NR RRC Reconfiguration mapping QFI 1 to DRB 2.
-4. PCAPNG trace generation and tshark validation (0 malformed, 0 warning).
 """
 
 import os

@@ -1,12 +1,11 @@
-"""Test suite for Task T7.5: 4G VoLTE IMS Service & Dedicated Bearer QCI 1 (L6).
+"""Unit and codec tests for Task T7.5: 4G VoLTE IMS Service & Dedicated Bearer QCI 1 Codecs.
 
 Covers:
 1. SIP RFC 3261 codecs & IMS-AKA registration (REGISTER -> 401 Unauthorized -> REGISTER -> 200 OK).
 2. Diameter Rx (TS 29.214) & Gx (TS 29.212) codecs for VoLTE QoS authorization.
 3. GTPv2-C Create Bearer Request/Response and Delete Bearer Request/Response over S11.
 4. S1AP (TS 36.413) E-RABSetup and E-RABRelease codecs with LTE RRC dedicated radio bearer.
-5. End-to-end VoLTE call setup and teardown sequence matching TS 23.401 §5.4.1 / TS 23.228.
-6. Full PCAPNG trace export and tshark validation (0 malformed, 0 warning).
+5. VoLTE call setup and teardown sequence matching TS 23.401 §5.4.1 / TS 23.228.
 """
 
 import os
@@ -306,8 +305,8 @@ def test_4_s1ap_and_rrc_dedicated_bearer_qci1_setup_and_release() -> None:
     assert dec_rel_res["erab_id"] == 6
 
 
-def test_5_e2e_volte_call_setup_and_teardown_flow() -> None:
-    """Test 5: Full E2E VoLTE call establishment and release sequence."""
+def test_5_volte_call_setup_and_teardown_flow() -> None:
+    """Test 5: VoLTE call establishment and release sequence."""
     imsi = "001010000000001"
     hss = HssNode()
     sgw = SgwNode(ip="127.0.0.22", s11_port=2123)

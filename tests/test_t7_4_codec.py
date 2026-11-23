@@ -1,6 +1,6 @@
-"""Comprehensive tests for Task T7.4: 4G Measurement & Handover (X2 & S1 Handover - L5).
+"""Unit and codec tests for Task T7.4: 4G Measurement & Handover Codecs (X2 & S1 Handover).
 
-Requirements per TASKS.md:
+Requirements:
 1. eNB configures measConfig in RRCConnectionReconfiguration; UE sends MeasurementReport LTE (Event A3)
    with measurement gap pattern (gp0/gp1).
 2. X2 Handover:
@@ -9,9 +9,6 @@ Requirements per TASKS.md:
 3. S1 Handover (Strict order per TS 23.401 §5.5.1.2.2):
    S1AP HandoverRequired -> HandoverRequest -> HandoverRequestAcknowledge -> HandoverCommand
    -> eNBStatusTransfer -> MMEStatusTransfer -> HandoverNotify.
-4. Acceptance criteria:
-   - Exact message sequence for S1 Handover matches 100% TS 23.401 §5.5.1.2.2.
-   - X2AP (PPID 27) and S1AP (PPID 18) decode cleanly in tshark, 0 malformed, 0 warning.
 """
 
 from __future__ import annotations
@@ -175,8 +172,8 @@ def test_2_x2ap_codecs_and_ppid27() -> None:
     assert dec_rel["new_enb_ue_x2ap_id"] == 2
 
 
-def test_3_x2_handover_e2e_flow() -> None:
-    """Test 3: E2E X2 Handover sequence with S1AP Path Switch and SGW tunnel update."""
+def test_3_x2_handover_flow() -> None:
+    """Test 3: X2 Handover sequence with S1AP Path Switch and SGW tunnel update."""
     imsi = "001010000000001"
     hss = HssNode()
     sgw = SgwNode(ip="127.0.0.22", s11_port=2123)

@@ -1,6 +1,6 @@
-"""Comprehensive tests for Task T7.3b: 4G TAU & Detach (L4).
+"""Unit and codec tests for Task T7.3b: 4G TAU & Detach Codecs.
 
-Requirements per TASKS.md:
+Requirements:
 1. Tracking Area Update (TAU):
    - Intra-MME TAU: UE sends TAU Request -> MME replies TAU Accept -> UE sends TAU Complete.
    - Inter-MME TAU: New MME receives TAU Request with GUTI -> S10 Context Request to Old MME
@@ -9,8 +9,6 @@ Requirements per TASKS.md:
    - UE-initiated Detach (MO Detach): normal (with Detach Accept) and switch-off (no Detach Accept).
    - Network-initiated Detach (MT Detach): MME sends Detach Request -> UE replies Detach Accept.
    - SGW Delete Session Request/Response over S11 to tear down EPS bearer.
-3. PCAPNG export & tshark validation:
-   - Zero malformed, zero warning, clean dissection of S10 Context Transfer and Detach.
 """
 
 from __future__ import annotations
