@@ -134,10 +134,6 @@ class SmfN4Client:
             local_addr=(self.smf_ip, self.smf_port),
         )
         logger.info("SMF N4 client listening on %s:%d", self.smf_ip, self.smf_port)
-        try:
-            await self.setup_association()
-        except Exception as e:
-            logger.debug("SMF N4 auto-setup association deferred/failed: %s", e)
 
     async def stop(self) -> None:
         """Close SMF transport and cancel pending futures."""
@@ -272,8 +268,6 @@ class SmfN4Client:
 
     async def setup_association(self) -> bool:
         """Perform PFCP Association Setup procedure (TS 29.244 §6.2.6)."""
-        if self.associated:
-            return True
         logger.info("Initiating PFCP Association Setup to UPF %s:%d", self.upf_ip, self.upf_port)
 
         def _build(seq: int) -> bytes:

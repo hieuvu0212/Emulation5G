@@ -662,6 +662,11 @@ class SmfServer:
         self.site = web.TCPSite(self.runner, self.host, self.port)
         await self.site.start()
         logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
+        if self.n4_client and not getattr(self.n4_client, "associated", False):
+            try:
+                await self.n4_client.setup_association()
+            except Exception as e:
+                logger.debug("SMF auto-setup association deferred/failed: %s", e)
 
     async def stop(self) -> None:
         """Stop the SMF HTTP SBI server."""
