@@ -1,21 +1,47 @@
 """Entrypoint to launch Emu5G Collector and Web Dashboard together."""
 
-import sys
+import argparse
+import os
 import time
 
 from emu5g.collector.collector import CollectorServer
+from emu5g.common.simclock import LocalClock
 from emu5g.web.app import EmuWebApp
 
 
 def main() -> None:
-    collector = CollectorServer(host="127.0.0.100", port=9999)
+    parser = argparse.ArgumentParser(description="Emu5G Web Dashboard & Collector")
+    parser.add_argument("--host", default=os.environ.get("EMU5G_WEB_HOST", "127.0.0.100"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("EMU5G_WEB_PORT", "8080")))
+    parser.add_argument("--collector-port", type=int, default=int(os.environ.get("EMU5G_COLLECTOR_PORT", "9999")))
+    parser.add_argument("--air-host", default=os.environ.get("EMU5G_AIR_HOST", "127.0.0.1"))
+    parser.add_argument("--air-port", type=int, default=int(os.environ.get("EMU5G_AIR_PORT", "38400")))
+    parser.add_argument("--amf-ip", default=os.environ.get("EMU5G_AMF_IP", "127.0.0.5"))
+    parser.add_argument("--amf-port", type=int, default=int(os.environ.get("EMU5G_AMF_PORT", "38412")))
+    parser.add_argument("--no-live-nodes", action="store_true", help="Disable automatic live gNB/UE node lifecycle management")
+    args = parser.parse_args()
+
+    clock = LocalClock()
+    collector = CollectorServer(host=args.host, port=args.collector_port)
     collector.start()
 
-    app = EmuWebApp(host="127.0.0.100", port=8080, collector=collector)
+    enable_live = not args.no_live_nodes
+    app = EmuWebApp(
+        host=args.host,
+        port=args.port,
+        collector=collector,
+        clock=clock,
+        enable_live_nodes=enable_live,
+        air_host=args.air_host,
+        air_port=args.air_port if enable_live else None,
+        amf_ip=args.amf_ip,
+        amf_port=args.amf_port if enable_live else None,
+        init_default_cells=not enable_live,
+    )
     app.start()
 
-    print("Emu5G Collector listening on TCP 127.0.0.100:9999")
-    print("Emu5G Web Dashboard running at http://127.0.0.100:8080")
+    print(f"Emu5G Collector listening on TCP {args.host}:{args.collector_port}")
+    print(f"Emu5G Web Dashboard running at http://{args.host}:{args.port} (live_nodes={enable_live})")
 
     try:
         while True:
@@ -24,6 +50,7 @@ def main() -> None:
         print("\nStopping Emu5G Web & Collector...")
         app.stop()
         collector.stop()
+        clock.close()
 
 
 if __name__ == "__main__":

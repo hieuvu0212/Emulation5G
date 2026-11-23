@@ -20,6 +20,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import socket
 import struct
 import threading
 import time
@@ -436,6 +437,15 @@ class EmuWebApp:
         on_cell_added: Optional[Callable[[Any], Any]] = None,
         on_ue_added: Optional[Callable[[Any], Any]] = None,
         init_default_cells: bool = True,
+        enable_live_nodes: bool = False,
+        air_host: str = "127.0.0.1",
+        air_port: Optional[int] = None,
+        amf_ip: str = "127.0.0.5",
+        amf_port: Optional[int] = None,
+        clock: Optional[Any] = None,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        xn_ports: Optional[Dict[int, int]] = None,
+        auto_connect_ue: bool = True,
     ):
         # Security: Bind exclusively to loopback addresses
         if not is_loopback(host):
@@ -454,6 +464,24 @@ class EmuWebApp:
         self._ws_clients: Set[web.WebSocketResponse] = set()
         self._ws_lock = threading.Lock()
 
+        self._live_nodes_enabled = bool(enable_live_nodes or air_port is not None or amf_port is not None)
+        self._air_host = air_host
+        self._air_port = air_port if air_port is not None else 38400
+        self._amf_ip = amf_ip
+        self._amf_port = amf_port if amf_port is not None else 38412
+        self._clock = clock
+        self._trace_callback = trace_callback
+        self._subscribers_path = str(subscribers_file) if subscribers_file is not None else "data/subscribers.yaml"
+        self._xn_ports: Dict[int, int] = dict(xn_ports or {})
+        self._auto_connect_ue = auto_connect_ue
+        self._next_preamble = 16
+        self._live_gnbs: Dict[int, Dict[str, Any]] = {}
+        self._live_ues: Dict[str, Dict[str, Any]] = {}
+        self._live_nodes_lock = threading.Lock()
+
+        use_default_cell_hook = self._live_nodes_enabled and on_cell_added is None
+        use_default_ue_hook = self._live_nodes_enabled and on_ue_added is None
+
         self.step_controller = StepController(
             simclock_server=simclock_server,
             collector=collector,
@@ -461,14 +489,18 @@ class EmuWebApp:
             on_event_released=self.add_event,
         )
 
+        # Defer attaching default async cell hook until after init_default_cells
+        # so __init__ never spawns an unawaited coroutine before the loop starts.
         self.world = SimulationWorld(
             air_client=air_client,
             on_ue_position_changed=self._on_ue_position_changed,
             subscribers_file=subscribers_file,
-            on_cell_added=on_cell_added,
-            on_ue_added=on_ue_added,
+            on_cell_added=None if use_default_cell_hook else on_cell_added,
+            on_ue_added=self._default_on_ue_added if use_default_ue_hook else on_ue_added,
             init_default_cells=init_default_cells,
         )
+        if use_default_cell_hook:
+            self.world.on_cell_added = self._default_on_cell_added
         self.classifier = ProcedureClassifier()
 
         self.app = web.Application()
@@ -980,6 +1012,198 @@ class EmuWebApp:
                 for ev in self.collector.get_events():
                     self.add_event(ev)
 
+    def _node_trace_callback(self, event: Dict[str, Any]) -> None:
+        """Record live node trace event in dashboard and forward to optional trace_callback."""
+        if self._trace_callback:
+            try:
+                self._trace_callback(event)
+            except Exception as exc:
+                logger.warning(f"EmuWebApp live node trace_callback error: {exc}")
+        self.add_event(event)
+
+    async def _default_on_cell_added(self, cell: Any) -> None:
+        """Start real gNB runtime stack (N2, Air, RRC, Xn, Broadcaster) and link Xn peers."""
+        from emu5g.gnb.broadcast import GnbBroadcaster
+        from emu5g.gnb.n2 import GnbN2Client
+        from emu5g.gnb.rrc_conn import GnbRrcConnController
+        from emu5g.gnb.xn import GnbXnServer
+        from emu5g.radio.air import AirClient
+
+        pci = int(cell.pci)
+        local_ip = f"127.0.0.{pci + 1}" if 1 <= pci <= 250 else "127.0.0.2"
+
+        n2 = GnbN2Client(
+            gnb_id=pci,
+            local_ip=local_ip,
+            amf_ip=self._amf_ip,
+            amf_port=self._amf_port,
+            clock=self._clock,
+            trace_callback=self._node_trace_callback,
+        )
+        setup_ok = await n2.setup()
+        if not setup_ok:
+            raise RuntimeError(
+                f"gNB {cell.id} (PCI={pci}) NGAP setup to AMF {self._amf_ip}:{self._amf_port} failed"
+            )
+
+        air = AirClient(
+            entity_id=cell.id,
+            entity_type="gnb",
+            air_host=self._air_host,
+            air_port=self._air_port,
+            pci=pci,
+            local_clock=self._clock,
+        )
+        air.connect()
+
+        rrc = GnbRrcConnController(
+            cell_id=cell.id,
+            clock=self._clock,
+            pci=pci,
+            ip=local_ip,
+            trace_callback=self._node_trace_callback,
+            n2_client=n2,
+            air_client=air,
+            require_ciphering=True,
+            auto_capability_enquiry=True,
+            auto_meas_config=True,
+        )
+
+        xn_port = self._xn_ports.get(pci)
+        if xn_port is None:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind((local_ip, 0))
+                xn_port = s.getsockname()[1]
+
+        xn = GnbXnServer(
+            gnb_pci=pci,
+            host=local_ip,
+            port=xn_port,
+            rrc_conn=rrc,
+            clock=self._clock,
+            trace_callback=self._node_trace_callback,
+        )
+        await xn.start()
+        rrc.xn_server = xn
+
+        bc = GnbBroadcaster(
+            cell_id=cell.id,
+            clock=self._clock,
+            pci=pci,
+            tac=1,
+            broadcast_callback=lambda ev, a=air: a.send(ev),
+            trace_callback=self._node_trace_callback,
+        )
+        bc.start()
+
+        self.world.link_cell_node(cell.id, rrc, air_client=air)
+
+        with self._live_nodes_lock:
+            existing_peers = list(self._live_gnbs.items())
+            self._live_gnbs[pci] = {
+                "cell_id": cell.id,
+                "local_ip": local_ip,
+                "xn_port": xn_port,
+                "n2": n2,
+                "air": air,
+                "rrc": rrc,
+                "xn": xn,
+                "bc": bc,
+            }
+
+        for other_pci, other_info in existing_peers:
+            if other_pci == pci:
+                continue
+            xn.register_peer(peer_pci=other_pci, host=other_info["local_ip"], port=other_info["xn_port"])
+            other_info["xn"].register_peer(peer_pci=pci, host=local_ip, port=xn_port)
+
+    async def _default_on_ue_added(self, ue: Any) -> None:
+        """Start real UE runtime stack (AirClient, Usim, UeRrcConnController) and initiate registration."""
+        from emu5g.radio.air import AirClient
+        from emu5g.ue.rrc_conn import UeRrcConnController
+        from emu5g.ue.usim import Usim
+
+        target_pci = ue.serving_cell
+        if target_pci is None:
+            with self._live_nodes_lock:
+                target_pci = next(iter(self._live_gnbs.keys()), 1)
+
+        ue_air = AirClient(
+            entity_id=ue.id,
+            entity_type="ue",
+            air_host=self._air_host,
+            air_port=self._air_port,
+            pci=target_pci,
+            local_clock=self._clock,
+        )
+        ue_air.connect()
+        ue_air.update_position(ue.pos[0], ue.pos[1])
+
+        usim = Usim(supi=ue.supi, subscribers_path=self._subscribers_path)
+        ue_rrc = UeRrcConnController(
+            ue_id=ue.id,
+            clock=self._clock,
+            pci=target_pci,
+            usim=usim,
+            air_client=ue_air,
+            trace_callback=self._node_trace_callback,
+            require_ciphering=True,
+        )
+
+        self.world.link_ue_node(ue.id, ue_rrc, air_client=ue_air)
+
+        with self._live_nodes_lock:
+            preamble = self._next_preamble
+            self._next_preamble = 16 + ((self._next_preamble - 16 + 1) % 48)
+            self._live_ues[ue.id] = {
+                "air": ue_air,
+                "rrc": ue_rrc,
+                "usim": usim,
+            }
+
+        if self._auto_connect_ue:
+            ue_rrc.start_connection(preamble_index=preamble)
+
+    async def _stop_live_nodes(self) -> None:
+        """Stop and clean up all live gNB and UE nodes created by EmuWebApp."""
+        with self._live_nodes_lock:
+            gnbs = list(self._live_gnbs.values())
+            ues = list(self._live_ues.values())
+            self._live_gnbs.clear()
+            self._live_ues.clear()
+
+        for ginfo in gnbs:
+            try:
+                ginfo["bc"].stop()
+            except Exception:
+                pass
+            try:
+                ginfo["rrc"].stop()
+            except Exception:
+                pass
+            try:
+                ginfo["air"].close()
+            except Exception:
+                pass
+            try:
+                await ginfo["xn"].stop()
+            except Exception:
+                pass
+            try:
+                await ginfo["n2"].disconnect()
+            except Exception:
+                pass
+
+        for uinfo in ues:
+            try:
+                uinfo["rrc"].stop()
+            except Exception:
+                pass
+            try:
+                uinfo["air"].close()
+            except Exception:
+                pass
+
     def stop(self) -> None:
         """Stop web server gracefully."""
         if self.collector and hasattr(self.collector, "remove_listener"):
@@ -990,6 +1214,7 @@ class EmuWebApp:
 
         if self._loop and self._loop.is_running():
             async def _stop():
+                await self._stop_live_nodes()
                 with self._ws_lock:
                     ws_list = list(self._ws_clients)
                 for ws in ws_list:
