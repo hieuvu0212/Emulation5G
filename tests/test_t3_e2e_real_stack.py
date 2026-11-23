@@ -93,7 +93,7 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
         )
         await upf_n3.start()
 
-        smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
+        smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock, trace_callback=_on_trace)
         await smf_n4.start()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -253,6 +253,7 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
             assert ue_pdu.sessions[pdu_id].state == "RELEASED", "PDU session must be RELEASED"
 
         finally:
+            gnb_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb_air.close()
@@ -303,12 +304,19 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
     frames_pdu_req = [int(f.strip()) for f in r_pdu_req.stdout.strip().splitlines() if f.strip()]
     assert len(frames_pdu_req) >= 1, f"Missing PDU Session Establishment Request on pcap: {r_pdu_req.stderr}"
 
-    r_pfcp_est = subprocess.run(
-        [TSHARK, "-n", "-r", pcapng_path, "-Y", "pfcp.msg_type == 50 || pfcp.msg_type == 51", "-T", "fields", "-e", "frame.number"],
+    r_pfcp_est_req = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "pfcp.msg_type == 50", "-T", "fields", "-e", "frame.number"],
         capture_output=True, text=True,
     )
-    frames_pfcp_est = [int(f.strip()) for f in r_pfcp_est.stdout.strip().splitlines() if f.strip()]
-    assert len(frames_pfcp_est) >= 1, f"Missing PFCP Session Establishment on pcap: {r_pfcp_est.stderr}"
+    frames_pfcp_est_req = [int(f.strip()) for f in r_pfcp_est_req.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pfcp_est_req) >= 1, f"Missing PFCP Session Establishment Request (msg_type 50) on pcap: {r_pfcp_est_req.stderr}"
+
+    r_pfcp_est_resp = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "pfcp.msg_type == 51", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_pfcp_est_resp = [int(f.strip()) for f in r_pfcp_est_resp.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_pfcp_est_resp) >= 1, f"Missing PFCP Session Establishment Response (msg_type 51) on pcap: {r_pfcp_est_resp.stderr}"
 
     r_ngap_setup = subprocess.run(
         [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.procedureCode == 29", "-T", "fields", "-e", "frame.number"],
@@ -324,9 +332,9 @@ def test_story3_e2e_real_data_network_ping(tmp_path):
     frames_pdu_acc = [int(f.strip()) for f in r_pdu_acc.stdout.strip().splitlines() if f.strip()]
     assert len(frames_pdu_acc) >= 1, f"Missing PDU Session Establishment Accept on pcap: {r_pdu_acc.stderr}"
 
-    # Strict chronological order check: Request -> PFCP -> NGAP Setup -> Accept
-    assert frames_pdu_req[0] < frames_pfcp_est[0] < frames_ngap_setup[0] < frames_pdu_acc[0], (
+    # Strict chronological order check: Request -> PFCP Req -> PFCP Resp -> NGAP Setup -> Accept
+    assert frames_pdu_req[0] < frames_pfcp_est_req[0] < frames_pfcp_est_resp[0] < frames_ngap_setup[0] < frames_pdu_acc[0], (
         f"Out of order signaling: PDU Req frame {frames_pdu_req[0]}, "
-        f"PFCP frame {frames_pfcp_est[0]}, NGAP Setup frame {frames_ngap_setup[0]}, "
-        f"PDU Acc frame {frames_pdu_acc[0]}"
+        f"PFCP Est Req frame {frames_pfcp_est_req[0]}, PFCP Est Resp frame {frames_pfcp_est_resp[0]}, "
+        f"NGAP Setup frame {frames_ngap_setup[0]}, PDU Acc frame {frames_pdu_acc[0]}"
     )

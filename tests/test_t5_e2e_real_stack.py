@@ -319,6 +319,8 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
         finally:
             bc1.stop()
             bc2.stop()
+            gnb1_rrc.stop()
+            gnb2_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb1_air.close()
@@ -355,29 +357,48 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
     r_mal = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
     assert not r_mal.stdout.strip(), f"Found malformed packets in tshark: {r_mal.stdout}"
 
-    # Verify XnAP HandoverRequest and HandoverRequestAcknowledge on pcap
-    r_xnap = subprocess.run(
-        [TSHARK, "-n", "-r", pcapng_path, "-Y", "xnap || frame contains \"HandoverRequest\"", "-T", "fields", "-e", "frame.number", "-e", "_ws.col.Info"],
+    # Verify XnAP HandoverRequest and HandoverRequestAcknowledge on pcap (exact elements, no "||")
+    r_xn_req = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "xnap.HandoverRequest_element", "-T", "fields", "-e", "frame.number"],
         capture_output=True, text=True,
     )
-    assert "HandoverRequest" in r_xnap.stdout, f"Missing XnAP HandoverRequest on pcap: {r_xnap.stdout}"
-    assert "HandoverRequestAcknowledge" in r_xnap.stdout, f"Missing XnAP HandoverRequestAcknowledge on pcap: {r_xnap.stdout}"
+    frames_xn_req = [int(f.strip()) for f in r_xn_req.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_xn_req) >= 1, f"Missing XnAP HandoverRequest on pcap: {r_xn_req.stderr}"
 
-    # Verify NGAP PathSwitchRequest and PathSwitchRequestAcknowledge on pcap
-    r_ps = subprocess.run(
-        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.procedureCode == 25", "-T", "fields", "-e", "frame.number", "-e", "_ws.col.Info"],
+    r_xn_ack = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "xnap.HandoverRequestAcknowledge_element", "-T", "fields", "-e", "frame.number"],
         capture_output=True, text=True,
     )
-    frames_ps = [int(line.split()[0]) for line in r_ps.stdout.strip().splitlines() if line.strip()]
-    assert len(frames_ps) >= 2, f"Expected PathSwitchRequest and PathSwitchRequestAcknowledge on pcap: {r_ps.stdout}"
+    frames_xn_ack = [int(f.strip()) for f in r_xn_ack.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_xn_ack) >= 1, f"Missing XnAP HandoverRequestAcknowledge on pcap: {r_xn_ack.stderr}"
 
-    # Verify new Registration Accept from autonomous TAU on pcap
+    # Verify NGAP PathSwitchRequest and PathSwitchRequestAcknowledge on pcap (exact elements, no "||")
+    r_ps_req = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.PathSwitchRequest_element", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_ps_req = [int(f.strip()) for f in r_ps_req.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_ps_req) >= 1, f"Missing NGAP PathSwitchRequest on pcap: {r_ps_req.stderr}"
+
+    r_ps_ack = subprocess.run(
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", "ngap.PathSwitchRequestAcknowledge_element", "-T", "fields", "-e", "frame.number"],
+        capture_output=True, text=True,
+    )
+    frames_ps_ack = [int(f.strip()) for f in r_ps_ack.stdout.strip().splitlines() if f.strip()]
+    assert len(frames_ps_ack) >= 1, f"Missing NGAP PathSwitchRequestAcknowledge on pcap: {r_ps_ack.stderr}"
+
+    # Verify new Registration Accept from autonomous TAU after handover on pcap (exact filter, no "||")
     r_tau_acc = subprocess.run(
-        [TSHARK, "-n", "-r", pcapng_path, "-Y", f"(nas_5gs.mm.message_type == 0x42 || frame contains \"Registration accept\") && frame.number > {frames_ps[0]}", "-T", "fields", "-e", "frame.number"],
+        [TSHARK, "-n", "-r", pcapng_path, "-Y", f"nas_5gs.mm.message_type == 0x42 && frame.number > {frames_ps_req[0]}", "-T", "fields", "-e", "frame.number"],
         capture_output=True, text=True,
     )
     frames_tau_acc = [int(f.strip()) for f in r_tau_acc.stdout.strip().splitlines() if f.strip()]
     assert len(frames_tau_acc) >= 1, f"Missing autonomous Registration Accept after handover on pcap: {r_tau_acc.stderr}"
+
+    assert frames_xn_req[0] < frames_xn_ack[0] < frames_ps_req[0] < frames_ps_ack[0] < frames_tau_acc[0], (
+        f"Out of order Xn handover & TAU signaling: XnReq={frames_xn_req[0]}, XnAck={frames_xn_ack[0]}, "
+        f"PSReq={frames_ps_req[0]}, PSAck={frames_ps_ack[0]}, TAUAcc={frames_tau_acc[0]}"
+    )
 
 
 def test_story5_e2e_n2_handover_real_stack(tmp_path):
@@ -574,16 +595,24 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
 
             assert ue_rrc.pci == 2, "UE must have transitioned to target PCI=2 via automatic N2 Handover"
 
-            # Wait for HandoverNotify to update SMF session gNB IP to gNB2 (127.0.0.3)
+            # Wait for HandoverNotify -> SMF -> UPF PFCP Session Modification to update DL FAR to gNB2 (127.0.0.3)
             smf_sess = None
             for _ in range(50):
                 smf_sess = list(smf.sessions.values())[0] if smf.sessions else None
-                if smf_sess and smf_sess.gnb_ip == "127.0.0.3":
+                if (
+                    smf_sess
+                    and smf_sess.gnb_ip == "127.0.0.3"
+                    and smf_n4.sessions.get(smf_sess.cp_seid, {}).get("gnb_ip") == "127.0.0.3"
+                ):
                     break
                 clock.advance_by(20)
                 await asyncio.sleep(0.01)
 
-            assert smf_sess and smf_sess.gnb_ip == "127.0.0.3", "N2 Handover must update SMF session gNB IP to gNB2 (127.0.0.3)"
+            assert (
+                smf_sess
+                and smf_sess.gnb_ip == "127.0.0.3"
+                and smf_n4.sessions.get(smf_sess.cp_seid, {}).get("gnb_ip") == "127.0.0.3"
+            ), "N2 Handover must update SMF and UPF DL FAR gNB IP to gNB2 (127.0.0.3)"
 
             # 12. Ping succeeds after N2 Handover
             ue_pdu.send_ping(pdu_session_id=pdu_id, dst_ip=DN_DEFAULT_IP, ident=2, seq=2, payload=b"ping-post-n2ho")
@@ -598,6 +627,8 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
         finally:
             bc1.stop()
             bc2.stop()
+            gnb1_rrc.stop()
+            gnb2_rrc.stop()
             ue_rrc.stop()
             ue_air.close()
             gnb1_air.close()
@@ -640,10 +671,32 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
     lines = res.stdout.strip().splitlines()
     assert len(lines) >= 6, f"Expected at least 6 NGAP packets on wire, got: {res.stdout}"
 
-    # Verify NGAP HandoverRequired on wire
-    r_ho_reqd = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "frame contains \"HandoverRequired\" || ngap.procedureCode == 12"], capture_output=True, text=True)
-    assert r_ho_reqd.stdout.strip(), f"Missing NGAP HandoverRequired on pcap: {r_ho_reqd.stderr}"
+    # Verify each N2 handover message independently (strictly no "||") and in ascending frame order
+    expected_n2_sequence = [
+        "nr-rrc.measurementReport_element",
+        "ngap.HandoverRequired_element",
+        "ngap.HandoverRequest_element",
+        "ngap.HandoverRequestAcknowledge_element",
+        "ngap.HandoverCommand_element",
+        "ngap.HandoverNotify_element",
+        "ngap.UEContextReleaseCommand_element",
+    ]
+    n2_first_frames = []
+    for filt in expected_n2_sequence:
+        r_msg = subprocess.run(
+            [TSHARK, "-n", "-r", pcapng_path, "-Y", filt, "-T", "fields", "-e", "frame.number"],
+            capture_output=True,
+            text=True,
+        )
+        assert r_msg.returncode == 0, f"tshark failed for '{filt}': {r_msg.stderr}"
+        frames = [int(f.strip()) for f in r_msg.stdout.strip().splitlines() if f.strip()]
+        assert len(frames) >= 1, f"Missing '{filt}' in N2 handover pcap"
+        n2_first_frames.append((filt, frames[0]))
 
-    # Verify NGAP HandoverCommand on wire
-    r_ho_cmd = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "frame contains \"HandoverCommand\" || ngap.procedureCode == 12"], capture_output=True, text=True)
-    assert r_ho_cmd.stdout.strip(), f"Missing NGAP HandoverCommand on pcap: {r_ho_cmd.stderr}"
+    for idx in range(len(n2_first_frames) - 1):
+        f1_name, f1_num = n2_first_frames[idx]
+        f2_name, f2_num = n2_first_frames[idx + 1]
+        assert f1_num < f2_num, (
+            f"Out of order N2 handover signaling: {f1_name} (frame {f1_num}) must precede "
+            f"{f2_name} (frame {f2_num}). Full sequence: {n2_first_frames}"
+        )
