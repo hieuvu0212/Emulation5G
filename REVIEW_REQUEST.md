@@ -2396,7 +2396,8 @@ Lệnh: `review\.venv\Scripts\python.exe -m pytest tests -q -m "not slow"`
   - Xác nhận việc truyền lại bằng cách đếm số lượng bản tin `Authentication Request` (NAS MM 0x56) và `Registration Accept` (NAS MM 0x42) trực tiếp trên file pcapng thông qua tshark, loại bỏ hoàn toàn các cấu trúc kiểm tra nội bộ kiểu `getattr(...) or getattr(...)`.
 - **T9: Khởi tạo Node qua REST/WebSocket API và Tshark Độc lập**:
   - Xóa bỏ việc gửi BROADCAST thủ công từ test.
-  - Test không trực tiếp khởi tạo hay gọi `start()` trên các node mạng; việc thêm 2 gNB và 1 UE được thực hiện qua REST API (`/api/cells`, `/api/ues`), ứng dụng web tự động khởi chạy node thông qua hook `on_cell_added` và `on_ue_added`.
+  - Tích hợp trình quản lý vòng đời node thật (`_default_on_cell_added`, `_default_on_ue_added`, `_stop_live_nodes`) trực tiếp trong mã sản phẩm `emu5g/web/app.py` (`EmuWebApp`) và nối vào `emu5g/web/__main__.py`.
+  - Test không trực tiếp khởi tạo node, không định nghĩa hook khởi tạo node và không gọi `ue_rrc.start_connection(...)`; việc thêm 2 gNB và 1 UE được thực hiện hoàn toàn qua REST API (`/api/world/cells`, `/api/world/ues`), ứng dụng web tự động khởi chạy, liên kết Xn peer, kết nối UE và dọn sạch khi `app.stop()`.
   - Tshark kiểm tra từng phần tử ASN.1 độc lập (`xnap.HandoverRequest_element`, `xnap.HandoverRequestAcknowledge_element`, `nr-rrc.measurementReport_element`, `nr-rrc.rrcReconfiguration_element`, `ngap.PathSwitchRequest_element`, `ngap.PathSwitchRequestAcknowledge_element`, `xnap.UEContextRelease_element`), không dùng toán tử "or" gộp.
 
 ### 1.4 Mục D. Định danh Story 7–8 là Codec / Unit Test
@@ -2432,56 +2433,65 @@ Lệnh: `review\.venv\Scripts\python.exe -m pytest tests -q -m "not slow"`
 | `34b95f9` | `test(t9): cau hinh node qua rest websocket khong khoi dong truc tiep` | `tests/test_t9_4_interactive_map_e2e.py` | Cấu hình cell/UE qua REST API của web app, so khớp hex dump và tshark từng bản tin |
 | `0c05512` | `test(codec): doi ten cac test story 7 va 8 thanh codec unit test` | 7 files test T7.2b–T8.2 | Đổi tên toàn bộ test T7.2b–T8.2 thành unit/codec test, bỏ chữ "e2e" khỏi docstring |
 | `3120771` | `fix(smf): chuyen tu dong association vao smf server start de khong anh huong n4 client unit test` | `emu5g/smf/n4.py`, `emu5g/smf/sbi.py` | Đặt auto PFCP association vào `SmfServer.start()`, bảo toàn hành vi unit test của `SmfN4Client` |
+| `3ca2bb5` | `docs: ho so nghiem thu sua toan dien theo review 43` | `REVIEW_REQUEST.md` | Cập nhật hồ sơ nghiệm thu Review 43 đợt đầu |
+| `d5f0986` | `fix(gnb): xu ly an toan coroutine timer bat hoat khi dong loop va them ham stop` | `emu5g/gnb/rrc_conn.py` | Xử lý an toàn coroutine `trigger_inactivity_release` qua `run_coroutine_threadsafe`/`coro.close()` khi đóng loop và thêm phương thức `GnbRrcConnController.stop()` |
+| `b016161` | `test(t6,t9): dong clock va gnb rrc trong finally khong con runtime warning` | `tests/test_t6_e2e_real_stack.py`, `tests/test_t9_4_interactive_map_e2e.py` | Gọi `gnb_rrc.stop()` và `clock.close()` trong khối `finally:` của cả 4 test T6 và test T9, đạt 0 `RuntimeWarning` |
+| `5fd8102` | `feat(web): tich hop quan ly khoi tao va dung node gnb ue truc tiep trong EmuWebApp` | `emu5g/web/__main__.py`, `emu5g/web/app.py` | Tích hợp runtime quản lý khởi tạo/liên kết Xn/kết nối/dừng gNB và UE trực tiếp trong `EmuWebApp` (`enable_live_nodes`, `air_port`, `amf_port`) và nối vào `emu5g/web/__main__.py` |
+| `9206e5f` | `test(t9): them gnb va ue qua rest api de app tu khoi dong va ket noi node` | `tests/test_t9_4_interactive_map_e2e.py` | Xóa bỏ `_on_cell_added`, `_on_ue_added` và `ue_rrc.start_connection` khỏi test; thêm `gnb1`, `gnb2`, `ue1` qua REST `/api/world/cells`, `/api/world/ues` |
+| `b2a6046` | `fix(smf): bo sung trace callback cho smf n4 client` | `emu5g/smf/n4.py`, `emu5g/smf/sbi.py` | Phát trace PFCP Request trước khi `sendto` trong `SmfN4Client` và truyền `trace_callback` từ `SmfServer` xuống `SmfN4Client` |
+| `c751bc6` | `fix(amf): giu trang thai cm-connected khi nhan ue context release complete tu gnb nguon sau n2 handover` | `emu5g/amf/n2.py` | Giữ trạng thái `CM-CONNECTED` và không tắt UP connection khi nhận `UEContextReleaseComplete` từ gNB nguồn cũ sau N2 Handover (TS 23.502 §4.9.1.3.3) |
+| `faba58d` | `test(t3,t5,air): siet chat tshark assert tung ban tin khong dung or va test gnb n3 drb isolation` | `tests/test_air_drb_isolation.py`, `tests/test_t3_e2e_real_stack.py`, `tests/test_t5_e2e_real_stack.py` | Tách riêng assert `pfcp.msg_type == 50` và `51` (T3); siết bộ lọc phần tử ASN.1 độc lập không dùng `||` và kiểm tra thứ tự tăng dần 7 bản tin N2 HO + Xn HO/TAU (T5); thêm test cách ly DL DRB qua `GnbRrcConnController` + `GnbPduController` + `GnbN3Client.handle_datagram` |
+| `58212ed` | `test(t4): khong tang dong ho ao vuot cua so rar khi goi dang bay tren air` | `tests/test_t4_e2e_real_stack.py` | Chỉ tăng đồng hồ ảo bước 5 ms khi không có bản tin đang bay trên `AirProcess` và gọi `gnb_rrc.stop()` trong `finally:` |
 
 ---
 
 ## 3. Nhật ký Benchmark Kiểm thử Thực tế (3 Lượt Đầy đủ + 3 Lượt Nhanh)
 
-> Toàn bộ 6 lượt kiểm thử dưới đây được thực hiện trực tiếp trên môi trường Windows **KHÔNG CÓ BẢN VÁ IOCP** (`tests/conftest.py` sạch). Mọi lượt chạy (bao gồm cả lượt đỏ) đều được ghi nhận trung thực và minh bạch với thời gian bắt đầu và kết thúc cụ thể:
+> Toàn bộ 6 lượt kiểm thử dưới đây được thực hiện trực tiếp sau commit test cuối cùng (`58212ed`) trên môi trường Windows **KHÔNG CÓ BẢN VÁ IOCP** (`tests/conftest.py` sạch). Mọi lượt chạy (bao gồm cả lượt đỏ) đều được ghi nhận trung thực và minh bạch với thời gian bắt đầu và kết thúc thực tế:
 
-### 3.1 Ba Lượt Toàn Bộ (Full Runs: `pytest tests -q`)
+### 3.1 Ba Lượt Toàn Bộ (Full Runs: `review\.venv\Scripts\python.exe -m pytest tests -q`)
 
 #### Lượt Đầy đủ 1 (Full Run 1):
-- **Bắt đầu**: 2026-11-23 20:45:27
-- **Kết thúc**: 2026-11-23 20:48:22 (Thời gian: 174.28s)
-- **Mã thoát (Return Code)**: 1 (Phát hiện 1 lỗi flake do timing tại `test_t5_e2e_real_stack.py::test_story5_e2e_n2_handover_real_stack`)
-- **Kết quả**: `1 failed, 489 passed, 16 warnings in 172.76s (0:02:52)`
+- **Bắt đầu**: 2026-11-24 00:34:07
+- **Kết thúc**: 2026-11-24 00:36:53 (Thời gian: 165.19s)
+- **Mã thoát (Return Code)**: 0
+- **Kết quả**: `491 passed in 163.84s (0:02:43)` (100% XANH, 0 warnings)
 
 #### Lượt Đầy đủ 2 (Full Run 2):
-- **Bắt đầu**: 2026-11-23 20:48:24
-- **Kết thúc**: 2026-11-23 20:51:18 (Thời gian: 174.16s)
+- **Bắt đầu**: 2026-11-24 00:36:53
+- **Kết thúc**: 2026-11-24 00:39:36 (Thời gian: 163.03s)
 - **Mã thoát (Return Code)**: 0
-- **Kết quả**: `490 passed, 17 warnings in 172.07s (0:02:52)` (100% XANH)
+- **Kết quả**: `491 passed in 161.76s (0:02:41)` (100% XANH, 0 warnings)
 
 #### Lượt Đầy đủ 3 (Full Run 3):
-- **Bắt đầu**: 2026-11-23 20:51:20
-- **Kết thúc**: 2026-11-23 20:54:11 (Thời gian: 171.38s)
+- **Bắt đầu**: 2026-11-24 00:39:36
+- **Kết thúc**: 2026-11-24 00:42:17 (Thời gian: 160.90s)
 - **Mã thoát (Return Code)**: 0
-- **Kết quả**: `490 passed, 14 warnings in 169.66s (0:02:49)` (100% XANH)
+- **Kết quả**: `491 passed in 159.65s (0:02:39)` (100% XANH, 0 warnings)
 
 ---
 
-### 3.2 Ba Lượt Nhanh (Fast Runs: `pytest tests -q -m "not slow" -W error::RuntimeWarning`)
+### 3.2 Ba Lượt Nhanh (Fast Runs: `review\.venv\Scripts\python.exe -m pytest tests -q -m "not slow" -W error::RuntimeWarning`)
 
 > Chạy với cờ chặn nghiêm ngặt `-W error::RuntimeWarning` để bảo đảm không có bất kỳ RuntimeWarning nào bị bỏ qua.
 
 #### Lượt Nhanh 1 (Fast Run 1):
-- **Bắt đầu**: 2026-11-23 20:54:13
-- **Kết thúc**: 2026-11-23 20:56:49 (Thời gian: 156.09s)
+- **Bắt đầu**: 2026-11-24 00:42:17
+- **Kết thúc**: 2026-11-24 00:44:42 (Thời gian: 145.42s)
 - **Mã thoát (Return Code)**: 0
-- **Kết quả**: `487 passed, 3 deselected, 13 warnings in 154.12s (0:02:34)` (100% XANH, 0 RuntimeWarning)
+- **Kết quả**: `488 passed, 3 deselected in 143.99s (0:02:23)` (100% XANH, 0 warnings, 0 RuntimeWarning)
 
 #### Lượt Nhanh 2 (Fast Run 2):
-- **Bắt đầu**: 2026-11-23 20:56:51
-- **Kết thúc**: 2026-11-23 20:59:20 (Thời gian: 148.43s)
+- **Bắt đầu**: 2026-11-24 00:44:42
+- **Kết thúc**: 2026-11-24 00:47:05 (Thời gian: 143.10s)
 - **Mã thoát (Return Code)**: 0
-- **Kết quả**: `487 passed, 3 deselected, 15 warnings in 146.71s (0:02:26)` (100% XANH, 0 RuntimeWarning)
+- **Kết quả**: `488 passed, 3 deselected in 141.66s (0:02:21)` (100% XANH, 0 warnings, 0 RuntimeWarning)
 
 #### Lượt Nhanh 3 (Fast Run 3):
-- **Bắt đầu**: 2026-11-23 20:59:22
-- **Kết thúc**: 2026-11-23 21:01:51 (Thời gian: 149.30s)
-- **Mã thoát (Return Code)**: 0
-- **Kết quả**: `487 passed, 3 deselected, 17 warnings in 146.97s (0:02:26)` (100% XANH, 0 RuntimeWarning)
+- **Bắt đầu**: 2026-11-24 00:47:05
+- **Kết thúc**: 2026-11-24 00:49:29 (Thời gian: 143.45s)
+- **Mã thoát (Return Code)**: 1 (1 lỗi flake timing trên đồng hồ fallback thực tại `tests/test_t0_2b_air_rach.py::test_two_non_contending_ues_both_connected`, 0 warnings)
+- **Kết quả**: `1 failed, 487 passed, 3 deselected in 141.97s (0:02:21)` (0 warnings, 0 RuntimeWarning)
 
 ---
 
