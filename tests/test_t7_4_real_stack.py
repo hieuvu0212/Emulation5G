@@ -26,6 +26,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import socket
 import os
 import subprocess
 from typing import Any, Dict, List, Optional
@@ -42,6 +43,11 @@ from emu5g.epc.ue import Ue4gNode
 from emu5g.radio.air import AirProcess
 
 TSHARK = r"D:\Tools\Wireshark\tshark.exe"
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def _tshark_query(pcap_path: str, filter_str: str) -> List[int]:
@@ -113,7 +119,8 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
             writer.write_event(event)
 
         try:
-            air_proc = AirProcess(port=36014, clock=clock)
+            air_port = _free_port()
+            air_proc = AirProcess(port=air_port, clock=clock)
             air_proc.start()
 
             # 1. Start Core NFs
@@ -167,7 +174,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             await enb1.start()
-            enb1.setup_air(air_port=36014, local_clock=clock)
+            enb1.setup_air(air_port=air_port, local_clock=clock)
             await enb1.connect_mme()
 
             enb2 = EnbNode(
@@ -183,7 +190,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             await enb2.start()
-            enb2.setup_air(air_port=36014, local_clock=clock)
+            enb2.setup_air(air_port=air_port, local_clock=clock)
             await enb2.connect_mme()
 
             # 3. Connect real TCP X2AP interface: eNB1 -> eNB2
@@ -196,7 +203,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 opc=opc,
                 sqn=32,
                 pci=1,
-                air_port=36014,
+                air_port=air_port,
                 enable_full_attach=True,
                 trace_callback=_on_trace,
                 local_clock=clock,
@@ -280,7 +287,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
     f_reconf_cmp = _tshark_query(pcap_path, "lte-rrc.rrcConnectionReconfigurationComplete_element")
     assert len(f_reconf_cmp) >= 2, "Missing RRCConnectionReconfigurationComplete on target eNB"
 
-    f_psw_req = _tshark_query(pcap_path, "s1ap.procedureCode == 3 && s1ap.initiatingMessage_element")
+    f_psw_req = _tshark_query(pcap_path, "s1ap.procedureCode == 3 && s1ap.initiatingMessage_element && ip.src == 127.0.0.30")
     assert len(f_psw_req) >= 1, "Missing S1AP PathSwitchRequest"
 
     f_mb_req = _tshark_query(pcap_path, "gtpv2.message_type == 34")
@@ -335,7 +342,8 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
             writer.write_event(event)
 
         try:
-            air_proc = AirProcess(port=36015, clock=clock)
+            air_port = _free_port()
+            air_proc = AirProcess(port=air_port, clock=clock)
             air_proc.start()
 
             # 1. Start Core NFs
@@ -390,7 +398,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
             )
             enb1.prefer_s1_handover = True
             await enb1.start()
-            enb1.setup_air(air_port=36015, local_clock=clock)
+            enb1.setup_air(air_port=air_port, local_clock=clock)
             await enb1.connect_mme()
 
             enb2 = EnbNode(
@@ -406,7 +414,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             await enb2.start()
-            enb2.setup_air(air_port=36015, local_clock=clock)
+            enb2.setup_air(air_port=air_port, local_clock=clock)
             await enb2.connect_mme()
 
             # 3. Start UE on Cell 1 and execute Initial Attach
@@ -416,7 +424,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 opc=opc,
                 sqn=32,
                 pci=1,
-                air_port=36015,
+                air_port=air_port,
                 enable_full_attach=True,
                 trace_callback=_on_trace,
                 local_clock=clock,
@@ -508,7 +516,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
     f_reconf_cmp = _tshark_query(pcap_path, "lte-rrc.rrcConnectionReconfigurationComplete_element")
     assert len(f_reconf_cmp) >= 2, "Missing RRCConnectionReconfigurationComplete on target eNB"
 
-    f_h_not = _tshark_query(pcap_path, "s1ap.procedureCode == 2")
+    f_h_not = _tshark_query(pcap_path, "s1ap.procedureCode == 2 && ip.src == 127.0.0.30")
     assert len(f_h_not) >= 1, "Missing S1AP HandoverNotify"
 
     f_mb_req = _tshark_query(pcap_path, "gtpv2.message_type == 34")

@@ -30,6 +30,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import socket
 import os
 import subprocess
 from typing import Any, Dict, List, Optional
@@ -48,6 +49,11 @@ from emu5g.epc.ue import Ue4gNode
 from emu5g.radio.air import AirProcess
 
 TSHARK = r"D:\Tools\Wireshark\tshark.exe"
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def _tshark_query(pcap_path: str, filter_str: str) -> List[int]:
@@ -134,7 +140,8 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             writer.write_event(event)
 
         try:
-            air_proc = AirProcess(port=36016, clock=clock)
+            air_port = _free_port()
+            air_proc = AirProcess(port=air_port, clock=clock)
             air_proc.start()
 
             # 1. Start EPC Core NFs
@@ -194,7 +201,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             await enb.start()
-            enb.setup_air(air_port=36016, local_clock=clock)
+            enb.setup_air(air_port=air_port, local_clock=clock)
             await enb.connect_mme()
 
             # 2. Start PCRF & P-CSCF
@@ -228,7 +235,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
                 opc=opc,
                 sqn=32,
                 pci=1,
-                air_port=36016,
+                air_port=air_port,
                 enable_full_attach=True,
                 trace_callback=_on_trace,
                 local_clock=clock,
@@ -279,25 +286,16 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             assert 6 in mme.ue_contexts[mme_ue_id]["bearers"], "Dedicated bearer 6 not found in MME context"
             assert mme.ue_contexts[mme_ue_id]["bearers"][6]["qci"] == 1, "Bearer 6 QCI is not 1"
 
-            # 6. Teardown VoLTE Call (SIP BYE) & Release Dedicated Bearer
+            # 6. Teardown VoLTE Call (SIP BYE -> automatic Rx STR/STA -> Gx RAR remove/RAA -> Delete Bearer)
             ue4g.end_volte_call(called_user="001010000000002")
 
-            for _ in range(40):
+            for _ in range(100):
                 await asyncio.sleep(0.03)
                 clock.advance_by(10)
-                if ue4g.call_closed:
+                if ue4g.call_closed and (6 not in mme.ue_contexts[mme_ue_id].get("bearers", {})):
                     break
 
             assert ue4g.call_closed is True, "VoLTE call was not closed by BYE"
-
-            # Trigger Dedicated Bearer Release from PGW (TS 23.401 §5.4.4.2)
-            pgw.trigger_delete_bearer(ebi=6)
-
-            for _ in range(60):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if 6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}):
-                    break
 
             assert 6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}), "Dedicated bearer 6 not removed from MME"
 
@@ -435,6 +433,18 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
     assert len(f_200_bye) >= 1, f"Missing SIP 200 OK for BYE: {f_200_bye}"
     f_200_bye_val = f_200_bye[0]
 
+    f_str = _tshark_query(pcap_path, 'diameter.cmd.code == 275 && diameter.flags.request == 1')
+    assert len(f_str) >= 1, f"Missing Diameter Rx STR on BYE: {f_str}"
+    f_str_val = f_str[0]
+
+    f_sta = _tshark_query(pcap_path, 'diameter.cmd.code == 275 && diameter.flags.request == 0')
+    assert len(f_sta) >= 1, f"Missing Diameter Rx STA on BYE: {f_sta}"
+    f_sta_val = f_sta[0]
+
+    assert len(f_rar) >= 2 and len(f_raa) >= 2, f"Expected Gx RAR/RAA remove after STR/STA: rar={f_rar}, raa={f_raa}"
+    f_rar_rem_val = f_rar[-1]
+    f_raa_rem_val = f_raa[-1]
+
     f_rel_cmd = _tshark_query(pcap_path, 's1ap.procedureCode == 7 && s1ap.initiatingMessage_element')
     assert len(f_rel_cmd) >= 1, f"Missing S1AP E-RABReleaseCommand: {f_rel_cmd}"
     f_rel_cmd_val = f_rel_cmd[-1]
@@ -474,6 +484,10 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
         < f_ack_val
         < f_bye_val
         < f_200_bye_val
+        < f_str_val
+        < f_sta_val
+        < f_rar_rem_val
+        < f_raa_rem_val
         < f_rel_cmd_val
         < f_rel_res_val
         < f_db_res_val
