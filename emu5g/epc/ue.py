@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from emu5g.crypto.kdf import (
     derive_k_asme,
@@ -24,6 +24,7 @@ from emu5g.crypto.kdf import (
     derive_k_nas_int_eps,
 )
 from emu5g.crypto.milenage import milenage_generate_vector
+from emu5g.crypto.nia2 import compute_nia2
 from emu5g.epc.nas import (
     MSG_ATTACH_ACCEPT,
     MSG_AUTHENTICATION_REQUEST,
@@ -107,6 +108,9 @@ class Ue4gNode:
         self.ebi: Optional[int] = None
         self.ksi: int = 1
         self.m_tmsi: Optional[int] = None
+        self.mmec: int = 1
+        self.received_dl_packets: List[bytes] = []
+        self._pending_initial_nas: Optional[bytes] = None
         self.k_nas_enc: Optional[bytes] = None
         self.k_nas_int: Optional[bytes] = None
         self.ul_nas_count: int = 0
@@ -277,6 +281,10 @@ class Ue4gNode:
 
         elif msg_type_id == MSG_ATTACH_ACCEPT:
             acc_info = decode_attach_accept(plain_nas)
+            if acc_info.get("m_tmsi") is not None:
+                self.m_tmsi = acc_info["m_tmsi"]
+            if acc_info.get("mmec") is not None:
+                self.mmec = acc_info["mmec"]
             esm_pdu = acc_info.get("esm_pdu")
             ebi = 5
             if esm_pdu:
@@ -358,15 +366,21 @@ class Ue4gNode:
             self.rrc_state = "RRC_CONNECTED"
             self.ecm_state = "ECM-CONNECTED"
 
-            # Msg5: RRCConnectionSetupComplete carrying Attach Request (with EIT=1)
-            attach_nas = build_attach_request(imsi=self.imsi, eksi=7)
+            # Msg5: RRCConnectionSetupComplete carrying pending initial NAS (Service Request / TAU) or Attach Request
+            if self._pending_initial_nas is not None:
+                initial_nas = self._pending_initial_nas
+                self._pending_initial_nas = None
+                next_state = "WAIT_RECFG"
+            else:
+                initial_nas = build_attach_request(imsi=self.imsi, eksi=7)
+                next_state = "WAIT_AUTH_REQ"
             msg5_raw = build_rrc_connection_setup_complete(
                 rrc_transaction_identifier=1,
-                nas_pdu=attach_nas,
+                nas_pdu=initial_nas,
                 selected_plmn_identity=1,
             )
             self._emit_rrc_trace("lte-rrc.ul.dcch", self.ue_id, f"enb{self.pci}", "RRCConnectionSetupComplete", msg5_raw)
-            self.state = "WAIT_AUTH_REQ"
+            self.state = next_state
             self.air_client.send({
                 "msg_type": "UL_DCCH_MESSAGE",
                 "ue_id": self.ue_id,
@@ -405,8 +419,15 @@ class Ue4gNode:
                         self.drb_active = True
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
-                    for inner_nas in dl_info.get("nas_pdu_list", []):
-                        self._handle_dl_nas(inner_nas, via_ul_info_transfer=True)
+                    nas_list = dl_info.get("nas_pdu_list", [])
+                    if nas_list:
+                        for inner_nas in nas_list:
+                            self._handle_dl_nas(inner_nas, via_ul_info_transfer=True)
+                    elif dl_info.get("drb_ids"):
+                        self.rrc_state = "RRC_CONNECTED"
+                        self.ecm_state = "ECM-CONNECTED"
+                        self.state = "ATTACHED"
+                        self.bearer_active = True
                     return
 
                 elif rrc_mtype == "dlInformationTransfer":
@@ -421,11 +442,62 @@ class Ue4gNode:
 
             self._handle_dl_nas(sdu_bytes, via_ul_info_transfer=False)
 
+        elif msg_type == "PCCH_PAGING":
+            sdu_hex = msg.get("sdu_hex", "")
+            if not sdu_hex:
+                return
+            info = decode_rrc_paging(bytes.fromhex(sdu_hex))
+            records = info.get("paging_record_list", [])
+            matched = self.m_tmsi is None or any(
+                r.get("m_tmsi") == self.m_tmsi for r in records
+            )
+            if not matched:
+                return
+            if self.rrc_state == "RRC_IDLE" or self.ecm_state == "ECM-IDLE":
+                sr_tmp = build_service_request(
+                    ksi=self.ksi,
+                    seq_short=(self.ul_nas_count & 0x0F),
+                    mac_short=b"\x00\x00",
+                )
+                if self.k_nas_int:
+                    mac_short = compute_nia2(
+                        self.k_nas_int,
+                        self.ul_nas_count,
+                        bearer=0,
+                        direction=0,
+                        message=sr_tmp[:2],
+                    )[:2]
+                else:
+                    mac_short = b"\x12\x34"
+                sr_bytes = build_service_request(
+                    ksi=self.ksi,
+                    seq_short=(self.ul_nas_count & 0x0F),
+                    mac_short=mac_short,
+                )
+                self.ul_nas_count += 1
+                self._pending_initial_nas = sr_bytes
+                self.state = "WAIT_RAR"
+                if self.air_client:
+                    self.air_client.send({
+                        "msg_type": "PRACH_MSG1",
+                        "ue_id": self.ue_id,
+                        "pci": self.pci,
+                        "preamble_index": 5,
+                        "slot": 0,
+                    })
+
+        elif msg_type in ("DL_DRB_MESSAGE", "DL_DATA"):
+            pdu_hex = msg.get("pdu", "")
+            if pdu_hex:
+                self.received_dl_packets.append(bytes.fromhex(pdu_hex))
+
     def handle_rrc_connection_release(self, raw: bytes) -> None:
         """Handle RRCConnectionRelease and transition to ECM-IDLE."""
         info = decode_rrc_connection_release(raw)
         self.rrc_state = "RRC_IDLE"
         self.ecm_state = "ECM-IDLE"
+        self.state = "ECM-IDLE"
+        self.drb_active = False
         logger.info(f"UE {self.imsi}: Transitioned to ECM-IDLE (cause: {info.get('release_cause')})")
 
     def handle_rrc_paging(self, raw: bytes) -> bytes:

@@ -21,6 +21,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.common.framing import async_read_frame, send_frame
+from emu5g.gtpu.codec import decode_gtpu
 from emu5g.epc.rrc import (
     build_mib,
     build_rrc_connection_reconfiguration_attach,
@@ -38,6 +39,8 @@ from emu5g.epc.rrc import (
 )
 from emu5g.epc.s1ap import (
     PROC_INITIAL_CONTEXT_SETUP,
+    PROC_PAGING,
+    PROC_UE_CONTEXT_RELEASE,
     build_initial_context_setup_response,
     build_initial_ue_message,
     build_ue_context_release_complete,
@@ -80,6 +83,7 @@ class EnbNode:
         mme_s1ap_port: int = 36412,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
+        inactivity_timeout_s: Optional[float] = None,
     ) -> None:
         self.ip = ip
         self.s1ap_port = s1ap_port
@@ -96,6 +100,9 @@ class EnbNode:
         self.mme_s1ap_port = mme_s1ap_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
+        self.inactivity_timeout_s = inactivity_timeout_s
+        self._inactivity_timers: Dict[int, Any] = {}
+        self._stopped: bool = False
 
         self.plmn_id_bytes = plmn_to_bytes(mcc, mnc)
 
@@ -204,8 +211,63 @@ class EnbNode:
             cell_id=self.cell_id,
         )
 
+    def _cancel_inactivity_timer(self, enb_ue_id: int) -> None:
+        handle = self._inactivity_timers.pop(enb_ue_id, None)
+        if handle is not None and self.local_clock is not None and hasattr(self.local_clock, "cancel"):
+            try:
+                self.local_clock.cancel(handle)
+            except Exception:
+                pass
+
+    def _reset_inactivity_timer(self, enb_ue_id: int) -> None:
+        self._cancel_inactivity_timer(enb_ue_id)
+        if (
+            self._stopped
+            or not self.is_running
+            or self.inactivity_timeout_s is None
+            or self.inactivity_timeout_s <= 0
+            or self.local_clock is None
+        ):
+            return
+
+        delay_ms = max(1, int(round(self.inactivity_timeout_s * 1000)))
+
+        def _on_timeout() -> None:
+            self._inactivity_timers.pop(enb_ue_id, None)
+            if self._stopped or not self.is_running:
+                return
+            ctx = self.ue_contexts.get(enb_ue_id)
+            if not ctx or not ctx.get("drb_active") or ctx.get("release_requested"):
+                return
+            ctx["release_requested"] = True
+            ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(enb_ue_id)
+            mme_ue_id = ctx.get("mme_ue_s1ap_id") or (self._ue_to_mme_id.get(ue_id, enb_ue_id) if ue_id else enb_ue_id)
+            rel_req = self.handle_ue_inactivity(mme_ue_id, enb_ue_id)
+            self._send_to_mme(rel_req)
+
+        self._inactivity_timers[enb_ue_id] = self.local_clock.call_later(delay_ms, _on_timeout)
+
     def on_udp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
-        pass
+        try:
+            gtp = decode_gtpu(data)
+        except Exception as e:
+            logger.debug(f"eNB#{self.enb_id}: Failed to decode GTP-U datagram: {e}")
+            return
+        teid = gtp["teid"]
+        payload = gtp["payload"]
+        for enb_ue_id, ctx in list(self.ue_contexts.items()):
+            if ctx.get("enb_s1u_teid") == teid:
+                ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(enb_ue_id)
+                if ue_id and self.air_client:
+                    self._reset_inactivity_timer(enb_ue_id)
+                    self.air_client.send({
+                        "msg_type": "DL_DRB_MESSAGE",
+                        "ue_id": ue_id,
+                        "pci": self.cell_id,
+                        "drb_id": 1,
+                        "pdu": payload.hex(),
+                    })
+                break
 
     async def start(self) -> None:
         """Start listening on eNB interfaces."""
@@ -246,7 +308,10 @@ class EnbNode:
 
     async def stop(self) -> None:
         """Gracefully stop eNB servers."""
+        self._stopped = True
         self.is_running = False
+        for uid in list(self._inactivity_timers.keys()):
+            self._cancel_inactivity_timer(uid)
 
         for t in list(self._client_tasks):
             if not t.done():
@@ -335,10 +400,8 @@ class EnbNode:
             send_frame(self._mme_writer, data)
 
     def _do_write_mme(self, data: bytes) -> None:
-        if self._mme_writer and not self._mme_writer.is_closing():
+        if self.is_running and self._mme_writer and not self._mme_writer.is_closing():
             send_frame(self._mme_writer, data)
-            if self._loop and self._loop.is_running():
-                self._loop.create_task(self._mme_writer.drain())
 
     def _send_rrc_dl_dcch(self, ue_id: str, raw: bytes, name: str) -> None:
         self._emit_rrc_trace("lte-rrc.dl.dcch", f"enb{self.enb_id}", ue_id, name, raw)
@@ -427,6 +490,7 @@ class EnbNode:
 
                 elif rrc_mtype == "rrcConnectionReconfigurationComplete":
                     ctx["drb_active"] = True
+                    ctx["release_requested"] = False
                     enb_teid = 2000 + enb_ue_id
                     ctx["enb_s1u_teid"] = enb_teid
                     mme_ue_id = ctx.get("mme_ue_s1ap_id") or self._ue_to_mme_id.get(ue_id, enb_ue_id)
@@ -438,6 +502,7 @@ class EnbNode:
                         enb_teid=enb_teid,
                     )
                     self._send_to_mme(init_ctxt_resp)
+                    self._reset_inactivity_timer(enb_ue_id)
                     return
 
                 elif rrc_mtype == "ulInformationTransfer":
@@ -450,6 +515,8 @@ class EnbNode:
                             nas_pdu=inner_nas,
                         )
                         self._send_to_mme(s1ap_pdu)
+                        if ctx.get("drb_active"):
+                            self._reset_inactivity_timer(enb_ue_id)
                     return
 
             # Check if this is Msg5 (RRCConnectionSetupComplete)
@@ -496,13 +563,46 @@ class EnbNode:
                     ctx["pending_attach_accept_nas"] = nas_pdu
 
                     if ue_id and self.air_client:
-                        # Start LTE RRC AS SecurityModeCommand -> UECapabilityEnquiry -> RRCConnectionReconfiguration
-                        rrc_smc = build_rrc_security_mode_command(
-                            rrc_transaction_identifier=0,
-                            ciphering_alg="eea2",
-                            integrity_alg="eia2",
-                        )
-                        self._send_rrc_dl_dcch(ue_id, rrc_smc, "SecurityModeCommand")
+                        if nas_pdu is None:
+                            # Service Request reactivation: re-establish DRB1 directly
+                            recfg = build_rrc_connection_reconfiguration_attach(
+                                rrc_transaction_identifier=1,
+                                drb_id=1,
+                                eps_bearer_id=ctx["erab_id"],
+                                nas_pdu=None,
+                            )
+                            self._send_rrc_dl_dcch(ue_id, recfg, "RRCConnectionReconfiguration")
+                        else:
+                            # Initial Attach: LTE RRC AS SecurityModeCommand -> UECapabilityEnquiry -> RRCConnectionReconfiguration
+                            rrc_smc = build_rrc_security_mode_command(
+                                rrc_transaction_identifier=0,
+                                ciphering_alg="eea2",
+                                integrity_alg="eia2",
+                            )
+                            self._send_rrc_dl_dcch(ue_id, rrc_smc, "SecurityModeCommand")
+                    continue
+
+                if proc_code == PROC_UE_CONTEXT_RELEASE:
+                    self._cancel_inactivity_timer(enb_ue_id)
+                    rrc_rel, s1ap_cmp = self.handle_ue_context_release_command(data)
+                    if ue_id and self.air_client:
+                        self._send_rrc_dl_dcch(ue_id, rrc_rel, "RRCConnectionRelease")
+                    self._send_to_mme(s1ap_cmp)
+                    ctx = self.ue_contexts.pop(enb_ue_id, None)
+                    if ctx:
+                        ctx["drb_active"] = False
+                        ctx["state"] = "RRC_IDLE"
+                    continue
+
+                if proc_code == PROC_PAGING:
+                    rrc_paging = self.handle_s1ap_paging(data)
+                    self._emit_rrc_trace("lte-rrc.pcch", f"enb{self.enb_id}", "Broadcast", "Paging", rrc_paging)
+                    if self.air_client:
+                        self.air_client.send({
+                            "msg_type": "PCCH_PAGING",
+                            "pci": self.cell_id,
+                            "sdu_hex": rrc_paging.hex(),
+                        })
                     continue
 
                 if nas_pdu and self.air_client and ue_id:

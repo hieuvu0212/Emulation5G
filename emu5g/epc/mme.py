@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 from emu5g.common.framing import async_read_frame, send_frame
+from emu5g.crypto.nia2 import compute_nia2
 from emu5g.crypto.kdf import (
 
     derive_k_asme,
@@ -437,6 +438,7 @@ class MmeNode:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending_s11: Dict[int, asyncio.Future[bytes]] = {}
         self._enb_writers: Dict[int, asyncio.StreamWriter] = {}
+        self._s1ap_writers: List[asyncio.StreamWriter] = []
 
 
 
@@ -564,7 +566,53 @@ class MmeNode:
 
     ) -> Tuple[int, bytes]:
 
-        """Asynchronously process S1AP InitialUEMessage (Attach Request) over S6a."""
+        """Asynchronously process S1AP InitialUEMessage (Attach Request / Service Request) over S6a."""
+        if nas_pdu and ((nas_pdu[0] >> 4) & 0x0F) == SEC_HDR_SERVICE_REQUEST:
+            sr_info = decode_service_request(nas_pdu)
+            target_ue_id = None
+            for uid, c in self.ue_contexts.items():
+                if c.get("ecm_state") == "ECM-IDLE" or c.get("state") == "ECM-IDLE":
+                    target_ue_id = uid
+                    break
+            if target_ue_id is None and self.ue_contexts:
+                target_ue_id = next(iter(self.ue_contexts.keys()))
+            if target_ue_id is None:
+                logger.error("MME: Service Request received but no UE context found")
+                return 0, b""
+            ctx = self.ue_contexts[target_ue_id]
+            k_nas_int = ctx.get("k_nas_int")
+            if k_nas_int:
+                expected_mac = compute_nia2(
+                    k_nas_int,
+                    ctx["ul_nas_count"],
+                    bearer=0,
+                    direction=0,
+                    message=nas_pdu[:2],
+                )[:2]
+                if sr_info.get("mac_short") != expected_mac:
+                    logger.error(
+                        f"MME: Service Request short MAC mismatch: got {sr_info.get('mac_short')!r}, expected {expected_mac!r}"
+                    )
+                    ctx["last_error"] = "SERVICE_REQUEST_MAC_MISMATCH"
+                    return target_ue_id, b""
+            ctx["ul_nas_count"] += 1
+            ctx["enb_ue_s1ap_id"] = enb_ue_s1ap_id
+            ctx["service_request_verified"] = True
+            ctx["state"] = "SERVICE_REQUEST_ACCEPTED"
+            ctx["ecm_state"] = "ECM-CONNECTED"
+            k_enb = derive_k_enb(ctx["kasme"], ctx["ul_nas_count"]) if ctx.get("kasme") else b"\x00" * 32
+            ctx["k_enb"] = k_enb
+            s1ap_resp = build_initial_context_setup_request(
+                mme_ue_s1ap_id=target_ue_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                erab_id=ctx.get("default_bearer_id", 5),
+                qci=9,
+                sgw_ip=ctx.get("sgw_s1u_ip", self.sgw_ip),
+                sgw_teid=ctx.get("sgw_s1u_teid", 1001),
+                nas_pdu=None,
+                k_enb=k_enb,
+            )
+            return target_ue_id, s1ap_resp
 
         mme_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
 
@@ -1908,7 +1956,7 @@ class MmeNode:
 
             ue_identity_index=123,
 
-            mmec=self.mme_id,
+            mmec=self.mme_code,
 
             m_tmsi=ctx.get("tmsi", 1) if ctx else 1,
 
@@ -2442,6 +2490,9 @@ class MmeNode:
                 tac=self.tac,
                 attach_result=1,
                 esm_pdu=esm_act_req,
+                m_tmsi=ctx["tmsi"],
+                mmec=self.mme_code,
+                mme_group_id=self.mme_group_id,
             )
             attach_acc_wire = wrap_nas_security(
                 plain_nas=attach_acc_plain,
@@ -2510,17 +2561,83 @@ class MmeNode:
             await self.send_s11_request(mb_req, "ModifyBearerRequest", seq)
             ctx["modify_bearer_done"] = True
             ctx["bearer_active"] = True
-            if ctx.get("attach_complete_received"):
+            if ctx.get("attach_complete_received") or ctx.get("service_request_verified"):
                 ctx["state"] = "ATTACHED"
                 ctx["ecm_state"] = "ECM-CONNECTED"
             elif ctx.get("state") != "ATTACHED":
                 ctx["state"] = "INITIAL_CONTEXT_SETUP_ACK"
+
+    async def process_ue_context_release_request_async(
+        self,
+        mme_ue_s1ap_id: int,
+        enb_ue_s1ap_id: int,
+    ) -> bytes:
+        """Async real-socket handler: S1AP UEContextReleaseRequest -> UDP S11 Release Access Bearers -> UEContextReleaseCommand."""
+        ctx = self.ue_contexts.get(mme_ue_s1ap_id)
+        if ctx and ctx.get("sgw_s11_teid"):
+            seq = self._gtp_seq
+            self._gtp_seq += 1
+            rel_req = build_gtpv2_msg(
+                msg_type=MSG_RELEASE_ACCESS_BEARERS_REQUEST,
+                teid=ctx["sgw_s11_teid"],
+                seq=seq,
+            )
+            await self.send_s11_request(rel_req, "ReleaseAccessBearersRequest", seq)
+            ctx["state"] = "ECM-IDLE"
+            ctx["ecm_state"] = "ECM-IDLE"
+
+        return build_ue_context_release_command(
+            mme_ue_s1ap_id=mme_ue_s1ap_id,
+            enb_ue_s1ap_id=enb_ue_s1ap_id,
+            cause_group="radioNetwork",
+            cause_value="user-inactivity",
+        )
+
+    async def _handle_ddn_async(self, data: bytes, addr: Tuple[str, int]) -> None:
+        """Async real-socket handler: UDP S11 DDN -> UDP S11 DDN Ack -> TCP S1AP Paging to eNBs."""
+        ddn_ack, s1ap_paging = self.handle_downlink_data_notification(data)
+        if self._s11_transport:
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "gtpv2",
+                    "src": f"mme{self.mme_id}",
+                    "dst": "sgw",
+                    "raw_hex": ddn_ack.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "DownlinkDataNotificationAck",
+                    "l4": {"src": f"{self.ip}:2123", "dst": f"{addr[0]}:2123"},
+                })
+            self._s11_transport.sendto(ddn_ack, addr)
+
+        for w in list(self._s1ap_writers):
+            if not w.is_closing():
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "s1ap",
+                        "src": f"mme{self.mme_id}",
+                        "dst": "enb1",
+                        "raw_hex": s1ap_paging.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "Paging",
+                    })
+                send_frame(w, s1ap_paging)
+                try:
+                    await w.drain()
+                except Exception:
+                    pass
 
     def on_udp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         try:
             msg = parse_gtpv2_msg(data)
         except Exception as e:
             logger.debug(f"MME: Failed to parse UDP GTPv2 packet: {e}")
+            return
+        if msg["msg_type"] == MSG_DOWNLINK_DATA_NOTIFICATION and self._loop:
+            task = self._loop.create_task(self._handle_ddn_async(data, addr))
+            self._client_tasks.add(task)
+            task.add_done_callback(self._client_tasks.discard)
             return
         fut = self._pending_s11.pop(msg["seq"], None)
         if fut and not fut.done():
@@ -2962,6 +3079,7 @@ class MmeNode:
                 fut.cancel()
         self._pending_s11.clear()
         self._enb_writers.clear()
+        self._s1ap_writers.clear()
 
         for t in list(self._client_tasks):
             if not t.done():
@@ -3047,6 +3165,7 @@ class MmeNode:
         if cur_task:
             self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
+        self._s1ap_writers.append(writer)
 
         try:
 
@@ -3095,6 +3214,9 @@ class MmeNode:
                     nas_pdu = pdu_info.get("nas_pdu", b"")
 
                     mme_ue_id, resp = await self.process_initial_ue_message_async(enb_ue_id, nas_pdu)
+                    if not resp:
+                        continue
+                    init_resp_name = "InitialContextSetupRequest" if "InitialContext" in decode_s1ap_pdu(resp).get("message_name", "") else "DownlinkNASTransport"
 
                     if self.trace_callback:
 
@@ -3112,7 +3234,7 @@ class MmeNode:
 
                             "ts_sim_ms": ts,
 
-                            "name": "DownlinkNASTransport",
+                            "name": init_resp_name,
 
                         })
 
@@ -3161,6 +3283,22 @@ class MmeNode:
                     enb_teid = pdu_info.get("enb_teid", 2001)
 
                     await self.process_initial_context_setup_response_async(mme_ue_id, enb_ue_id, enb_ip, enb_teid)
+                elif proc_code == PROC_UE_CONTEXT_RELEASE_REQUEST:
+                    s1ap_cmd = await self.process_ue_context_release_request_async(mme_ue_id, enb_ue_id)
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{enb_ue_id}",
+                            "raw_hex": s1ap_cmd.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "UEContextReleaseCommand",
+                        })
+                    send_frame(writer, s1ap_cmd)
+                    await writer.drain()
+                elif proc_code == PROC_UE_CONTEXT_RELEASE:
+                    self.process_ue_context_release_complete(mme_ue_id, enb_ue_id)
 
         except Exception as e:
 
@@ -3183,6 +3321,8 @@ class MmeNode:
             if writer in self.active_connections:
 
                 self.active_connections.remove(writer)
+            if writer in self._s1ap_writers:
+                self._s1ap_writers.remove(writer)
 
 
 
@@ -3223,6 +3363,8 @@ class MmeNode:
             if writer in self.active_connections:
 
                 self.active_connections.remove(writer)
+            if writer in self._s1ap_writers:
+                self._s1ap_writers.remove(writer)
 
 
 

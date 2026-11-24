@@ -46,7 +46,8 @@ from __future__ import annotations
 
 import logging
 
-import socket
+import socket
+import struct
 
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1164,7 +1165,10 @@ def build_attach_accept(
 
     attach_result: int = 1,  # 1 = EPS only
 
-    t3412_val: bytes = b"\x1e",
+    t3412_val: bytes = b"\x1e",
+    m_tmsi: Optional[int] = None,
+    mmec: int = 1,
+    mme_group_id: int = 1,
 
     esm_pdu: Optional[bytes] = None,
 
@@ -1218,7 +1222,11 @@ def build_attach_accept(
 
     if esm_pdu:
 
-        acc["ESMContainer"]["V"].set_val(esm_pdu)
+        acc["ESMContainer"]["V"].set_val(esm_pdu)
+    if m_tmsi is not None:
+        acc["GUTI"].set_trans(False)
+        guti_val = bytes([0xF6, b1, b2, b3]) + struct.pack(">HBI", mme_group_id & 0xFFFF, mmec & 0xFF, m_tmsi & 0xFFFFFFFF)
+        acc["GUTI"]["V"].set_val(guti_val)
 
 
 
@@ -1238,11 +1246,20 @@ def decode_attach_accept(raw: bytes) -> Dict[str, Any]:
 
     attach_result = acc["EPSAttachResult"]["V"].get_val()
 
-    esm_pdu = acc["ESMContainer"]["V"].get_val() if not acc["ESMContainer"].get_trans() else None
+    esm_pdu = acc["ESMContainer"]["V"].get_val() if not acc["ESMContainer"].get_trans() else None
+    m_tmsi = None
+    mmec = None
+    if not acc["GUTI"].get_trans():
+        guti_bytes = acc["GUTI"][2].to_bytes()
+        if isinstance(guti_bytes, (bytes, bytearray)) and len(guti_bytes) >= 11:
+            mmec = guti_bytes[6]
+            m_tmsi = int.from_bytes(guti_bytes[7:11], "big")
 
     return {
 
-        "attach_result": attach_result,
+        "attach_result": attach_result,
+        "m_tmsi": m_tmsi,
+        "mmec": mmec,
 
         "esm_pdu": esm_pdu,
 
@@ -1482,7 +1499,10 @@ def build_tracking_area_update_accept(
 
     update_result: int = 0,  # 0 = TA updated
 
-    t3412_val: bytes = b"\x1e",
+    t3412_val: bytes = b"\x1e",
+    m_tmsi: Optional[int] = None,
+    mmec: int = 1,
+    mme_group_id: int = 1,
 
 ) -> bytes:
 

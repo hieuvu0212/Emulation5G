@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import struct
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from emu5g.gtpu.codec import encode_gtpu
 
 from emu5g.epc.gtpv2 import (
     CAUSE_CONTEXT_NOT_FOUND,
@@ -84,6 +87,8 @@ class SgwNode:
         ip: str = DEFAULT_IP,
         s11_port: int = 2123,
         s1u_port: int = 2152,
+        sgi_port: int = 0,
+        enb_s1u_port: int = 2152,
         sgw_id: int = 1,
         pgw_ip: Optional[str] = None,
         pgw_s5c_port: int = 2123,
@@ -93,6 +98,8 @@ class SgwNode:
         self.ip = ip
         self.s11_port = s11_port
         self.s1u_port = s1u_port
+        self.sgi_port = sgi_port
+        self.enb_s1u_port = enb_s1u_port
         self.sgw_id = sgw_id
         self.pgw_ip = pgw_ip
         self.pgw_s5c_port = pgw_s5c_port
@@ -101,6 +108,7 @@ class SgwNode:
 
         self._s11_transport: Optional[asyncio.DatagramTransport] = None
         self._s1u_transport: Optional[asyncio.DatagramTransport] = None
+        self._sgi_transport: Optional[asyncio.DatagramTransport] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.is_running: bool = False
 
@@ -157,8 +165,19 @@ class SgwNode:
         if self.s1u_port == 0:
             self.s1u_port = t1u.get_extra_info("sockname")[1]
 
+        # 3. SGi Downlink IPv4 Endpoint (for DL user plane data & buffering/DDN)
+        tsgi, _ = await loop.create_datagram_endpoint(
+            lambda: _SgwUdpProtocol(self, "SGi"),
+            local_addr=(self.ip, self.sgi_port),
+        )
+        self._sgi_transport = tsgi
+        if self.sgi_port == 0:
+            self.sgi_port = tsgi.get_extra_info("sockname")[1]
+
         self.is_running = True
-        logger.info(f"SGW#{self.sgw_id} started on {self.ip} (S11:{self.s11_port}, S1-U:{self.s1u_port})")
+        logger.info(
+            f"SGW#{self.sgw_id} started on {self.ip} (S11:{self.s11_port}, S1-U:{self.s1u_port}, SGi:{self.sgi_port})"
+        )
 
     async def stop(self) -> None:
         """Gracefully stop SGW transports."""
@@ -183,12 +202,61 @@ class SgwNode:
         if self._s1u_transport:
             self._s1u_transport.close()
             self._s1u_transport = None
+
+        if self._sgi_transport:
+            self._sgi_transport.close()
+            self._sgi_transport = None
         await asyncio.sleep(0.05)
 
         logger.info(f"SGW#{self.sgw_id} stopped")
 
+    def _forward_dl_to_enb(self, sess: Dict[str, Any], ipv4_pkt: bytes) -> None:
+        """Encapsulate IPv4 packet in GTPv1-U and send to eNB over real UDP S1-U."""
+        enb_ip = sess.get("enb_s1u_ip")
+        enb_teid = sess.get("enb_s1u_teid")
+        if not enb_ip or not enb_teid or not self._s1u_transport:
+            return
+        gtp_pkt = encode_gtpu(teid=enb_teid, payload=ipv4_pkt, qfi=None, is_dl=True)
+        if self.trace_callback:
+            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+            self.trace_callback({
+                "proto": "gtp",
+                "src": f"sgw{self.sgw_id}",
+                "dst": "enb1",
+                "raw_hex": gtp_pkt.hex(),
+                "ts_sim_ms": ts,
+                "name": "GTP-U G-PDU (DL)",
+                "l4": {"src": f"{self.ip}:2152", "dst": f"{enb_ip}:2152"},
+            })
+        self._s1u_transport.sendto(gtp_pkt, (enb_ip, self.enb_s1u_port))
+
+    def _handle_sgi_downlink(self, data: bytes, addr: Tuple[str, int]) -> None:
+        """Handle incoming IPv4 DL packet on SGi: buffer+DDN if IDLE, else forward via S1-U."""
+        if len(data) < 20:
+            return
+        dst_ip = socket.inet_ntoa(data[16:20])
+        target_sess = None
+        for sess in self.sessions.values():
+            if sess.get("ue_ip") == dst_ip:
+                target_sess = sess
+                break
+        if not target_sess:
+            logger.warning(f"SGW: SGi DL packet for unknown UE IP {dst_ip}")
+            return
+
+        if target_sess.get("state") == "IDLE" or not target_sess.get("enb_s1u_teid"):
+            buf = target_sess.setdefault("dl_buffer", [])
+            buf.append(data)
+            logger.info(f"SGW: Buffered DL packet ({len(data)} bytes) for IDLE UE {dst_ip} (buf_len={len(buf)})")
+            self.trigger_downlink_data_notification(target_sess["imsi"], ebi=target_sess.get("ebi", 5))
+        else:
+            self._forward_dl_to_enb(target_sess, data)
+
     def on_udp_datagram(self, iface: str, data: bytes, addr: Tuple[str, int]) -> None:
-        """Process incoming UDP datagram on S11 or S1-U."""
+        """Process incoming UDP datagram on S11, S1-U, or SGi."""
+        if iface == "SGi":
+            self._handle_sgi_downlink(data, addr)
+            return
         if iface == "S11":
             try:
                 msg = parse_gtpv2_msg(data)
@@ -473,6 +541,14 @@ class SgwNode:
             if self._s11_transport:
                 self._emit_s11_trace("ModifyBearerResponse", resp, addr)
                 self._s11_transport.sendto(resp, addr)
+            # Flush any buffered DL packets now that eNB S1-U tunnel is active
+            if sess.get("enb_s1u_ip") and sess.get("enb_s1u_teid"):
+                dl_buf = sess.get("dl_buffer", [])
+                if dl_buf:
+                    pending = list(dl_buf)
+                    dl_buf.clear()
+                    for pkt in pending:
+                        self._forward_dl_to_enb(sess, pkt)
             return resp
 
         # 3. Release Access Bearers Request
