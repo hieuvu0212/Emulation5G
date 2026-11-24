@@ -30,7 +30,11 @@ async def main() -> None:
                 pass
 
     try:
-        await stop_event.wait()
+        while not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=0.2)
+            except asyncio.TimeoutError:
+                pass
     except asyncio.CancelledError:
         pass
     finally:
