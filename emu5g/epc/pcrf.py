@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 class PcrfNode:
     """4G Policy and Charging Rules Function (PCRF)."""
 
-    DEFAULT_IP = "127.0.0.27"
+    DEFAULT_IP = "127.0.0.25"
 
     def __init__(
         self,
@@ -60,14 +60,22 @@ class PcrfNode:
         if self.is_running:
             return
 
-        self._rx_server = await asyncio.start_server(
-            self._handle_rx_conn, host=self.ip, port=self.rx_port
-        )
-        if self.rx_port == 0 and self._rx_server.sockets:
-            self.rx_port = self._rx_server.sockets[0].getsockname()[1]
+        if self.gx_port is not None:
+            self._gx_server = await asyncio.start_server(
+                self._handle_gx_conn, host=self.ip, port=self.gx_port
+            )
+            if self.gx_port == 0 and self._gx_server.sockets:
+                self.gx_port = self._gx_server.sockets[0].getsockname()[1]
+
+        if self.rx_port is not None:
+            self._rx_server = await asyncio.start_server(
+                self._handle_rx_conn, host=self.ip, port=self.rx_port
+            )
+            if self.rx_port == 0 and self._rx_server.sockets:
+                self.rx_port = self._rx_server.sockets[0].getsockname()[1]
 
         self.is_running = True
-        logger.info(f"PCRF#{self.pcrf_id} started on {self.ip} (Rx:{self.rx_port}, PGW Gx target:{self.pgw_ip}:{self.pgw_gx_port})")
+        logger.info(f"PCRF#{self.pcrf_id} started on {self.ip} (Gx:{self.gx_port}, Rx:{self.rx_port}, PGW Gx target:{self.pgw_ip}:{self.pgw_gx_port})")
 
     async def stop(self) -> None:
         """Gracefully stop PCRF servers."""
@@ -90,6 +98,14 @@ class PcrfNode:
                 logger.warning(f"PCRF#{self.pcrf_id}: active connection close error: {e}")
         self.active_connections.clear()
 
+        if self._gx_server:
+            self._gx_server.close()
+            try:
+                await asyncio.wait_for(self._gx_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
+            self._gx_server = None
+
         if self._rx_server:
             self._rx_server.close()
             try:
@@ -100,6 +116,29 @@ class PcrfNode:
 
         await asyncio.sleep(0.05)
         logger.info(f"PCRF#{self.pcrf_id} stopped")
+
+    async def _handle_gx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
+        self.active_connections.append(writer)
+        try:
+            while self.is_running:
+                data = await reader.read(4096)
+                if not data:
+                    break
+        except Exception:
+            pass
+        finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 
     def _emit_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
         if not self.trace_callback:

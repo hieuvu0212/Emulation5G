@@ -48,16 +48,16 @@ class _PcscfUdpProtocol(asyncio.DatagramProtocol):
 class PcscfNode:
     """4G VoLTE P-CSCF / S-CSCF entity."""
 
-    DEFAULT_IP = "127.0.0.25"
+    DEFAULT_IP = "127.0.0.26"
 
     def __init__(
         self,
         ip: str = DEFAULT_IP,
         sip_udp_port: int = 5060,
         sip_tcp_port: int = 5060,
-        rx_port: int = 3869,
+        rx_port: int = 3868,
         pcscf_id: int = 1,
-        pcrf_ip: str = "127.0.0.27",
+        pcrf_ip: str = "127.0.0.25",
         pcrf_rx_port: int = 3869,
         trace_callback: Optional[Any] = None,
         local_clock: Optional[Any] = None,

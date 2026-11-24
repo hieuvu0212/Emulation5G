@@ -199,7 +199,8 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
 
             # 2. Start PCRF & P-CSCF
             pcrf = PcrfNode(
-                ip="127.0.0.27",
+                ip="127.0.0.25",
+                gx_port=0,
                 rx_port=0,
                 pgw_ip=pgw.ip,
                 pgw_gx_port=pgw.gx_port,
@@ -209,8 +210,10 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             await pcrf.start()
 
             pcscf = PcscfNode(
-                ip="127.0.0.25",
+                ip="127.0.0.26",
                 sip_udp_port=0,
+                sip_tcp_port=0,
+                rx_port=0,
                 pcrf_ip=pcrf.ip,
                 pcrf_rx_port=pcrf.rx_port,
                 trace_callback=_on_trace,
