@@ -157,6 +157,24 @@ class EnbNode:
         """Generate broadcast SystemInformation (SIB2, SIB3, SIB6, SIB7)."""
         return build_system_information(q_rxlevmin=self.q_rxlevmin)
 
+    def broadcast_sib1(self) -> bytes:
+        """Broadcast LTE SIB1 (carrying PLMN + TAC + Cell ID) over AirProcess."""
+        sib1_raw = self.get_sib1()
+        self._emit_rrc_trace(
+            "lte-rrc.bcch.dl.sch",
+            f"enb{self.enb_id}",
+            "Broadcast",
+            "SystemInformationBlockType1",
+            sib1_raw,
+        )
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "BROADCAST",
+                "pci": self.cell_id,
+                "sib1_hex": sib1_raw.hex(),
+            })
+        return sib1_raw
+
     def process_rrc_connection_request(self, raw_msg3: bytes) -> bytes:
         """Process RRCConnectionRequest (Msg3) and return RRCConnectionSetup (Msg4)."""
         req_info = decode_rrc_connection_request(raw_msg3)

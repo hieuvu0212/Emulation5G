@@ -28,8 +28,11 @@ from emu5g.crypto.nia2 import compute_nia2
 from emu5g.epc.nas import (
     MSG_ATTACH_ACCEPT,
     MSG_AUTHENTICATION_REQUEST,
+    MSG_DETACH_ACCEPT,
+    MSG_DETACH_REQUEST,
     MSG_ESM_INFORMATION_REQUEST,
     MSG_SECURITY_MODE_COMMAND,
+    MSG_TRACKING_AREA_UPDATE_ACCEPT,
     PROT_DISC_ESM,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
@@ -43,6 +46,7 @@ from emu5g.epc.nas import (
     build_security_mode_complete,
     build_service_request,
     build_tracking_area_update_complete,
+    build_tracking_area_update_request,
     decode_activate_default_eps_bearer_context_request,
     decode_attach_accept,
     decode_auth_request,
@@ -63,6 +67,7 @@ from emu5g.epc.rrc import (
     decode_rrc_connection_setup,
     decode_rrc_dl_dcch,
     decode_rrc_paging,
+    decode_sib1,
 )
 from emu5g.epc.s1ap import plmn_to_bytes
 
@@ -111,6 +116,12 @@ class Ue4gNode:
         self.mmec: int = 1
         self.received_dl_packets: List[bytes] = []
         self._pending_initial_nas: Optional[bytes] = None
+        self.current_tac: int = 1
+        self.registered_tacs: set[int] = {1}
+        self.tau_completed: bool = False
+        self.detach_accept_received: bool = False
+        self._tau_in_progress: bool = False
+        self._pending_tac: Optional[int] = None
         self.k_nas_enc: Optional[bytes] = None
         self.k_nas_int: Optional[bytes] = None
         self.ul_nas_count: int = 0
@@ -171,6 +182,52 @@ class Ue4gNode:
             "slot": 0,
         }
         self.air_client.send(prach)
+
+    def move_to_cell(self, new_pci: int) -> None:
+        """Move UE radio serving cell to new_pci over AirProcess (UPDATE_PCI)."""
+        self.pci = new_pci
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UPDATE_PCI",
+                "ue_id": self.ue_id,
+                "pci": new_pci,
+            })
+
+    async def start_detach(self, switch_off: int = 0) -> None:
+        """Initiate UE-originated (MO) Detach over real AirProcess -> eNB -> MME -> SGW."""
+        det_plain = build_detach_request_mo(
+            imsi=self.imsi,
+            ksi=self.ksi,
+            switch_off=switch_off,
+            detach_type=1,
+        )
+        if self.security_active and self.k_nas_int:
+            det_wire = wrap_nas_security(
+                plain_nas=det_plain,
+                k_nas_int=self.k_nas_int,
+                k_nas_enc=self.k_nas_enc,
+                count=self.ul_nas_count,
+                bearer=0,
+                direction=0,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=self.selected_cipher_alg,
+                integ_alg=self.selected_integ_alg,
+            )
+            self.ul_nas_count += 1
+        else:
+            det_wire = det_plain
+
+        if switch_off == 1:
+            self.state = "DETACHED"
+            self.rrc_state = "RRC_IDLE"
+            self.ecm_state = "ECM-IDLE"
+            self.bearer_active = False
+            self.drb_active = False
+        else:
+            self.state = "WAIT_DETACH_ACCEPT"
+
+        ul_info_rrc = build_ul_information_transfer(det_wire)
+        self._send_rrc_ul_dcch(ul_info_rrc, "ULInformationTransfer")
 
     def _handle_dl_nas(self, nas_pdu: bytes, via_ul_info_transfer: bool = False) -> None:
         """Unwrap security (if needed) and handle downlink EPS NAS PDU."""
@@ -323,6 +380,78 @@ class Ue4gNode:
                     "pci": self.pci,
                     "sdu_hex": cmp_wire.hex(),
                 })
+
+        elif msg_type_id == MSG_TRACKING_AREA_UPDATE_ACCEPT:
+            decode_tracking_area_update_accept(plain_nas)
+            if self._pending_tac is not None:
+                self.registered_tacs.add(self._pending_tac)
+                self.current_tac = self._pending_tac
+                self._pending_tac = None
+            tau_cmp_plain = build_tracking_area_update_complete()
+            if self.security_active and self.k_nas_int:
+                tau_cmp_wire = wrap_nas_security(
+                    plain_nas=tau_cmp_plain,
+                    k_nas_int=self.k_nas_int,
+                    k_nas_enc=self.k_nas_enc,
+                    count=self.ul_nas_count,
+                    bearer=0,
+                    direction=0,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=self.selected_cipher_alg,
+                    integ_alg=self.selected_integ_alg,
+                )
+                self.ul_nas_count += 1
+            else:
+                tau_cmp_wire = tau_cmp_plain
+            self.tau_completed = True
+            self._tau_in_progress = False
+            self.state = "ATTACHED"
+            self.rrc_state = "RRC_CONNECTED"
+            self.ecm_state = "ECM-CONNECTED"
+            if via_ul_info_transfer:
+                ul_info_rrc = build_ul_information_transfer(tau_cmp_wire)
+                self._send_rrc_ul_dcch(ul_info_rrc, "ULInformationTransfer")
+            else:
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "sdu_hex": tau_cmp_wire.hex(),
+                })
+
+        elif msg_type_id == MSG_DETACH_ACCEPT:
+            self.detach_accept_received = True
+            self.state = "DETACHED"
+            self.rrc_state = "RRC_IDLE"
+            self.ecm_state = "ECM-IDLE"
+            self.bearer_active = False
+            self.drb_active = False
+
+        elif msg_type_id == MSG_DETACH_REQUEST:
+            decode_detach_request_mt(plain_nas)
+            det_acc_plain = build_detach_accept()
+            if self.security_active and self.k_nas_int:
+                det_acc_wire = wrap_nas_security(
+                    plain_nas=det_acc_plain,
+                    k_nas_int=self.k_nas_int,
+                    k_nas_enc=self.k_nas_enc,
+                    count=self.ul_nas_count,
+                    bearer=0,
+                    direction=0,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=self.selected_cipher_alg,
+                    integ_alg=self.selected_integ_alg,
+                )
+                self.ul_nas_count += 1
+            else:
+                det_acc_wire = det_acc_plain
+            self.state = "DETACHED"
+            self.rrc_state = "RRC_IDLE"
+            self.ecm_state = "ECM-IDLE"
+            self.bearer_active = False
+            self.drb_active = False
+            ul_info_rrc = build_ul_information_transfer(det_acc_wire)
+            self._send_rrc_ul_dcch(ul_info_rrc, "ULInformationTransfer")
 
     def _handle_air_message(self, msg: Dict[str, Any]) -> None:
         msg_type = msg.get("msg_type")
@@ -490,6 +619,40 @@ class Ue4gNode:
             pdu_hex = msg.get("pdu", "")
             if pdu_hex:
                 self.received_dl_packets.append(bytes.fromhex(pdu_hex))
+
+        elif msg_type == "BROADCAST":
+            sib1_hex = msg.get("sib1_hex", "")
+            if not sib1_hex or msg.get("pci") != self.pci:
+                return
+            try:
+                sib1_info = decode_sib1(bytes.fromhex(sib1_hex))
+            except Exception as e:
+                logger.debug(f"{self.ue_id}: Failed to decode SIB1: {e}")
+                return
+            sib1_tac = sib1_info.get("tac")
+            if (
+                sib1_tac is not None
+                and sib1_tac not in self.registered_tacs
+                and self.state == "ATTACHED"
+                and not self._tau_in_progress
+            ):
+                self._tau_in_progress = True
+                self._pending_tac = sib1_tac
+                tau_req = build_tracking_area_update_request(
+                    imsi=self.imsi,
+                    ksi=self.ksi,
+                    update_type=0,
+                )
+                self._pending_initial_nas = tau_req
+                self.state = "WAIT_RAR"
+                if self.air_client:
+                    self.air_client.send({
+                        "msg_type": "PRACH_MSG1",
+                        "ue_id": self.ue_id,
+                        "pci": self.pci,
+                        "preamble_index": 5,
+                        "slot": 0,
+                    })
 
     def handle_rrc_connection_release(self, raw: bytes) -> None:
         """Handle RRCConnectionRelease and transition to ECM-IDLE."""

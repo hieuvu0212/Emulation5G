@@ -136,6 +136,11 @@ from emu5g.epc.gtpv2 import (
     build_delete_bearer_request,
 
     build_delete_bearer_response,
+    IE_MM_CONTEXT,
+    decode_imsi_ie,
+    decode_mm_context_eps_ie,
+    make_mm_context_eps_ie,
+    make_paa_ie,
 
 )
 
@@ -183,6 +188,7 @@ from emu5g.epc.nas import (
 
     MSG_TRACKING_AREA_UPDATE_REQUEST,
 
+    PROT_DISC_EMM,
     PROT_DISC_ESM,
 
     SEC_HDR_INTEGRITY_CIPHERED,
@@ -360,6 +366,9 @@ class MmeNode:
         sgw_ip: str = "127.0.0.22",
 
         sgw_s11_port: int = 2123,
+        s10_port: Optional[int] = None,
+        peer_mme_ip: Optional[str] = None,
+        peer_mme_s10_port: int = 2123,
 
         enable_full_attach: bool = False,
 
@@ -406,6 +415,11 @@ class MmeNode:
         self.sgw_ip = sgw_ip
 
         self.sgw_s11_port = sgw_s11_port
+        self.s10_port = s10_port
+        self.peer_mme_ip = peer_mme_ip
+        self.peer_mme_s10_port = peer_mme_s10_port
+        self._s10_transport: Optional[asyncio.DatagramTransport] = None
+        self._pending_s10: Dict[int, asyncio.Future[bytes]] = {}
 
         self.enable_full_attach = enable_full_attach or (sgw_node is not None)
 
@@ -613,6 +627,111 @@ class MmeNode:
                 k_enb=k_enb,
             )
             return target_ue_id, s1ap_resp
+
+        if nas_pdu and len(nas_pdu) >= 2 and (nas_pdu[0] & 0x0F) == PROT_DISC_EMM and nas_pdu[1] == MSG_TRACKING_AREA_UPDATE_REQUEST:
+            tau_info = decode_tracking_area_update_request(nas_pdu)
+            imsi = tau_info.get("imsi") or "001010000000001"
+            self._emit_nas_trace(f"ue_{imsi}", f"mme{self.mme_id}", "TrackingAreaUpdateRequest", nas_pdu, nas_pdu)
+
+            new_mme_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
+            ctx = self.ue_contexts[new_mme_ue_id]
+            ctx["imsi"] = imsi
+
+            if self.peer_mme_ip:
+                peer_addr = (self.peer_mme_ip, self.peer_mme_s10_port)
+                seq_s10 = self._gtp_seq
+                self._gtp_seq += 1
+                ctx_req = build_gtpv2_msg(
+                    msg_type=MSG_CONTEXT_REQUEST,
+                    teid=0,
+                    seq=seq_s10,
+                    ies=[
+                        make_imsi_ie(imsi),
+                        make_f_teid_ie(IFACE_S10_MME_GTP_C, new_mme_ue_id, self.ip),
+                    ],
+                )
+                ctx_resp_raw = await self.send_s10_request(ctx_req, "ContextRequest", seq_s10, peer_addr)
+                ctx_resp = parse_gtpv2_msg(ctx_resp_raw)
+
+                old_mme_s10_teid = 0
+                sgw_s11_teid = 0
+                for ie in ctx_resp["ies"]:
+                    t = ie["type"]
+                    v = ie["val"]
+                    if t == IE_F_TEID:
+                        f_info = decode_f_teid_ie(v)
+                        iface = f_info.get("interface_type")
+                        if iface == IFACE_S10_MME_GTP_C:
+                            old_mme_s10_teid = f_info.get("teid", 0)
+                        elif iface == IFACE_S11_SGW_GTP_C:
+                            sgw_s11_teid = f_info.get("teid", 0)
+                            if f_info.get("ipv4"):
+                                self.sgw_ip = f_info["ipv4"]
+                    elif t == IE_MM_CONTEXT:
+                        mm = decode_mm_context_eps_ie(v)
+                        ctx["kasme"] = mm["kasme"]
+                        ctx["dl_nas_count"] = mm["dl_nas_count"]
+                        ctx["ul_nas_count"] = mm["ul_nas_count"]
+                        ctx["selected_cipher_alg"] = mm["cipher_alg"]
+                        ctx["selected_integ_alg"] = mm["integ_alg"]
+                        ctx["k_nas_enc"] = derive_k_nas_enc_eps(mm["kasme"], mm["cipher_alg"])
+                        ctx["k_nas_int"] = derive_k_nas_int_eps(mm["kasme"], mm["integ_alg"])
+                        ctx["security_active"] = True
+                    elif t == IE_PAA:
+                        ctx["ue_ip"] = decode_paa_ie(v)
+
+                ctx["sgw_s11_teid"] = sgw_s11_teid
+                ctx["s10_context_transferred"] = True
+
+                ctx_ack = build_gtpv2_msg(
+                    msg_type=MSG_CONTEXT_ACKNOWLEDGE,
+                    teid=old_mme_s10_teid,
+                    seq=ctx_resp["seq"],
+                    ies=[make_cause_ie(CAUSE_REQUEST_ACCEPTED)],
+                )
+                self._send_s10_oneway(ctx_ack, "ContextAcknowledge", peer_addr)
+
+                if sgw_s11_teid:
+                    mb_seq = self._gtp_seq
+                    self._gtp_seq += 1
+                    mb_req = build_gtpv2_msg(
+                        msg_type=MSG_MODIFY_BEARER_REQUEST,
+                        teid=sgw_s11_teid,
+                        seq=mb_seq,
+                        ies=[make_f_teid_ie(IFACE_S11_MME_GTP_C, new_mme_ue_id, self.ip)],
+                    )
+                    await self.send_s11_request(mb_req, "ModifyBearerRequest", mb_seq)
+
+            tau_acc_plain = build_tracking_area_update_accept(
+                update_result=0,
+                m_tmsi=ctx["tmsi"],
+                mmec=self.mme_code,
+                mme_group_id=self.mme_group_id,
+            )
+            if ctx.get("security_active") and ctx.get("k_nas_int"):
+                tau_acc_wire = wrap_nas_security(
+                    plain_nas=tau_acc_plain,
+                    k_nas_int=ctx["k_nas_int"],
+                    k_nas_enc=ctx["k_nas_enc"],
+                    count=ctx["dl_nas_count"],
+                    bearer=0,
+                    direction=1,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=ctx["selected_cipher_alg"],
+                    integ_alg=ctx["selected_integ_alg"],
+                )
+                ctx["dl_nas_count"] += 1
+            else:
+                tau_acc_wire = tau_acc_plain
+
+            ctx["state"] = "TAU_ACCEPT_SENT"
+            self._emit_nas_trace(f"mme{self.mme_id}", f"ue_{imsi}", "TrackingAreaUpdateAccept", tau_acc_wire, tau_acc_plain)
+            s1ap_resp = build_downlink_nas_transport(
+                mme_ue_s1ap_id=new_mme_ue_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                nas_pdu=tau_acc_wire,
+            )
+            return new_mme_ue_id, s1ap_resp
 
         mme_ue_id = self.allocate_ue_context(enb_ue_s1ap_id)
 
@@ -2529,6 +2648,73 @@ class MmeNode:
             ctx["ecm_state"] = "ECM-CONNECTED"
             return None
 
+        if msg_type == MSG_TRACKING_AREA_UPDATE_COMPLETE:
+            self._emit_nas_trace(f"ue_{ctx['imsi']}", f"mme{self.mme_id}", "TrackingAreaUpdateComplete", nas_pdu, plain_nas)
+            ctx["tau_complete_received"] = True
+            ctx["state"] = "ATTACHED"
+            ctx["ecm_state"] = "ECM-CONNECTED"
+            ctx["bearer_active"] = True
+            return None
+
+        if msg_type == MSG_DETACH_REQUEST:
+            self._emit_nas_trace(f"ue_{ctx['imsi']}", f"mme{self.mme_id}", "DetachRequest", nas_pdu, plain_nas)
+            det_info = decode_detach_request_mo(plain_nas)
+            switch_off = det_info.get("switch_off", 0)
+            if ctx.get("sgw_s11_teid"):
+                del_seq = self._gtp_seq
+                self._gtp_seq += 1
+                del_req = build_gtpv2_msg(
+                    msg_type=MSG_DELETE_SESSION_REQUEST,
+                    teid=ctx["sgw_s11_teid"],
+                    seq=del_seq,
+                )
+                await self.send_s11_request(del_req, "DeleteSessionRequest", del_seq)
+            ctx["state"] = "DETACHED"
+            ctx["ecm_state"] = "ECM-IDLE"
+            ctx["bearer_active"] = False
+            ctx["switch_off_detach"] = bool(switch_off)
+            if switch_off == 1:
+                return None
+            det_acc_plain = build_detach_accept()
+            if ctx.get("security_active") and ctx.get("k_nas_int"):
+                det_acc_wire = wrap_nas_security(
+                    plain_nas=det_acc_plain,
+                    k_nas_int=ctx["k_nas_int"],
+                    k_nas_enc=ctx["k_nas_enc"],
+                    count=ctx["dl_nas_count"],
+                    bearer=0,
+                    direction=1,
+                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                    cipher_alg=ctx["selected_cipher_alg"],
+                    integ_alg=ctx["selected_integ_alg"],
+                )
+                ctx["dl_nas_count"] += 1
+            else:
+                det_acc_wire = det_acc_plain
+            self._emit_nas_trace(f"mme{self.mme_id}", f"ue_{ctx['imsi']}", "DetachAccept", det_acc_wire, det_acc_plain)
+            return build_downlink_nas_transport(
+                mme_ue_s1ap_id=mme_ue_s1ap_id,
+                enb_ue_s1ap_id=enb_ue_s1ap_id,
+                nas_pdu=det_acc_wire,
+            )
+
+        if msg_type == MSG_DETACH_ACCEPT:
+            self._emit_nas_trace(f"ue_{ctx['imsi']}", f"mme{self.mme_id}", "DetachAccept", nas_pdu, plain_nas)
+            if ctx.get("sgw_s11_teid"):
+                del_seq = self._gtp_seq
+                self._gtp_seq += 1
+                del_req = build_gtpv2_msg(
+                    msg_type=MSG_DELETE_SESSION_REQUEST,
+                    teid=ctx["sgw_s11_teid"],
+                    seq=del_seq,
+                )
+                await self.send_s11_request(del_req, "DeleteSessionRequest", del_seq)
+            ctx["state"] = "DETACHED"
+            ctx["ecm_state"] = "ECM-IDLE"
+            ctx["bearer_active"] = False
+            ctx["detach_accept_received"] = True
+            return None
+
         return None
 
     async def process_initial_context_setup_response_async(
@@ -2628,16 +2814,186 @@ class MmeNode:
                 except Exception:
                     pass
 
+    async def send_s10_request(
+        self,
+        req_bytes: bytes,
+        msg_name: str,
+        seq: int,
+        peer_addr: Tuple[str, int],
+    ) -> bytes:
+        """Send GTPv2-C request over real UDP S10 socket to peer MME and await response."""
+        transport = self._s10_transport or self._s11_transport
+        if transport is None or self._loop is None:
+            raise RuntimeError("MME S10/S11 UDP transport not started")
+        fut: asyncio.Future[bytes] = self._loop.create_future()
+        self._pending_s10[seq] = fut
+        if self.trace_callback:
+            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+            self.trace_callback({
+                "proto": "gtpv2",
+                "src": f"mme{self.mme_id}",
+                "dst": "mme_peer",
+                "raw_hex": req_bytes.hex(),
+                "ts_sim_ms": ts,
+                "name": msg_name,
+                "l4": {"src": f"{self.ip}:2123", "dst": f"{peer_addr[0]}:2123"},
+            })
+        transport.sendto(req_bytes, peer_addr)
+        try:
+            return await asyncio.wait_for(fut, timeout=3.0)
+        finally:
+            self._pending_s10.pop(seq, None)
+
+    def _send_s10_oneway(
+        self,
+        msg_bytes: bytes,
+        msg_name: str,
+        peer_addr: Tuple[str, int],
+    ) -> None:
+        """Send one-way GTPv2-C S10 message (Context Response / Context Acknowledge) over real UDP."""
+        transport = self._s10_transport or self._s11_transport
+        if transport is None:
+            return
+        if self.trace_callback:
+            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+            self.trace_callback({
+                "proto": "gtpv2",
+                "src": f"mme{self.mme_id}",
+                "dst": "mme_peer",
+                "raw_hex": msg_bytes.hex(),
+                "ts_sim_ms": ts,
+                "name": msg_name,
+                "l4": {"src": f"{self.ip}:2123", "dst": f"{peer_addr[0]}:2123"},
+            })
+        transport.sendto(msg_bytes, peer_addr)
+
+    def _handle_s10_context_request(self, msg: Dict[str, Any], addr: Tuple[str, int]) -> None:
+        """Old MME handler for GTPv2-C S10 Context Request (130) -> Context Response (131) over real UDP."""
+        seq = msg["seq"]
+        imsi = None
+        new_mme_teid = 0
+        for ie in msg["ies"]:
+            if ie["type"] == IE_IMSI:
+                imsi = decode_imsi_ie(ie["val"])
+            elif ie["type"] == IE_F_TEID:
+                f_info = decode_f_teid_ie(ie["val"])
+                new_mme_teid = f_info.get("teid", 0)
+
+        old_mme_teid = 0
+        old_ctx = None
+        for uid, c in self.ue_contexts.items():
+            if imsi and c.get("imsi") == imsi:
+                old_mme_teid = uid
+                old_ctx = c
+                break
+        if old_ctx is None and self.ue_contexts:
+            old_mme_teid, old_ctx = next(iter(self.ue_contexts.items()))
+            imsi = imsi or old_ctx.get("imsi", "001010000000001")
+
+        sgw_s11_teid = old_ctx.get("sgw_s11_teid", 0) if old_ctx else 0
+        kasme = (old_ctx.get("kasme") if old_ctx else None) or (b"\xcc" * 32)
+        dl_cnt = old_ctx.get("dl_nas_count", 0) if old_ctx else 0
+        ul_cnt = old_ctx.get("ul_nas_count", 0) if old_ctx else 0
+        cipher_alg = old_ctx.get("selected_cipher_alg", 2) if old_ctx else 2
+        integ_alg = old_ctx.get("selected_integ_alg", 2) if old_ctx else 2
+        ue_ip = (old_ctx.get("ue_ip") if old_ctx else None) or "10.45.0.2"
+
+        resp_ies = [
+            make_cause_ie(CAUSE_REQUEST_ACCEPTED),
+            make_imsi_ie(imsi or "001010000000001"),
+            make_f_teid_ie(IFACE_S10_MME_GTP_C, old_mme_teid, self.ip),
+            make_f_teid_ie(IFACE_S11_SGW_GTP_C, sgw_s11_teid, self.sgw_ip, instance=1),
+            make_mm_context_eps_ie(
+                kasme=kasme,
+                dl_nas_count=dl_cnt,
+                ul_nas_count=ul_cnt,
+                cipher_alg=cipher_alg,
+                integ_alg=integ_alg,
+            ),
+            make_paa_ie(ue_ip),
+        ]
+        ctx_resp = build_gtpv2_msg(
+            msg_type=MSG_CONTEXT_RESPONSE,
+            teid=new_mme_teid,
+            seq=seq,
+            ies=resp_ies,
+        )
+        self._send_s10_oneway(ctx_resp, "ContextResponse", addr)
+
+    async def initiate_network_detach(
+        self,
+        mme_ue_s1ap_id: int,
+        detach_type: int = 1,
+    ) -> None:
+        """Send Network-Initiated Detach Request MT (0x45) over real S1AP TCP to serving eNB."""
+        ctx = self.ue_contexts[mme_ue_s1ap_id]
+        enb_ue_id = ctx.get("enb_ue_s1ap_id", 1)
+        det_mt_plain = build_detach_request_mt(detach_type=detach_type)
+        if ctx.get("security_active") and ctx.get("k_nas_int"):
+            det_mt_wire = wrap_nas_security(
+                plain_nas=det_mt_plain,
+                k_nas_int=ctx["k_nas_int"],
+                k_nas_enc=ctx["k_nas_enc"],
+                count=ctx["dl_nas_count"],
+                bearer=0,
+                direction=1,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=ctx["selected_cipher_alg"],
+                integ_alg=ctx["selected_integ_alg"],
+            )
+            ctx["dl_nas_count"] += 1
+        else:
+            det_mt_wire = det_mt_plain
+        ctx["state"] = "DETACH_REQUEST_SENT"
+        self._emit_nas_trace(f"mme{self.mme_id}", f"ue_{ctx.get('imsi', '0')}", "DetachRequestMT", det_mt_wire, det_mt_plain)
+        s1ap_pdu = build_downlink_nas_transport(
+            mme_ue_s1ap_id=mme_ue_s1ap_id,
+            enb_ue_s1ap_id=enb_ue_id,
+            nas_pdu=det_mt_wire,
+        )
+        writer = self._enb_writers.get(mme_ue_s1ap_id)
+        if writer is None or writer.is_closing():
+            writer = next((w for w in self._s1ap_writers if not w.is_closing()), None)
+        if writer is None:
+            raise RuntimeError(f"MME#{self.mme_id}: No active S1AP connection to send DetachRequestMT")
+        if self.trace_callback:
+            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+            self.trace_callback({
+                "proto": "s1ap",
+                "src": f"mme{self.mme_id}",
+                "dst": f"enb{enb_ue_id}",
+                "raw_hex": s1ap_pdu.hex(),
+                "ts_sim_ms": ts,
+                "name": "DownlinkNASTransport",
+            })
+        send_frame(writer, s1ap_pdu)
+        await writer.drain()
+
     def on_udp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         try:
             msg = parse_gtpv2_msg(data)
         except Exception as e:
             logger.debug(f"MME: Failed to parse UDP GTPv2 packet: {e}")
             return
-        if msg["msg_type"] == MSG_DOWNLINK_DATA_NOTIFICATION and self._loop:
+        mtype = msg["msg_type"]
+        if mtype == MSG_DOWNLINK_DATA_NOTIFICATION and self._loop:
             task = self._loop.create_task(self._handle_ddn_async(data, addr))
             self._client_tasks.add(task)
             task.add_done_callback(self._client_tasks.discard)
+            return
+        if mtype == MSG_CONTEXT_REQUEST:
+            self._handle_s10_context_request(msg, addr)
+            return
+        if mtype == MSG_CONTEXT_RESPONSE:
+            fut = self._pending_s10.pop(msg["seq"], None)
+            if fut and not fut.done():
+                fut.set_result(data)
+            return
+        if mtype == MSG_CONTEXT_ACKNOWLEDGE:
+            ctx = self.ue_contexts.get(msg["teid"])
+            if ctx:
+                ctx["state"] = "TRANSFERRED"
+                ctx["s10_context_ack_received"] = True
             return
         fut = self._pending_s11.pop(msg["seq"], None)
         if fut and not fut.done():
@@ -2694,6 +3050,14 @@ class MmeNode:
         self._loop = loop
         if self.s11_port == 0:
             self.s11_port = t.get_extra_info("sockname")[1]
+        if self.s10_port is not None:
+            t10, _ = await loop.create_datagram_endpoint(
+                lambda: _MmeUdpProtocol(self),
+                local_addr=(self.ip, self.s10_port),
+            )
+            self._s10_transport = t10
+            if self.s10_port == 0:
+                self.s10_port = t10.get_extra_info("sockname")[1]
 
         self.is_running = True
 
@@ -3078,6 +3442,10 @@ class MmeNode:
             if not fut.done():
                 fut.cancel()
         self._pending_s11.clear()
+        for fut in list(self._pending_s10.values()):
+            if not fut.done():
+                fut.cancel()
+        self._pending_s10.clear()
         self._enb_writers.clear()
         self._s1ap_writers.clear()
 
@@ -3153,6 +3521,9 @@ class MmeNode:
             self._s11_transport.close()
 
             self._s11_transport = None
+        if self._s10_transport:
+            self._s10_transport.close()
+            self._s10_transport = None
         await asyncio.sleep(0.05)
 
 
@@ -3214,6 +3585,8 @@ class MmeNode:
                     nas_pdu = pdu_info.get("nas_pdu", b"")
 
                     mme_ue_id, resp = await self.process_initial_ue_message_async(enb_ue_id, nas_pdu)
+                    if mme_ue_id:
+                        self._enb_writers[mme_ue_id] = writer
                     if not resp:
                         continue
                     init_resp_name = "InitialContextSetupRequest" if "InitialContext" in decode_s1ap_pdu(resp).get("message_name", "") else "DownlinkNASTransport"

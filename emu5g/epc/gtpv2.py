@@ -1710,3 +1710,52 @@ def decode_create_bearer_response(raw: bytes) -> Dict[str, Any]:
 
     return result
 
+
+
+IE_MM_CONTEXT = 107
+
+
+def make_mm_context_eps_ie(
+    kasme: bytes,
+    dl_nas_count: int = 0,
+    ul_nas_count: int = 0,
+    ksi_asme: int = 1,
+    cipher_alg: int = 2,
+    integ_alg: int = 2,
+    ue_net_cap: bytes = b"\xf0\x70",
+    instance: int = 0,
+) -> bytes:
+    """Encode GTPv2-C MM Context (EPS Security Context, Type 107) per TS 29.274 §8.38."""
+    oct5 = (4 << 5) | (ksi_asme & 0x07)  # Security Mode = 4 (EPS)
+    oct6 = 0x00  # 0 quintuplets, 0 quadruplets, UAMB RI=0, OSCI=0
+    oct7 = ((integ_alg & 0x07) << 4) | (cipher_alg & 0x07)
+    val = (
+        bytes([oct5, oct6, oct7])
+        + (dl_nas_count & 0xFFFFFF).to_bytes(3, "big")
+        + (ul_nas_count & 0xFFFFFF).to_bytes(3, "big")
+        + kasme[:32].ljust(32, b"\x00")
+        + bytes([len(ue_net_cap)])
+        + ue_net_cap
+        + b"\x00\x00"  # MS Net Cap len=0, MEI len=0
+    )
+    return make_gtpv2_ie(IE_MM_CONTEXT, val, instance)
+
+
+def decode_mm_context_eps_ie(val: bytes) -> Dict[str, Any]:
+    """Decode GTPv2-C MM Context (EPS Security Context, Type 107) value bytes."""
+    if len(val) < 41:
+        raise ValueError(f"MM Context EPS IE too short: {len(val)} bytes")
+    ksi_asme = val[0] & 0x07
+    integ_alg = (val[2] >> 4) & 0x07
+    cipher_alg = val[2] & 0x07
+    dl_nas_count = int.from_bytes(val[3:6], "big")
+    ul_nas_count = int.from_bytes(val[6:9], "big")
+    kasme = bytes(val[9:41])
+    return {
+        "ksi_asme": ksi_asme,
+        "integ_alg": integ_alg,
+        "cipher_alg": cipher_alg,
+        "dl_nas_count": dl_nas_count,
+        "ul_nas_count": ul_nas_count,
+        "kasme": kasme,
+    }
