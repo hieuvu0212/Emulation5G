@@ -1,15 +1,25 @@
 """4G LTE Policy and Charging Rules Function (PCRF) Network Function (TS 23.203 / TS 29.212 / TS 29.214).
 
-Task T7.1:
-- Binds to IP loopback 127.0.0.25.
-- Interfaces:
-  - Gx: TCP 3868 (Diameter Gx towards PGW)
-  - Rx: TCP 3869 (Diameter Rx towards P-CSCF)
+Handles:
+- Diameter Rx TCP server (connected from P-CSCF)
+- Diameter Gx TCP client (towards PGW for bearer QoS installation)
 """
 
 import asyncio
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
+
+from emu5g.epc.diameter import (
+    APP_GX,
+    APP_RX,
+    CMD_AA,
+    CMD_RE_AUTH,
+    DIAMETER_SUCCESS,
+    build_gx_rar,
+    build_rx_aaa,
+    decode_rx_aar,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +27,7 @@ logger = logging.getLogger(__name__)
 class PcrfNode:
     """4G Policy and Charging Rules Function (PCRF)."""
 
-    DEFAULT_IP = "127.0.0.25"
+    DEFAULT_IP = "127.0.0.27"
 
     def __init__(
         self,
@@ -25,11 +35,19 @@ class PcrfNode:
         gx_port: int = 3868,
         rx_port: int = 3869,
         pcrf_id: int = 1,
+        pgw_ip: str = "127.0.0.23",
+        pgw_gx_port: int = 3868,
+        trace_callback: Optional[Any] = None,
+        local_clock: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.gx_port = gx_port
         self.rx_port = rx_port
         self.pcrf_id = pcrf_id
+        self.pgw_ip = pgw_ip
+        self.pgw_gx_port = pgw_gx_port
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
 
         self._gx_server: Optional[asyncio.Server] = None
         self._rx_server: Optional[asyncio.Server] = None
@@ -42,14 +60,14 @@ class PcrfNode:
         if self.is_running:
             return
 
-        self._gx_server = await asyncio.start_server(
-            self._handle_gx_conn, host=self.ip, port=self.gx_port
-        )
         self._rx_server = await asyncio.start_server(
             self._handle_rx_conn, host=self.ip, port=self.rx_port
         )
+        if self.rx_port == 0 and self._rx_server.sockets:
+            self.rx_port = self._rx_server.sockets[0].getsockname()[1]
+
         self.is_running = True
-        logger.info(f"PCRF#{self.pcrf_id} started on {self.ip} (Gx:{self.gx_port}, Rx:{self.rx_port})")
+        logger.info(f"PCRF#{self.pcrf_id} started on {self.ip} (Rx:{self.rx_port}, PGW Gx target:{self.pgw_ip}:{self.pgw_gx_port})")
 
     async def stop(self) -> None:
         """Gracefully stop PCRF servers."""
@@ -67,56 +85,34 @@ class PcrfNode:
                 w.close()
                 await asyncio.wait_for(w.wait_closed(), timeout=0.2)
             except asyncio.TimeoutError:
-                logger.warning(f"PCRF#{self.pcrf_id}: active connection wait_closed timed out")
+                pass
             except Exception as e:
                 logger.warning(f"PCRF#{self.pcrf_id}: active connection close error: {e}")
         self.active_connections.clear()
-
-        if self._gx_server:
-            self._gx_server.close()
-            try:
-                await asyncio.wait_for(self._gx_server.wait_closed(), timeout=0.5)
-            except asyncio.TimeoutError:
-                logger.warning(f"PCRF#{self.pcrf_id}: gx server wait_closed timed out")
-            except Exception as e:
-                logger.warning(f"PCRF#{self.pcrf_id}: gx server wait_closed error: {e}")
-            self._gx_server = None
 
         if self._rx_server:
             self._rx_server.close()
             try:
                 await asyncio.wait_for(self._rx_server.wait_closed(), timeout=0.5)
-            except asyncio.TimeoutError:
-                logger.warning(f"PCRF#{self.pcrf_id}: rx server wait_closed timed out")
-            except Exception as e:
-                logger.warning(f"PCRF#{self.pcrf_id}: rx server wait_closed error: {e}")
-            self._rx_server = None
-        await asyncio.sleep(0.05)
-
-        logger.info(f"PCRF#{self.pcrf_id} stopped")
-
-    async def _handle_gx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        cur_task = asyncio.current_task()
-        if cur_task:
-            self._client_tasks.add(cur_task)
-        self.active_connections.append(writer)
-        try:
-            while self.is_running:
-                data = await reader.read(4096)
-                if not data:
-                    break
-        except Exception:
-            pass
-        finally:
-            if cur_task:
-                self._client_tasks.discard(cur_task)
-            try:
-                writer.close()
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
             except Exception:
                 pass
-            if writer in self.active_connections:
-                self.active_connections.remove(writer)
+            self._rx_server = None
+
+        await asyncio.sleep(0.05)
+        logger.info(f"PCRF#{self.pcrf_id} stopped")
+
+    def _emit_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "diameter",
+            "src": src,
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
 
     async def _handle_rx_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         cur_task = asyncio.current_task()
@@ -125,11 +121,30 @@ class PcrfNode:
         self.active_connections.append(writer)
         try:
             while self.is_running:
-                data = await reader.read(4096)
-                if not data:
+                hdr = await reader.read(4)
+                if not hdr or len(hdr) < 4:
                     break
-        except Exception:
+                msg_len = int.from_bytes(hdr[1:4], "big")
+                rest = await reader.readexactly(msg_len - 4)
+                full_pkt = hdr + rest
+
+                dec = decode_rx_aar(full_pkt)
+                aaa = build_rx_aaa(
+                    session_id=dec.get("session_id", "pcscf;1"),
+                    result_code=DIAMETER_SUCCESS,
+                    hbid=dec.get("hbid", 10),
+                    eeid=dec.get("eeid", 20),
+                )
+                self._emit_trace("PCRF", "P-CSCF", "AAA", aaa)
+                writer.write(aaa)
+                await writer.drain()
+
+                # Trigger Gx RAR towards PGW
+                await self._trigger_gx_rar()
+        except asyncio.IncompleteReadError:
             pass
+        except Exception as e:
+            logger.debug(f"PCRF Rx conn error: {e}")
         finally:
             if cur_task:
                 self._client_tasks.discard(cur_task)
@@ -140,3 +155,26 @@ class PcrfNode:
                 pass
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
+
+    async def _trigger_gx_rar(self) -> None:
+        """Connect to PGW over TCP Gx and send RAR (QCI 1, volte-voice)."""
+        try:
+            reader, writer = await asyncio.open_connection(self.pgw_ip, self.pgw_gx_port)
+            rar = build_gx_rar(session_id="pgw;1", qci=1, rule_name="volte-voice", hbid=11, eeid=21)
+            self._emit_trace("PCRF", "PGW", "RAR", rar)
+            writer.write(rar)
+            await writer.drain()
+
+            hdr = await reader.read(4)
+            if hdr and len(hdr) == 4:
+                msg_len = int.from_bytes(hdr[1:4], "big")
+                rest = await reader.readexactly(msg_len - 4)
+                raa = hdr + rest
+
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+        except Exception as e:
+            logger.error(f"PCRF error triggering Gx RAR to PGW: {e}")

@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from emu5g.epc.diameter import DIAMETER_SUCCESS, build_gx_raa, decode_gx_rar
 from emu5g.epc.gtpv2 import (
     CAUSE_REQUEST_ACCEPTED,
     IFACE_S5_S8_PGW_GTP_C,
@@ -28,6 +29,8 @@ from emu5g.epc.gtpv2 import (
     MSG_CREATE_SESSION_RESPONSE,
     MSG_DELETE_SESSION_REQUEST,
     MSG_DELETE_SESSION_RESPONSE,
+    build_create_bearer_request,
+    build_delete_bearer_request,
     build_gtpv2_msg,
     decode_f_teid_ie,
     decode_imsi_ie,
@@ -63,6 +66,8 @@ class PgwNode:
         s5u_port: int = 2152,
         gx_port: int = 3868,
         pgw_id: int = 1,
+        sgw_ip: str = "127.0.0.22",
+        sgw_s5c_port: int = 2123,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -71,6 +76,8 @@ class PgwNode:
         self.s5u_port = s5u_port
         self.gx_port = gx_port
         self.pgw_id = pgw_id
+        self.sgw_ip = sgw_ip
+        self.sgw_s5c_port = sgw_s5c_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
 
@@ -172,11 +179,50 @@ class PgwNode:
         self.active_connections.append(writer)
         try:
             while self.is_running:
-                data = await reader.read(4096)
-                if not data:
+                hdr = await reader.read(4)
+                if not hdr or len(hdr) < 4:
                     break
-        except Exception:
+                msg_len = int.from_bytes(hdr[1:4], "big")
+                rest = await reader.readexactly(msg_len - 4)
+                full_pkt = hdr + rest
+
+                rar_info = decode_gx_rar(full_pkt)
+                sess_id = rar_info.get("session_id", "pgw;1")
+                hbid = rar_info.get("hbid", 11)
+                eeid = rar_info.get("eeid", 21)
+
+                raa = build_gx_raa(session_id=sess_id, result_code=DIAMETER_SUCCESS, hbid=hbid, eeid=eeid)
+                if self.trace_callback:
+                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                    self.trace_callback({
+                        "proto": "diameter",
+                        "src": "PGW",
+                        "dst": "PCRF",
+                        "raw_hex": raa.hex(),
+                        "ts_sim_ms": ts,
+                        "name": "RAA",
+                    })
+                writer.write(raa)
+                await writer.drain()
+
+                # Initiate dedicated bearer setup (QCI 1) via GTPv2 S5-C to SGW
+                sess = next(iter(self.sessions.values()), None)
+                sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
+                cb_req = build_create_bearer_request(
+                    mme_s11_teid=sgw_s5c_teid,
+                    seq=100,
+                    ebi=6,
+                    qci=1,
+                    sgw_s1u_teid=1002,
+                    charging_id=9876,
+                    linked_ebi=sess.get("ebi", 5) if sess else 5,
+                )
+                if self._s5c_transport:
+                    self._s5c_transport.sendto(cb_req, (self.sgw_ip, self.sgw_s5c_port))
+        except asyncio.IncompleteReadError:
             pass
+        except Exception as e:
+            logger.debug(f"PGW Gx error: {e}")
         finally:
             if cur_task:
                 self._client_tasks.discard(cur_task)
@@ -187,6 +233,18 @@ class PgwNode:
                 pass
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
+
+    def trigger_delete_bearer(self, ebi: int = 6) -> None:
+        """Trigger PGW-initiated dedicated bearer deactivation (TS 23.401 §5.4.4.2)."""
+        sess = next(iter(self.sessions.values()), None)
+        sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
+        db_req = build_delete_bearer_request(
+            mme_s11_teid=sgw_s5c_teid,
+            seq=101,
+            ebi=ebi,
+        )
+        if self._s5c_transport:
+            self._s5c_transport.sendto(db_req, (self.sgw_ip, self.sgw_s5c_port))
 
     def _emit_trace(self, name: str, raw: bytes, dst_addr: Tuple[str, int]) -> None:
         if not self.trace_callback:
@@ -218,6 +276,8 @@ class PgwNode:
         msg_type = msg["msg_type"]
         seq = msg["seq"]
         rx_teid = msg["teid"]
+        self.sgw_ip = addr[0]
+        self.sgw_s5c_port = addr[1]
 
         if msg_type == MSG_CREATE_SESSION_REQUEST:
             imsi = "unknown"

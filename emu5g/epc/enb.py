@@ -26,6 +26,7 @@ from emu5g.epc.rrc import (
     build_measurement_report,
     build_mib,
     build_rrc_connection_reconfiguration_attach,
+    build_rrc_connection_reconfiguration_dedicated_bearer,
     build_rrc_connection_reconfiguration_mobility,
     build_rrc_connection_release,
     build_rrc_connection_setup,
@@ -45,7 +46,11 @@ from emu5g.epc.s1ap import (
     PROC_HANDOVER_NOTIFICATION as S1_PROC_HANDOVER_NOTIF,
     PROC_HANDOVER_PREPARATION as S1_PROC_HANDOVER_PREP,
     PROC_HANDOVER_RESOURCE_ALLOCATION as S1_PROC_HANDOVER_RES_ALLOC,
+    PROC_E_RAB_RELEASE,
+    PROC_E_RAB_SETUP,
     PROC_INITIAL_CONTEXT_SETUP,
+    build_e_rab_release_response,
+    build_e_rab_setup_response,
     PROC_MME_STATUS_TRANSFER as S1_PROC_MME_STATUS_TRANSFER,
     PROC_PAGING,
     PROC_PATH_SWITCH_REQUEST,
@@ -741,6 +746,27 @@ class EnbNode:
                     return
 
                 elif rrc_mtype == "rrcConnectionReconfigurationComplete":
+                    if ctx.get("pending_erab_setup"):
+                        ctx["pending_erab_setup"] = False
+                        setup_res = build_e_rab_setup_response(
+                            mme_ue_s1ap_id=ctx.get("mme_ue_s1ap_id", 1),
+                            enb_ue_s1ap_id=enb_ue_id,
+                            erab_id=6,
+                            enb_ip=self.ip,
+                            enb_teid=2002,
+                        )
+                        if self.trace_callback:
+                            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                            self.trace_callback({
+                                "proto": "s1ap",
+                                "src": f"enb{self.cell_id}",
+                                "dst": "mme",
+                                "raw_hex": setup_res.hex(),
+                                "ts_sim_ms": ts,
+                                "name": "E-RABSetupResponse",
+                            })
+                        self._send_to_writer(self._mme_writer, setup_res)
+                        return
                     matched_uid = None
                     for uid, uctx in list(self.ue_contexts.items()):
                         if uctx.get("is_x2_target") or uctx.get("is_s1_target"):
@@ -937,6 +963,7 @@ class EnbNode:
                         erab_id=5,
                     )
                     self._send_to_mme(enb_st)
+                    await asyncio.sleep(0.04)
                     reconf_mob = build_rrc_connection_reconfiguration_mobility(
                         rrc_transaction_identifier=1,
                         target_phys_cell_id=target_pci,
@@ -944,6 +971,41 @@ class EnbNode:
                     )
                     if ue_id and self.air_client:
                         self._send_rrc_dl_dcch(ue_id, reconf_mob, "RRCConnectionReconfiguration")
+                    continue
+
+                if proc_code == PROC_E_RAB_SETUP:
+                    ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
+                    if ctx:
+                        ctx["pending_erab_setup"] = True
+                        ctx["mme_ue_s1ap_id"] = mme_ue_id
+                        rrc_reconf = build_rrc_connection_reconfiguration_dedicated_bearer(drb_id=2, eps_bearer_id=6, qci=1)
+                        ue_k = ctx.get("ue_id") or ue_id or "ue1"
+                        self._send_rrc_dl_dcch(ue_k, rrc_reconf, "RRCConnectionReconfiguration")
+                    continue
+
+                if proc_code == PROC_E_RAB_RELEASE:
+                    ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
+                    rel_res = build_e_rab_release_response(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id, erab_id=6)
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"enb{self.cell_id}",
+                            "dst": "mme",
+                            "raw_hex": rel_res.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "E-RABReleaseResponse",
+                        })
+                    self._send_to_writer(self._mme_writer, rel_res)
+                    ue_k = (ctx.get("ue_id") if ctx else None) or ue_id or "ue4g_001010000000001"
+                    if self.air_client:
+                        self.air_client.send({
+                            "msg_type": "DL_DCCH_MESSAGE",
+                            "ue_id": ue_k,
+                            "pci": self.cell_id,
+                            "rrc_type": "DEACTIVATE_BEARER",
+                            "ebi": 6,
+                        })
                     continue
 
                 if proc_code == S1_PROC_MME_STATUS_TRANSFER:

@@ -14,6 +14,17 @@ Task T7.2a & T7.2b:
 
 from __future__ import annotations
 
+from emu5g.epc.sip import (
+    build_sip_ack,
+    build_sip_bye,
+    build_sip_invite,
+    build_sip_prack,
+    build_sip_register,
+    build_sip_update,
+    decode_sip_msg,
+)
+
+import asyncio
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -37,6 +48,7 @@ from emu5g.epc.nas import (
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
     build_activate_default_eps_bearer_context_accept,
+    build_activate_dedicated_eps_bearer_context_accept,
     build_attach_complete,
     build_attach_request,
     build_auth_response,
@@ -75,6 +87,14 @@ from emu5g.epc.s1ap import plmn_to_bytes
 logger = logging.getLogger(__name__)
 
 
+class _UeSipUdpProtocol(asyncio.DatagramProtocol):
+    def __init__(self, node: "Ue4gNode") -> None:
+        self.node = node
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.node.on_sip_datagram(data, addr)
+
+
 class Ue4gNode:
     """Standalone 4G LTE User Equipment (UE)."""
 
@@ -102,6 +122,15 @@ class Ue4gNode:
 
         self.ue_id = f"ue4g_{self.imsi}"
         self.air_client: Optional[Any] = None
+        self.sip_registered: bool = False
+        self.call_connected: bool = False
+        self.call_closed: bool = False
+        self.dedicated_bearer_active: bool = False
+        self.drb2_active: bool = False
+        self._sip_udp_transport: Optional[Any] = None
+        self._sip_pcscf_addr: Optional[Tuple[str, int]] = None
+        self.sip_port: int = 5060
+        self.call_id: str = "call-001@10.45.0.2"
         self.state: str = "IDLE"
         self.rrc_state: str = "RRC_IDLE"
         self.ecm_state: str = "ECM-IDLE"
@@ -537,6 +566,10 @@ class Ue4gNode:
             })
 
         elif msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
+            if msg.get("rrc_type") == "DEACTIVATE_BEARER":
+                self.dedicated_bearer_active = False
+                self.drb2_active = False
+                return
             sdu_hex = msg.get("sdu_hex", "")
             if not sdu_hex:
                 return
@@ -570,8 +603,27 @@ class Ue4gNode:
                             self.move_to_cell(target_pci)
                     if dl_info.get("drb_ids"):
                         self.drb_active = True
+                        if 2 in dl_info.get("drb_ids", []):
+                            self.dedicated_bearer_active = True
+                            self.drb2_active = True
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
+                    if 2 in dl_info.get("drb_ids", []):
+                        acc = build_activate_dedicated_eps_bearer_context_accept(ebi=6)
+                        sec_acc = wrap_nas_security(
+                            plain_nas=acc,
+                            k_nas_int=self.k_nas_int,
+                            k_nas_enc=self.k_nas_enc,
+                            count=self.ul_nas_count,
+                            bearer=0,
+                            direction=0,
+                            sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                            cipher_alg=self.selected_cipher_alg,
+                            integ_alg=self.selected_integ_alg,
+                        )
+                        self.ul_nas_count += 1
+                        ul_info = build_ul_information_transfer(nas_pdu=sec_acc)
+                        self._send_rrc_ul_dcch(ul_info, "ULInformationTransfer")
                     nas_list = dl_info.get("nas_pdu_list", [])
                     if nas_list:
                         for inner_nas in nas_list:
@@ -726,8 +778,159 @@ class Ue4gNode:
         self.state = "DETACHED"
         return build_detach_accept()
 
+    def _emit_sip_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "sip",
+            "src": src,
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
+
+    async def start_sip_client(self, pcscf_ip: str, pcscf_port: int) -> None:
+        """Start UDP datagram endpoint for VoLTE SIP signaling towards P-CSCF."""
+        loop = asyncio.get_running_loop()
+        self._sip_pcscf_addr = (pcscf_ip, pcscf_port)
+        t, _ = await loop.create_datagram_endpoint(
+            lambda: _UeSipUdpProtocol(self),
+            local_addr=("127.0.0.11", 0),
+        )
+        self._sip_udp_transport = t
+        self.sip_port = t.get_extra_info("sockname")[1]
+        logger.info(f"UE {self.imsi} SIP client started on 127.0.0.11:{self.sip_port}")
+
+    def start_sip_registration(self, pcscf_ip: Optional[str] = None, pcscf_port: Optional[int] = None) -> None:
+        """Send SIP REGISTER without auth to P-CSCF."""
+        if pcscf_ip and pcscf_port:
+            self._sip_pcscf_addr = (pcscf_ip, pcscf_port)
+        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        reg = build_sip_register(
+            user_uri=self.imsi,
+            domain="ims.mnc001.mcc001.3gppnetwork.org",
+            call_id=f"reg-001@{self.allocated_ip or '10.45.0.2'}",
+            cseq=1,
+            contact_ip=self.allocated_ip or "10.45.0.2",
+            contact_port=self.sip_port,
+        )
+        self._emit_sip_trace("UE", "P-CSCF", "REGISTER", reg)
+        self._sip_udp_transport.sendto(reg, self._sip_pcscf_addr)
+
+    def on_sip_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        """Handle incoming SIP message from P-CSCF."""
+        try:
+            dec = decode_sip_msg(data)
+        except Exception as e:
+            logger.warning(f"UE {self.imsi}: Failed to decode SIP message: {e}")
+            return
+
+        status = dec.get("status_code")
+        cseq_method = dec.get("cseq_method", "")
+
+        if status == 401:
+            reg2 = build_sip_register(
+                user_uri=self.imsi,
+                domain="ims.mnc001.mcc001.3gppnetwork.org",
+                call_id=dec.get("call_id", f"reg-001@{self.allocated_ip or '10.45.0.2'}"),
+                cseq=2,
+                auth_header='Digest response="6629fae49393a05397450978507c4ef1"',
+                contact_ip=self.allocated_ip or "10.45.0.2",
+                contact_port=self.sip_port,
+            )
+            self._emit_sip_trace("UE", "P-CSCF", "REGISTER", reg2)
+            if self._sip_udp_transport:
+                self._sip_udp_transport.sendto(reg2, addr)
+
+        elif status == 200 and cseq_method == "REGISTER":
+            self.sip_registered = True
+            logger.info(f"UE {self.imsi}: SIP registration succeeded")
+
+        elif status == 183:
+            prack = build_sip_prack(
+                req_uri=f"sip:001010000000002@{addr[0]}:{addr[1]}",
+                via_ip=self.allocated_ip or "10.45.0.2",
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@ims.mnc001.mcc001.3gppnetwork.org>;tag=invtag01",
+                to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit_sip_trace("UE", "P-CSCF", "PRACK", prack)
+            if self._sip_udp_transport:
+                self._sip_udp_transport.sendto(prack, addr)
+
+        elif status == 200 and cseq_method == "PRACK":
+            update = build_sip_update(
+                req_uri=f"sip:001010000000002@{addr[0]}:{addr[1]}",
+                via_ip=self.allocated_ip or "10.45.0.2",
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@ims.mnc001.mcc001.3gppnetwork.org>;tag=invtag01",
+                to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit_sip_trace("UE", "P-CSCF", "UPDATE", update)
+            if self._sip_udp_transport:
+                self._sip_udp_transport.sendto(update, addr)
+
+        elif status == 180:
+            logger.info(f"UE {self.imsi}: Received 180 Ringing")
+
+        elif status == 200 and cseq_method == "INVITE":
+            ack = build_sip_ack(
+                req_uri=f"sip:001010000000002@{addr[0]}:{addr[1]}",
+                via_ip=self.allocated_ip or "10.45.0.2",
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@ims.mnc001.mcc001.3gppnetwork.org>;tag=invtag01",
+                to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit_sip_trace("UE", "P-CSCF", "ACK", ack)
+            if self._sip_udp_transport:
+                self._sip_udp_transport.sendto(ack, addr)
+            self.call_connected = True
+            logger.info(f"UE {self.imsi}: VoLTE call established")
+
+        elif status == 200 and cseq_method == "BYE":
+            self.call_closed = True
+            self.call_connected = False
+            logger.info(f"UE {self.imsi}: VoLTE call closed")
+
+    def start_volte_call(self, called_user: str = "001010000000002") -> None:
+        """Initiate VoLTE call with SIP INVITE containing SDP offer."""
+        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        invite = build_sip_invite(
+            calling_user=self.imsi,
+            called_user=called_user,
+            cseq=101,
+            call_id=self.call_id,
+            contact_ip=self.allocated_ip or "10.45.0.2",
+            contact_port=self.sip_port,
+        )
+        self._emit_sip_trace("UE", "P-CSCF", "INVITE", invite)
+        self._sip_udp_transport.sendto(invite, self._sip_pcscf_addr)
+
+    def end_volte_call(self, called_user: str = "001010000000002") -> None:
+        """Terminate active VoLTE call with SIP BYE."""
+        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        bye = build_sip_bye(
+            req_uri=f"sip:{called_user}@{self._sip_pcscf_addr[0]}:{self._sip_pcscf_addr[1]}",
+            via_ip=self.allocated_ip or "10.45.0.2",
+            via_port=self.sip_port,
+            from_hdr=f"<sip:{self.imsi}@ims.mnc001.mcc001.3gppnetwork.org>;tag=invtag01",
+            to_hdr=f"<sip:{called_user}@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
+            call_id=self.call_id,
+            cseq=104,
+        )
+        self._emit_sip_trace("UE", "P-CSCF", "BYE", bye)
+        self._sip_udp_transport.sendto(bye, self._sip_pcscf_addr)
+
     def stop(self) -> None:
         """Close AirClient connection."""
+        if self._sip_udp_transport:
+            self._sip_udp_transport.close()
+            self._sip_udp_transport = None
         if self.air_client:
             self.air_client.close()
             self.air_client = None

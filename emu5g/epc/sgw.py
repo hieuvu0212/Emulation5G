@@ -38,8 +38,12 @@ from emu5g.epc.gtpv2 import (
     IE_F_TEID,
     IE_IMSI,
     IE_PAA,
+    MSG_CREATE_BEARER_REQUEST,
+    MSG_CREATE_BEARER_RESPONSE,
     MSG_CREATE_SESSION_REQUEST,
     MSG_CREATE_SESSION_RESPONSE,
+    MSG_DELETE_BEARER_REQUEST,
+    MSG_DELETE_BEARER_RESPONSE,
     MSG_DELETE_SESSION_REQUEST,
     MSG_DELETE_SESSION_RESPONSE,
     MSG_DOWNLINK_DATA_NOTIFICATION,
@@ -48,6 +52,10 @@ from emu5g.epc.gtpv2 import (
     MSG_MODIFY_BEARER_RESPONSE,
     MSG_RELEASE_ACCESS_BEARERS_REQUEST,
     MSG_RELEASE_ACCESS_BEARERS_RESPONSE,
+    build_create_bearer_request,
+    build_create_bearer_response,
+    build_delete_bearer_request,
+    build_delete_bearer_response,
     build_gtpv2_msg,
     decode_f_teid_ie,
     decode_imsi_ie,
@@ -278,6 +286,14 @@ class SgwNode:
                 task.add_done_callback(self._bg_tasks.discard)
                 return
 
+            if msg["msg_type"] == MSG_CREATE_BEARER_REQUEST and self.pgw_ip:
+                self._handle_create_bearer_from_pgw(msg, addr)
+                return
+
+            if msg["msg_type"] == MSG_DELETE_BEARER_REQUEST and self.pgw_ip:
+                self._handle_delete_bearer_from_pgw(msg, addr)
+                return
+
             self.handle_s11_message(data, addr)
 
     async def _send_s5c_request(self, req: bytes, seq: int) -> bytes:
@@ -399,6 +415,41 @@ class SgwNode:
         self._emit_s11_trace("CreateSessionResponse", resp, addr)
         if self._s11_transport:
             self._s11_transport.sendto(resp, addr)
+
+    def _handle_create_bearer_from_pgw(self, msg: Dict[str, Any], addr: Tuple[str, int]) -> None:
+        sess = next(iter(self.sessions.values()), None)
+        if not sess:
+            return
+        mme_s11_teid = sess.get("mme_s11_teid", 10)
+        mme_ip = sess.get("mme_s11_ip", "127.0.0.21")
+        mme_port = sess.get("mme_s11_port", 2123)
+        cb_req = build_create_bearer_request(
+            mme_s11_teid=mme_s11_teid,
+            seq=msg["seq"],
+            ebi=6,
+            qci=1,
+            sgw_s1u_teid=1002,
+            charging_id=9876,
+            linked_ebi=sess.get("ebi", 5),
+        )
+        self._emit_s11_trace("CreateBearerRequest", cb_req, (mme_ip, mme_port))
+        if self._s11_transport:
+            self._s11_transport.sendto(cb_req, (mme_ip, mme_port))
+
+    def _handle_delete_bearer_from_pgw(self, msg: Dict[str, Any], addr: Tuple[str, int]) -> None:
+        sess = next(iter(self.sessions.values()), None)
+        if not sess:
+            return
+        mme_s11_teid = sess.get("mme_s11_teid", 10)
+        mme_ip = sess.get("mme_s11_ip", "127.0.0.21")
+        mme_port = sess.get("mme_s11_port", 2123)
+        db_req = build_delete_bearer_request(
+            mme_s11_teid=mme_s11_teid,
+            seq=msg["seq"],
+            ebi=6,
+        )
+        if self._s11_transport:
+            self._s11_transport.sendto(db_req, (mme_ip, mme_port))
 
     def handle_s11_message(self, data: bytes, addr: Tuple[str, int]) -> Optional[bytes]:
         """Parse GTPv2-C message on S11 and reply."""
@@ -603,6 +654,30 @@ class SgwNode:
         # 5. Downlink Data Notification Acknowledge
         elif msg_type == MSG_DOWNLINK_DATA_NOTIFICATION_ACK:
             logger.info(f"SGW: Downlink Data Notification Ack received from MME TEID {rx_teid}")
+            return None
+
+        # 6. Create Bearer Response from MME
+        elif msg_type == MSG_CREATE_BEARER_RESPONSE:
+            sess = next(iter(self.sessions.values()), None)
+            if sess and self.pgw_ip and self._s11_transport:
+                cb_res = build_create_bearer_response(
+                    sgw_s11_teid=sess.get("pgw_s5c_teid", 0),
+                    seq=seq,
+                    ebi=6,
+                )
+                self._s11_transport.sendto(cb_res, (self.pgw_ip, self.pgw_s5c_port))
+            return None
+
+        # 7. Delete Bearer Response from MME
+        elif msg_type == MSG_DELETE_BEARER_RESPONSE:
+            sess = next(iter(self.sessions.values()), None)
+            if sess and self.pgw_ip and self._s11_transport:
+                db_res = build_delete_bearer_response(
+                    sgw_s11_teid=sess.get("pgw_s5c_teid", 0),
+                    seq=seq,
+                    ebi=6,
+                )
+                self._s11_transport.sendto(db_res, (self.pgw_ip, self.pgw_s5c_port))
             return None
 
         return None

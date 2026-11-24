@@ -89,7 +89,9 @@ from emu5g.epc.gtpv2 import (
 
     MSG_CONTEXT_RESPONSE,
 
+    MSG_CREATE_BEARER_REQUEST,
     MSG_CREATE_SESSION_REQUEST,
+    MSG_DELETE_BEARER_REQUEST,
 
     MSG_DELETE_SESSION_REQUEST,
 
@@ -251,6 +253,8 @@ from emu5g.epc.nas import (
 from emu5g.epc.s1ap import (
 
     PROC_DOWNLINK_NAS_TRANSPORT,
+    PROC_E_RAB_RELEASE,
+    PROC_E_RAB_SETUP,
 
     PROC_INITIAL_CONTEXT_SETUP,
 
@@ -2995,6 +2999,16 @@ class MmeNode:
             self._client_tasks.add(task)
             task.add_done_callback(self._client_tasks.discard)
             return
+        if mtype == MSG_CREATE_BEARER_REQUEST and self._loop:
+            task = self._loop.create_task(self._handle_create_bearer_req_async(msg, addr))
+            self._client_tasks.add(task)
+            task.add_done_callback(self._client_tasks.discard)
+            return
+        if mtype == MSG_DELETE_BEARER_REQUEST and self._loop:
+            task = self._loop.create_task(self._handle_delete_bearer_req_async(msg, addr))
+            self._client_tasks.add(task)
+            task.add_done_callback(self._client_tasks.discard)
+            return
         if mtype == MSG_CONTEXT_REQUEST:
             self._handle_s10_context_request(msg, addr)
             return
@@ -3849,6 +3863,56 @@ class MmeNode:
                         send_frame(source_writer, rel_cmd)
                         await source_writer.drain()
 
+                elif proc_code == PROC_E_RAB_SETUP:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    seq = ctx.get("pending_create_bearer_seq", 100)
+                    sgw_teid = ctx.get("sgw_s11_teid", 100)
+                    cb_res = build_create_bearer_response(
+                        sgw_s11_teid=sgw_teid,
+                        seq=seq,
+                        ebi=6,
+                        enb_s1u_ip=pdu_info.get("enb_ip", "127.0.0.20"),
+                        enb_s1u_teid=pdu_info.get("enb_teid", 2002),
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "gtpv2",
+                            "src": f"mme{self.mme_id}",
+                            "dst": "sgw",
+                            "raw_hex": cb_res.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "CreateBearerResponse",
+                            "l4": {"src": f"{self.ip}:2123", "dst": f"{self.sgw_ip}:2123"},
+                        })
+                    if self._s11_transport:
+                        sgw_addr = ctx.get("pending_create_bearer_addr", (self.sgw_ip, self.sgw_s11_port))
+                        self._s11_transport.sendto(cb_res, sgw_addr)
+                elif proc_code == PROC_E_RAB_RELEASE:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    if "bearers" in ctx and 6 in ctx["bearers"]:
+                        ctx["bearers"].pop(6, None)
+                    seq = ctx.get("pending_delete_bearer_seq", 101)
+                    sgw_teid = ctx.get("sgw_s11_teid", 100)
+                    db_res = build_delete_bearer_response(
+                        sgw_s11_teid=sgw_teid,
+                        seq=seq,
+                        ebi=6,
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "gtpv2",
+                            "src": f"mme{self.mme_id}",
+                            "dst": "sgw",
+                            "raw_hex": db_res.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "DeleteBearerResponse",
+                            "l4": {"src": f"{self.ip}:2123", "dst": f"{self.sgw_ip}:2123"},
+                        })
+                    if self._s11_transport:
+                        sgw_addr = ctx.get("pending_delete_bearer_addr", (self.sgw_ip, self.sgw_s11_port))
+                        self._s11_transport.sendto(db_res, sgw_addr)
         except Exception as e:
 
             logger.debug(f"MME S1AP conn error: {e}")
@@ -3916,6 +3980,60 @@ class MmeNode:
                 self._s1ap_writers.remove(writer)
 
 
+
+    async def _handle_create_bearer_req_async(self, msg: Dict[str, Any], addr: Tuple[str, int]) -> None:
+        mme_ue_id = msg.get("teid", 1)
+        ctx = self.ue_contexts.get(mme_ue_id)
+        if not ctx and self.ue_contexts:
+            mme_ue_id, ctx = next(iter(self.ue_contexts.items()))
+        if not ctx:
+            return
+        enb_ue_id = ctx.get("enb_ue_s1ap_id", 1)
+        ctx["pending_create_bearer_seq"] = msg.get("seq", 100)
+        ctx["pending_create_bearer_addr"] = addr
+
+        s1_setup_req = self.handle_create_bearer_request(mme_ue_id, enb_ue_id, ebi=6, qci=1)
+        writer = self._enb_writers.get(mme_ue_id)
+        if writer:
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "s1ap",
+                    "src": f"mme{self.mme_id}",
+                    "dst": f"enb{enb_ue_id}",
+                    "raw_hex": s1_setup_req.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "E-RABSetupRequest",
+                })
+            send_frame(writer, s1_setup_req)
+            await writer.drain()
+
+    async def _handle_delete_bearer_req_async(self, msg: Dict[str, Any], addr: Tuple[str, int]) -> None:
+        mme_ue_id = msg.get("teid", 1)
+        ctx = self.ue_contexts.get(mme_ue_id)
+        if not ctx and self.ue_contexts:
+            mme_ue_id, ctx = next(iter(self.ue_contexts.items()))
+        if not ctx:
+            return
+        enb_ue_id = ctx.get("enb_ue_s1ap_id", 1)
+        ctx["pending_delete_bearer_seq"] = msg.get("seq", 101)
+        ctx["pending_delete_bearer_addr"] = addr
+
+        rel_cmd = self.handle_release_dedicated_bearer(mme_ue_id, enb_ue_id, erab_id=6)
+        writer = self._enb_writers.get(mme_ue_id)
+        if writer:
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "s1ap",
+                    "src": f"mme{self.mme_id}",
+                    "dst": f"enb{enb_ue_id}",
+                    "raw_hex": rel_cmd.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "E-RABReleaseCommand",
+                })
+            send_frame(writer, rel_cmd)
+            await writer.drain()
 
     def handle_create_bearer_request(
 
