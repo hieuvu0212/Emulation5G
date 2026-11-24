@@ -618,7 +618,10 @@ def test_oversized_frame_rejected_and_robustness():
     # Valid registration after bad frame succeeds on same connection
     raw_ok = json.dumps({"msg_type": "REGISTER", "entity_id": "ueZ", "entity_type": "ue", "pci": 1}).encode()
     s.sendall(struct.pack(">I", len(raw_ok)) + raw_ok)
-    time.sleep(0.05)
+
+    deadline = time.time() + 1.0
+    while time.time() < deadline and "ueZ" not in air._entities:
+        time.sleep(0.02)
 
     try:
         assert "ueZ" in air._entities, "Valid REGISTER after malformed frame must succeed"
