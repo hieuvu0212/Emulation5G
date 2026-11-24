@@ -147,7 +147,12 @@ def test_t8_2_eps_fallback_redirection_real_sockets(tmp_path) -> None:
         try:
             # 1. Start Shared AirProcess
             air_port = _free_port("127.0.0.1")
-            air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock)
+            air_proc = AirProcess(
+                host="127.0.0.1",
+                port=air_port,
+                clock=clock,
+                config={"rach": {"ra_response_window_ms": 100}},
+            )
             air_proc.start()
 
             # 2. Start 5G SA Core
@@ -550,7 +555,12 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
 
         try:
             air_port = _free_port("127.0.0.1")
-            air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock)
+            air_proc = AirProcess(
+                host="127.0.0.1",
+                port=air_port,
+                clock=clock,
+                config={"rach": {"ra_response_window_ms": 100}},
+            )
             air_proc.start()
 
             # 1. Start 4G EPC First so MME N26 port is available
