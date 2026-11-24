@@ -2631,3 +2631,221 @@ emu5g/upf/__main__.py:if __name__ == "__main__":
 emu5g/web/__main__.py:if __name__ == "__main__":
 ```
 Toàn bộ mã nguồn `emu5g/` chỉ chứa duy nhất 7 entrypoint `if __name__ == "__main__":` tiêu chuẩn của các dịch vụ, hoàn toàn không có bất kỳ logic kiểm tra tên lớp hay nhận diện môi trường kiểm thử giả.
+
+
+---
+
+# 6. Hồ sơ Nghiệm thu Đợt A: Tích hợp Toàn bộ 4G EPC Stack Socket Thật (T7.2b, T7.3a, T7.3b)
+
+## 6.1 Tổng quan Đợt Nghiệm thu Đợt A (4G EPC Real-Socket Stack)
+
+Đợt công việc hoàn tất trọn vẹn 100% mục tiêu tích hợp toàn bộ chồng giao thức 4G LTE EPC hoạt động trên **socket mạng thật** (TCP/UDP) và môi trường vô tuyến `AirProcess`, tuân thủ nghiêm ngặt chuẩn 3GPP (TS 23.401, TS 24.301, TS 36.413, TS 36.331, TS 29.274):
+
+1. **Task T7.2b — Hoàn tất 4G Initial Attach & Default EPS Bearer qua Socket Thật:**
+   - Hoàn chỉnh luồng tự động từ `AirClient` $\rightarrow$ `EnbNode` $\rightarrow$ `MmeNode` $\rightarrow$ `HssNode` $\rightarrow$ `SgwNode` $\rightarrow$ `PgwNode`.
+   - Bắt buộc đúng thứ tự TS 23.401 §5.3.2.1: Chỉ sau khi nhận được NAS `ESM Information Response` (mang APN `"internet"`), MME mới gửi Diameter S6a `Update-Location-Request (ULR, cmd=316)` tới HSS.
+   - S11/S5-C Create Session cấp phát IP `10.45.0.2` và EBI=5.
+   - LTE RRC AS SecurityModeCommand $\rightarrow$ SecurityModeComplete $\rightarrow$ UECapabilityEnquiry $\rightarrow$ UECapabilityInformation $\rightarrow$ RRCConnectionReconfiguration (thiết lập DRB1 + lồng Attach Accept) $\rightarrow$ RRCConnectionReconfigurationComplete.
+   - InitialContextSetupResponse kích hoạt S11 Modify Bearer; UE gửi ULInformationTransfer mang Attach Complete + Activate Default EPS Bearer Context Accept.
+   - File kiểm thử: `tests/test_t7_2b_real_stack.py`.
+
+2. **Task T7.3a — Quản lý ECM-IDLE, Paging và 4-byte Service Request qua Socket Thật:**
+   - eNB kích hoạt timer bất hoạt người dùng (`inactivity_timeout_s=1.0`) trên đồng hồ ảo `LocalClock`. Hết hạn timer gửi S1AP `UEContextReleaseRequest (18)` tới MME.
+   - MME gửi UDP S11 `Release Access Bearers Request (170)` tới SGW; SGW trả `Release Access Bearers Response (171)` và chuyển trạng thái phiên về `IDLE`.
+   - MME gửi S1AP `UEContextReleaseCommand (23)` tới eNB; eNB phát LTE RRC `RRCConnectionRelease` tới UE và hồi đáp `UEContextReleaseComplete`. UE chuyển về `ECM-IDLE` / `RRC_IDLE`.
+   - Bơm gói tin IPv4/UDP thật vào cổng UDP SGi của SGW: SGW phát hiện UE đang IDLE, đệm gói tin và phát UDP S11 `Downlink Data Notification (176)` tới MME.
+   - MME hồi đáp S11 `Downlink Data Notification Ack (177)` và gửi S1AP `Paging (10)` tới eNB; eNB phát LTE RRC `Paging` trên kênh PCCH qua `AirProcess`.
+   - UE nhận Paging, tự động thực hiện RACH 4 bước và gửi **bản tin EPS NAS Service Request chuẩn gọn 4-byte** (security header type = 12) với MAC 2-byte thật tính bằng thuật toán chuẩn `128-EIA2 (compute_nia2)` lồng trong `RRCConnectionSetupComplete` / S1AP `InitialUEMessage (12)`.
+   - MME xác thực MAC 2-byte thành công, gửi S1AP `InitialContextSetupRequest (9)` và UDP S11 `Modify Bearer Request (34)`. SGW kích hoạt lại đường hầm S1-U và đẩy toàn bộ gói tin đệm qua GTPv1-U tới eNB $\rightarrow$ `AirProcess` $\rightarrow$ UE nhận đúng payload.
+   - File kiểm thử: `tests/test_t7_3a_real_stack.py`.
+
+3. **Task T7.3b — Inter-MME TAU qua UDP S10 và 3 Kịch bản Detach qua Socket Thật:**
+   - **Inter-MME TAU qua UDP S10 thật:**
+     - `old_mme` (127.0.0.21, TAC=1) kết nối `enb1` (PCI=1, TAC=1); `new_mme` (127.0.0.27, TAC=2) kết nối `enb2` (PCI=2, TAC=2).
+     - UE di chuyển sang trạm 2 (`move_to_cell(2)`), nhận SIB1 phát thanh qua `AirProcess` mang TAC=2 khác TAC đã đăng ký $\rightarrow$ UE tự động gửi `Tracking Area Update Request (0x48)`.
+     - `new_mme` gửi GTPv2-C S10 `Context Request (130)` qua UDP tới `old_mme`; `old_mme` chuyển giao trọn vẹn ngữ cảnh an ninh `K_ASME`, bộ đếm NAS và F-TEID SGW qua GTPv2-C S10 `Context Response (131)` mang trọn vẹn MM Context IE (type 107) và F-TEID; `new_mme` xác nhận qua S10 `Context Acknowledge (132)`.
+     - `new_mme` gửi S11 `Modify Bearer Request (34)` cập nhật MME F-TEID tại SGW, gửi `TAU Accept (0x49)` cấp GUTI mới; UE gửi `TAU Complete (0x4a)`.
+   - **3 Kịch bản Detach qua Socket Thật:**
+     - *Kịch bản 1 (UE MO Normal Detach):* UE gửi NAS `Detach Request (0x45)` (switch_off=0); MME gửi UDP S11 `Delete Session Request (36)` tới SGW; SGW trả `Delete Session Response (37)`; MME gửi `Detach Accept (0x46)` về UE.
+     - *Kịch bản 2 (UE MO Switch-off Detach):* UE tắt máy gửi NAS `Detach Request (0x45)` (switch_off=1); MME gửi S11 `Delete Session Request (36)` tới SGW; MME **tuyệt đối không gửi** `Detach Accept` theo đúng TS 24.301.
+     - *Kịch bản 3 (Network MT Detach):* MME chủ động gửi NAS `Detach Request (0x45)` (Re-attach required) qua S1AP `DownlinkNASTransport`; UE phản hồi `Detach Accept (0x46)`; MME gửi S11 `Delete Session Request (36)` tới SGW giải phóng phiên.
+   - File kiểm thử: `tests/test_t7_3b_real_stack.py` (chứa trọn vẹn 4 hàm test kiểm tra 4 kịch bản riêng biệt).
+
+---
+
+## 6.2 Bảng Danh sách Commit Đợt A (T7.2b, T7.3a, T7.3b)
+
+Dưới đây là bảng commit chi tiết đối chiếu chính xác với `git show --stat`:
+
+| Commit SHA | Tiêu đề commit | File sửa đổi | Chi tiết thay đổi (`git show --stat`) |
+|---|---|---|---|
+| `de8ce6e` | `feat(epc): hoan thien initial attach esm truoc ulr va s11 default bearer qua socket that` | `emu5g/collector/pcapng.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/hss.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/rrc.py`<br>`emu5g/epc/sgw.py`<br>`emu5g/epc/ue.py` | 8 files changed, 1388 insertions(+), 208 deletions(-).<br>- Thêm LTE RRC AS Security/Enquiry/Reconfig UPER codec.<br>- ESM Info Response trước S6a ULR.<br>- UDP S11/S5-C Create Session & Default Bearer.<br>- Dissector `nas-eps_plain` cho Frame 2 giải mã Wireshark sạch 0 malformed. |
+| `f92a07f` | `test(t7.2b): kiem thu tich hop 4g attach complete va default bearer tren stack socket that` | `tests/test_t7_2b_real_stack.py` | 1 file changed, 305 insertions(+).<br>- Test tích hợp socket thật E2E 4G Initial Attach Complete & Default Bearer (10.45.0.2, EBI=5).<br>- 16 khẳng định tshark độc lập (không dùng `\|\|`), 0 malformed. |
+| `6e157fa` | `feat(epc): timer bat hoat enb s11 ddn paging va 4-byte service request qua socket that` | `emu5g/epc/enb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/nas.py`<br>`emu5g/epc/sgw.py`<br>`emu5g/epc/ue.py` | 5 files changed, 440 insertions(+), 30 deletions(-).<br>- eNB inactivity timer, S11 Release Access Bearers, S1AP UEContextRelease, LTE RRC Connection Release.<br>- SGW SGi endpoint, đệm DL packet, S11 DDN / DDN Ack, S1AP Paging, LTE RRC PCCH Paging.<br>- UE & MME 4-byte Service Request với short MAC 128-EIA2 thật và xả đệm S1-U GTPv1-U. |
+| `b5a2cae` | `test(t7.3a): kiem thu tich hop 4g ecm-idle paging va service request tren stack socket that` | `tests/test_t7_3a_real_stack.py` | 1 file changed, 353 insertions(+).<br>- Test tích hợp socket thật ECM-IDLE $\rightarrow$ SGi DL buffer $\rightarrow$ S11 DDN $\rightarrow$ Paging $\rightarrow$ 4-byte Service Request $\rightarrow$ xả đệm DL GTPv1-U.<br>- 12 khẳng định tshark độc lập (không dùng `\|\|`), 0 malformed. |
+| `8ccc576` | `feat(epc): giao dien s10 udp context transfer tau va detach mo mt qua socket that` | `emu5g/epc/enb.py`<br>`emu5g/epc/gtpv2.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/ue.py` | 4 files changed, 604 insertions(+), 1 deletion(-).<br>- Thêm GTPv2-C MM Context IE (type 107) chuẩn TS 29.274.<br>- Real UDP S10 transport, S10 Context Request (130) / Response (131) / Ack (132).<br>- Inter-MME TAU qua SIB1 broadcast và TAU Request/Accept/Complete.<br>- 3 kịch bản Detach socket thật: MO normal, MO switch-off, MT network-initiated. |
+| `0f19da9` | `fix(epc): bo sung IE_IMSI va tmsi cho s10 tau va tat nas-eps.null_decipher trong tshark` | `emu5g/epc/mme.py`<br>`tests/test_t7_2b_real_stack.py`<br>`tests/test_t7_3a_real_stack.py` | 3 files changed, 6 insertions(+), 2 deletions(-).<br>- Định nghĩa `IE_IMSI` và khởi tạo `tmsi` cho context TAU tại MME.<br>- Bật cờ `nas-eps.null_decipher:FALSE` trong kiểm tra tshark tránh Wireshark tự ý giải mã sai ciphered frame. |
+| `42df0bf` | `test(t7.3b): kiem thu tich hop 4g inter-mme tau s10 udp va detach tren stack socket that` | `tests/test_t7_3b_real_stack.py` | 1 file changed, 587 insertions(+).<br>- 4 test case tích hợp socket thật: `test_t7_3b_real_stack_inter_mme_tau_s10_udp`, `test_t7_3b_real_stack_detach_mo_normal`, `test_t7_3b_real_stack_detach_mo_switch_off`, `test_t7_3b_real_stack_detach_mt_network_initiated`.<br>- Tshark kiểm tra từng frame tăng dần, 0 malformed. |
+
+---
+
+## 6.3 Nhật ký Thực thi Kiểm thử Đầy đủ (Benchmark 3 Full Runs + 3 Fast Runs)
+
+Lệnh thực thi ghi nhật ký khách quan vào file persistent scratch log:
+- Full run: `review\.venv\Scripts\python.exe -m pytest tests -q`
+- Fast run: `review\.venv\Scripts\python.exe -m pytest tests -q -m "not slow" -W error::RuntimeWarning`
+
+### 6.3.1 Kết quả 3 Lần Full Runs (Toàn bộ 497 Tests):
+```text
+FULL #1 | start=2026-11-24 08:46:57 +07:00 | end=2026-11-24 08:50:05 +07:00 | elapsed=188.29s | rc=0 | 497 passed in 186.96s (0:03:06)
+FULL #2 | start=2026-11-24 08:50:05 +07:00 | end=2026-11-24 08:53:11 +07:00 | elapsed=185.74s | rc=0 | 497 passed in 184.23s (0:03:04)
+FULL #3 | start=2026-11-24 08:53:11 +07:00 | end=2026-11-24 08:56:16 +07:00 | elapsed=184.43s | rc=0 | 497 passed in 182.94s (0:03:02)
+```
+
+### 6.3.2 Kết quả 3 Lần Fast Runs (494 Tests, 0 Warning):
+```text
+FAST #1 | start=2026-11-24 08:56:16 +07:00 | end=2026-11-24 08:58:59 +07:00 | elapsed=163.15s | rc=0 | 494 passed, 3 deselected in 161.78s (0:02:41)
+FAST #2 | start=2026-11-24 08:58:59 +07:00 | end=2026-11-24 09:01:40 +07:00 | elapsed=161.35s | rc=0 | 494 passed, 3 deselected in 159.96s (0:02:39)
+FAST #3 | start=2026-11-24 09:01:40 +07:00 | end=2026-11-24 09:04:19 +07:00 | elapsed=158.98s | rc=0 | 494 passed, 3 deselected in 157.62s (0:02:37)
+```
+*(100% 6 lượt chạy đều trả về mã thoát rc=0, 0 lỗi, 0 cảnh báo RuntimeWarning, tính ổn định tuyệt đối).*
+
+---
+
+## 6.4 Đoạn trích Tshark Thực tế từ File PCAPNG của Test Thật (0 Malformed)
+
+Tất cả các gói tin dưới đây được trích xuất trực tiếp từ file `.pcapng` do chính các thực thể mạng phát ra qua socket thật:
+
+### 6.4.1 T7.2b: 4G Initial Attach & Default EPS Bearer (`t7_2b_real_stack.pcapng`)
+```text
+   1      0.000              →               30 RRCConnectionRequest
+   2      0.000              →               33 RRCConnectionSetup
+   3      0.010              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+   4      0.010   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+   5      0.020   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request
+   6      0.020   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer
+   7      0.030   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+   8      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+   9      0.030   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+  10      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+  11      0.030              →              NAS-EPS 25 Ciphered message
+  12      0.030              →              NAS-EPS 27 ESM information request
+  13      0.030   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+  14      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+  15      0.030              →              NAS-EPS 36 Ciphered message
+  16      0.030              →              NAS-EPS 38 ESM information response
+  17      0.030   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request
+  18      0.030   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer
+  19      0.040   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+  20      0.040   127.0.0.22 → 127.0.0.23   GTPv2 139 Create Session Request
+  21      0.040   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+  22      0.040   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+  23      0.050              →              NAS-EPS 69 Ciphered message
+  24      0.050              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+  25      0.050   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+  26      0.050              →               27 SecurityModeCommand
+  27      0.050              →               26 SecurityModeComplete
+  28      0.050              →               27 UECapabilityEnquiry
+  29      0.050              →               36 UECapabilityInformation
+  30      0.050              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+  31      0.050              →               26 RRCConnectionReconfigurationComplete
+  32      0.050              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+  33      0.050   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+  34      0.050   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+  35      0.060   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+  36      0.060   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+  37      0.060              →              NAS-EPS 29 Ciphered message
+  38      0.060              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+```
+*(Số gói malformed: 0. Khẳng định thứ tự chuẩn TS 23.401: ESM Info Req/Resp (12/16) < S6a ULR/ULA (17/18) < GTPv2 Create Session (19-22) < S1AP InitialContextSetupRequest (25) < GTPv2 Modify Bearer (34/35)).*
+
+### 6.4.2 T7.3a: ECM-IDLE, S11 DDN, Paging, 4-byte Service Request & DL G-PDU Flush (`t7_3a_real_stack.pcapng`)
+```text
+  39      1.040   127.0.0.20 → 127.0.0.21   S1AP 90 UEContextReleaseRequest [RadioNetwork-cause=user-inactivity]
+  40      1.040   127.0.0.21 → 127.0.0.22   GTPv2 54 Release Access Bearers Request
+  41      1.040   127.0.0.22 → 127.0.0.21   GTPv2 60 Release Access Bearers Response
+  42      1.065   127.0.0.21 → 127.0.0.20   S1AP 86 UEContextReleaseCommand [RadioNetwork-cause=user-inactivity]
+  43      1.065              →               26 RRCConnectionRelease [cause=other]
+  44      1.065   127.0.0.20 → 127.0.0.21   S1AP 82 UEContextReleaseComplete
+  45      1.065   127.0.0.22 → 127.0.0.21   GTPv2 59 Downlink Data Notification
+  46      1.065   127.0.0.21 → 127.0.0.22   GTPv2 60 Downlink Data Notification Acknowledgement
+  47      1.065   127.0.0.21 → 127.0.0.20   S1AP 106 Paging
+  48      1.065              →               31 Paging (1 PagingRecord)
+  49      1.065              →               30 RRCConnectionRequest
+  50      1.065              →               33 RRCConnectionSetup
+  51      1.065              →              NAS-EPS 31 RRCConnectionSetupComplete, Service request
+  52      1.065   127.0.0.64 → 127.0.0.21   S1AP/NAS-EPS 114 InitialUEMessage, Service request
+  53      1.065   127.0.0.21 → 127.0.0.64   S1AP 166 InitialContextSetupRequest
+  54      1.065              →               37 RRCConnectionReconfiguration
+  55      1.065              →               26 RRCConnectionReconfigurationComplete
+  56      1.065   127.0.0.64 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+  57      1.065   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+  58      1.065   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+  59      1.065      8.8.8.8 → 10.45.0.2    GTP/UDP 96 5300 → 5301 Len=18
+```
+*(Số gói malformed: 0. Khẳng định: eNB user-inactivity timer kích hoạt S1AP UEContextReleaseRequest (khung 39) $\rightarrow$ S11 Release Access Bearers (40/41) $\rightarrow$ RRC Connection Release (43) $\rightarrow$ SGi DL packet đến SGW kích hoạt S11 DDN / DDN Ack (45/46) $\rightarrow$ S1AP Paging & LTE RRC Paging (47/48) $\rightarrow$ 4-byte Service Request trong InitialUEMessage (51/52) $\rightarrow$ S11 Modify Bearer (57/58) $\rightarrow$ Gói tin đệm được xả nguyên vẹn qua S1-U GTPv1-U G-PDU tới UE (khung 59)).*
+
+### 6.4.3 T7.3b: Inter-MME TAU qua UDP S10 Thật (`t7_3b_inter_mme_tau.pcapng`)
+```text
+  39      0.080              →               44 SystemInformationBlockType1
+  40      0.080              →               30 RRCConnectionRequest
+  41      0.080              →               33 RRCConnectionSetup
+  42      0.080              →              NAS-EPS 39 RRCConnectionSetupComplete, Tracking area update request
+  43      0.080   127.0.0.20 → 127.0.0.69   S1AP/NAS-EPS 122 InitialUEMessage, Tracking area update request
+  44      0.080              →              NAS-EPS 28 Tracking area update request
+  45      0.080   127.0.0.27 → 127.0.0.21   GTPv2 79 Context Request
+  46      0.080   127.0.0.21 → 127.0.0.27   GTPv2 157 Context Response
+  47      0.085   127.0.0.27 → 127.0.0.21   GTPv2 60 Context Acknowledge
+  48      0.085   127.0.0.27 → 127.0.0.22   GTPv2 67 Modify Bearer Request
+  49      0.085   127.0.0.22 → 127.0.0.27   GTPv2 75 Modify Bearer Response
+  50      0.085              →              NAS-EPS 26 Ciphered message
+  51      0.085              →              NAS-EPS 28 Tracking area update accept
+  52      0.085   127.0.0.69 → 127.0.0.20   S1AP/NAS-EPS 100 DownlinkNASTransport, Ciphered message
+  53      0.085              →              NAS-EPS 36 ULInformationTransfer, Ciphered message
+  54      0.085   127.0.0.20 → 127.0.0.69   S1AP/NAS-EPS 118 UplinkNASTransport, Ciphered message
+  55      0.085              →              NAS-EPS 25 Ciphered message
+  56      0.085              →              NAS-EPS 27 Tracking area update complete
+```
+*(Số gói malformed: 0. Khẳng định thứ tự chuẩn TS 23.401 §5.3.3.1: TAU Request (khung 42-44) $\rightarrow$ UDP S10 Context Request 130 (khung 45) $\rightarrow$ UDP S10 Context Response 131 mang K_ASME (khung 46) $\rightarrow$ UDP S10 Context Acknowledge 132 (khung 47) $\rightarrow$ S11 Modify Bearer 34/35 (khung 48/49) $\rightarrow$ TAU Accept 0x49 (khung 51/52) $\rightarrow$ TAU Complete 0x4a (khung 54-56)).*
+
+### 6.4.4 T7.3b: UE MO Normal Detach (`t7_3b_detach_mo_normal.pcapng`)
+```text
+  39      0.050              →              NAS-EPS 43 ULInformationTransfer, Ciphered message
+  40      0.050   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 126 UplinkNASTransport, Ciphered message
+  41      0.050              →              NAS-EPS 34 Ciphered message
+  42      0.050              →              NAS-EPS 36 Detach request (EPS detach)
+  43      0.050   127.0.0.21 → 127.0.0.22   GTPv2 54 Delete Session Request
+  44      0.050   127.0.0.22 → 127.0.0.21   GTPv2 60 Delete Session Response
+  45      0.050   127.0.0.23 → 127.0.0.22   GTPv2 60 Delete Session Response
+  46      0.060              →              NAS-EPS 24 Ciphered message
+  47      0.060              →              NAS-EPS 26 Detach accept
+  48      0.060   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+```
+*(Số gói malformed: 0. Detach Request 0x45 $\rightarrow$ S11 Delete Session 36/37 $\rightarrow$ Detach Accept 0x46).*
+
+### 6.4.5 T7.3b: UE MO Switch-off Detach (`t7_3b_detach_mo_switch_off.pcapng`)
+```text
+  39      0.070              →              NAS-EPS 43 ULInformationTransfer, Ciphered message
+  40      0.070   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 126 UplinkNASTransport, Ciphered message
+  41      0.070              →              NAS-EPS 34 Ciphered message
+  42      0.070              →              NAS-EPS 36 Detach request (EPS detach / switch-off)
+  43      0.070   127.0.0.21 → 127.0.0.22   GTPv2 54 Delete Session Request
+  44      0.070   127.0.0.22 → 127.0.0.21   GTPv2 60 Delete Session Response
+  45      0.080   127.0.0.23 → 127.0.0.22   GTPv2 60 Delete Session Response
+```
+*(Số gói malformed: 0. Detach Request switch_off=1 $\rightarrow$ S11 Delete Session 36/37 $\rightarrow$ TUYỆT ĐỐI KHÔNG CÓ khung Detach Accept 0x46 theo đúng chuẩn 3GPP).*
+
+### 6.4.6 T7.3b: Network MT Detach (`t7_3b_detach_mt.pcapng`)
+```text
+  39      0.040              →              NAS-EPS 25 Ciphered message
+  40      0.040              →              NAS-EPS 27 Detach request (Re-attach required)
+  41      0.040   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+  42      0.040              →              NAS-EPS 35 ULInformationTransfer, Ciphered message
+  43      0.050   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Ciphered message
+  44      0.050              →              NAS-EPS 24 Ciphered message
+  45      0.050              →              NAS-EPS 26 Detach accept
+  46      0.050   127.0.0.21 → 127.0.0.22   GTPv2 54 Delete Session Request
+  47      0.050   127.0.0.22 → 127.0.0.21   GTPv2 60 Delete Session Response
+  48      0.060   127.0.0.23 → 127.0.0.22   GTPv2 60 Delete Session Response
+```
+*(Số gói malformed: 0. MME phát Network Detach Request 0x45 $\rightarrow$ UE phản hồi Detach Accept 0x46 $\rightarrow$ S11 Delete Session 36/37).*
