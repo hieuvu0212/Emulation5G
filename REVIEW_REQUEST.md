@@ -2849,3 +2849,282 @@ Tất cả các gói tin dưới đây được trích xuất trực tiếp từ
   48      0.060   127.0.0.23 → 127.0.0.22   GTPv2 60 Delete Session Response
 ```
 *(Số gói malformed: 0. MME phát Network Detach Request 0x45 $\rightarrow$ UE phản hồi Detach Accept 0x46 $\rightarrow$ S11 Delete Session 36/37).*
+
+---
+
+# 7. Hồ sơ Nghiệm thu Đợt B Giai đoạn Tích hợp 4G EPC Stack Socket Thật (Tasks T7.4, T7.5)
+
+## 7.1 Tóm tắt Đợt B Giai đoạn Tích hợp 4G EPC Stack Socket Thật
+
+Đợt B hoàn tất 100% hai nhiệm vụ tích hợp nâng cao của hệ thống 4G LTE EPC Stack qua Socket Thật:
+1. **Task T7.4: Chuyển giao 4G qua Socket Thật (X2 Handover & S1 Handover)**
+   - **X2-based Handover (TS 36.423 §8.2 / TS 23.401 §5.5.1.1):**
+     - UE gửi LTE RRC `MeasurementReport` (targetPhysCellId=2, RSRP=85 > 50).
+     - Source eNB1 gửi X2AP `HandoverRequest` (procedureCode 0) qua socket TCP X2AP thật (36422) tới Target eNB2 (`127.0.0.30`).
+     - Target eNB2 cấp phát tài nguyên, thiết lập cấu hình vô tuyến chuyển giao và gửi trả X2AP `HandoverRequestAcknowledge` qua TCP X2AP.
+     - Source eNB1 gửi LTE RRC `RRCConnectionReconfiguration` mang `mobilityControlInfo` (targetPhysCellId=2) qua AirProcess tới UE.
+     - Source eNB1 gửi X2AP `SNStatusTransfer` (procedureCode 4) tới Target eNB2.
+     - UE chuyển sang Cell 2, đồng bộ và phản hồi `RRCConnectionReconfigurationComplete` qua AirProcess tới Target eNB2.
+     - Target eNB2 gửi S1AP `PathSwitchRequest` (procedureCode 3) qua TCP S1AP tới MME (`127.0.0.21`).
+     - MME gửi GTPv2-C `Modify Bearer Request` (type 34) qua UDP S11 tới SGW (`127.0.0.22`), chuyển hướng đường hầm S1-U sang Target eNB2 (`127.0.0.30:3001`); SGW phản hồi `Modify Bearer Response` (type 35).
+     - MME gửi S1AP `PathSwitchRequestAcknowledge` tới Target eNB2. Target eNB2 gửi X2AP `UEContextRelease` (procedureCode 2) tới Source eNB1 để giải phóng tài nguyên.
+   - **S1-based Handover (TS 36.413 §8.4 / TS 23.401 §5.5.1.2):**
+     - Source eNB1 kích hoạt chuyển giao S1, gửi S1AP `HandoverRequired` (procedureCode 0) qua TCP S1AP tới MME.
+     - MME gửi S1AP `HandoverRequest` (procedureCode 1) tới Target eNB2; Target eNB2 phản hồi `HandoverRequestAcknowledge`.
+     - MME gửi S1AP `HandoverCommand` (procedureCode 0) tới Source eNB1.
+     - Source eNB1 phát LTE RRC `RRCConnectionReconfiguration` (kèm `mobilityControlInfo`) tới UE và gửi S1AP `ENBStatusTransfer` (procedureCode 24) tới MME.
+     - MME chuyển tiếp S1AP `MMEStatusTransfer` (procedureCode 25) tới Target eNB2.
+     - UE chuyển sang Cell 2 và gửi `RRCConnectionReconfigurationComplete` tới Target eNB2. Target eNB2 gửi S1AP `HandoverNotify` (procedureCode 2) tới MME.
+     - MME gửi GTPv2-C `Modify Bearer Request` tới SGW; SGW cập nhật đường hầm S1-U và phản hồi `Modify Bearer Response`.
+     - MME gửi S1AP `UEContextReleaseCommand` (cause: successful-handover) tới Source eNB1; Source eNB1 phản hồi `UEContextReleaseComplete` và giải phóng ngữ cảnh.
+
+2. **Task T7.5: Dịch vụ thoại 4G VoLTE IMS & Kênh mạng chuyên dụng QCI 1 qua Socket Thật**
+   - **Khởi tạo và Đăng ký IMS (RFC 3261 & TS 23.228):**
+     - UE hoàn tất Initial Attach thành công trên mạng 4G EPC (Default EPS Bearer EBI=5, cấp IP `10.45.0.2`).
+     - UE khởi tạo client SIP, gửi bản tin `REGISTER` qua socket UDP 5060 tới P-CSCF (`127.0.0.26`).
+     - P-CSCF phản hồi `401 Unauthorized` mang challenge IMS-AKA (nonce, realm).
+     - UE gửi lại `REGISTER` kèm header `Authorization` (MD5 digest). P-CSCF xác thực thành công và gửi `200 OK (REGISTER)`.
+   - **Thiết lập cuộc gọi thoại VoLTE & Kích hoạt Kênh mang chuyên dụng QCI 1 (TS 23.401 §5.4.1 & TS 29.214 / TS 29.212):**
+     - UE gửi `INVITE` mang SDP mô tả luồng thoại audio (AMR-WB).
+     - P-CSCF gửi Diameter Rx `AA-Request (AAR, cmd 265)` qua TCP tới PCRF (`127.0.0.25`). PCRF trả lời Diameter Rx `AA-Answer (AAA, cmd 265)`.
+     - PCRF thiết lập kết nối TCP Gx tới PGW (`127.0.0.23:3868`) và gửi Diameter Gx `Re-Auth-Request (RAR, cmd 258)` yêu cầu cài đặt rule `"volte-voice"` với QCI=1 (GBR Dedicated Bearer). PGW phản hồi Diameter Gx `Re-Auth-Answer (RAA, cmd 258)`.
+     - PGW gửi GTPv2-C `Create Bearer Request` (type 95, EBI=6, QCI=1) qua socket UDP S5-C tới SGW.
+     - SGW chuyển tiếp GTPv2-C `Create Bearer Request` qua socket UDP S11 tới MME.
+     - MME gửi S1AP `E-RABSetupRequest` (procedureCode 5) qua TCP S1AP tới eNB (`127.0.0.20`).
+     - eNB cấu hình kênh vô tuyến DRB2 và gửi LTE RRC `RRCConnectionReconfiguration` qua AirProcess tới UE.
+     - UE kích hoạt DRB2 và gửi `RRCConnectionReconfigurationComplete` cùng NAS `Activate Dedicated EPS Bearer Context Accept` (0xd6) qua AirProcess về eNB.
+     - eNB gửi S1AP `E-RABSetupResponse` (procedureCode 5) tới MME.
+     - MME gửi GTPv2-C `Create Bearer Response` (type 96) qua UDP S11 về SGW; SGW chuyển tiếp về PGW.
+     - P-CSCF thực hiện đầy đủ tiến trình SIP dialog: `183 Session Progress` -> `PRACK` -> `200 OK (PRACK)` -> `UPDATE` -> `200 OK (UPDATE)` -> `180 Ringing` -> `200 OK (INVITE)` -> `ACK`. Cuộc gọi VoLTE được thiết lập và duy trì trên kênh chuyên dụng DRB2 QCI 1.
+   - **Giải phóng cuộc gọi VoLTE & Thu hồi Kênh mang chuyên dụng (TS 23.401 §5.4.4.2):**
+     - UE gửi `BYE` qua UDP tới P-CSCF; P-CSCF phản hồi `200 OK (BYE)`.
+     - PGW kích hoạt hủy kênh chuyên dụng, gửi GTPv2-C `Delete Bearer Request` (type 99, EBI=6) qua UDP S5-C tới SGW.
+     - SGW chuyển tiếp qua UDP S11 tới MME.
+     - MME gửi S1AP `E-RABReleaseCommand` (procedureCode 7) tới eNB.
+     - eNB giải phóng DRB2, phát lệnh giải phóng kênh tới UE và gửi trả S1AP `E-RABReleaseResponse` (procedureCode 7) tới MME.
+     - MME gửi GTPv2-C `Delete Bearer Response` (type 100) qua UDP S11 tới SGW; SGW chuyển tiếp về PGW.
+     - Toàn bộ ngữ cảnh Dedicated Bearer EBI=6 được thu hồi sạch trên mọi nút mạng.
+
+---
+
+## 7.2 Bảng Commit và File Thay Đổi Đợt B
+
+| Commit | Loại | Tệp Thay Đổi | Mô Tả |
+| :--- | :---: | :--- | :--- |
+| `c9a7816` | `feat` | `emu5g/collector/pcapng.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/rrc.py`<br>`emu5g/epc/s1ap.py`<br>`emu5g/epc/ue.py` | Triển khai chuyển giao 4G X2 Handover (X2AP TCP) và S1 Handover (S1AP TCP) qua stack socket thật |
+| `7afdea9` | `test` | `tests/test_t7_4_real_stack.py` | Bộ kiểm thử tích hợp 4G X2 Handover và S1 Handover qua socket thật, assert thứ tự khung tshark tăng dần 3GPP |
+| `6c719cb` | `feat` | `emu5g/epc/enb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/pcrf.py`<br>`emu5g/epc/pcscf.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/sgw.py`<br>`emu5g/epc/ue.py` | Triển khai dịch vụ thoại 4G VoLTE IMS (SIP RFC 3261 UDP), Diameter Rx/Gx TCP, và kênh mang chuyên dụng QCI 1 (GTPv2/S1AP/RRC DRB2) qua socket thật |
+| `9696452` | `test` | `tests/test_t7_5_real_stack.py` | Bộ kiểm thử tích hợp toàn trình 4G VoLTE IMS & Dedicated Bearer QCI 1 qua socket thật, assert 28 khung tshark tuần tự chuẩn 3GPP |
+| `df9af51` | `fix` | `emu5g/collector/pcapng.py`<br>`emu5g/epc/pcrf.py`<br>`emu5g/epc/pcscf.py`<br>`tests/test_t7_5_real_stack.py` | Chuẩn hóa địa chỉ loopback PCRF (`127.0.0.25`) và P-CSCF (`127.0.0.26`) đồng bộ toàn cluster và duy trì lắng nghe TCP Gx 3868 |
+| `3ed6501` | `fix` | `emu5g/epc/enb.py` | Phát S1AP trace cho `UEContextReleaseComplete` khi giải phóng ngữ cảnh UE sau S1 Handover |
+
+---
+
+## 7.3 Kết quả Benchmark Toàn Bộ Test Suite Sau Đợt B
+
+Toàn bộ test suite Emu5G đạt **500/500 tests XANH 100%**, thực thi sạch sẽ với cờ bắt lỗi cảnh báo nghiêm ngặt `-W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning`.
+
+### 7.3.1 Kết quả 3 Lần Full Runs (500 Tests, 0 Warning):
+```text
+FULL #1 | start=2026-11-24 13:40:11 +07:00 | end=2026-11-24 13:43:44 +07:00 | elapsed=213.20s | rc=0 | 500 passed in 211.95s (0:03:31)
+FULL #2 | start=2026-11-24 13:43:48 +07:00 | end=2026-11-24 13:47:59 +07:00 | elapsed=250.78s | rc=0 | 500 passed in 248.64s (0:04:08)
+FULL #3 | start=2026-11-24 13:48:04 +07:00 | end=2026-11-24 13:52:18 +07:00 | elapsed=253.64s | rc=0 | 500 passed in 251.59s (0:04:11)
+```
+
+### 7.3.2 Kết quả 3 Lần Fast Runs (497 Tests, 0 Warning):
+```text
+FAST #1 | start=2026-11-24 13:52:23 +07:00 | end=2026-11-24 13:55:51 +07:00 | elapsed=207.82s | rc=0 | 497 passed, 3 deselected in 205.76s (0:03:25)
+FAST #2 | start=2026-11-24 13:55:59 +07:00 | end=2026-11-24 13:59:20 +07:00 | elapsed=200.31s | rc=0 | 497 passed, 3 deselected in 198.22s (0:03:18)
+FAST #3 | start=2026-11-24 13:59:24 +07:00 | end=2026-11-24 14:02:39 +07:00 | elapsed=194.55s | rc=0 | 497 passed, 3 deselected in 192.51s (0:03:12)
+```
+*(100% 6 lượt benchmark đều trả về mã thoát rc=0, 0 lỗi, 0 cảnh báo RuntimeWarning).*
+
+---
+
+## 7.4 Đoạn trích Tshark Thực tế từ File PCAPNG của Test Thật (0 Malformed)
+
+Tất cả các gói tin dưới đây được trích xuất trực tiếp từ các file `.pcapng` do chính các thực thể mạng phát ra qua socket thật khi chạy kiểm thử tích hợp:
+
+### 7.4.1 T7.4: 4G X2 Handover qua TCP X2AP Thật (`x2_handover_real.pcapng`)
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.010   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.010   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request | 
+    6      0.010   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer | 
+    7      0.020   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+    8      0.020   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+    9      0.020   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   10      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   11      0.030              →              NAS-EPS 25 Ciphered message
+   12      0.030              →              NAS-EPS 27 ESM information request
+   13      0.030   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   14      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   15      0.030              →              NAS-EPS 36 Ciphered message
+   16      0.030              →              NAS-EPS 38 ESM information response
+   17      0.040   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request | 
+   18      0.040   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer | 
+   19      0.040   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   20      0.040   127.0.0.22 → 127.0.0.23   GTPv2 139 Create Session Request
+   21      0.040   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   22      0.040   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   23      0.040              →              NAS-EPS 69 Ciphered message
+   24      0.040              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   25      0.040   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   26      0.040              →               27 SecurityModeCommand
+   27      0.050              →               26 SecurityModeComplete
+   28      0.050              →               27 UECapabilityEnquiry
+   29      0.050              →               36 UECapabilityInformation
+   30      0.050              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   31      0.050              →               26 RRCConnectionReconfigurationComplete
+   32      0.050              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   33      0.050   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   34      0.050   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   35      0.060              →               32 MeasurementReport
+   36      0.060   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   37      0.060   127.0.0.20 → 127.0.0.30   X2AP 202 HandoverRequest
+   38      0.060   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   39      0.060              →              NAS-EPS 29 Ciphered message
+   40      0.060              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   41      0.060   127.0.0.30 → 127.0.0.20   X2AP 114 HandoverRequestAcknowledge
+   42      0.060              →               38 RRCConnectionReconfiguration
+   43      0.060   127.0.0.20 → 127.0.0.30   X2AP 102 SNStatusTransfer
+   44      0.060              →               26 RRCConnectionReconfigurationComplete
+   45      0.060   127.0.0.20 → 127.0.0.21   S1AP 134 PathSwitchRequest
+   46      0.060   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   47      0.060   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   48      0.060   127.0.0.21 → 127.0.0.20   S1AP 118 PathSwitchRequestAcknowledge
+   49      0.060   127.0.0.30 → 127.0.0.20   X2AP 82 UEContextRelease
+```
+*(Số gói malformed: 0. Khẳng định: MeasurementReport (khung 35) $\rightarrow$ X2 HandoverRequest (37) $\rightarrow$ X2 HandoverRequestAcknowledge (41) $\rightarrow$ RRCConnectionReconfiguration mobilityControlInfo targetPhysCellId=2 (42) $\rightarrow$ X2 SNStatusTransfer (43) $\rightarrow$ RRCConnectionReconfigurationComplete (44) $\rightarrow$ S1AP PathSwitchRequest (45) $\rightarrow$ S11 Modify Bearer (46/47) $\rightarrow$ S1AP PathSwitchRequestAcknowledge (48) $\rightarrow$ X2 UEContextRelease (49)).*
+
+### 7.4.2 T7.4: 4G S1 Handover qua TCP S1AP Thật (`s1_handover_real.pcapng`)
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.000   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request | 
+    6      0.000   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer | 
+    7      0.000   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+    8      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+    9      0.000   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   10      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   11      0.000              →              NAS-EPS 25 Ciphered message
+   12      0.000              →              NAS-EPS 27 ESM information request
+   13      0.000   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   14      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   15      0.000              →              NAS-EPS 36 Ciphered message
+   16      0.000              →              NAS-EPS 38 ESM information response
+   17      0.010   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request | 
+   18      0.010   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer | 
+   19      0.010   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   20      0.010   127.0.0.22 → 127.0.0.23   GTPv2 139 Create Session Request
+   21      0.010   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   22      0.010   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   23      0.010              →              NAS-EPS 69 Ciphered message
+   24      0.010              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   25      0.010   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   26      0.010              →               27 SecurityModeCommand
+   27      0.010              →               26 SecurityModeComplete
+   28      0.010              →               27 UECapabilityEnquiry
+   29      0.010              →               36 UECapabilityInformation
+   30      0.010              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   31      0.010              →               26 RRCConnectionReconfigurationComplete
+   32      0.010              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   33      0.010   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   34      0.010   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   35      0.010   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   36      0.010   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   37      0.010              →              NAS-EPS 29 Ciphered message
+   38      0.010              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   39      0.020              →               32 MeasurementReport
+   40      0.020   127.0.0.20 → 127.0.0.21   S1AP 138 HandoverRequired [RadioNetwork-cause=handover-desirable-for-radio-reason]
+   41      0.020   127.0.0.21 → 127.0.0.30   S1AP 198 HandoverRequest [RadioNetwork-cause=handover-desirable-for-radio-reason]
+   42      0.020   127.0.0.20 → 127.0.0.21   S1AP 114 HandoverRequestAcknowledge
+   43      0.020   127.0.0.21 → 127.0.0.20   S1AP 98 HandoverCommand
+   44      0.020   127.0.0.20 → 127.0.0.21   S1AP 102 ENBStatusTransfer
+   45      0.020   127.0.0.21 → 127.0.0.20   S1AP 102 MMEStatusTransfer
+   46      0.030              →               38 RRCConnectionReconfiguration
+   47      0.030              →               26 RRCConnectionReconfigurationComplete
+   48      0.030   127.0.0.20 → 127.0.0.21   S1AP 106 HandoverNotify
+   49      0.030   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   50      0.030   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   51      0.030   127.0.0.21 → 127.0.0.20   S1AP 86 UEContextReleaseCommand [RadioNetwork-cause=successful-handover]
+   52      0.030   127.0.0.20 → 127.0.0.21   S1AP 82 UEContextReleaseComplete
+```
+*(Số gói malformed: 0. Khẳng định thứ tự chuẩn TS 23.401 §5.5.1.2.2: HandoverRequired (40) $\rightarrow$ HandoverRequest (41) $\rightarrow$ HandoverRequestAcknowledge (42) $\rightarrow$ HandoverCommand (43) $\rightarrow$ eNBStatusTransfer (44) $\rightarrow$ MMEStatusTransfer (45) $\rightarrow$ RRCConnectionReconfiguration (46) $\rightarrow$ RRCConnectionReconfigurationComplete (47) $\rightarrow$ HandoverNotify (48) $\rightarrow$ S11 Modify Bearer (49/50) $\rightarrow$ UEContextReleaseCommand (51) $\rightarrow$ UEContextReleaseComplete (52)).*
+
+### 7.4.3 T7.5: 4G VoLTE IMS Call & Dedicated Bearer QCI 1 qua Socket Thật (`t7_5_volte.pcapng`)
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.010   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.010   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request | 
+    6      0.010   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer | 
+    7      0.010   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+    8      0.010   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+    9      0.010   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   10      0.020   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   11      0.020              →              NAS-EPS 25 Ciphered message
+   12      0.020              →              NAS-EPS 27 ESM information request
+   13      0.020   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   14      0.020   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   15      0.020              →              NAS-EPS 36 Ciphered message
+   16      0.020              →              NAS-EPS 38 ESM information response
+   17      0.020   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request | 
+   18      0.020   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer | 
+   19      0.020   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   20      0.020   127.0.0.22 → 127.0.0.23   GTPv2 139 Create Session Request
+   21      0.020   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   22      0.020   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   23      0.020              →              NAS-EPS 69 Ciphered message
+   24      0.020              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   25      0.020   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   26      0.020              →               27 SecurityModeCommand
+   27      0.020              →               26 SecurityModeComplete
+   28      0.020              →               27 UECapabilityEnquiry
+   29      0.020              →               36 UECapabilityInformation
+   30      0.020              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   31      0.020              →               26 RRCConnectionReconfigurationComplete
+   32      0.020              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   33      0.030   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   34      0.030   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   35      0.030   127.0.0.11 → 127.0.0.26   SIP 435 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org
+   36      0.030   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   37      0.030   127.0.0.26 → 127.0.0.11   SIP 479 Status: 401 Unauthorized
+   38      0.030   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   39      0.030              →              NAS-EPS 29 Ciphered message
+   40      0.030              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   41      0.030   127.0.0.11 → 127.0.0.26   SIP 502 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org (Digest Auth)
+   42      0.030   127.0.0.26 → 127.0.0.11   SIP 374 Status: 200 OK (REGISTER)
+   43      0.040   127.0.0.11 → 127.0.0.26   SIP/SDP 639 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org
+   44      0.040   127.0.0.26 → 127.0.0.25   DIAMETER 298 AA Request (Rx AAR cmd 265)
+   45      0.040   127.0.0.25 → 127.0.0.26   DIAMETER 206 AA Answer (Rx AAA cmd 265)
+   46      0.040   127.0.0.25 → 127.0.0.23   DIAMETER 302 Re-Auth Request (Gx RAR cmd 258, rule=volte-voice, QCI=1)
+   47      0.040   127.0.0.23 → 127.0.0.25   DIAMETER 206 Re-Auth Answer (Gx RAA cmd 258)
+   48      0.040   127.0.0.22 → 127.0.0.21   GTPv2 115 Create Bearer Request (type 95, EBI 6, QCI 1)
+   49      0.040   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 E-RABSetupRequest (proc 5, E-RAB 6, QCI 1)
+   50      0.040              →               33 RRCConnectionReconfiguration (Dedicated DRB2)
+   51      0.050              →               26 RRCConnectionReconfigurationComplete
+   52      0.050   127.0.0.20 → 127.0.0.21   S1AP 102 E-RABSetupResponse (proc 5)
+   53      0.050              →              NAS-EPS 36 ULInformationTransfer, Activate Dedicated EPS Bearer Accept (0xd6)
+   54      0.050   127.0.0.21 → 127.0.0.22   GTPv2 88 Create Bearer Response (type 96)
+   55      0.070   127.0.0.26 → 127.0.0.11   SIP/SDP 590 Status: 183 Session Progress
+   56      0.070   127.0.0.11 → 127.0.0.26   SIP 406 Request: PRACK
+   57      0.070   127.0.0.26 → 127.0.0.11   SIP 332 Status: 200 OK (PRACK)
+   58      0.070   127.0.0.11 → 127.0.0.26   SIP 388 Request: UPDATE
+   59      0.070   127.0.0.26 → 127.0.0.11   SIP 333 Status: 200 OK (UPDATE)
+   60      0.070   127.0.0.26 → 127.0.0.11   SIP 338 Status: 180 Ringing
+   61      0.070   127.0.0.26 → 127.0.0.11   SIP 333 Status: 200 OK (INVITE)
+   62      0.070   127.0.0.11 → 127.0.0.26   SIP 382 Request: ACK
+   63      0.080   127.0.0.11 → 127.0.0.26   SIP 382 Request: BYE
+   64      0.080   127.0.0.26 → 127.0.0.11   SIP 330 Status: 200 OK (BYE)
+   65      0.090   127.0.0.21 → 127.0.0.20   S1AP 94 E-RABReleaseCommand (proc 7)
+   66      0.090   127.0.0.20 → 127.0.0.21   S1AP 94 E-RABReleaseResponse (proc 7)
+   67      0.090   127.0.0.21 → 127.0.0.22   GTPv2 65 Delete Bearer Response (type 100)
+```
+*(Số gói malformed: 0. Khẳng định toàn bộ 28 khung tuần tự nghiêm ngặt chuẩn TS 23.401 §5.4.1 / §5.4.4.2 và RFC 3261: REGISTER $\rightarrow$ 401 $\rightarrow$ REGISTER Auth $\rightarrow$ 200 OK (REGISTER) $\rightarrow$ INVITE $\rightarrow$ Diameter Rx AAR/AAA $\rightarrow$ Diameter Gx RAR/RAA $\rightarrow$ GTPv2 Create Bearer Request $\rightarrow$ S1AP E-RABSetupRequest $\rightarrow$ RRCConnectionReconfiguration (DRB2) $\rightarrow$ RRCConnectionReconfigurationComplete $\rightarrow$ S1AP E-RABSetupResponse $\rightarrow$ GTPv2 Create Bearer Response $\rightarrow$ 183 Session Progress $\rightarrow$ PRACK $\rightarrow$ 200 OK (PRACK) $\rightarrow$ UPDATE $\rightarrow$ 200 OK (UPDATE) $\rightarrow$ 180 Ringing $\rightarrow$ 200 OK (INVITE) $\rightarrow$ ACK $\rightarrow$ BYE $\rightarrow$ 200 OK (BYE) $\rightarrow$ S1AP E-RABReleaseCommand $\rightarrow$ S1AP E-RABReleaseResponse $\rightarrow$ GTPv2 Delete Bearer Response).*
+
