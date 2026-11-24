@@ -80,7 +80,7 @@ class SmfServer:
         self.trace_callback = trace_callback
         self.amf_callback = amf_callback
 
-        self.allowed_dnns: Set[str] = {"internet"}
+        self.allowed_dnns: Set[str] = {"internet", "ims"}
         self.supported_s_nssais: Set[int] = {1}
         self.sessions: Dict[str, SmSessionContext] = {}
 
@@ -96,6 +96,7 @@ class SmfServer:
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts", self._handle_create_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify", self._handle_modify_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/release", self._handle_release_sm_context)
+        self.app.router.add_post("/nsmf-pdusession/v1/vonr/modify", self._handle_vonr_modify)
 
     def find_session(self, supi: str, pdu_session_id: int) -> Optional[SmSessionContext]:
         """Find session context matching supi and pdu_session_id."""
@@ -110,6 +111,8 @@ class SmfServer:
         pdu_session_id: int,
         dl_mbps: int = 200,
         ul_mbps: int = 100,
+        qfi: int = 1,
+        five_qi: int = 9,
     ) -> bool:
         """SMF-initiated PDU Session Modification (TS 23.502 §4.3.3.2)."""
         session = self.find_session(supi, pdu_session_id)
@@ -120,12 +123,24 @@ class SmfServer:
         session.pending_dl_mbps = dl_mbps
         session.pending_ul_mbps = ul_mbps
 
+        session.qfi = qfi
+        session.five_qi = five_qi
+        if self.n4_client and session.cp_seid and session.up_seid:
+            try:
+                await self.n4_client.modify_session_qer(
+                    cp_seid=session.cp_seid,
+                    up_seid=session.up_seid,
+                    dl_mbps=dl_mbps,
+                    ul_mbps=ul_mbps,
+                )
+            except Exception as e:
+                logger.warning("SMF failed PFCP modify_session_qer on initiate_modification: %s", e)
         mod_cmd = build_pdu_session_modification_command(
             pdu_session_id=pdu_session_id,
             pti=1,
             dl_mbps=dl_mbps,
             ul_mbps=ul_mbps,
-            qfi=1,
+            qfi=qfi,
         )
 
         n2_transfer = encode_pdu_session_resource_modify_request_transfer(
@@ -534,6 +549,33 @@ class SmfServer:
         }
         return web.json_response(resp_data, status=201, headers=headers)
 
+
+    async def _handle_vonr_modify(self, request: web.Request) -> web.Response:
+        """Handle VoNR QoS Flow 5QI=1 modification trigger from P-CSCF/PCF."""
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        supi = data.get("supi")
+        pdu_id = int(data.get("pdu_session_id", 1))
+        if not supi and self.sessions:
+            first_sess = next(iter(self.sessions.values()))
+            supi = first_sess.supi
+            pdu_id = first_sess.pdu_session_id
+        qfi = int(data.get("qfi", 2))
+        five_qi = int(data.get("five_qi", 1))
+        dl_mbps = int(data.get("dl_mbps", 64))
+        ul_mbps = int(data.get("ul_mbps", 64))
+        ok = await self.initiate_modification(
+            supi=supi or "imsi-001010000000001",
+            pdu_session_id=pdu_id,
+            dl_mbps=dl_mbps,
+            ul_mbps=ul_mbps,
+            qfi=qfi,
+            five_qi=five_qi,
+        )
+        return web.json_response({"status": "OK" if ok else "NOT_FOUND"}, status=200 if ok else 404)
+
     async def _handle_modify_sm_context(self, request: web.Request) -> web.Response:
         """Handle POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify."""
         sm_context_ref = request.match_info.get("sm_context_ref", "")
@@ -560,6 +602,12 @@ class SmfServer:
                     json_data = json.loads(json_part["body"].decode("utf-8"))
                 except Exception:
                     pass
+
+        if json_data.get("modComplete"):
+            supi_val = json_data.get("supi") or session.supi
+            pdu_id_val = json_data.get("pduSessionId") or session.pdu_session_id
+            await self.handle_pdu_session_modification_complete(supi_val, pdu_id_val)
+            return web.Response(status=204)
 
         if json_data.get("upCnxState") == "DEACTIVATED":
             session.up_cnx_state = "DEACTIVATED"

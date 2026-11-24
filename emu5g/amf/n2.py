@@ -665,6 +665,25 @@ class AmfN2Server:
                             gnb_id=real_gnb_id,
                         )
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x67:
+                        try:
+                            from emu5g.nas.fgsm import decode_ul_nas_transport
+                            _dec_ul = decode_ul_nas_transport(plain_pdu)
+                            _inner = _dec_ul.get("payload_container", b"")
+                            if len(_inner) >= 4 and _inner[3] == 0xCC and self.trace_callback:
+                                self.trace_callback(make_trace_event(
+                                    run_id=getattr(self, "run_id", ""),
+                                    ts_sim_ms=self.clock.now_ms() if self.clock else 0,
+                                    src=f"UE#{ctx.amf_ue_ngap_id}",
+                                    dst="AMF",
+                                    iface="N1",
+                                    proto="nas-5gs",
+                                    name="PduSessionModificationComplete",
+                                    kind="msg",
+                                    raw_hex=nas_pdu.hex(),
+                                    plain_hex=plain_pdu.hex(),
+                                ))
+                        except Exception:
+                            pass
                         if self.pdu_controller:
                             asyncio.create_task(self.pdu_controller.handle_ul_nas_transport(ctx, plain_pdu))
                     elif len(plain_pdu) >= 3 and plain_pdu[2] == 0x45:
@@ -751,6 +770,15 @@ class AmfN2Server:
                 logger.warning(
                     f"AMF: Received UERadioCapabilityInfoIndication for unknown AMF-UE-NGAP-ID={amf_ue_id}"
                 )
+            return None, None, None
+
+        elif msg_name == "PDUSessionResourceModifyResponse":
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            logger.info(f"AMF: Received PDUSessionResourceModifyResponse for AMF-UE-NGAP-ID={amf_ue_id}, RAN-UE-NGAP-ID={ran_ue_id}")
+            ctx = self.ue_contexts.get(amf_ue_id)
+            if ctx:
+                ctx.pdu_session_modified = True
             return None, None, None
 
         elif msg_name == "PDUSessionResourceSetupResponse":

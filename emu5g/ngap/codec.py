@@ -909,6 +909,29 @@ def decode_ngap_pdu(raw_bytes: bytes) -> Dict[str, Any]:
                             "transfer": s.get("pDUSessionResourceReleaseCommandTransfer"),
                         })
             named_ies["sessions"] = sessions_list
+        elif ie_id == C.id_PDUSessionResourceModifyListModReq.get_val():
+            named_ies["pdu_session_resource_modify_list_mod_req"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceModifyRequestTransfer"),
+                            "nas_pdu": s.get("nAS-PDU"),
+                        })
+            named_ies["sessions"] = sessions_list
+        elif ie_id == C.id_PDUSessionResourceModifyListModRes.get_val():
+            named_ies["pdu_session_resource_modify_list_mod_res"] = v
+            sessions_list = []
+            if isinstance(v, list):
+                for s in v:
+                    if isinstance(s, dict):
+                        sessions_list.append({
+                            "pdu_session_id": s.get("pDUSessionID"),
+                            "transfer": s.get("pDUSessionResourceModifyResponseTransfer"),
+                        })
+            named_ies["sessions"] = sessions_list
 
     return {
         "msg_type": msg_type,

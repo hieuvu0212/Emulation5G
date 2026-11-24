@@ -64,6 +64,7 @@ class PcscfNode:
         local_clock: Optional[Any] = None,
         on_invite_callback: Optional[Any] = None,
         on_bye_callback: Optional[Any] = None,
+        smf_url: Optional[str] = None,
     ) -> None:
         self.ip = ip
         self.sip_udp_port = sip_udp_port
@@ -76,6 +77,7 @@ class PcscfNode:
         self.local_clock = local_clock
         self.on_invite_callback = on_invite_callback
         self.on_bye_callback = on_bye_callback
+        self.smf_url = smf_url
 
         self._sip_tcp_server: Optional[asyncio.Server] = None
         self._rx_server: Optional[asyncio.Server] = None
@@ -330,6 +332,18 @@ class PcscfNode:
                 res = self.on_invite_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
+            elif self.smf_url:
+                import aiohttp
+                from_uri = dec.get('from_uri', '001010000000001')
+                supi = from_uri if from_uri.startswith('imsi-') else f'imsi-{from_uri}'
+                async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True)) as sess:
+                    async with sess.post(
+                        f'{self.smf_url}/nsmf-pdusession/v1/vonr/modify',
+                        json={'supi': supi, 'pdu_session_id': 1, 'qfi': 2, 'five_qi': 1, 'dl_mbps': 64, 'ul_mbps': 64},
+                        timeout=aiohttp.ClientTimeout(total=3.0),
+                    ) as resp:
+                        await resp.read()
+                await asyncio.sleep(0.15)
             else:
                 reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
                 aar = build_rx_aar(session_id="pcscf;1", bandwidth_kbps=64, media_type=0)
@@ -371,6 +385,8 @@ class PcscfNode:
                 res = self.on_bye_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
+            elif self.smf_url:
+                pass
             else:
                 reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
                 rx_str = build_rx_str(session_id="pcscf;1", termination_cause=1, hbid=12, eeid=22)

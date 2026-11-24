@@ -115,6 +115,23 @@ class AmfPduController:
             except Exception as e:
                 logger.warning(f"AMF direct SMF callback failed: {e}")
 
+        # Check if Modification Complete (0xCC)
+        if len(n1_msg) >= 4 and n1_msg[3] == 0xCC:
+            sess_entry = self.sessions.get((supi, pdu_session_id), {})
+            ref = sess_entry.get("sm_context_ref", "default")
+            url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{ref}/modify"
+            try:
+                client = await self._get_http_client()
+                async with client.post(
+                    url,
+                    json={"modComplete": True, "supi": supi, "pduSessionId": pdu_session_id},
+                    timeout=aiohttp.ClientTimeout(total=5.0),
+                ) as resp:
+                    logger.info(f"AMF: Forwarded PDU Session Modification Complete to SMF, status {resp.status}")
+            except Exception as e:
+                logger.warning(f"AMF: Failed to forward Modification Complete to SMF: {e}")
+            return
+
         # Check if Release Request (0xD1)
         if len(n1_msg) >= 4 and n1_msg[3] == 0xD1:
             sess_entry = self.sessions.get((supi, pdu_session_id), {})
@@ -288,6 +305,19 @@ class AmfPduController:
             await self.n2_server._send_pdu(
                 writer, pdu, dst_ip, pdu_name, gnb_id=gnb_id
             )
+            if sm_type == 0xCB and self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=self._now_ms(),
+                    src="AMF",
+                    dst=f"UE#{ctx.amf_ue_ngap_id}",
+                    iface="N1",
+                    proto="nas-5gs",
+                    name="PduSessionModificationCommand",
+                    kind="msg",
+                    raw_hex=protected_nas.hex(),
+                    plain_hex=dl_nas_pdu.hex(),
+                ))
             logger.info(
                 f"AMF: Sent NGAP {pdu_name} to gNB for AMF-UE-ID={ctx.amf_ue_ngap_id}, PDU-ID={pdu_session_id}"
             )

@@ -1266,11 +1266,17 @@ class UeRrcConnController:
             )
             logger.info(f"UE {self.ue_id}: Initialized SRB2 PDCP entity (bearer=1, count=0)")
 
-        # Setup DRB1 if requested
+        # Setup DRB1 / DRB2 if requested
         drb_ids = decoded.get("drb_ids", [])
+        k_gnb_cur = getattr(self, "k_gnb", None) or (getattr(self.nas, "k_gnb", None) if self.nas else None)
         if 1 in drb_ids:
             if getattr(self, "pdu_manager", None):
-                self.pdu_manager.configure_drb1(pdu_session_id=1, drb_id=1, k_gnb=getattr(self, "k_gnb", None))
+                self.pdu_manager.configure_drb1(pdu_session_id=1, drb_id=1, k_gnb=k_gnb_cur)
+        if 2 in drb_ids:
+            if getattr(self, "pdu_manager", None):
+                sdap_cfgs = decoded.get("sdap_configs", [])
+                pdu_id_val = sdap_cfgs[0].get("pdu-Session", 1) if sdap_cfgs else 1
+                self.pdu_manager.configure_drb2(pdu_session_id=pdu_id_val, drb_id=2, k_gnb=k_gnb_cur, qfi=2)
 
         # 1.5 Configure DRB1 on pdu_manager if present
         if getattr(self, "pdu_manager", None):

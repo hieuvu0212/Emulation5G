@@ -80,6 +80,7 @@ class GnbN2Client:
         self.dl_nas_callback = dl_nas_callback
         self.initial_context_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.pdu_session_resource_setup_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
+        self.pdu_session_resource_modify_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.pdu_session_resource_release_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.ue_context_release_command_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
         self.paging_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None
@@ -422,6 +423,14 @@ class GnbN2Client:
                     )
                     if self.pdu_session_resource_setup_callback and c_rnti:
                         self.pdu_session_resource_setup_callback(c_rnti, msg)
+
+                elif msg_name == "PDUSessionResourceModifyRequest":
+                    amf_ue_id = named_ies.get("amf_ue_ngap_id")
+                    ran_ue_id = named_ies.get("ran_ue_ngap_id")
+                    c_rnti = self.ran_id_to_c_rnti.get(ran_ue_id, 0)
+                    logger.info(f"gNB {self.gnb_id}: Received PDUSessionResourceModifyRequest for RAN-UE-NGAP-ID={ran_ue_id} (C-RNTI=0x{c_rnti:04x})")
+                    if self.pdu_session_resource_modify_callback and c_rnti:
+                        self.pdu_session_resource_modify_callback(c_rnti, msg)
 
                 elif msg_name == "PDUSessionResourceReleaseCommand":
                     amf_ue_id = named_ies.get("amf_ue_ngap_id")

@@ -56,6 +56,7 @@ class GnbPduController:
 
         if self.n2_client:
             self.n2_client.pdu_session_resource_setup_callback = self.handle_pdu_session_resource_setup_request
+            self.n2_client.pdu_session_resource_modify_callback = self.handle_pdu_session_resource_modify_request
             self.n2_client.pdu_session_resource_release_callback = self.handle_pdu_session_resource_release_command
 
     def handle_pdu_session_resource_setup_request(
@@ -171,11 +172,15 @@ class GnbPduController:
             })
 
         if self.rrc_conn:
+            pdu_id = sessions[0].get("pdu_session_id", 1) if sessions else 1
             self.rrc_conn.send_rrc_reconfiguration(
                 c_rnti=c_rnti,
                 tx_id=1,
                 srb_id=2,
                 dedicated_nas_list=nas_list,
+                drb_id=2,
+                pdu_session_id=pdu_id,
+                qfi_list=[2],
             )
 
     def handle_pdu_session_resource_release_command(

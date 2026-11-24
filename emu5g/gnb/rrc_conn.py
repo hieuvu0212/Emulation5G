@@ -1091,8 +1091,9 @@ class GnbRrcConnController:
             ctx["srb2_pdcp"] = srb2_pdcp
 
         # Setup DRB1 PDCP entity on gNB
-        if drb_id is not None and "drb1_pdcp" not in ctx:
-            drb1_pdcp = PdcpEntity(rb_id=3, is_srb=False, entity_side="gnb")
+        drb_key = f"drb{drb_id}_pdcp" if drb_id is not None else "drb1_pdcp"
+        if drb_id is not None and drb_key not in ctx:
+            drb1_pdcp = PdcpEntity(rb_id=drb_id + 2, is_srb=False, entity_side="gnb")
             k_gnb = ctx.get("k_gnb")
             if k_gnb:
                 k_up_enc = derive_k_up_enc(k_gnb)
@@ -1103,7 +1104,7 @@ class GnbRrcConnController:
                     enable_integrity=True,
                     enable_ciphering=True,
                 )
-            ctx["drb1_pdcp"] = drb1_pdcp
+            ctx[drb_key] = drb1_pdcp
 
         if meas_config is None and getattr(self, "auto_meas_config", False):
             meas_config = self.default_meas_config

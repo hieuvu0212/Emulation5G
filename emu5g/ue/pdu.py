@@ -53,6 +53,8 @@ class UePduSession:
     sdap_entity: Optional[SdapEntity] = None
     last_reject_cause: Optional[int] = None
     session_ambr: Optional[Tuple[int, int]] = None
+    drb2_active: bool = False
+    drbs: Dict[int, Dict[str, Any]] = field(default_factory=dict)
 
 
 class UePduManager:
@@ -295,6 +297,27 @@ class UePduManager:
                 logger.warning(f"UE: Failed to decode PDU Session Release Reject: {e}")
 
         return session
+
+    def configure_drb2(
+        self,
+        pdu_session_id: int = 1,
+        drb_id: int = 2,
+        k_gnb: Optional[bytes] = None,
+        qfi: int = 2,
+    ) -> None:
+        """Configure dedicated DRB (e.g. DRB2 for VoNR 5QI=1) PDCP and SDAP entities."""
+        session = self.sessions.get(pdu_session_id)
+        if not session:
+            session = UePduSession(pdu_session_id=pdu_session_id)
+            self.sessions[pdu_session_id] = session
+        pdcp = PdcpEntity(rb_id=drb_id + 2, is_srb=False, entity_side="ue")
+        if k_gnb:
+            pdcp.set_security(key_int=derive_k_up_int(k_gnb), key_enc=derive_k_up_enc(k_gnb))
+        sdap = SdapEntity(pdu_session_id=pdu_session_id, drb_id=drb_id, has_ul_header=True, has_dl_header=False)
+        session.drbs[drb_id] = {"pdcp": pdcp, "sdap": sdap, "qfi": qfi}
+        if drb_id == 2:
+            session.drb2_active = True
+        logger.info(f"UE: Configured dedicated DRB{drb_id} (QFI={qfi}) for PDU Session {pdu_session_id}")
 
     def configure_drb1(
         self,

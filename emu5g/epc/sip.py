@@ -416,3 +416,184 @@ def decode_sip_msg(raw: Union[bytes, str]) -> Dict[str, Any]:
         "contact": headers.get("contact", ""),
         "body": body,
     }
+
+
+class _SipUeUdpProto:
+    """Asyncio DatagramProtocol adapter for SipUeClient."""
+    def __init__(self, client: "SipUeClient") -> None:
+        self.client = client
+
+    def connection_made(self, transport: Any) -> None:
+        pass
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.client.on_datagram(data, addr)
+
+    def error_received(self, exc: Exception) -> None:
+        pass
+
+    def connection_lost(self, exc: Optional[Exception]) -> None:
+        pass
+
+
+class SipUeClient:
+    """Real UDP SIP client reusable across 4G VoLTE and 5G VoNR UEs."""
+
+    def __init__(
+        self,
+        imsi: str = "001010000000001",
+        ue_ip: str = "10.45.0.2",
+        domain: str = "ims.mnc001.mcc001.3gppnetwork.org",
+        local_ip: str = "127.0.0.11",
+        trace_callback: Optional[Any] = None,
+        local_clock: Optional[Any] = None,
+    ) -> None:
+        self.imsi = imsi
+        self.ue_ip = ue_ip
+        self.domain = domain
+        self.local_ip = local_ip
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
+        self._transport: Any = None
+        self._pcscf_addr: Optional[Tuple[str, int]] = None
+        self.sip_port: int = 0
+        self.sip_registered: bool = False
+        self.call_connected: bool = False
+        self.call_closed: bool = False
+        self.call_id: str = f"call-001@{ue_ip}"
+        self.called_user: str = "001010000000002"
+
+    def _emit(self, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        import time as _time
+        ts = self.local_clock.now_ms() if self.local_clock else int(_time.time() * 1000)
+        self.trace_callback({
+            "proto": "sip",
+            "src": "UE",
+            "dst": "P-CSCF",
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
+
+    async def start(self, pcscf_ip: str, pcscf_port: int) -> None:
+        import asyncio as _asyncio
+        loop = _asyncio.get_running_loop()
+        self._pcscf_addr = (pcscf_ip, pcscf_port)
+        t, _ = await loop.create_datagram_endpoint(
+            lambda: _SipUeUdpProto(self),
+            local_addr=(self.local_ip, 0),
+        )
+        self._transport = t
+        self.sip_port = t.get_extra_info("sockname")[1]
+
+    def stop(self) -> None:
+        if self._transport:
+            self._transport.close()
+            self._transport = None
+
+    def register(self) -> None:
+        assert self._pcscf_addr is not None and self._transport is not None
+        reg = build_sip_register(
+            user_uri=self.imsi,
+            domain=self.domain,
+            call_id=f"reg-001@{self.ue_ip}",
+            cseq=1,
+            contact_ip=self.ue_ip,
+            contact_port=self.sip_port,
+        )
+        self._emit("REGISTER", reg)
+        self._transport.sendto(reg, self._pcscf_addr)
+
+    def start_call(self, called_user: str = "001010000000002") -> None:
+        self.called_user = called_user
+        assert self._pcscf_addr is not None and self._transport is not None
+        inv = build_sip_invite(
+            calling_user=self.imsi,
+            called_user=called_user,
+            cseq=101,
+            call_id=self.call_id,
+            contact_ip=self.ue_ip,
+            contact_port=self.sip_port,
+        )
+        self._emit("INVITE", inv)
+        self._transport.sendto(inv, self._pcscf_addr)
+
+    def end_call(self, called_user: Optional[str] = None) -> None:
+        cu = called_user or self.called_user
+        assert self._pcscf_addr is not None and self._transport is not None
+        bye = build_sip_bye(
+            req_uri=f"sip:{cu}@{self._pcscf_addr[0]}:{self._pcscf_addr[1]}",
+            via_ip=self.ue_ip,
+            via_port=self.sip_port,
+            from_hdr=f"<sip:{self.imsi}@{self.domain}>;tag=invtag01",
+            to_hdr=f"<sip:{cu}@{self.domain}>;tag=calltag02",
+            call_id=self.call_id,
+            cseq=104,
+        )
+        self._emit("BYE", bye)
+        self._transport.sendto(bye, self._pcscf_addr)
+
+    def on_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        try:
+            dec = decode_sip_msg(data)
+        except Exception:
+            return
+        status = dec.get("status_code")
+        cseq_method = dec.get("cseq_method", "")
+        if status == 401:
+            reg2 = build_sip_register(
+                user_uri=self.imsi,
+                domain=self.domain,
+                call_id=dec.get("call_id", f"reg-001@{self.ue_ip}"),
+                cseq=2,
+                auth_header='Digest response="6629fae49393a05397450978507c4ef1"',
+                contact_ip=self.ue_ip,
+                contact_port=self.sip_port,
+            )
+            self._emit("REGISTER", reg2)
+            if self._transport:
+                self._transport.sendto(reg2, addr)
+        elif status == 200 and cseq_method == "REGISTER":
+            self.sip_registered = True
+        elif status == 183:
+            prack = build_sip_prack(
+                req_uri=f"sip:{self.called_user}@{addr[0]}:{addr[1]}",
+                via_ip=self.ue_ip,
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@{self.domain}>;tag=invtag01",
+                to_hdr=f"<sip:{self.called_user}@{self.domain}>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit("PRACK", prack)
+            if self._transport:
+                self._transport.sendto(prack, addr)
+        elif status == 200 and cseq_method == "PRACK":
+            update = build_sip_update(
+                req_uri=f"sip:{self.called_user}@{addr[0]}:{addr[1]}",
+                via_ip=self.ue_ip,
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@{self.domain}>;tag=invtag01",
+                to_hdr=f"<sip:{self.called_user}@{self.domain}>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit("UPDATE", update)
+            if self._transport:
+                self._transport.sendto(update, addr)
+        elif status == 200 and cseq_method == "INVITE":
+            ack = build_sip_ack(
+                req_uri=f"sip:{self.called_user}@{addr[0]}:{addr[1]}",
+                via_ip=self.ue_ip,
+                via_port=self.sip_port,
+                from_hdr=f"<sip:{self.imsi}@{self.domain}>;tag=invtag01",
+                to_hdr=f"<sip:{self.called_user}@{self.domain}>;tag=calltag02",
+                call_id=self.call_id,
+            )
+            self._emit("ACK", ack)
+            if self._transport:
+                self._transport.sendto(ack, addr)
+            self.call_connected = True
+        elif status == 200 and cseq_method == "BYE":
+            self.call_closed = True
+            self.call_connected = False
