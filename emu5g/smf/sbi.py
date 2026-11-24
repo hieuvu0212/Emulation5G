@@ -480,6 +480,8 @@ class SmfServer:
         upf_ip = "127.0.0.7"
         if self.n4_client:
             try:
+                if not getattr(self.n4_client, "associated", False):
+                    await self.n4_client.setup_association()
                 pfcp_res = await self.n4_client.establish_session(ue_ip=ue_ip, dnn=dnn, qfi=1)
                 up_seid = pfcp_res["up_seid"]
                 cp_seid = pfcp_res["cp_seid"]
@@ -714,7 +716,8 @@ class SmfServer:
         logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
         if self.n4_client and not getattr(self.n4_client, "associated", False):
             try:
-                await asyncio.wait_for(self.n4_client.setup_association(), timeout=0.5)
+                timeout = 5.0 if getattr(self.n4_client, "clock", None) else 0.5
+                await asyncio.wait_for(self.n4_client.setup_association(), timeout=timeout)
             except Exception as e:
                 logger.debug("SMF auto-setup association deferred/failed: %s", e)
 
