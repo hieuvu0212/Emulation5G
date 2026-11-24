@@ -1,16 +1,43 @@
 """4G LTE Packet Data Network Gateway (PGW) Network Function (TS 23.401 / TS 29.274 / TS 29.212).
 
-Task T7.1:
+Task T7.1 & T7.2b:
 - Binds to IP loopback 127.0.0.23.
 - Interfaces:
   - S5/S8-C: UDP 2123 (GTPv2-C towards SGW)
   - S5/S8-U: UDP 2152 (GTPv1-U user plane towards SGW)
   - Gx: TCP 3868 (Diameter Gx towards PCRF)
+- Allocates UE IPv4 addresses (PAA) on GTPv2-C S5-C Create Session Request and tracks PDN sessions.
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from emu5g.epc.gtpv2 import (
+    CAUSE_REQUEST_ACCEPTED,
+    IFACE_S5_S8_PGW_GTP_C,
+    IFACE_S5_S8_PGW_GTP_U,
+    IE_BEARER_CONTEXT,
+    IE_EBI,
+    IE_F_TEID,
+    IE_IMSI,
+    MSG_CREATE_SESSION_REQUEST,
+    MSG_CREATE_SESSION_RESPONSE,
+    MSG_DELETE_SESSION_REQUEST,
+    MSG_DELETE_SESSION_RESPONSE,
+    build_gtpv2_msg,
+    decode_f_teid_ie,
+    decode_imsi_ie,
+    make_bearer_context_ie,
+    make_cause_ie,
+    make_ebi_ie,
+    make_f_teid_ie,
+    make_paa_ie,
+    parse_gtpv2_msg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +63,16 @@ class PgwNode:
         s5u_port: int = 2152,
         gx_port: int = 3868,
         pgw_id: int = 1,
+        trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        local_clock: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.s5c_port = s5c_port
         self.s5u_port = s5u_port
         self.gx_port = gx_port
         self.pgw_id = pgw_id
+        self.trace_callback = trace_callback
+        self.local_clock = local_clock
 
         self._s5c_transport: Optional[asyncio.DatagramTransport] = None
         self._s5u_transport: Optional[asyncio.DatagramTransport] = None
@@ -49,6 +80,11 @@ class PgwNode:
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
         self._client_tasks: set[asyncio.Task] = set()
+
+        self._next_s5c_teid = 3001
+        self._next_s5u_teid = 7001
+        self._next_ue_ip_idx = 2
+        self.sessions: Dict[int, Dict[str, Any]] = {}
 
     async def start(self) -> None:
         """Start listening on PGW interfaces."""
@@ -63,6 +99,8 @@ class PgwNode:
             local_addr=(self.ip, self.s5c_port),
         )
         self._s5c_transport = t5c
+        if self.s5c_port == 0:
+            self.s5c_port = t5c.get_extra_info("sockname")[1]
 
         # 2. S5-U GTPv1-U Endpoint
         t5u, _ = await loop.create_datagram_endpoint(
@@ -70,13 +108,20 @@ class PgwNode:
             local_addr=(self.ip, self.s5u_port),
         )
         self._s5u_transport = t5u
+        if self.s5u_port == 0:
+            self.s5u_port = t5u.get_extra_info("sockname")[1]
 
         # 3. Gx TCP Server
         self._gx_server = await asyncio.start_server(
             self._handle_gx_conn, host=self.ip, port=self.gx_port
         )
+        if self.gx_port == 0 and self._gx_server.sockets:
+            self.gx_port = self._gx_server.sockets[0].getsockname()[1]
+
         self.is_running = True
-        logger.info(f"PGW#{self.pgw_id} started on {self.ip} (S5-C:{self.s5c_port}, S5-U:{self.s5u_port}, Gx:{self.gx_port})")
+        logger.info(
+            f"PGW#{self.pgw_id} started on {self.ip} (S5-C:{self.s5c_port}, S5-U:{self.s5u_port}, Gx:{self.gx_port})"
+        )
 
     async def stop(self) -> None:
         """Gracefully stop PGW servers and transports."""
@@ -143,5 +188,103 @@ class PgwNode:
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
 
+    def _emit_trace(self, name: str, raw: bytes, dst_addr: Tuple[str, int]) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "gtpv2",
+            "src": f"pgw{self.pgw_id}",
+            "dst": "sgw",
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+            "l4": {"src": f"{self.ip}:2123", "dst": f"{dst_addr[0]}:2123"},
+        })
+
     def on_udp_datagram(self, iface: str, data: bytes, addr: Tuple[str, int]) -> None:
-        pass
+        """Process incoming UDP datagram on S5-C or S5-U."""
+        if iface == "S5-C":
+            self.handle_s5c_message(data, addr)
+
+    def handle_s5c_message(self, data: bytes, addr: Tuple[str, int]) -> Optional[bytes]:
+        """Handle GTPv2-C S5-C signaling from SGW over real UDP socket."""
+        try:
+            msg = parse_gtpv2_msg(data)
+        except Exception as e:
+            logger.error(f"PGW: Failed to parse S5-C GTPv2 message: {e}")
+            return None
+
+        msg_type = msg["msg_type"]
+        seq = msg["seq"]
+        rx_teid = msg["teid"]
+
+        if msg_type == MSG_CREATE_SESSION_REQUEST:
+            imsi = "unknown"
+            sgw_s5c_teid = 0
+            ebi = 5
+            for ie in msg["ies"]:
+                t = ie["type"]
+                v = ie["val"]
+                if t == IE_IMSI:
+                    imsi = decode_imsi_ie(v)
+                elif t == IE_F_TEID:
+                    f_info = decode_f_teid_ie(v)
+                    sgw_s5c_teid = f_info.get("teid", 0)
+                elif t == IE_BEARER_CONTEXT and len(v) >= 5 and v[0] == IE_EBI:
+                    ebi = v[4] & 0x0F
+
+            pgw_s5c_teid = self._next_s5c_teid
+            self._next_s5c_teid += 1
+            pgw_s5u_teid = self._next_s5u_teid
+            self._next_s5u_teid += 1
+            ue_ip = f"10.45.0.{self._next_ue_ip_idx}"
+            self._next_ue_ip_idx += 1
+
+            self.sessions[pgw_s5c_teid] = {
+                "imsi": imsi,
+                "ebi": ebi,
+                "ue_ip": ue_ip,
+                "pgw_s5c_teid": pgw_s5c_teid,
+                "pgw_s5u_teid": pgw_s5u_teid,
+                "sgw_s5c_teid": sgw_s5c_teid,
+                "state": "ACTIVE",
+            }
+
+            b_ctx = make_bearer_context_ie(
+                make_ebi_ie(ebi)
+                + make_cause_ie(CAUSE_REQUEST_ACCEPTED)
+                + make_f_teid_ie(IFACE_S5_S8_PGW_GTP_U, pgw_s5u_teid, self.ip)
+            )
+            resp = build_gtpv2_msg(
+                msg_type=MSG_CREATE_SESSION_RESPONSE,
+                teid=sgw_s5c_teid,
+                seq=seq,
+                ies=[
+                    make_cause_ie(CAUSE_REQUEST_ACCEPTED),
+                    make_f_teid_ie(IFACE_S5_S8_PGW_GTP_C, pgw_s5c_teid, self.ip),
+                    make_paa_ie(ue_ip),
+                    b_ctx,
+                ],
+            )
+            self._emit_trace("CreateSessionResponse_S5", resp, addr)
+            if self._s5c_transport:
+                self._s5c_transport.sendto(resp, addr)
+            logger.info(f"PGW#{self.pgw_id}: Allocated IP {ue_ip} for IMSI={imsi}, S5-C TEID={pgw_s5c_teid}")
+            return resp
+
+        elif msg_type == MSG_DELETE_SESSION_REQUEST:
+            sess = self.sessions.pop(rx_teid, None)
+            sgw_teid = sess["sgw_s5c_teid"] if sess else 0
+            resp = build_gtpv2_msg(
+                msg_type=MSG_DELETE_SESSION_RESPONSE,
+                teid=sgw_teid,
+                seq=seq,
+                ies=[make_cause_ie(CAUSE_REQUEST_ACCEPTED)],
+            )
+            self._emit_trace("DeleteSessionResponse_S5", resp, addr)
+            if self._s5c_transport:
+                self._s5c_transport.sendto(resp, addr)
+            return resp
+
+        return None

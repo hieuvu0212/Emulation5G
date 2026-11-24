@@ -265,7 +265,7 @@ class HssNode:
                         "dst": f"hss{self.hss_id}",
                         "raw_hex": full_pkt.hex(),
                         "ts_sim_ms": ts,
-                        "name": "AIR",
+                        "name": "Update-Location-Request" if (len(full_pkt) >= 8 and int.from_bytes(full_pkt[5:8], "big") == CMD_UPDATE_LOCATION) else "AIR",
                     })
                     self.trace_callback({
                         "proto": "diameter",
@@ -273,7 +273,7 @@ class HssNode:
                         "dst": "mme",
                         "raw_hex": resp_bytes.hex(),
                         "ts_sim_ms": ts,
-                        "name": "AIA",
+                        "name": "Update-Location-Answer" if (len(full_pkt) >= 8 and int.from_bytes(full_pkt[5:8], "big") == CMD_UPDATE_LOCATION) else "AIA",
                     })
 
                 writer.write(resp_bytes)

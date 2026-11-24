@@ -409,7 +409,8 @@ class PcapNGWriter:
                 # Frame 2: Plaintext with comment 'plaintext'
                 try:
                     plain_bytes = unhexlify(plain_hex)
-                    pdu_plain = exported_pdu(proto, plain_bytes)
+                    plain_dissector = "nas-eps_plain" if proto == "nas-eps" else proto
+                    pdu_plain = exported_pdu(plain_dissector, plain_bytes)
                     self.write_pkt(
                         LINKTYPE_WIRESHARK_UPPER_PDU,
                         pdu_plain,

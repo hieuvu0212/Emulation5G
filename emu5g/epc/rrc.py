@@ -886,3 +886,327 @@ def build_rrc_connection_reconfiguration_dedicated_bearer(
         }
         msg.set_val(val)
         return msg.to_uper()
+
+
+
+def build_rrc_security_mode_command(
+    rrc_transaction_identifier: int = 0,
+    ciphering_alg: str = "eea2",
+    integrity_alg: str = "eia2",
+) -> bytes:
+    """Encode LTE RRC SecurityModeCommand on DL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "securityModeCommand",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "securityModeCommand-r8",
+                                {
+                                    "securityConfigSMC": {
+                                        "securityAlgorithmConfig": {
+                                            "cipheringAlgorithm": ciphering_alg,
+                                            "integrityProtAlgorithm": integrity_alg,
+                                        }
+                                    }
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_rrc_security_mode_complete(rrc_transaction_identifier: int = 0) -> bytes:
+    """Encode LTE RRC SecurityModeComplete on UL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "securityModeComplete",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": ("securityModeComplete-r8", {}),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_ue_capability_enquiry(rrc_transaction_identifier: int = 0) -> bytes:
+    """Encode LTE RRC UECapabilityEnquiry on DL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "ueCapabilityEnquiry",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "ueCapabilityEnquiry-r8",
+                                {"ue-CapabilityRequest": ["eutra"]},
+                            ),
+                        ),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_ue_capability_information(rrc_transaction_identifier: int = 0) -> bytes:
+    """Encode LTE RRC UECapabilityInformation on UL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        rohc_keys = list(R.PDCP_Parameters._cont["supportedROHC-Profiles"]._cont.keys())
+        cap_eutra = R.UE_EUTRA_Capability
+        cap_eutra.set_val({
+            "accessStratumRelease": "rel10",
+            "ue-Category": 4,
+            "pdcp-Parameters": {
+                "supportedROHC-Profiles": {k: False for k in rohc_keys},
+                "maxNumberROHC-ContextSessions": "cs4",
+            },
+            "phyLayerParameters": {
+                "ue-TxAntennaSelectionSupported": False,
+                "ue-SpecificRefSigsSupported": False,
+            },
+            "rf-Parameters": {
+                "supportedBandListEUTRA": [{"bandEUTRA": 3, "halfDuplex": False}],
+            },
+            "measParameters": {
+                "bandListEUTRA": [{"interFreqBandList": [{"interFreqNeedForGaps": False}]}],
+            },
+            "interRAT-Parameters": {},
+        })
+        cap_bytes = cap_eutra.to_uper()
+        msg = R.UL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "ueCapabilityInformation",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "ueCapabilityInformation-r8",
+                                {
+                                    "ue-CapabilityRAT-ContainerList": [
+                                        {"rat-Type": "eutra", "ueCapabilityRAT-Container": cap_bytes}
+                                    ]
+                                },
+                            ),
+                        ),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_rrc_connection_reconfiguration_attach(
+    rrc_transaction_identifier: int = 1,
+    drb_id: int = 1,
+    eps_bearer_id: int = 5,
+    nas_pdu: Optional[bytes] = None,
+) -> bytes:
+    """Encode LTE RRCConnectionReconfiguration establishing DRB1 and optionally carrying NAS Attach Accept."""
+    with _ASN1_LOCK:
+        r8_ies: Dict[str, Any] = {
+            "radioResourceConfigDedicated": {
+                "drb-ToAddModList": [
+                    {
+                        "eps-BearerIdentity": eps_bearer_id,
+                        "drb-Identity": drb_id,
+                        "pdcp-Config": {
+                            "discardTimer": "infinity",
+                            "rlc-AM": {"statusReportRequired": True},
+                            "headerCompression": ("notUsed", 0),
+                        },
+                        "rlc-Config": (
+                            "am",
+                            {
+                                "ul-AM-RLC": {
+                                    "t-PollRetransmit": "ms45",
+                                    "pollPDU": "p32",
+                                    "pollByte": "kB25",
+                                    "maxRetxThreshold": "t4",
+                                },
+                                "dl-AM-RLC": {
+                                    "t-Reordering": "ms35",
+                                    "t-StatusProhibit": "ms0",
+                                },
+                            },
+                        ),
+                        "logicalChannelIdentity": drb_id + 2,
+                        "logicalChannelConfig": {
+                            "ul-SpecificParameters": {
+                                "priority": 5,
+                                "prioritisedBitRate": "kBps8",
+                                "bucketSizeDuration": "ms100",
+                                "logicalChannelGroup": 1,
+                            }
+                        },
+                    }
+                ]
+            }
+        }
+        if nas_pdu:
+            r8_ies["dedicatedInfoNASList"] = [nas_pdu]
+
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionReconfiguration",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": ("c1", ("rrcConnectionReconfiguration-r8", r8_ies)),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier: int = 1) -> bytes:
+    """Encode LTE RRCConnectionReconfigurationComplete on UL-DCCH (TS 36.331 §6.2.2)."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "rrcConnectionReconfigurationComplete",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": ("rrcConnectionReconfigurationComplete-r8", {}),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_dl_information_transfer(nas_pdu: bytes, rrc_transaction_identifier: int = 0) -> bytes:
+    """Encode LTE DLInformationTransfer carrying dedicatedInfoNAS on DL-DCCH."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "dlInformationTransfer",
+                    {
+                        "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "dlInformationTransfer-r8",
+                                {"dedicatedInfoType": ("dedicatedInfoNAS", nas_pdu)},
+                            ),
+                        ),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def build_ul_information_transfer(nas_pdu: bytes) -> bytes:
+    """Encode LTE ULInformationTransfer carrying dedicatedInfoNAS on UL-DCCH."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.set_val({
+            "message": (
+                "c1",
+                (
+                    "ulInformationTransfer",
+                    {
+                        "criticalExtensions": (
+                            "c1",
+                            (
+                                "ulInformationTransfer-r8",
+                                {"dedicatedInfoType": ("dedicatedInfoNAS", nas_pdu)},
+                            ),
+                        ),
+                    },
+                ),
+            )
+        })
+        return msg.to_uper()
+
+
+def decode_rrc_dl_dcch(raw: bytes) -> Dict[str, Any]:
+    """Decode any LTE DL-DCCH-Message into message type and key fields."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        c1 = val.get("message", (None, (None, {})))[1]
+        mtype, body = c1[0], c1[1]
+        res: Dict[str, Any] = {
+            "msg_type": mtype,
+            "rrc_transaction_identifier": body.get("rrc-TransactionIdentifier", 0),
+        }
+        if mtype == "rrcConnectionReconfiguration":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            res["nas_pdu_list"] = list(r8.get("dedicatedInfoNASList", []))
+            rrc_ded = r8.get("radioResourceConfigDedicated", {})
+            drbs = rrc_ded.get("drb-ToAddModList", [])
+            res["drb_ids"] = [d.get("drb-Identity") for d in drbs]
+            res["eps_bearer_ids"] = [d.get("eps-BearerIdentity") for d in drbs]
+        elif mtype == "dlInformationTransfer":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            dit = r8.get("dedicatedInfoType")
+            if isinstance(dit, tuple) and dit[0] == "dedicatedInfoNAS":
+                res["nas_pdu"] = dit[1]
+        elif mtype == "rrcConnectionRelease":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            res["release_cause"] = r8.get("releaseCause", "other")
+        return res
+
+
+def decode_rrc_ul_dcch(raw: bytes) -> Dict[str, Any]:
+    """Decode any LTE UL-DCCH-Message into message type and key fields."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.from_uper(raw)
+        val = msg.get_val()
+        c1 = val.get("message", (None, (None, {})))[1]
+        mtype, body = c1[0], c1[1]
+        res: Dict[str, Any] = {
+            "msg_type": mtype,
+            "rrc_transaction_identifier": body.get("rrc-TransactionIdentifier", 0),
+        }
+        if mtype == "ulInformationTransfer":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            dit = r8.get("dedicatedInfoType")
+            if isinstance(dit, tuple) and dit[0] == "dedicatedInfoNAS":
+                res["nas_pdu"] = dit[1]
+        elif mtype == "rrcConnectionSetupComplete":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            res["nas_pdu"] = r8.get("dedicatedInfoNAS", b"")
+        return res

@@ -1,15 +1,16 @@
 """4G LTE eNodeB (eNB) Network Function Entity (TS 36.300 / TS 36.413 / TS 36.423 / TS 36.331).
 
-Task T7.1 & T7.2a:
+Task T7.1, T7.2a & T7.2b:
 - Binds to IP loopback 127.0.0.20.
 - Interfaces:
-  - S1-MME: TCP 36412 (S1AP towards MME)
+  - S1-MME: TCP 36412 (S1AP towards MME, length-prefixed framing)
   - S1-U: UDP 2152 (GTPv1-U towards SGW)
   - X2: TCP 36422 (X2AP towards peer eNB)
   - Uu: TCP 36401 (Uu radio link towards Air simulation)
 - Broadcasts MIB, SIB1..3, SIB6, SIB7.
 - Handles RRC Connection Request (Msg3) -> RRC Connection Setup (Msg4) -> RRC Connection Setup Complete (Msg5).
-- Encapsulates NAS Attach Request into S1AP InitialUEMessage (PPID 18) towards MME.
+- Handles LTE RRC AS SecurityModeCommand -> UECapabilityEnquiry -> RRCConnectionReconfiguration (DRB1 + NAS)
+  -> RRCConnectionReconfigurationComplete -> S1AP InitialContextSetupResponse.
 """
 
 from __future__ import annotations
@@ -19,16 +20,21 @@ import logging
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.epc.rrc import (
     build_mib,
+    build_rrc_connection_reconfiguration_attach,
     build_rrc_connection_release,
     build_rrc_connection_setup,
     build_rrc_paging,
+    build_rrc_security_mode_command,
     build_sib1,
     build_system_information,
+    build_ue_capability_enquiry,
     decode_rrc_connection_request,
     decode_rrc_connection_setup_complete,
     decode_rrc_paging,
+    decode_rrc_ul_dcch,
 )
 from emu5g.epc.s1ap import (
     PROC_INITIAL_CONTEXT_SETUP,
@@ -113,6 +119,20 @@ class EnbNode:
         self._ue_to_enb_id: Dict[str, int] = {}
         self._ue_to_mme_id: Dict[str, int] = {}
 
+    def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "lte-rrc",
+            "channel": channel,
+            "src": src,
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
+
     def get_mib(self, sfn: int = 16) -> bytes:
         """Generate broadcast MIB."""
         return build_mib(dl_bandwidth="n50", sfn=sfn)
@@ -193,21 +213,34 @@ class EnbNode:
             return
 
         loop = asyncio.get_running_loop()
+        self._loop = loop
 
         self._s1ap_server = await asyncio.start_server(
             self._handle_s1ap_conn, host=self.ip, port=self.s1ap_port
         )
+        if self.s1ap_port == 0 and self._s1ap_server.sockets:
+            self.s1ap_port = self._s1ap_server.sockets[0].getsockname()[1]
+
         self._x2ap_server = await asyncio.start_server(
             self._handle_x2ap_conn, host=self.ip, port=self.x2ap_port
         )
+        if self.x2ap_port == 0 and self._x2ap_server.sockets:
+            self.x2ap_port = self._x2ap_server.sockets[0].getsockname()[1]
+
         self._uu_server = await asyncio.start_server(
             self._handle_uu_conn, host=self.ip, port=self.uu_port
         )
+        if self.uu_port == 0 and self._uu_server.sockets:
+            self.uu_port = self._uu_server.sockets[0].getsockname()[1]
+
         t, _ = await loop.create_datagram_endpoint(
             lambda: _EnbUdpProtocol(self),
             local_addr=(self.ip, self.s1u_port),
         )
         self._s1u_transport = t
+        if self.s1u_port == 0:
+            self.s1u_port = t.get_extra_info("sockname")[1]
+
         self.is_running = True
         logger.info(f"eNB#{self.enb_id} started on {self.ip}")
 
@@ -299,13 +332,24 @@ class EnbNode:
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._do_write_mme, data)
         elif self._mme_writer:
-            self._mme_writer.write(data)
+            send_frame(self._mme_writer, data)
 
     def _do_write_mme(self, data: bytes) -> None:
-        if self._mme_writer:
-            self._mme_writer.write(data)
+        if self._mme_writer and not self._mme_writer.is_closing():
+            send_frame(self._mme_writer, data)
             if self._loop and self._loop.is_running():
                 self._loop.create_task(self._mme_writer.drain())
+
+    def _send_rrc_dl_dcch(self, ue_id: str, raw: bytes, name: str) -> None:
+        self._emit_rrc_trace("lte-rrc.dl.dcch", f"enb{self.enb_id}", ue_id, name, raw)
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "rrc_type": "LTE_RRC_DL_DCCH",
+                "ue_id": ue_id,
+                "pci": self.cell_id,
+                "sdu_hex": raw.hex(),
+            })
 
     def _handle_air_message(self, msg: Dict[str, Any]) -> None:
         msg_type = msg.get("msg_type")
@@ -332,6 +376,7 @@ class EnbNode:
             if ue_id:
                 self._enb_to_ue_id[enb_ue_id] = ue_id
                 self._ue_to_enb_id[ue_id] = enb_ue_id
+                self.ue_contexts[enb_ue_id]["ue_id"] = ue_id
 
             msg4 = {
                 "msg_type": "MSG4_RRC_SETUP",
@@ -349,9 +394,66 @@ class EnbNode:
                 return
             sdu_bytes = bytes.fromhex(sdu_hex)
             enb_ue_id = self._ue_to_enb_id.get(ue_id, 1)
+            ctx = self.ue_contexts.get(enb_ue_id, {})
+
+            # Check if this is an LTE RRC UL-DCCH PDU (SecurityModeComplete, UECapabilityInformation,
+            # RRCConnectionReconfigurationComplete, ULInformationTransfer)
+            if msg.get("rrc_type") == "LTE_RRC_UL_DCCH":
+                try:
+                    ul_info = decode_rrc_ul_dcch(sdu_bytes)
+                except Exception as e:
+                    logger.warning(f"eNB#{self.enb_id}: Failed to decode LTE RRC UL-DCCH: {e}")
+                    return
+
+                rrc_mtype = ul_info.get("msg_type")
+                if rrc_mtype == "securityModeComplete":
+                    ctx["as_security_active"] = True
+                    cap_enq = build_ue_capability_enquiry(rrc_transaction_identifier=0)
+                    if ue_id:
+                        self._send_rrc_dl_dcch(ue_id, cap_enq, "UECapabilityEnquiry")
+                    return
+
+                elif rrc_mtype == "ueCapabilityInformation":
+                    ctx["ue_capability_received"] = True
+                    recfg = build_rrc_connection_reconfiguration_attach(
+                        rrc_transaction_identifier=1,
+                        drb_id=1,
+                        eps_bearer_id=ctx.get("erab_id", 5),
+                        nas_pdu=ctx.get("pending_attach_accept_nas"),
+                    )
+                    if ue_id:
+                        self._send_rrc_dl_dcch(ue_id, recfg, "RRCConnectionReconfiguration")
+                    return
+
+                elif rrc_mtype == "rrcConnectionReconfigurationComplete":
+                    ctx["drb_active"] = True
+                    enb_teid = 2000 + enb_ue_id
+                    ctx["enb_s1u_teid"] = enb_teid
+                    mme_ue_id = ctx.get("mme_ue_s1ap_id") or self._ue_to_mme_id.get(ue_id, enb_ue_id)
+                    init_ctxt_resp = build_initial_context_setup_response(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=enb_ue_id,
+                        erab_id=ctx.get("erab_id", 5),
+                        enb_ip=self.ip,
+                        enb_teid=enb_teid,
+                    )
+                    self._send_to_mme(init_ctxt_resp)
+                    return
+
+                elif rrc_mtype == "ulInformationTransfer":
+                    inner_nas = ul_info.get("nas_pdu", b"")
+                    if inner_nas:
+                        mme_ue_id = self._ue_to_mme_id.get(ue_id, enb_ue_id)
+                        s1ap_pdu = self.forward_ul_nas(
+                            enb_ue_s1ap_id=enb_ue_id,
+                            mme_ue_s1ap_id=mme_ue_id,
+                            nas_pdu=inner_nas,
+                        )
+                        self._send_to_mme(s1ap_pdu)
+                    return
 
             # Check if this is Msg5 (RRCConnectionSetupComplete)
-            if self.ue_contexts.get(enb_ue_id, {}).get("state") == "RRC_SETUP_SENT":
+            if ctx.get("state") == "RRC_SETUP_SENT":
                 try:
                     _, s1ap_pdu = self.process_rrc_connection_setup_complete(sdu_bytes, enb_ue_s1ap_id=enb_ue_id)
                     self._send_to_mme(s1ap_pdu)
@@ -371,7 +473,7 @@ class EnbNode:
     async def _mme_recv_loop(self) -> None:
         try:
             while self.is_running and self._mme_reader:
-                data = await self._mme_reader.read(4096)
+                data = await async_read_frame(self._mme_reader)
                 if not data:
                     break
                 pdu_info = decode_s1ap_pdu(data)
@@ -385,22 +487,23 @@ class EnbNode:
                 proc_code = pdu_info.get("procedure_code")
 
                 if proc_code == PROC_INITIAL_CONTEXT_SETUP and mme_ue_id is not None:
-                    # Initial Context Setup Request: reply with InitialContextSetupResponse
-                    enb_teid = 2000 + enb_ue_id
-                    ctx = self.ue_contexts.get(enb_ue_id, {})
+                    ctx = self.ue_contexts.setdefault(enb_ue_id, {"enb_ue_s1ap_id": enb_ue_id})
+                    ctx["mme_ue_s1ap_id"] = mme_ue_id
                     ctx["sgw_ip"] = pdu_info.get("sgw_ip")
                     ctx["sgw_teid"] = pdu_info.get("sgw_teid")
                     ctx["k_enb"] = pdu_info.get("k_enb")
-                    ctx["enb_s1u_teid"] = enb_teid
+                    ctx["erab_id"] = pdu_info.get("erab_id", 5)
+                    ctx["pending_attach_accept_nas"] = nas_pdu
 
-                    init_ctxt_resp = build_initial_context_setup_response(
-                        mme_ue_s1ap_id=mme_ue_id,
-                        enb_ue_s1ap_id=enb_ue_id,
-                        erab_id=pdu_info.get("erab_id", 5),
-                        enb_ip=self.ip,
-                        enb_teid=enb_teid,
-                    )
-                    self._send_to_mme(init_ctxt_resp)
+                    if ue_id and self.air_client:
+                        # Start LTE RRC AS SecurityModeCommand -> UECapabilityEnquiry -> RRCConnectionReconfiguration
+                        rrc_smc = build_rrc_security_mode_command(
+                            rrc_transaction_identifier=0,
+                            ciphering_alg="eea2",
+                            integrity_alg="eia2",
+                        )
+                        self._send_rrc_dl_dcch(ue_id, rrc_smc, "SecurityModeCommand")
+                    continue
 
                 if nas_pdu and self.air_client and ue_id:
                     dl_dcch = {

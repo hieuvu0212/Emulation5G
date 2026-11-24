@@ -1,18 +1,19 @@
-"""4G LTE User Equipment (UE) entity for EPS-AKA authentication over AirProcess.
+"""4G LTE User Equipment (UE) entity for EPS-AKA authentication & full attach over AirProcess.
 
-Task T7.2a:
+Task T7.2a & T7.2b:
 - Standalone 4G UE entity communicating with eNB through AirProcess medium.
 - 4-step RACH: PRACH (Msg1) -> RAR (Msg2) -> RRCConnectionRequest (Msg3) -> RRCConnectionSetup (Msg4).
 - RRCConnectionSetupComplete (Msg5) carrying NAS Attach Request.
 - EMM Authentication: receives Auth Request (RAND/AUTN), validates AUTN via Milenage,
   derives K_ASME, K_NASenc, K_NASint, and replies Auth Response (RES).
-- EMM Security: verifies Security Mode Command MAC, sends Security Mode Complete,
-  and transitions to security_active=True.
+- EMM Security: verifies Security Mode Command MAC, sends Security Mode Complete.
+- Full Attach (T7.2b): ESM Information Response (APN), LTE RRC SecurityModeComplete,
+  UECapabilityInformation, RRCConnectionReconfigurationComplete (DRB1 + Attach Accept),
+  ULInformationTransfer carrying Attach Complete + Activate Default EPS Bearer Context Accept.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import Any, Callable, Dict, Optional
@@ -28,6 +29,7 @@ from emu5g.epc.nas import (
     MSG_AUTHENTICATION_REQUEST,
     MSG_ESM_INFORMATION_REQUEST,
     MSG_SECURITY_MODE_COMMAND,
+    PROT_DISC_ESM,
     SEC_HDR_INTEGRITY_CIPHERED,
     SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
     build_activate_default_eps_bearer_context_accept,
@@ -50,10 +52,15 @@ from emu5g.epc.nas import (
     wrap_nas_security,
 )
 from emu5g.epc.rrc import (
+    build_rrc_connection_reconfiguration_complete,
     build_rrc_connection_request,
     build_rrc_connection_setup_complete,
+    build_rrc_security_mode_complete,
+    build_ue_capability_information,
+    build_ul_information_transfer,
     decode_rrc_connection_release,
     decode_rrc_connection_setup,
+    decode_rrc_dl_dcch,
     decode_rrc_paging,
 )
 from emu5g.epc.s1ap import plmn_to_bytes
@@ -89,7 +96,17 @@ class Ue4gNode:
         self.ue_id = f"ue4g_{self.imsi}"
         self.air_client: Optional[Any] = None
         self.state: str = "IDLE"
+        self.rrc_state: str = "RRC_IDLE"
+        self.ecm_state: str = "ECM-IDLE"
         self.security_active: bool = False
+        self.as_security_active: bool = False
+        self.drb_active: bool = False
+        self.bearer_active: bool = False
+        self.allocated_ip: Optional[str] = None
+        self.default_bearer_id: Optional[int] = None
+        self.ebi: Optional[int] = None
+        self.ksi: int = 1
+        self.m_tmsi: Optional[int] = None
         self.k_nas_enc: Optional[bytes] = None
         self.k_nas_int: Optional[bytes] = None
         self.ul_nas_count: int = 0
@@ -98,6 +115,31 @@ class Ue4gNode:
         self.selected_integ_alg: int = 2
         self.tc_rnti: Optional[int] = None
         self.last_error: Optional[str] = None
+
+    def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "lte-rrc",
+            "channel": channel,
+            "src": src,
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
+
+    def _send_rrc_ul_dcch(self, raw: bytes, name: str) -> None:
+        self._emit_rrc_trace("lte-rrc.ul.dcch", self.ue_id, f"enb{self.pci}", name, raw)
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "rrc_type": "LTE_RRC_UL_DCCH",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "sdu_hex": raw.hex(),
+            })
 
     def connect_air(self) -> None:
         """Connect to AirProcess medium."""
@@ -126,6 +168,154 @@ class Ue4gNode:
         }
         self.air_client.send(prach)
 
+    def _handle_dl_nas(self, nas_pdu: bytes, via_ul_info_transfer: bool = False) -> None:
+        """Unwrap security (if needed) and handle downlink EPS NAS PDU."""
+        sec_hdr = (nas_pdu[0] >> 4) & 0x0F
+        plain_nas = nas_pdu
+        if sec_hdr != 0 and self.k_nas_int:
+            is_valid, plain_nas, _ = unwrap_nas_security(
+                protected_nas=nas_pdu,
+                k_nas_int=self.k_nas_int,
+                k_nas_enc=self.k_nas_enc,
+                count=self.dl_nas_count,
+                bearer=0,
+                direction=1,
+                cipher_alg=self.selected_cipher_alg if self.security_active else 0,
+            )
+            if not is_valid:
+                logger.error(f"{self.ue_id}: Security verification failed")
+                self.last_error = "MAC_VERIFICATION_FAILED"
+                return
+            self.dl_nas_count += 1
+
+        pd = plain_nas[0] & 0x0F
+        if pd == PROT_DISC_ESM and len(plain_nas) >= 3:
+            msg_type_id = plain_nas[2]
+        elif len(plain_nas) > 1:
+            msg_type_id = plain_nas[1]
+        else:
+            msg_type_id = plain_nas[0]
+
+        if msg_type_id == MSG_AUTHENTICATION_REQUEST:
+            auth_req_info = decode_auth_request(plain_nas)
+            rand = auth_req_info["rand"]
+            autn = auth_req_info["autn"]
+
+            sqn_bytes = self.sqn.to_bytes(6, "big") if isinstance(self.sqn, int) else self.sqn
+            vec = milenage_generate_vector(
+                k=self.k,
+                opc=self.opc,
+                rand=rand,
+                sqn=sqn_bytes,
+                amf=b"\x80\x00",
+            )
+            if autn != vec["autn"]:
+                logger.error(f"{self.ue_id}: AUTN mismatch in EPS-AKA")
+                self.last_error = "AUTN_MISMATCH"
+                return
+
+            ue_res = vec["f2"]
+            ck = vec["f3"]
+            ik = vec["f4"]
+
+            sqn_xor_ak = autn[:6]
+            plmn = plmn_to_bytes("001", "01")
+            kasme = derive_k_asme(ck, ik, plmn, sqn_xor_ak)
+            self.k_nas_enc = derive_k_nas_enc_eps(kasme, algorithm_id=self.selected_cipher_alg)
+            self.k_nas_int = derive_k_nas_int_eps(kasme, algorithm_id=self.selected_integ_alg)
+
+            auth_resp = build_auth_response(res=ue_res)
+            self.state = "WAIT_SMC"
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "sdu_hex": auth_resp.hex(),
+            })
+
+        elif msg_type_id == MSG_SECURITY_MODE_COMMAND:
+            smc_cmp = build_security_mode_complete()
+            smc_wire = wrap_nas_security(
+                plain_nas=smc_cmp,
+                k_nas_int=self.k_nas_int,
+                count=self.ul_nas_count,
+                bearer=0,
+                direction=0,
+                sec_hdr_type=SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
+            )
+            self.ul_nas_count += 1
+            self.security_active = True
+            self.state = "ATTACHED" if not self.enable_full_attach else "SECURITY_ACTIVE"
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "sdu_hex": smc_wire.hex(),
+            })
+
+        elif msg_type_id == MSG_ESM_INFORMATION_REQUEST:
+            esm_resp = build_esm_information_response(ebi=0, pti=1, apn="internet")
+            esm_wire = wrap_nas_security(
+                plain_nas=esm_resp,
+                k_nas_int=self.k_nas_int,
+                k_nas_enc=self.k_nas_enc,
+                count=self.ul_nas_count,
+                bearer=0,
+                direction=0,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=self.selected_cipher_alg,
+                integ_alg=self.selected_integ_alg,
+            )
+            self.ul_nas_count += 1
+            self.state = "WAIT_ATTACH_ACCEPT"
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "sdu_hex": esm_wire.hex(),
+            })
+
+        elif msg_type_id == MSG_ATTACH_ACCEPT:
+            acc_info = decode_attach_accept(plain_nas)
+            esm_pdu = acc_info.get("esm_pdu")
+            ebi = 5
+            if esm_pdu:
+                esm_req_info = decode_activate_default_eps_bearer_context_request(esm_pdu)
+                self.allocated_ip = esm_req_info.get("ip_addr")
+                ebi = esm_req_info.get("ebi", 5)
+            self.ebi = ebi
+            self.default_bearer_id = ebi
+
+            esm_acc = build_activate_default_eps_bearer_context_accept(ebi=ebi, pti=1)
+            cmp_msg = build_attach_complete(esm_pdu=esm_acc)
+            cmp_wire = wrap_nas_security(
+                plain_nas=cmp_msg,
+                k_nas_int=self.k_nas_int,
+                k_nas_enc=self.k_nas_enc,
+                count=self.ul_nas_count,
+                bearer=0,
+                direction=0,
+                sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
+                cipher_alg=self.selected_cipher_alg,
+                integ_alg=self.selected_integ_alg,
+            )
+            self.ul_nas_count += 1
+            self.state = "ATTACHED"
+            self.rrc_state = "RRC_CONNECTED"
+            self.ecm_state = "ECM-CONNECTED"
+            self.bearer_active = True
+
+            if via_ul_info_transfer:
+                ul_info_rrc = build_ul_information_transfer(cmp_wire)
+                self._send_rrc_ul_dcch(ul_info_rrc, "ULInformationTransfer")
+            else:
+                self.air_client.send({
+                    "msg_type": "UL_DCCH_MESSAGE",
+                    "ue_id": self.ue_id,
+                    "pci": self.pci,
+                    "sdu_hex": cmp_wire.hex(),
+                })
+
     def _handle_air_message(self, msg: Dict[str, Any]) -> None:
         msg_type = msg.get("msg_type")
 
@@ -150,17 +340,7 @@ class Ue4gNode:
 
             # Msg3: RRCConnectionRequest
             msg3_raw = build_rrc_connection_request(ue_identity=0x1122334455)
-            if self.trace_callback:
-                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                self.trace_callback({
-                    "proto": "lte-rrc",
-                    "channel": "lte-rrc.ul.ccch",
-                    "src": self.ue_id,
-                    "dst": f"enb{self.pci}",
-                    "raw_hex": msg3_raw.hex(),
-                    "ts_sim_ms": ts,
-                    "name": "RRCConnectionRequest",
-                })
+            self._emit_rrc_trace("lte-rrc.ul.ccch", self.ue_id, f"enb{self.pci}", "RRCConnectionRequest", msg3_raw)
             self.air_client.send({
                 "msg_type": "MSG3_RRC_SETUP_REQ",
                 "ue_id": self.ue_id,
@@ -172,36 +352,20 @@ class Ue4gNode:
         elif msg_type == "MSG4_RRC_SETUP" and self.state == "WAIT_MSG4":
             sdu_hex = msg.get("sdu_hex", "")
             msg4_raw = bytes.fromhex(sdu_hex) if sdu_hex else b""
-            if self.trace_callback and msg4_raw:
-                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                self.trace_callback({
-                    "proto": "lte-rrc",
-                    "channel": "lte-rrc.dl.ccch",
-                    "src": f"enb{self.pci}",
-                    "dst": self.ue_id,
-                    "raw_hex": msg4_raw.hex(),
-                    "ts_sim_ms": ts,
-                    "name": "RRCConnectionSetup",
-                })
+            if msg4_raw:
+                self._emit_rrc_trace("lte-rrc.dl.ccch", f"enb{self.pci}", self.ue_id, "RRCConnectionSetup", msg4_raw)
 
-            # Msg5: RRCConnectionSetupComplete carrying Attach Request
+            self.rrc_state = "RRC_CONNECTED"
+            self.ecm_state = "ECM-CONNECTED"
+
+            # Msg5: RRCConnectionSetupComplete carrying Attach Request (with EIT=1)
             attach_nas = build_attach_request(imsi=self.imsi, eksi=7)
             msg5_raw = build_rrc_connection_setup_complete(
                 rrc_transaction_identifier=1,
                 nas_pdu=attach_nas,
                 selected_plmn_identity=1,
             )
-            if self.trace_callback:
-                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                self.trace_callback({
-                    "proto": "lte-rrc",
-                    "channel": "lte-rrc.ul.dcch",
-                    "src": self.ue_id,
-                    "dst": f"enb{self.pci}",
-                    "raw_hex": msg5_raw.hex(),
-                    "ts_sim_ms": ts,
-                    "name": "RRCConnectionSetupComplete",
-                })
+            self._emit_rrc_trace("lte-rrc.ul.dcch", self.ue_id, f"enb{self.pci}", "RRCConnectionSetupComplete", msg5_raw)
             self.state = "WAIT_AUTH_REQ"
             self.air_client.send({
                 "msg_type": "UL_DCCH_MESSAGE",
@@ -214,140 +378,48 @@ class Ue4gNode:
             sdu_hex = msg.get("sdu_hex", "")
             if not sdu_hex:
                 return
-            nas_pdu = bytes.fromhex(sdu_hex)
+            sdu_bytes = bytes.fromhex(sdu_hex)
 
-            sec_hdr = (nas_pdu[0] >> 4) & 0x0F
-            plain_nas = nas_pdu
-            if sec_hdr != 0 and self.k_nas_int:
-                is_valid, plain_nas, _ = unwrap_nas_security(
-                    protected_nas=nas_pdu,
-                    k_nas_int=self.k_nas_int,
-                    k_nas_enc=self.k_nas_enc,
-                    count=self.dl_nas_count,
-                    bearer=0,
-                    direction=1,
-                    cipher_alg=self.selected_cipher_alg if self.security_active else 0,
-                )
-                if not is_valid:
-                    logger.error(f"{self.ue_id}: Security verification failed")
-                    self.last_error = "MAC_VERIFICATION_FAILED"
-                    return
-                self.dl_nas_count += 1
-
-            msg_type_id = plain_nas[1] if len(plain_nas) > 1 else plain_nas[0]
-
-            if msg_type_id == MSG_AUTHENTICATION_REQUEST:
-                auth_req_info = decode_auth_request(plain_nas)
-                rand = auth_req_info["rand"]
-                autn = auth_req_info["autn"]
-                eksi = auth_req_info["eksi"]
-
-                # Run Milenage
-                sqn_bytes = self.sqn.to_bytes(6, "big") if isinstance(self.sqn, int) else self.sqn
-                vec = milenage_generate_vector(
-                    k=self.k,
-                    opc=self.opc,
-                    rand=rand,
-                    sqn=sqn_bytes,
-                    amf=b"\x80\x00",
-                )
-                if autn != vec["autn"]:
-                    logger.error(f"{self.ue_id}: AUTN mismatch in EPS-AKA")
-                    self.last_error = "AUTN_MISMATCH"
+            if msg.get("rrc_type") == "LTE_RRC_DL_DCCH":
+                try:
+                    dl_info = decode_rrc_dl_dcch(sdu_bytes)
+                except Exception as e:
+                    logger.warning(f"{self.ue_id}: Failed to decode LTE RRC DL-DCCH: {e}")
                     return
 
-                ue_res = vec["f2"]
-                ck = vec["f3"]
-                ik = vec["f4"]
+                rrc_mtype = dl_info.get("msg_type")
+                tx_id = dl_info.get("rrc_transaction_identifier", 0)
+                if rrc_mtype == "securityModeCommand":
+                    self.as_security_active = True
+                    smc_cmp = build_rrc_security_mode_complete(rrc_transaction_identifier=tx_id)
+                    self._send_rrc_ul_dcch(smc_cmp, "SecurityModeComplete")
+                    return
 
-                sqn_xor_ak = autn[:6]
-                plmn = plmn_to_bytes("001", "01")
-                kasme = derive_k_asme(ck, ik, plmn, sqn_xor_ak)
-                self.k_nas_enc = derive_k_nas_enc_eps(kasme, algorithm_id=self.selected_cipher_alg)
-                self.k_nas_int = derive_k_nas_int_eps(kasme, algorithm_id=self.selected_integ_alg)
+                elif rrc_mtype == "ueCapabilityEnquiry":
+                    cap_info = build_ue_capability_information(rrc_transaction_identifier=tx_id)
+                    self._send_rrc_ul_dcch(cap_info, "UECapabilityInformation")
+                    return
 
-                # Send Authentication Response
-                auth_resp = build_auth_response(res=ue_res)
-                self.state = "WAIT_SMC"
-                self.air_client.send({
-                    "msg_type": "UL_DCCH_MESSAGE",
-                    "ue_id": self.ue_id,
-                    "pci": self.pci,
-                    "sdu_hex": auth_resp.hex(),
-                })
+                elif rrc_mtype == "rrcConnectionReconfiguration":
+                    if dl_info.get("drb_ids"):
+                        self.drb_active = True
+                    recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
+                    self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
+                    for inner_nas in dl_info.get("nas_pdu_list", []):
+                        self._handle_dl_nas(inner_nas, via_ul_info_transfer=True)
+                    return
 
-            elif msg_type_id == MSG_SECURITY_MODE_COMMAND:
-                smc_cmp = build_security_mode_complete()
-                smc_wire = wrap_nas_security(
-                    plain_nas=smc_cmp,
-                    k_nas_int=self.k_nas_int,
-                    count=self.ul_nas_count,
-                    bearer=0,
-                    direction=0,
-                    sec_hdr_type=SEC_HDR_INTEGRITY_NEW_SECURITY_CONTEXT,
-                )
-                self.ul_nas_count += 1
-                self.security_active = True
-                self.state = "ATTACHED" if not self.enable_full_attach else "SECURITY_ACTIVE"
-                self.air_client.send({
-                    "msg_type": "UL_DCCH_MESSAGE",
-                    "ue_id": self.ue_id,
-                    "pci": self.pci,
-                    "sdu_hex": smc_wire.hex(),
-                })
+                elif rrc_mtype == "dlInformationTransfer":
+                    inner_nas = dl_info.get("nas_pdu")
+                    if inner_nas:
+                        self._handle_dl_nas(inner_nas, via_ul_info_transfer=True)
+                    return
 
-            elif msg_type_id == MSG_ESM_INFORMATION_REQUEST:
-                esm_resp = build_esm_information_response(ebi=5, pti=1, apn="internet")
-                esm_wire = wrap_nas_security(
-                    plain_nas=esm_resp,
-                    k_nas_int=self.k_nas_int,
-                    k_nas_enc=self.k_nas_enc,
-                    count=self.ul_nas_count,
-                    bearer=0,
-                    direction=0,
-                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
-                    cipher_alg=self.selected_cipher_alg,
-                    integ_alg=self.selected_integ_alg,
-                )
-                self.ul_nas_count += 1
-                self.state = "WAIT_ATTACH_ACCEPT"
-                self.air_client.send({
-                    "msg_type": "UL_DCCH_MESSAGE",
-                    "ue_id": self.ue_id,
-                    "pci": self.pci,
-                    "sdu_hex": esm_wire.hex(),
-                })
+                elif rrc_mtype == "rrcConnectionRelease":
+                    self.handle_rrc_connection_release(sdu_bytes)
+                    return
 
-            elif msg_type_id == MSG_ATTACH_ACCEPT:
-                acc_info = decode_attach_accept(plain_nas)
-                esm_pdu = acc_info.get("esm_pdu")
-                if esm_pdu:
-                    esm_req_info = decode_activate_default_eps_bearer_context_request(esm_pdu)
-                    self.allocated_ip = esm_req_info.get("ip_addr")
-                    self.ebi = esm_req_info.get("ebi", 5)
-
-                esm_acc = build_activate_default_eps_bearer_context_accept(ebi=5, pti=1)
-                cmp_msg = build_attach_complete(esm_pdu=esm_acc)
-                cmp_wire = wrap_nas_security(
-                    plain_nas=cmp_msg,
-                    k_nas_int=self.k_nas_int,
-                    k_nas_enc=self.k_nas_enc,
-                    count=self.ul_nas_count,
-                    bearer=0,
-                    direction=0,
-                    sec_hdr_type=SEC_HDR_INTEGRITY_CIPHERED,
-                    cipher_alg=self.selected_cipher_alg,
-                    integ_alg=self.selected_integ_alg,
-                )
-                self.ul_nas_count += 1
-                self.state = "ATTACHED"
-                self.bearer_active = True
-                self.air_client.send({
-                    "msg_type": "UL_DCCH_MESSAGE",
-                    "ue_id": self.ue_id,
-                    "pci": self.pci,
-                    "sdu_hex": cmp_wire.hex(),
-                })
+            self._handle_dl_nas(sdu_bytes, via_ul_info_transfer=False)
 
     def handle_rrc_connection_release(self, raw: bytes) -> None:
         """Handle RRCConnectionRelease and transition to ECM-IDLE."""
