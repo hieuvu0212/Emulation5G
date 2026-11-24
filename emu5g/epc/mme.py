@@ -4276,7 +4276,7 @@ class MmeNode:
                     send_frame(target_writer, h_req)
                     await target_writer.drain()
 
-                ho_res = await asyncio.wait_for(fut, timeout=3.0)
+                ho_res = await asyncio.wait_for(fut, timeout=10.0)
                 resp_line = json.dumps({"msg_type": "ForwardRelocationResponse", **ho_res}).encode("utf-8") + b"\n"
                 writer.write(resp_line)
                 await writer.drain()
