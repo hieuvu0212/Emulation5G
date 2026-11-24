@@ -621,13 +621,13 @@ class Ue4gNode:
                         self.drb_active = True
                         if 2 in drb_ids:
                             self.drb2_active = True
-                            if dl_info.get("eps_bearer_id") == 6:
+                            if dl_info.get("eps_bearer_id") == 6 or 6 in dl_info.get("eps_bearer_ids", []):
                                 self.dedicated_bearer_active = True
                             else:
                                 self.endc_active = True
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
-                    if 2 in drb_ids and dl_info.get("eps_bearer_id") == 6:
+                    if 2 in drb_ids and (dl_info.get("eps_bearer_id") == 6 or 6 in dl_info.get("eps_bearer_ids", [])):
                         acc = build_activate_dedicated_eps_bearer_context_accept(ebi=6)
                         sec_acc = wrap_nas_security(
                             plain_nas=acc,

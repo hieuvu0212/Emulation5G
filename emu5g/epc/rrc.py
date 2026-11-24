@@ -1174,6 +1174,7 @@ def decode_rrc_dl_dcch(raw: bytes) -> Dict[str, Any]:
             drbs = rrc_ded.get("drb-ToAddModList", [])
             res["drb_ids"] = [d.get("drb-Identity") for d in drbs]
             res["eps_bearer_ids"] = [d.get("eps-BearerIdentity") for d in drbs]
+            res["eps_bearer_id"] = res["eps_bearer_ids"][0] if res["eps_bearer_ids"] else None
             if "mobilityControlInfo" in r8:
                 mob = r8["mobilityControlInfo"]
                 res["mobility_control_info"] = {
