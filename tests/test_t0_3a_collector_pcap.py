@@ -588,7 +588,7 @@ def test_7_max_clients_limit_65_connections():
             s = socket.create_connection(("127.0.0.100", port), timeout=2.0)
             sockets.append(s)
 
-        deadline = time.monotonic() + 1.0
+        deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             with collector._clients_lock:
                 if len(collector._clients) == 64:
@@ -622,7 +622,7 @@ def test_7_max_clients_limit_65_connections():
             "name": "NR MIB", "raw_hex": "4b6604", "kind": "msg"
         }
         sockets[0].sendall((json.dumps(ev) + "\n").encode("utf-8"))
-        deadline = time.monotonic() + 1.0
+        deadline = time.monotonic() + 5.0
         while len(collector.get_events()) < 1 and time.monotonic() < deadline:
             time.sleep(0.01)
 

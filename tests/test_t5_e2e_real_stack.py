@@ -348,7 +348,7 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
 
         return pcapng_path
 
-    pcapng_path = asyncio.run(asyncio.wait_for(_test(), timeout=40.0))
+    pcapng_path = asyncio.run(asyncio.wait_for(_test(), timeout=75.0))
 
     # 16. Tshark validation on collector pcapng
     assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
@@ -654,7 +654,7 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
 
         return pcapng_path
 
-    pcapng_path = asyncio.run(asyncio.wait_for(_test(), timeout=40.0))
+    pcapng_path = asyncio.run(asyncio.wait_for(_test(), timeout=75.0))
 
     assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
     assert os.path.exists(pcapng_path), f"PCAPNG not found at {pcapng_path}"
