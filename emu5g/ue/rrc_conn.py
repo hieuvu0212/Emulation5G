@@ -67,6 +67,9 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_rrc_setup_complete,
     encode_rrc_ue_capability_information,
     encode_ul_information_transfer,
+    decode_logged_measurement_configuration,
+    decode_ue_information_request,
+    encode_ue_information_response,
 )
 from emu5g.ue.capability import build_ue_capability_containers
 
@@ -244,6 +247,9 @@ class UeRrcConnController:
             self.nas.send_ul_nas = self.send_ul_information_transfer
             self.nas.on_registered_callback = self._on_registered
             self.nas.on_deregistered_callback = self._on_deregistered
+        self.logged_meas_config: Optional[Dict[str, Any]] = None
+        self.logged_measurements: List[Dict[str, Any]] = []
+        self.pos: Tuple[float, float] = (100.0, 200.0)
 
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
@@ -549,6 +555,27 @@ class UeRrcConnController:
                     return
 
                 try:
+                    decoded_log_cfg = decode_logged_measurement_configuration(rrc_bytes)
+                except Exception:
+                    decoded_log_cfg = None
+
+                if decoded_log_cfg is not None:
+                    self.logged_meas_config = decoded_log_cfg
+                    logger.info(f"UE {self.ue_id}: Received LoggedMeasurementConfiguration: {decoded_log_cfg}")
+                    return
+
+                try:
+                    decoded_info_req = decode_ue_information_request(rrc_bytes)
+                except Exception:
+                    decoded_info_req = None
+
+                if decoded_info_req is not None:
+                    logger.info(f"UE {self.ue_id}: Received UEInformationRequest: {decoded_info_req}")
+                    if decoded_info_req.get("log_meas_report_req"):
+                        self.send_ue_information_response(tx_id=decoded_info_req.get("tx_id", 1))
+                    return
+
+                try:
                     decoded = decode_dl_information_transfer(rrc_bytes)
                     nas_bytes = decoded.get("dedicated_nas_bytes", b"")
                     if self.nas and nas_bytes:
@@ -594,6 +621,17 @@ class UeRrcConnController:
                     logger.warning(
                         f"UE {self.ue_id}: Received UECapabilityEnquiry before AS security active; discarding"
                     )
+                    return
+
+                try:
+                    decoded_info_req = decode_ue_information_request(rrc_bytes)
+                except Exception:
+                    decoded_info_req = None
+
+                if decoded_info_req is not None:
+                    logger.info(f"UE {self.ue_id}: Received UEInformationRequest (pre-security): {decoded_info_req}")
+                    if decoded_info_req.get("log_meas_report_req"):
+                        self.send_ue_information_response(tx_id=decoded_info_req.get("tx_id", 1))
                     return
 
                 try:
@@ -908,12 +946,14 @@ class UeRrcConnController:
             registered_amf = self.fiveg_guti.get("guami")
             s_tmsi = self.fiveg_guti.get("5g_s_tmsi")
 
+        has_log_meas = bool(len(self.logged_measurements) > 0)
         rrc_pdu = encode_rrc_setup_complete(
             tx_id=tx_id,
             selected_plmn_id=1,
             dedicated_nas_bytes=nas_pdu,
             registered_amf=registered_amf,
             s_tmsi=s_tmsi,
+            log_meas_available=has_log_meas,
         )
 
         # 5. Send via PDCP SRB1
@@ -1846,6 +1886,7 @@ class UeRrcConnController:
         triggering_eutra_neighbors: Optional[List[Dict[str, Any]]] = None,
     ) -> bytes:
         """Encode and transmit MeasurementReport over SRB1/SRB2 with PDCP security (TS 38.331 §5.5.5)."""
+        loc_coords = getattr(self, "pos", (100.0, 200.0))
         rrc_pdu = encode_measurement_report(
             meas_id=meas_id,
             serv_pci=serv_pci,
@@ -1854,6 +1895,7 @@ class UeRrcConnController:
             serv_sinr_db=serv_sinr_db,
             neigh_meas_list=triggering_neighbors,
             eutra_neigh_meas_list=triggering_eutra_neighbors,
+            location_coords=loc_coords,
         )
 
         target_pdcp = self.srb1_pdcp
@@ -2143,3 +2185,56 @@ class UeRrcConnController:
                 name="T3517 expired",
                 kind="timer",
             ))
+
+
+    def record_logged_measurement(
+        self,
+        x: float,
+        y: float,
+        rsrp: float = -85.0,
+        rsrq: float = -10.0,
+        rel_ts: int = 1000,
+    ) -> None:
+        """Record a Logged MDT measurement point in RRC_IDLE (TS 37.320 / TS 38.331)."""
+        self.pos = (float(x), float(y))
+        entry = {
+            "relative_timestamp_ms": rel_ts,
+            "x": float(x),
+            "y": float(y),
+            "rsrp_dbm": float(rsrp),
+            "rsrq_db": float(rsrq),
+        }
+        self.logged_measurements.append(entry)
+        logger.info(f"UE {self.ue_id}: Logged MDT point recorded: {entry}")
+
+    def send_ue_information_response(self, tx_id: int = 1) -> bytes:
+        """Transmit UEInformationResponse carrying logged MDT reports over SRB1 (TS 38.331 5.3.10.3)."""
+        now_ms = self.clock.now_ms() if self.clock else 0
+        rrc_pdu = encode_ue_information_response(
+            tx_id=tx_id,
+            log_meas_list=self.logged_measurements,
+        )
+        target_pdcp = self.srb1_pdcp
+        pdcp_pdu = target_pdcp.send(rrc_pdu) if target_pdcp else rrc_pdu
+        if self.trace_callback:
+            self.trace_callback({
+                "proto": "nr-rrc",
+                "channel": "nr-rrc.ul.dcch",
+                "src": f"ue{self.ue_id}",
+                "dst": f"gnb{self.pci}",
+                "raw_hex": rrc_pdu.hex(),
+                "ts_sim_ms": now_ms,
+                "name": "UEInformationResponse",
+                "rrc_type": "ul-dcch",
+            })
+        if self.air_client:
+            self.air_client.send({
+                "msg_type": "UL_DCCH_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "c_rnti": self.c_rnti,
+                "srb_id": 1,
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        self.logged_measurements.clear()
+        return rrc_pdu

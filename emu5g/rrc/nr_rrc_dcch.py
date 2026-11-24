@@ -21,12 +21,42 @@ NR = RRCNR.NR_RRC_Definitions
 from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK as _ASN1_LOCK
 
 
+def coords_to_ellipsoid_point(x: float, y: float) -> bytes:
+    """Convert Cartesian coordinates (x, y) in meters to 7-byte LPP Ellipsoid-Point (TS 37.355)."""
+    lat = 21.0 + y * 0.0001
+    lon = 105.8 + x * 0.0001
+    lat_sign = 0 if lat >= 0 else 1
+    lat_deg = int(abs(lat) / 90.0 * (1 << 23)) & 0x7FFFFF
+    lon_deg = int(lon / 360.0 * (1 << 24)) & 0xFFFFFF
+    return ((lat_sign << 47) | (lat_deg << 24) | lon_deg).to_bytes(7, "big")
+
+
+def ellipsoid_point_to_coords(b: bytes) -> Tuple[float, float]:
+    """Convert 7-byte LPP Ellipsoid-Point bytes back to (x, y) coordinates."""
+    if len(b) < 7:
+        return 0.0, 0.0
+    val = int.from_bytes(b[:7], "big")
+    lat_sign = (val >> 47) & 1
+    lat_deg = (val >> 24) & 0x7FFFFF
+    lon_deg = val & 0xFFFFFF
+    if lon_deg >= (1 << 23):
+        lon_deg -= (1 << 24)
+    lat = lat_deg * 90.0 / (1 << 23)
+    if lat_sign:
+        lat = -lat
+    lon = lon_deg * 360.0 / (1 << 24)
+    x = (lon - 105.8) / 0.0001
+    y = (lat - 21.0) / 0.0001
+    return round(x, 1), round(y, 1)
+
+
 def encode_rrc_setup_complete(
     tx_id: int = 1,
     selected_plmn_id: int = 1,
     dedicated_nas_bytes: bytes = b"",
     registered_amf: Optional[Dict[str, Any]] = None,
     s_tmsi: Optional[int] = None,
+    log_meas_available: bool = False,
 ) -> bytes:
     """Encode RRCSetupComplete into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2).
     
@@ -46,6 +76,13 @@ def encode_rrc_setup_complete(
         "selectedPLMN-Identity": selected_plmn_id,
         "dedicatedNAS-Message": dedicated_nas_bytes,
     }
+
+    if log_meas_available:
+        ies["nonCriticalExtension"] = {
+            "ue-MeasurementsAvailable-r16": {
+                "logMeasAvailable-r16": "true",
+            }
+        }
 
     if registered_amf is not None:
         # GUAMI: plmn-Identity, amf-RegionId (BIT STRING 8), amf-SetId (BIT STRING 10), amf-Pointer (BIT STRING 6)
@@ -125,12 +162,16 @@ def decode_rrc_setup_complete(raw_bytes: bytes) -> Dict[str, Any]:
     reg_amf = None
     s_tmsi = None
 
+    log_meas_avail = False
     if crit and crit[0] == "rrcSetupComplete":
         ies = crit[1]
         selected_plmn = ies.get("selectedPLMN-Identity", 1)
         nas_bytes = bytes(ies.get("dedicatedNAS-Message", b""))
         reg_amf = ies.get("registeredAMF")
         s_tmsi = ies.get("ng-5G-S-TMSI-Value")
+        non_crit = ies.get("nonCriticalExtension", {})
+        ue_meas = non_crit.get("ue-MeasurementsAvailable-r16", {})
+        log_meas_avail = bool(ue_meas.get("logMeasAvailable-r16") is not None)
 
     return {
         "message_type": "rrcSetupComplete",
@@ -139,6 +180,7 @@ def decode_rrc_setup_complete(raw_bytes: bytes) -> Dict[str, Any]:
         "dedicated_nas_bytes": nas_bytes,
         "registered_amf": reg_amf,
         "s_tmsi": s_tmsi,
+        "log_meas_available": log_meas_avail,
     }
 
 
@@ -1466,6 +1508,7 @@ def encode_measurement_report(
     serv_sinr_db: Optional[float] = None,
     neigh_meas_list: Optional[List[Dict[str, Any]]] = None,
     eutra_neigh_meas_list: Optional[List[Dict[str, Any]]] = None,
+    location_coords: Optional[Tuple[float, float]] = None,
 ) -> bytes:
     """Encode MeasurementReport into UL-DCCH-Message UPER bytes (TS 38.331 §5.5.5, §6.2.2)."""
     def _rsrp_range(v: float) -> int:
@@ -1550,6 +1593,13 @@ def encode_measurement_report(
                 },
             })
         meas_results["measResultNeighCells"] = ("measResultListNR", nr_neighs)
+
+    if location_coords is not None:
+        meas_results["locationInfo-r16"] = {
+            "commonLocationInfo-r16": {
+                "locationCoordinate-r16": coords_to_ellipsoid_point(location_coords[0], location_coords[1]),
+            }
+        }
 
     val = {
         "message": (
@@ -1638,12 +1688,20 @@ def decode_measurement_report(raw_bytes: bytes) -> Dict[str, Any]:
                     "sinr_db": ((mr.get("sinr", 0) / 2.0) - 23.0) if "sinr" in mr else None,
                 })
 
+    loc_info = meas_results.get("locationInfo-r16")
+    location_coords = None
+    if loc_info:
+        coord_bytes = loc_info.get("commonLocationInfo-r16", {}).get("locationCoordinate-r16")
+        if coord_bytes:
+            location_coords = ellipsoid_point_to_coords(coord_bytes)
+
     return {
         "message_type": "measurementReport",
         "meas_id": meas_id,
         "serv_cell": serv_cell_info,
         "neigh_cells": neigh_cells,
         "eutra_cells": eutra_cells,
+        "location_coords": location_coords,
     }
 
 
@@ -1842,4 +1900,264 @@ def decode_rrc_reestablishment_complete(raw_bytes: bytes) -> Dict[str, Any]:
     return {
         "message_type": "rrcReestablishmentComplete",
         "tx_id": tx_id,
+    }
+
+
+def encode_logged_measurement_configuration(
+    logging_interval: str = "ms1280",
+    logging_duration: str = "min10",
+    plmn: Tuple[str, str] = ("001", "01"),
+    trace_id: bytes = b"\x00\x00\x01",
+    trace_session_ref: bytes = b"\x00\x01",
+    tce_id: bytes = b"\x01",
+    absolute_time: int = 0x0123456789AB,
+) -> bytes:
+    """Encode LoggedMeasurementConfiguration-r16 into DL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    mcc = [int(c) for c in plmn[0]]
+    mnc = [int(c) for c in plmn[1]]
+    val = {
+        "message": (
+            "c1",
+            (
+                "loggedMeasurementConfiguration-r16",
+                {
+                    "criticalExtensions": (
+                        "loggedMeasurementConfiguration-r16",
+                        {
+                            "traceReference-r16": {
+                                "plmn-Identity-r16": {
+                                    "mcc": mcc,
+                                    "mnc": mnc,
+                                },
+                                "traceId-r16": trace_id,
+                            },
+                            "traceRecordingSessionRef-r16": trace_session_ref,
+                            "tce-Id-r16": tce_id,
+                            "absoluteTimeInfo-r16": (absolute_time, 48),
+                            "loggingDuration-r16": logging_duration,
+                            "reportType": (
+                                "periodical",
+                                {
+                                    "loggingInterval-r16": logging_interval,
+                                },
+                            ),
+                        },
+                    )
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_logged_measurement_configuration(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing LoggedMeasurementConfiguration-r16."""
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "loggedMeasurementConfiguration-r16":
+        raise ValueError(f"Expected loggedMeasurementConfiguration-r16, got {c1_choice[0]}")
+    crit = c1_choice[1].get("criticalExtensions", ())
+    if not crit or crit[0] != "loggedMeasurementConfiguration-r16":
+        raise ValueError(f"Unexpected criticalExtensions: {crit}")
+    ies = crit[1]
+    rep_type = ies.get("reportType", ())
+    intv = "ms1280"
+    if rep_type and rep_type[0] == "periodical":
+        intv = rep_type[1].get("loggingInterval-r16", "ms1280")
+    dur = ies.get("loggingDuration-r16", "min10")
+    return {
+        "message_type": "loggedMeasurementConfiguration",
+        "logging_interval": intv,
+        "logging_duration": dur,
+        "ies": ies,
+    }
+
+
+def encode_ue_information_request(
+    tx_id: int = 1,
+    log_meas_report_req: bool = True,
+) -> bytes:
+    """Encode UEInformationRequest-r16 into DL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    crit_ies: Dict[str, Any] = {}
+    if log_meas_report_req:
+        crit_ies["logMeasReportReq-r16"] = "true"
+    val = {
+        "message": (
+            "c1",
+            (
+                "ueInformationRequest-r16",
+                {
+                    "rrc-TransactionIdentifier": tx_id,
+                    "criticalExtensions": (
+                        "ueInformationRequest-r16",
+                        crit_ies,
+                    ),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_ue_information_request(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode DL-DCCH-Message UPER bytes containing UEInformationRequest-r16."""
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"DL-DCCH-Message not c1 choice: {msg_choice}")
+    c1_choice = msg_choice[1]
+    if c1_choice[0] != "ueInformationRequest-r16":
+        raise ValueError(f"Expected ueInformationRequest-r16, got {c1_choice[0]}")
+    body = c1_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 1)
+    crit = body.get("criticalExtensions", ())
+    if not crit or crit[0] != "ueInformationRequest-r16":
+        raise ValueError(f"Unexpected criticalExtensions: {crit}")
+    ies = crit[1]
+    return {
+        "message_type": "ueInformationRequest",
+        "tx_id": tx_id,
+        "log_meas_report_req": bool(ies.get("logMeasReportReq-r16") is not None),
+        "ies": ies,
+    }
+
+
+def encode_ue_information_response(
+    tx_id: int = 1,
+    log_meas_list: Optional[List[Dict[str, Any]]] = None,
+    plmn: Tuple[str, str] = ("001", "01"),
+    trace_id: bytes = b"\x00\x00\x01",
+    trace_session_ref: bytes = b"\x00\x01",
+    tce_id: bytes = b"\x01",
+    absolute_time: int = 0x0123456789AB,
+) -> bytes:
+    """Encode UEInformationResponse-r16 into UL-DCCH-Message UPER bytes (TS 38.331 §6.2.2)."""
+    def _rsrp_range(v: float) -> int:
+        return max(0, min(127, int(round(v + 156))))
+
+    def _rsrq_range(v: float) -> int:
+        return max(0, min(127, int(round((v + 43) * 2))))
+
+    mcc = [int(c) for c in plmn[0]]
+    mnc = [int(c) for c in plmn[1]]
+
+    info_items = []
+    if log_meas_list:
+        for entry in log_meas_list:
+            rel_ts = int(entry.get("relative_timestamp_ms", 1000))
+            x = float(entry.get("x", 0.0))
+            y = float(entry.get("y", 0.0))
+            rsrp = float(entry.get("rsrp_dbm", -85.0))
+            rsrq = float(entry.get("rsrq_db", -10.0))
+            coord_b = coords_to_ellipsoid_point(x, y)
+            item: Dict[str, Any] = {
+                "relativeTimeStamp-r16": rel_ts,
+                "locationInfo-r16": {
+                    "commonLocationInfo-r16": {
+                        "locationCoordinate-r16": coord_b,
+                    }
+                },
+                "measResultServingCell-r16": {
+                    "resultsSSB-Cell": {
+                        "rsrp": _rsrp_range(rsrp),
+                        "rsrq": _rsrq_range(rsrq),
+                    }
+                },
+                "measResultNeighCells-r16": {},
+            }
+            info_items.append(item)
+
+    val = {
+        "message": (
+            "messageClassExtension",
+            (
+                "c2",
+                (
+                    "ueInformationResponse-r16",
+                    {
+                        "rrc-TransactionIdentifier": tx_id,
+                        "criticalExtensions": (
+                            "ueInformationResponse-r16",
+                            {
+                                "logMeasReport-r16": {
+                                    "absoluteTimeStamp-r16": (absolute_time, 48),
+                                    "traceReference-r16": {
+                                        "plmn-Identity-r16": {
+                                            "mcc": mcc,
+                                            "mnc": mnc,
+                                        },
+                                        "traceId-r16": trace_id,
+                                    },
+                                    "traceRecordingSessionRef-r16": trace_session_ref,
+                                    "tce-Id-r16": tce_id,
+                                    "logMeasInfoList-r16": info_items,
+                                }
+                            },
+                        ),
+                    },
+                ),
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.set_val(val)
+        return NR.UL_DCCH_Message.to_uper()
+
+
+def decode_ue_information_response(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode UL-DCCH-Message UPER bytes containing UEInformationResponse-r16."""
+    with _ASN1_LOCK:
+        NR.UL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.UL_DCCH_Message.get_val()
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "messageClassExtension":
+        raise ValueError(f"UL-DCCH-Message not messageClassExtension: {msg_choice}")
+    ext_choice = msg_choice[1]
+    if ext_choice[0] != "c2":
+        raise ValueError(f"Expected c2, got {ext_choice[0]}")
+    c2_choice = ext_choice[1]
+    if c2_choice[0] != "ueInformationResponse-r16":
+        raise ValueError(f"Expected ueInformationResponse-r16, got {c2_choice[0]}")
+    body = c2_choice[1]
+    tx_id = body.get("rrc-TransactionIdentifier", 1)
+    crit = body.get("criticalExtensions", ())
+    if not crit or crit[0] != "ueInformationResponse-r16":
+        raise ValueError(f"Unexpected criticalExtensions: {crit}")
+    ies = crit[1]
+    report = ies.get("logMeasReport-r16", {})
+    raw_info_list = report.get("logMeasInfoList-r16", [])
+    parsed_items = []
+    for item in raw_info_list:
+        rel_ts = item.get("relativeTimeStamp-r16", 0)
+        loc = item.get("locationInfo-r16", {}).get("commonLocationInfo-r16", {})
+        coord_bytes = loc.get("locationCoordinate-r16")
+        coords = ellipsoid_point_to_coords(coord_bytes) if coord_bytes else (0.0, 0.0)
+        ssb = item.get("measResultServingCell-r16", {}).get("resultsSSB-Cell", {})
+        rsrp_val = ssb.get("rsrp", 60) - 156
+        rsrq_val = ssb.get("rsrq", 50) / 2.0 - 43
+        parsed_items.append({
+            "relative_timestamp_ms": rel_ts,
+            "x": coords[0],
+            "y": coords[1],
+            "rsrp_dbm": rsrp_val,
+            "rsrq_db": rsrq_val,
+        })
+    return {
+        "message_type": "ueInformationResponse",
+        "tx_id": tx_id,
+        "log_meas_report": {
+            "log_meas_info_list": parsed_items,
+        },
+        "ies": ies,
     }

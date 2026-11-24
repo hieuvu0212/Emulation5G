@@ -175,6 +175,7 @@ class SimulationWorld:
 
         self.cells: Dict[str, BaseStation] = {}
         self.ues: Dict[str, UserEquipment] = {}
+        self.mdt_logs: List[Dict[str, Any]] = []
         self._lock = threading.Lock()
 
         if init_default_cells:
@@ -201,6 +202,37 @@ class SimulationWorld:
         with self._lock:
             if cell_id in self.cells:
                 self.cells[cell_id].real_node = node
+
+    def record_mdt_log(
+        self,
+        x: float,
+        y: float,
+        rsrp: float,
+        rsrq: float,
+        timestamp: float,
+        mdt_type: str = "logged",
+        ue_id: str = "ue1",
+    ) -> Dict[str, Any]:
+        """Record an MDT measurement point (Immediate or Logged)."""
+        entry = {
+            "ue_id": str(ue_id),
+            "x": float(x),
+            "y": float(y),
+            "rsrp": float(rsrp),
+            "rsrq": float(rsrq),
+            "timestamp": float(timestamp),
+            "mdt_type": str(mdt_type),
+        }
+        with self._lock:
+            self.mdt_logs.append(entry)
+        return entry
+
+    def get_mdt_logs(self, ue_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Retrieve recorded MDT logs, optionally filtered by ue_id."""
+        with self._lock:
+            if ue_id is not None:
+                return [e for e in self.mdt_logs if e.get("ue_id") == ue_id]
+            return list(self.mdt_logs)
 
     def _validate_coord(self, val: float, name: str) -> float:
         if not math.isfinite(val):

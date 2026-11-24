@@ -446,6 +446,7 @@ class EmuWebApp:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         xn_ports: Optional[Dict[int, int]] = None,
         auto_connect_ue: bool = True,
+        world: Optional[SimulationWorld] = None,
     ):
         # Security: Bind exclusively to loopback addresses
         if not is_loopback(host):
@@ -491,14 +492,17 @@ class EmuWebApp:
 
         # Defer attaching default async cell hook until after init_default_cells
         # so __init__ never spawns an unawaited coroutine before the loop starts.
-        self.world = SimulationWorld(
-            air_client=air_client,
-            on_ue_position_changed=self._on_ue_position_changed,
-            subscribers_file=subscribers_file,
-            on_cell_added=None if use_default_cell_hook else on_cell_added,
-            on_ue_added=self._default_on_ue_added if use_default_ue_hook else on_ue_added,
-            init_default_cells=init_default_cells,
-        )
+        if world is not None:
+            self.world = world
+        else:
+            self.world = SimulationWorld(
+                air_client=air_client,
+                on_ue_position_changed=self._on_ue_position_changed,
+                subscribers_file=subscribers_file,
+                on_cell_added=None if use_default_cell_hook else on_cell_added,
+                on_ue_added=self._default_on_ue_added if use_default_ue_hook else on_ue_added,
+                init_default_cells=init_default_cells,
+            )
         if use_default_cell_hook:
             self.world.on_cell_added = self._default_on_cell_added
         self.classifier = ProcedureClassifier()
@@ -530,6 +534,7 @@ class EmuWebApp:
         self.app.router.add_post("/api/world/clock/pause", self.handle_api_clock_pause)
         self.app.router.add_post("/api/world/clock/step", self.handle_api_clock_step)
         self.app.router.add_get("/api/world/rsrp_map", self.handle_api_rsrp_map)
+        self.app.router.add_get("/api/world/mdt_logs", self.handle_api_mdt_logs)
         self.app.router.add_get("/api/procedures", self.handle_api_procedures)
         self.app.router.add_get("/api/procedures/{id}", self.handle_api_procedure_detail)
         self.app.router.add_get("/api/procedures/{id}/svg", self.handle_api_procedure_svg)
@@ -875,6 +880,20 @@ class EmuWebApp:
             grid = self.world.compute_rsrp_grid(min_x, max_x, min_y, max_y, step_m)
             return web.json_response(grid, status=200)
         except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_mdt_logs(self, request: web.Request) -> web.Response:
+        """GET /api/world/mdt_logs - Return all recorded MDT measurement points."""
+        self._check_origin(request)
+        try:
+            ue_id = request.query.get("ue_id")
+            logs = self.world.get_mdt_logs(ue_id) if hasattr(self.world, "get_mdt_logs") else []
+            return web.json_response({
+                "status": "ok",
+                "count": len(logs),
+                "mdt_logs": logs,
+            }, status=200)
+        except Exception as e:
             return web.json_response({"error": str(e)}, status=400)
 
     async def handle_api_procedures(self, request: web.Request) -> web.Response:

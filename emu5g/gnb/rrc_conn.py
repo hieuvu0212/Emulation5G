@@ -17,6 +17,11 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_rrc_reestablishment,
     decode_rrc_reestablishment_complete,
     verify_short_mac_i,
+    encode_logged_measurement_configuration,
+    decode_logged_measurement_configuration,
+    encode_ue_information_request,
+    decode_ue_information_request,
+    decode_ue_information_response,
 )
 """gNB RRC Connection and Contention Resolution Controller (Task T1.1 per TS 38.331 and TS 38.321).
 
@@ -121,6 +126,7 @@ class GnbRrcConnController:
         eps_fallback_mode: Optional[str] = None,
         redirect_earfcn: int = 1850,
         target_enb_pci: int = 2,
+        world: Optional[Any] = None,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -184,6 +190,8 @@ class GnbRrcConnController:
         self.eps_fallback_mode = eps_fallback_mode
         self.redirect_earfcn = redirect_earfcn
         self.target_enb_pci = target_enb_pci
+        self.world = world
+        self.mdt_reports: List[Dict[str, Any]] = []
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
         self.nr_arfcn = nr_arfcn
@@ -1052,6 +1060,86 @@ class GnbRrcConnController:
             )
             self.trace_callback(ev)
 
+    def send_logged_measurement_configuration(
+        self,
+        c_rnti: int,
+        logging_interval: str = "ms1280",
+        logging_duration: str = "min10",
+    ) -> Optional[bytes]:
+        """Send LoggedMeasurementConfiguration-r16 over SRB1 (TS 38.331 5.3.5, 6.2.2)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            logger.warning(f"gNB {self.cell_id}: send_logged_measurement_configuration unknown C-RNTI {c_rnti}")
+            return None
+        active_pdcp = ctx.get("srb1_pdcp")
+        rrc_pdu = encode_logged_measurement_configuration(
+            logging_interval=logging_interval,
+            logging_duration=logging_duration,
+        )
+        pdcp_pdu = active_pdcp.send(rrc_pdu) if active_pdcp else rrc_pdu
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            self.trace_callback({
+                "proto": "nr-rrc",
+                "channel": "nr-rrc.dl.dcch",
+                "src": f"gnb{self.cell_id}",
+                "dst": ctx.get("ue_id", "ue1"),
+                "raw_hex": rrc_pdu.hex(),
+                "ts_sim_ms": now_ms,
+                "name": "LoggedMeasurementConfiguration",
+                "rrc_type": "dl-dcch",
+            })
+        if self.air_client:
+            self._send_over_air({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "pci": self.pci,
+                "c_rnti": c_rnti,
+                "ue_id": ctx.get("ue_id"),
+                "srb_id": 1,
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        return rrc_pdu
+
+    def send_ue_information_request(
+        self,
+        c_rnti: int,
+        tx_id: int = 1,
+        log_meas_report_req: bool = True,
+    ) -> Optional[bytes]:
+        """Send UEInformationRequest-r16 over SRB1 (TS 38.331 5.3.10, 6.2.2)."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            logger.warning(f"gNB {self.cell_id}: send_ue_information_request unknown C-RNTI {c_rnti}")
+            return None
+        active_pdcp = ctx.get("srb1_pdcp")
+        rrc_pdu = encode_ue_information_request(
+            tx_id=tx_id,
+            log_meas_report_req=log_meas_report_req,
+        )
+        pdcp_pdu = active_pdcp.send(rrc_pdu) if active_pdcp else rrc_pdu
+        now_ms = self.clock.now_ms() if self.clock else 0
+        if self.trace_callback:
+            self.trace_callback({
+                "proto": "nr-rrc",
+                "channel": "nr-rrc.dl.dcch",
+                "src": f"gnb{self.cell_id}",
+                "dst": ctx.get("ue_id", "ue1"),
+                "raw_hex": rrc_pdu.hex(),
+                "ts_sim_ms": now_ms,
+                "name": "UEInformationRequest",
+                "rrc_type": "dl-dcch",
+            })
+        if self.air_client:
+            self._send_over_air({
+                "msg_type": "DL_DCCH_MESSAGE",
+                "pci": self.pci,
+                "c_rnti": c_rnti,
+                "ue_id": ctx.get("ue_id"),
+                "srb_id": 1,
+                "pdcp_pdu": pdcp_pdu.hex(),
+            })
+        return rrc_pdu
+
     def send_rrc_reconfiguration(
         self,
         c_rnti: int,
@@ -1283,6 +1371,11 @@ class GnbRrcConnController:
                 f"gNB {self.cell_id}: Received RRCSetupComplete from C-RNTI=0x{c_rnti:04x}, "
                 f"queued NAS PDU ({len(dedicated_nas)} bytes) for AMF"
             )
+
+            if decoded.get("log_meas_available"):
+                logger.info(f"gNB {self.cell_id}: logMeasAvailable indicated by C-RNTI=0x{c_rnti:04x}; sending UEInformationRequest")
+                ctx["log_meas_available"] = True
+                self.send_ue_information_request(c_rnti, log_meas_report_req=True)
 
             # If connected to AMF via N2, dispatch InitialUEMessage (TS 38.413 §8.6.1)
             if self.n2_client and dedicated_nas:
@@ -1580,6 +1673,18 @@ class GnbRrcConnController:
                     f"gNB {self.cell_id}: Received MeasurementReport from C-RNTI=0x{c_rnti:04x} "
                     f"(measId={decoded_meas.get('meas_id')}, serv_pci={decoded_meas.get('serv_cell', {}).get('pci')})"
                 )
+                loc_c = decoded_meas.get("location_coords")
+                serv_c = decoded_meas.get("serv_cell", {})
+                if loc_c and self.world and hasattr(self.world, "record_mdt_log"):
+                    self.world.record_mdt_log(
+                        x=loc_c[0],
+                        y=loc_c[1],
+                        rsrp=serv_c.get("rsrp_dbm", -85.0) or -85.0,
+                        rsrq=serv_c.get("rsrq_db", -10.0) or -10.0,
+                        timestamp=self.clock.now_ms() if self.clock else 0,
+                        mdt_type="immediate",
+                        ue_id=ctx_ue_id,
+                    )
                 meas_ev = make_trace_event(
                     run_id=self.run_id,
                     ts_sim_ms=self.clock.now_ms() if self.clock else 0,
@@ -1629,6 +1734,35 @@ class GnbRrcConnController:
                     "c_rnti": c_rnti,
                     "message_type": "measurementReport",
                     "report": decoded_meas,
+                }
+        except Exception:
+            pass
+
+        # 3b. Try decoding as UEInformationResponse (Logged MDT report, TS 38.331 5.3.10)
+        try:
+            decoded_ue_info = decode_ue_information_response(rrc_bytes)
+            if decoded_ue_info and decoded_ue_info.get("message_type") == "ueInformationResponse":
+                rep_list = decoded_ue_info.get("log_meas_report", {}).get("log_meas_info_list", [])
+                for item in rep_list:
+                    self.mdt_reports.append(item)
+                    if self.world and hasattr(self.world, "record_mdt_log"):
+                        self.world.record_mdt_log(
+                            x=item.get("x", 0.0),
+                            y=item.get("y", 0.0),
+                            rsrp=item.get("rsrp_dbm", -85.0),
+                            rsrq=item.get("rsrq_db", -10.0),
+                            timestamp=item.get("relative_timestamp_ms", 0),
+                            mdt_type="logged",
+                            ue_id=ctx_ue_id,
+                        )
+                logger.info(
+                    f"gNB {self.cell_id}: Received UEInformationResponse with {len(rep_list)} logged records from C-RNTI=0x{c_rnti:04x}"
+                )
+                return {
+                    "status": "OK",
+                    "c_rnti": c_rnti,
+                    "message_type": "ueInformationResponse",
+                    "log_meas_count": len(rep_list),
                 }
         except Exception:
             pass
