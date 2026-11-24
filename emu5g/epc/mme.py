@@ -136,6 +136,7 @@ from emu5g.epc.gtpv2 import (
     build_delete_bearer_request,
 
     build_delete_bearer_response,
+    IE_IMSI,
     IE_MM_CONTEXT,
     decode_imsi_ie,
     decode_mm_context_eps_ie,
@@ -702,6 +703,7 @@ class MmeNode:
                     )
                     await self.send_s11_request(mb_req, "ModifyBearerRequest", mb_seq)
 
+            ctx["tmsi"] = ctx.get("tmsi") or (0x20000000 + new_mme_ue_id)
             tau_acc_plain = build_tracking_area_update_accept(
                 update_result=0,
                 m_tmsi=ctx["tmsi"],

@@ -41,7 +41,7 @@ TSHARK = os.environ.get("TSHARK") or shutil.which("tshark") or r"D:\Tools\Wiresh
 
 def _tshark_frames(pcapng_path: str, display_filter: str) -> List[int]:
     res = subprocess.run(
-        [TSHARK, "-n", "-r", pcapng_path, "-Y", display_filter, "-T", "fields", "-e", "frame.number"],
+        [TSHARK, "-n", "-o", "nas-eps.null_decipher:FALSE", "-r", pcapng_path, "-Y", display_filter, "-T", "fields", "-e", "frame.number"],
         capture_output=True,
         text=True,
     )
@@ -241,7 +241,7 @@ def test_t7_2b_4g_real_stack_attach_complete_and_default_bearer(tmp_path) -> Non
     assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
     assert os.path.exists(pcapng_path), f"PCAPNG not found at {pcapng_path}"
 
-    r_mal = subprocess.run([TSHARK, "-n", "-r", pcapng_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
+    r_mal = subprocess.run([TSHARK, "-n", "-o", "nas-eps.null_decipher:FALSE", "-r", pcapng_path, "-Y", "_ws.malformed"], capture_output=True, text=True)
     assert r_mal.returncode == 0
     assert not r_mal.stdout.strip(), f"Found malformed packets in tshark:\n{r_mal.stdout}"
 

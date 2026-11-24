@@ -67,6 +67,8 @@ def _run_tshark_frames(pcapng_path: str, display_filter: str) -> List[int]:
     """Run tshark with a single display filter and return matching frame numbers."""
     cmd = [
         TSHARK_BIN,
+        "-o",
+        "nas-eps.null_decipher:FALSE",
         "-r",
         pcapng_path,
         "-Y",
