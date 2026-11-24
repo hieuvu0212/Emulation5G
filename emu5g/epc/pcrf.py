@@ -15,9 +15,13 @@ from emu5g.epc.diameter import (
     APP_RX,
     CMD_AA,
     CMD_RE_AUTH,
+    CMD_SESSION_TERMINATION,
     DIAMETER_SUCCESS,
     build_gx_rar,
+    build_gx_rar_remove,
     build_rx_aaa,
+    build_rx_sta,
+    decode_diameter_msg,
     decode_rx_aar,
 )
 
@@ -167,19 +171,36 @@ class PcrfNode:
                 rest = await reader.readexactly(msg_len - 4)
                 full_pkt = hdr + rest
 
-                dec = decode_rx_aar(full_pkt)
-                aaa = build_rx_aaa(
-                    session_id=dec.get("session_id", "pcscf;1"),
-                    result_code=DIAMETER_SUCCESS,
-                    hbid=dec.get("hbid", 10),
-                    eeid=dec.get("eeid", 20),
-                )
-                self._emit_trace("PCRF", "P-CSCF", "AAA", aaa)
-                writer.write(aaa)
-                await writer.drain()
+                hdr_info = decode_diameter_msg(full_pkt)
+                if hdr_info.get("command_code") == CMD_SESSION_TERMINATION:
+                    sess_id = "pcscf;1"
+                    for a in hdr_info.get("avps", []):
+                        if a["code"] == 263:
+                            sess_id = a["data"].decode("utf-8", errors="ignore")
+                    sta = build_rx_sta(
+                        session_id=sess_id,
+                        result_code=DIAMETER_SUCCESS,
+                        hbid=hdr_info.get("hop_by_hop_id", 12),
+                        eeid=hdr_info.get("end_to_end_id", 22),
+                    )
+                    self._emit_trace("PCRF", "P-CSCF", "STA", sta)
+                    writer.write(sta)
+                    await writer.drain()
+                    await self._trigger_gx_rar_remove()
+                else:
+                    dec = decode_rx_aar(full_pkt)
+                    aaa = build_rx_aaa(
+                        session_id=dec.get("session_id", "pcscf;1"),
+                        result_code=DIAMETER_SUCCESS,
+                        hbid=dec.get("hop_by_hop_id", 10),
+                        eeid=dec.get("end_to_end_id", 20),
+                    )
+                    self._emit_trace("PCRF", "P-CSCF", "AAA", aaa)
+                    writer.write(aaa)
+                    await writer.drain()
 
-                # Trigger Gx RAR towards PGW
-                await self._trigger_gx_rar()
+                    # Trigger Gx RAR towards PGW
+                    await self._trigger_gx_rar()
         except asyncio.IncompleteReadError:
             pass
         except Exception as e:
@@ -217,3 +238,26 @@ class PcrfNode:
                 pass
         except Exception as e:
             logger.error(f"PCRF error triggering Gx RAR to PGW: {e}")
+
+    async def _trigger_gx_rar_remove(self) -> None:
+        """Connect to PGW over TCP Gx and send RAR removing volte-voice rule."""
+        try:
+            reader, writer = await asyncio.open_connection(self.pgw_ip, self.pgw_gx_port)
+            rar = build_gx_rar_remove(session_id="pgw;1", rule_name="volte-voice", hbid=13, eeid=23)
+            self._emit_trace("PCRF", "PGW", "RAR", rar)
+            writer.write(rar)
+            await writer.drain()
+
+            hdr = await reader.read(4)
+            if hdr and len(hdr) == 4:
+                msg_len = int.from_bytes(hdr[1:4], "big")
+                rest = await reader.readexactly(msg_len - 4)
+                _ = hdr + rest
+
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+        except Exception as e:
+            logger.error(f"PCRF error triggering Gx RAR remove to PGW: {e}")

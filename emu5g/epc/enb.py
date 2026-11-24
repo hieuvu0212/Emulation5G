@@ -176,17 +176,20 @@ class EnbNode:
             "name": name,
         })
 
-    def _emit_s1ap_trace(self, dst: str, name: str, raw: bytes) -> None:
+    def _emit_s1ap_trace(self, dst: str, name: str, raw: bytes, is_rx: bool = False) -> None:
         if not self.trace_callback:
             return
         ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        src_ip = self.mme_ip if is_rx else self.ip
+        dst_ip = self.ip if is_rx else self.mme_ip
         self.trace_callback({
             "proto": "s1ap",
-            "src": f"enb{self.enb_id}",
-            "dst": dst,
+            "src": dst if is_rx else f"enb{self.enb_id}",
+            "dst": f"enb{self.enb_id}" if is_rx else dst,
             "raw_hex": raw.hex(),
             "ts_sim_ms": ts,
             "name": name,
+            "l4": {"src": f"{src_ip}:36412", "dst": f"{dst_ip}:36412", "ppid": 18},
         })
 
     def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
@@ -469,8 +472,9 @@ class EnbNode:
     async def connect_mme(self) -> None:
         """Connect to MME over S1AP TCP client connection."""
         self._loop = asyncio.get_running_loop()
+        local_addr = (self.ip, 0) if self.ip and self.ip != "0.0.0.0" else None
         self._mme_reader, self._mme_writer = await asyncio.open_connection(
-            self.mme_ip, self.mme_s1ap_port
+            self.mme_ip, self.mme_s1ap_port, local_addr=local_addr
         )
         self._mme_recv_task = asyncio.create_task(self._mme_recv_loop())
 
@@ -755,16 +759,7 @@ class EnbNode:
                             enb_ip=self.ip,
                             enb_teid=2002,
                         )
-                        if self.trace_callback:
-                            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                            self.trace_callback({
-                                "proto": "s1ap",
-                                "src": f"enb{self.cell_id}",
-                                "dst": "mme",
-                                "raw_hex": setup_res.hex(),
-                                "ts_sim_ms": ts,
-                                "name": "E-RABSetupResponse",
-                            })
+                        self._emit_s1ap_trace(dst="mme", name="E-RABSetupResponse", raw=setup_res)
                         self._send_to_writer(self._mme_writer, setup_res)
                         return
                     matched_uid = None
@@ -987,16 +982,7 @@ class EnbNode:
                 if proc_code == PROC_E_RAB_RELEASE:
                     ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
                     rel_res = build_e_rab_release_response(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id, erab_id=6)
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"enb{self.cell_id}",
-                            "dst": "mme",
-                            "raw_hex": rel_res.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "E-RABReleaseResponse",
-                        })
+                    self._emit_s1ap_trace(dst="mme", name="E-RABReleaseResponse", raw=rel_res)
                     self._send_to_writer(self._mme_writer, rel_res)
                     ue_k = (ctx.get("ue_id") if ctx else None) or ue_id or "ue4g_001010000000001"
                     if self.air_client:

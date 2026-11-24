@@ -18,6 +18,7 @@ from emu5g.epc.diameter import (
     CMD_AA,
     DIAMETER_SUCCESS,
     build_rx_aar,
+    build_rx_str,
     decode_rx_aar,
 )
 from emu5g.epc.sip import (
@@ -61,6 +62,8 @@ class PcscfNode:
         pcrf_rx_port: int = 3869,
         trace_callback: Optional[Any] = None,
         local_clock: Optional[Any] = None,
+        on_invite_callback: Optional[Any] = None,
+        on_bye_callback: Optional[Any] = None,
     ) -> None:
         self.ip = ip
         self.sip_udp_port = sip_udp_port
@@ -71,6 +74,8 @@ class PcscfNode:
         self.pcrf_rx_port = pcrf_rx_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
+        self.on_invite_callback = on_invite_callback
+        self.on_bye_callback = on_bye_callback
 
         self._sip_tcp_server: Optional[asyncio.Server] = None
         self._rx_server: Optional[asyncio.Server] = None
@@ -246,6 +251,7 @@ class PcscfNode:
             if self._loop and self._loop.is_running():
                 t = self._loop.create_task(self._handle_invite_async(call_id, addr, dec))
                 self._client_tasks.add(t)
+                t.add_done_callback(self._client_tasks.discard)
 
         elif method == "PRACK":
             prack_200 = build_sip_200_ok(
@@ -313,26 +319,35 @@ class PcscfNode:
                 self._sip_udp_transport.sendto(bye_200, addr)
             self.call_active = False
             self.call_terminated = True
+            if self._loop and self._loop.is_running():
+                t = self._loop.create_task(self._handle_bye_async(call_id, addr, dec))
+                self._client_tasks.add(t)
+                t.add_done_callback(self._client_tasks.discard)
 
     async def _handle_invite_async(self, call_id: str, addr: Tuple[str, int], dec: Dict[str, Any]) -> None:
         try:
-            reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
-            aar = build_rx_aar(session_id="pcscf;1", bandwidth_kbps=64, media_type=0)
-            self._emit_rx_trace("P-CSCF", "PCRF", "AAR", aar)
-            writer.write(aar)
-            await writer.drain()
+            if self.on_invite_callback:
+                res = self.on_invite_callback(call_id, dec)
+                if asyncio.iscoroutine(res):
+                    await res
+            else:
+                reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
+                aar = build_rx_aar(session_id="pcscf;1", bandwidth_kbps=64, media_type=0)
+                self._emit_rx_trace("P-CSCF", "PCRF", "AAR", aar)
+                writer.write(aar)
+                await writer.drain()
 
-            hdr = await reader.read(4)
-            if hdr and len(hdr) == 4:
-                msg_len = int.from_bytes(hdr[1:4], "big")
-                rest = await reader.readexactly(msg_len - 4)
-                aaa = hdr + rest
+                hdr = await reader.read(4)
+                if hdr and len(hdr) == 4:
+                    msg_len = int.from_bytes(hdr[1:4], "big")
+                    rest = await reader.readexactly(msg_len - 4)
+                    aaa = hdr + rest
 
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except Exception:
-                pass
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
 
             # Allow dedicated bearer setup to complete over GTP/S1AP/RRC before 183 Session Progress
             await asyncio.sleep(0.08)
@@ -348,6 +363,34 @@ class PcscfNode:
                 self._sip_udp_transport.sendto(sip_183, addr)
         except Exception as e:
             logger.error(f"P-CSCF error in invite async: {e}")
+
+
+    async def _handle_bye_async(self, call_id: str, addr: Tuple[str, int], dec: Dict[str, Any]) -> None:
+        try:
+            if self.on_bye_callback:
+                res = self.on_bye_callback(call_id, dec)
+                if asyncio.iscoroutine(res):
+                    await res
+            else:
+                reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
+                rx_str = build_rx_str(session_id="pcscf;1", termination_cause=1, hbid=12, eeid=22)
+                self._emit_rx_trace("P-CSCF", "PCRF", "STR", rx_str)
+                writer.write(rx_str)
+                await writer.drain()
+
+                hdr = await reader.read(4)
+                if hdr and len(hdr) == 4:
+                    msg_len = int.from_bytes(hdr[1:4], "big")
+                    rest = await reader.readexactly(msg_len - 4)
+                    _ = hdr + rest
+
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+        except Exception as e:
+            logger.error(f"P-CSCF error in bye async: {e}")
 
     async def _handle_sip_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         pass

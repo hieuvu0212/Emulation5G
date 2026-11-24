@@ -3559,6 +3559,38 @@ class MmeNode:
 
 
 
+
+    def _emit_s1ap_trace(
+        self,
+        writer: Optional[asyncio.StreamWriter],
+        name: str,
+        raw: bytes,
+        is_ul: bool,
+        enb_label: str = "enb1",
+    ) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        enb_ip = "127.0.0.20"
+        if writer is not None:
+            try:
+                peer = writer.get_extra_info("peername")
+                if peer and isinstance(peer, tuple) and str(peer[0]).startswith("127.0.0.") and peer[0] != "127.0.0.1":
+                    enb_ip = str(peer[0])
+            except Exception:
+                pass
+        src_ip = enb_ip if is_ul else self.ip
+        dst_ip = self.ip if is_ul else enb_ip
+        self.trace_callback({
+            "proto": "s1ap",
+            "src": enb_label if is_ul else f"mme{self.mme_id}",
+            "dst": f"mme{self.mme_id}" if is_ul else enb_label,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+            "l4": {"src": f"{src_ip}:36412", "dst": f"{dst_ip}:36412", "ppid": 18},
+        })
+
     async def _handle_s1ap_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         cur_task = asyncio.current_task()
         if cur_task:
@@ -3586,25 +3618,7 @@ class MmeNode:
 
 
 
-                if self.trace_callback:
-
-                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-
-                    self.trace_callback({
-
-                        "proto": "s1ap",
-
-                        "src": f"enb{enb_ue_id}",
-
-                        "dst": f"mme{self.mme_id}",
-
-                        "raw_hex": data.hex(),
-
-                        "ts_sim_ms": ts,
-
-                        "name": pdu_info.get("message_name", "S1AP"),
-
-                    })
+                self._emit_s1ap_trace(writer, pdu_info.get("message_name", "S1AP"), data, is_ul=True, enb_label=f"enb{enb_ue_id}")
 
 
 
@@ -3622,25 +3636,7 @@ class MmeNode:
                         continue
                     init_resp_name = "InitialContextSetupRequest" if "InitialContext" in decode_s1ap_pdu(resp).get("message_name", "") else "DownlinkNASTransport"
 
-                    if self.trace_callback:
-
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-
-                        self.trace_callback({
-
-                            "proto": "s1ap",
-
-                            "src": f"mme{self.mme_id}",
-
-                            "dst": f"enb{enb_ue_id}",
-
-                            "raw_hex": resp.hex(),
-
-                            "ts_sim_ms": ts,
-
-                            "name": init_resp_name,
-
-                        })
+                    self._emit_s1ap_trace(writer, init_resp_name, resp, is_ul=False, enb_label=f"enb{enb_ue_id}")
 
                     send_frame(writer, resp)
 
@@ -3656,25 +3652,7 @@ class MmeNode:
 
                         resp_name = "InitialContextSetupRequest" if "InitialContext" in decode_s1ap_pdu(resp).get("message_name", "") else "DownlinkNASTransport"
 
-                        if self.trace_callback:
-
-                            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-
-                            self.trace_callback({
-
-                                "proto": "s1ap",
-
-                                "src": f"mme{self.mme_id}",
-
-                                "dst": f"enb{enb_ue_id}",
-
-                                "raw_hex": resp.hex(),
-
-                                "ts_sim_ms": ts,
-
-                                "name": resp_name,
-
-                            })
+                        self._emit_s1ap_trace(writer, resp_name, resp, is_ul=False, enb_label=f"enb{enb_ue_id}")
 
                         send_frame(writer, resp)
 
@@ -3689,16 +3667,7 @@ class MmeNode:
                     await self.process_initial_context_setup_response_async(mme_ue_id, enb_ue_id, enb_ip, enb_teid)
                 elif proc_code == PROC_UE_CONTEXT_RELEASE_REQUEST:
                     s1ap_cmd = await self.process_ue_context_release_request_async(mme_ue_id, enb_ue_id)
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{enb_ue_id}",
-                            "raw_hex": s1ap_cmd.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "UEContextReleaseCommand",
-                        })
+                    self._emit_s1ap_trace(writer, "UEContextReleaseCommand", s1ap_cmd, is_ul=False, enb_label=f"enb{enb_ue_id}")
                     send_frame(writer, s1ap_cmd)
                     await writer.drain()
                 elif proc_code == PROC_UE_CONTEXT_RELEASE:
@@ -3730,16 +3699,7 @@ class MmeNode:
                         enb_ue_s1ap_id=target_enb_ue_id,
                         erab_id=ctx.get("default_bearer_id", 5) or 5,
                     )
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{target_enb_ue_id}",
-                            "raw_hex": psw_ack.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "PathSwitchRequestAcknowledge",
-                        })
+                    self._emit_s1ap_trace(writer, "PathSwitchRequestAcknowledge", psw_ack, is_ul=False, enb_label=f"enb{target_enb_ue_id}")
                     send_frame(writer, psw_ack)
                     await writer.drain()
                 elif proc_code == PROC_HANDOVER_PREPARATION:
@@ -3762,16 +3722,7 @@ class MmeNode:
                         sgw_ip=ctx.get("sgw_s1u_ip", "127.0.0.22"),
                         sgw_teid=ctx.get("sgw_s1u_teid", 1001),
                     )
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{target_cell_id}",
-                            "raw_hex": h_req.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "HandoverRequest",
-                        })
+                    self._emit_s1ap_trace(target_writer, "HandoverRequest", h_req, is_ul=False, enb_label=f"enb{target_cell_id}")
                     if target_writer:
                         send_frame(target_writer, h_req)
                         await target_writer.drain()
@@ -3786,16 +3737,7 @@ class MmeNode:
                         mme_ue_s1ap_id=mme_ue_id,
                         enb_ue_s1ap_id=source_enb_ue_id,
                     )
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{source_enb_ue_id}",
-                            "raw_hex": h_cmd.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "HandoverCommand",
-                        })
+                    self._emit_s1ap_trace(source_writer, "HandoverCommand", h_cmd, is_ul=False, enb_label=f"enb{source_enb_ue_id}")
                     if source_writer:
                         send_frame(source_writer, h_cmd)
                         await source_writer.drain()
@@ -3808,16 +3750,7 @@ class MmeNode:
                         enb_ue_s1ap_id=target_enb_ue_id,
                         erab_id=ctx.get("default_bearer_id", 5) or 5,
                     )
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{target_enb_ue_id}",
-                            "raw_hex": mme_st.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "MMEStatusTransfer",
-                        })
+                    self._emit_s1ap_trace(target_writer, "MMEStatusTransfer", mme_st, is_ul=False, enb_label=f"enb{target_enb_ue_id}")
                     if target_writer:
                         send_frame(target_writer, mme_st)
                         await target_writer.drain()
@@ -3849,16 +3782,7 @@ class MmeNode:
                         cause_group="radioNetwork",
                         cause_value="successful-handover",
                     )
-                    if self.trace_callback:
-                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                        self.trace_callback({
-                            "proto": "s1ap",
-                            "src": f"mme{self.mme_id}",
-                            "dst": f"enb{source_enb_ue_id}",
-                            "raw_hex": rel_cmd.hex(),
-                            "ts_sim_ms": ts,
-                            "name": "UEContextReleaseCommand",
-                        })
+                    self._emit_s1ap_trace(source_writer, "UEContextReleaseCommand", rel_cmd, is_ul=False, enb_label=f"enb{source_enb_ue_id}")
                     if source_writer:
                         send_frame(source_writer, rel_cmd)
                         await source_writer.drain()
@@ -3995,16 +3919,7 @@ class MmeNode:
         s1_setup_req = self.handle_create_bearer_request(mme_ue_id, enb_ue_id, ebi=6, qci=1)
         writer = self._enb_writers.get(mme_ue_id)
         if writer:
-            if self.trace_callback:
-                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                self.trace_callback({
-                    "proto": "s1ap",
-                    "src": f"mme{self.mme_id}",
-                    "dst": f"enb{enb_ue_id}",
-                    "raw_hex": s1_setup_req.hex(),
-                    "ts_sim_ms": ts,
-                    "name": "E-RABSetupRequest",
-                })
+            self._emit_s1ap_trace(writer, "E-RABSetupRequest", s1_setup_req, is_ul=False, enb_label=f"enb{enb_ue_id}")
             send_frame(writer, s1_setup_req)
             await writer.drain()
 
@@ -4022,16 +3937,7 @@ class MmeNode:
         rel_cmd = self.handle_release_dedicated_bearer(mme_ue_id, enb_ue_id, erab_id=6)
         writer = self._enb_writers.get(mme_ue_id)
         if writer:
-            if self.trace_callback:
-                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                self.trace_callback({
-                    "proto": "s1ap",
-                    "src": f"mme{self.mme_id}",
-                    "dst": f"enb{enb_ue_id}",
-                    "raw_hex": rel_cmd.hex(),
-                    "ts_sim_ms": ts,
-                    "name": "E-RABReleaseCommand",
-                })
+            self._emit_s1ap_trace(writer, "E-RABReleaseCommand", rel_cmd, is_ul=False, enb_label=f"enb{enb_ue_id}")
             send_frame(writer, rel_cmd)
             await writer.drain()
 

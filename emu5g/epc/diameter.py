@@ -34,14 +34,17 @@ APP_GX = 16777238  # 3GPP Gx
 
 CMD_AA = 265  # AA-Request / AA-Answer (RFC 4006 / TS 29.214)
 CMD_RE_AUTH = 258  # Re-Auth-Request / Re-Auth-Answer (RFC 6733 / TS 29.212)
+CMD_SESSION_TERMINATION = 275  # Session-Termination-Request / Answer (RFC 6733 / TS 29.214)
 
 # Rx / Gx AVPs (Vendor 10415)
+AVP_TERMINATION_CAUSE = 295
 AVP_RE_AUTH_REQUEST_TYPE = 285
 AVP_MEDIA_COMPONENT_DESCRIPTION = 517
 AVP_MAX_REQUESTED_BANDWIDTH_DL = 515
 AVP_MAX_REQUESTED_BANDWIDTH_UL = 516
 AVP_MEDIA_TYPE = 520
 AVP_CHARGING_RULE_INSTALL = 1001
+AVP_CHARGING_RULE_REMOVE = 1002
 AVP_CHARGING_RULE_NAME = 1005
 AVP_QOS_INFORMATION = 1016
 AVP_QOS_CLASS_IDENTIFIER = 1028
@@ -530,6 +533,61 @@ def decode_rx_aar(raw: bytes) -> Dict[str, Any]:
     }
 
 
+
+
+def build_rx_str(
+    session_id: str = "pcscf.ims.mnc001.mcc001.3gppnetwork.org;1234;5678",
+    origin_host: str = "pcscf.ims.mnc001.mcc001.3gppnetwork.org",
+    origin_realm: str = "ims.mnc001.mcc001.3gppnetwork.org",
+    dest_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    termination_cause: int = 1,
+    hbid: int = 2,
+    eeid: int = 2,
+) -> bytes:
+    """Build Diameter Rx Session-Termination-Request (STR) per TS 29.214."""
+    avps = [
+        make_avp(AVP_SESSION_ID, session_id.encode("utf-8")),
+        make_avp(AVP_ORIGIN_HOST, origin_host.encode("utf-8")),
+        make_avp(AVP_ORIGIN_REALM, origin_realm.encode("utf-8")),
+        make_avp(AVP_DESTINATION_REALM, dest_realm.encode("utf-8")),
+        make_avp(AVP_AUTH_SESSION_STATE, struct.pack(">I", 1)),
+        make_avp(AVP_TERMINATION_CAUSE, struct.pack(">I", termination_cause)),
+    ]
+    return build_diameter_msg(
+        cmd_code=CMD_SESSION_TERMINATION,
+        app_id=APP_RX,
+        avps=avps,
+        is_request=True,
+        hbid=hbid,
+        eeid=eeid,
+    )
+
+
+def build_rx_sta(
+    session_id: str = "pcscf.ims.mnc001.mcc001.3gppnetwork.org;1234;5678",
+    result_code: int = DIAMETER_SUCCESS,
+    origin_host: str = "pcrf.epc.mnc001.mcc001.3gppnetwork.org",
+    origin_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    hbid: int = 2,
+    eeid: int = 2,
+) -> bytes:
+    """Build Diameter Rx Session-Termination-Answer (STA)."""
+    avps = [
+        make_avp(AVP_SESSION_ID, session_id.encode("utf-8")),
+        make_avp(AVP_RESULT_CODE, struct.pack(">I", result_code)),
+        make_avp(AVP_ORIGIN_HOST, origin_host.encode("utf-8")),
+        make_avp(AVP_ORIGIN_REALM, origin_realm.encode("utf-8")),
+        make_avp(AVP_AUTH_SESSION_STATE, struct.pack(">I", 1)),
+    ]
+    return build_diameter_msg(
+        cmd_code=CMD_SESSION_TERMINATION,
+        app_id=APP_RX,
+        avps=avps,
+        is_request=False,
+        hbid=hbid,
+        eeid=eeid,
+    )
+
 # --- Diameter Gx Interface (TS 29.212) ---
 
 def build_gx_rar(
@@ -592,12 +650,45 @@ def build_gx_raa(
     )
 
 
+
+def build_gx_rar_remove(
+    session_id: str = "pgw.epc.mnc001.mcc001.3gppnetwork.org;9999;1111",
+    origin_host: str = "pcrf.epc.mnc001.mcc001.3gppnetwork.org",
+    origin_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    dest_realm: str = "epc.mnc001.mcc001.3gppnetwork.org",
+    rule_name: str = "volte-voice",
+    hbid: int = 1,
+    eeid: int = 1,
+) -> bytes:
+    """Build Diameter Gx Re-Auth-Request (RAR) removing charging rule."""
+    rule_def = make_avp(AVP_CHARGING_RULE_NAME, rule_name.encode("utf-8"), vendor_id=VENDOR_3GPP)
+    rule_remove = make_avp(AVP_CHARGING_RULE_REMOVE, rule_def, vendor_id=VENDOR_3GPP)
+    avps = [
+        make_avp(AVP_SESSION_ID, session_id.encode("utf-8")),
+        make_avp(AVP_ORIGIN_HOST, origin_host.encode("utf-8")),
+        make_avp(AVP_ORIGIN_REALM, origin_realm.encode("utf-8")),
+        make_avp(AVP_DESTINATION_REALM, dest_realm.encode("utf-8")),
+        make_avp(AVP_AUTH_SESSION_STATE, struct.pack(">I", 1)),
+        make_avp(AVP_RE_AUTH_REQUEST_TYPE, struct.pack(">I", 0)),
+        rule_remove,
+    ]
+    return build_diameter_msg(
+        cmd_code=CMD_RE_AUTH,
+        app_id=APP_GX,
+        avps=avps,
+        is_request=True,
+        hbid=hbid,
+        eeid=eeid,
+    )
+
+
 def decode_gx_rar(raw: bytes) -> Dict[str, Any]:
     """Decode Diameter Gx RAR message."""
     msg = decode_diameter_msg(raw)
     session_id = None
     qci = None
     rule_name = None
+    rule_remove = None
 
     for a in msg["avps"]:
         if a["code"] == AVP_SESSION_ID:
@@ -609,12 +700,18 @@ def decode_gx_rar(raw: bytes) -> Dict[str, Any]:
                     rule_name = sub["data"].decode("utf-8", errors="ignore")
                 elif sub["code"] == AVP_QOS_CLASS_IDENTIFIER and sub["vendor_id"] == VENDOR_3GPP:
                     qci = struct.unpack(">I", sub["data"])[0]
+        elif a["code"] == AVP_CHARGING_RULE_REMOVE and a["vendor_id"] == VENDOR_3GPP:
+            sub_avps = parse_avps(a["data"])
+            for sub in sub_avps:
+                if sub["code"] == AVP_CHARGING_RULE_NAME and sub["vendor_id"] == VENDOR_3GPP:
+                    rule_remove = sub["data"].decode("utf-8", errors="ignore")
 
     return {
         "command_code": msg["command_code"],
         "is_request": msg["is_request"],
         "session_id": session_id,
         "rule_name": rule_name,
+        "rule_remove": rule_remove,
         "qci": qci,
         "hop_by_hop_id": msg["hop_by_hop_id"],
         "end_to_end_id": msg["end_to_end_id"],

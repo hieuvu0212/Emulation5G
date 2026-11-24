@@ -188,8 +188,8 @@ class PgwNode:
 
                 rar_info = decode_gx_rar(full_pkt)
                 sess_id = rar_info.get("session_id", "pgw;1")
-                hbid = rar_info.get("hbid", 11)
-                eeid = rar_info.get("eeid", 21)
+                hbid = rar_info.get("hop_by_hop_id", 11)
+                eeid = rar_info.get("end_to_end_id", 21)
 
                 raa = build_gx_raa(session_id=sess_id, result_code=DIAMETER_SUCCESS, hbid=hbid, eeid=eeid)
                 if self.trace_callback:
@@ -205,20 +205,23 @@ class PgwNode:
                 writer.write(raa)
                 await writer.drain()
 
-                # Initiate dedicated bearer setup (QCI 1) via GTPv2 S5-C to SGW
-                sess = next(iter(self.sessions.values()), None)
-                sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
-                cb_req = build_create_bearer_request(
-                    mme_s11_teid=sgw_s5c_teid,
-                    seq=100,
-                    ebi=6,
-                    qci=1,
-                    sgw_s1u_teid=1002,
-                    charging_id=9876,
-                    linked_ebi=sess.get("ebi", 5) if sess else 5,
-                )
-                if self._s5c_transport:
-                    self._s5c_transport.sendto(cb_req, (self.sgw_ip, self.sgw_s5c_port))
+                if rar_info.get("rule_remove"):
+                    self.trigger_delete_bearer(ebi=6)
+                else:
+                    # Initiate dedicated bearer setup (QCI 1) via GTPv2 S5-C to SGW
+                    sess = next(iter(self.sessions.values()), None)
+                    sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
+                    cb_req = build_create_bearer_request(
+                        mme_s11_teid=sgw_s5c_teid,
+                        seq=100,
+                        ebi=6,
+                        qci=1,
+                        sgw_s1u_teid=1002,
+                        charging_id=9876,
+                        linked_ebi=sess.get("ebi", 5) if sess else 5,
+                    )
+                    if self._s5c_transport:
+                        self._s5c_transport.sendto(cb_req, (self.sgw_ip, self.sgw_s5c_port))
         except asyncio.IncompleteReadError:
             pass
         except Exception as e:
