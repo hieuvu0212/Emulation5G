@@ -774,6 +774,7 @@ class EnbNode:
                         if ue_id:
                             self._enb_to_ue_id[matched_uid] = ue_id
                             self._ue_to_enb_id[ue_id] = matched_uid
+                            self._ue_to_mme_id[ue_id] = uctx.get("mme_ue_s1ap_id", 1)
                             uctx["ue_id"] = ue_id
 
                         if uctx.get("is_x2_target"):
@@ -796,6 +797,7 @@ class EnbNode:
                                 tac=self.tac,
                                 cell_id=self.cell_id,
                             )
+                            self._emit_s1ap_trace(dst="mme", name="HandoverNotify", raw=h_not)
                             self._send_to_mme(h_not)
                             self._reset_inactivity_timer(matched_uid)
                             return

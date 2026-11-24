@@ -151,6 +151,9 @@ class GnbPduController:
         ngap_msg: Dict[str, Any],
     ) -> None:
         """Process NGAP PDUSessionResourceModifyRequest from AMF."""
+        if self.rrc_conn and getattr(self.rrc_conn, "eps_fallback_mode", None) in ("redirection", "handover"):
+            self.rrc_conn.trigger_eps_fallback(c_rnti)
+            return
         named_ies = ngap_msg.get("named_ies", {})
         amf_ue_id = named_ies.get("amf_ue_ngap_id")
         ran_ue_id = named_ies.get("ran_ue_ngap_id")

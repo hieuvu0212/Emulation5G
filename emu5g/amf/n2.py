@@ -10,6 +10,7 @@ Encapsulates NGAP APER PDUs, handles:
 """
 
 import asyncio
+import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import uuid
@@ -78,6 +79,8 @@ class AmfN2Server:
         auto_ics: bool = True,
         auto_accept: bool = False,
         sbi_real_timeout_s: float = 30.0,
+        mme_n26_ip: Optional[str] = None,
+        mme_n26_port: Optional[int] = None,
     ):
         self.ip = ip
         self.port = port
@@ -99,6 +102,8 @@ class AmfN2Server:
         self.auto_ics = auto_ics
         self.auto_accept = auto_accept
         self.sbi_real_timeout_s = sbi_real_timeout_s
+        self.mme_n26_ip = mme_n26_ip
+        self.mme_n26_port = mme_n26_port
         self.target_gnb_handler: Optional[Callable[[bytes], bytes]] = None
         self.source_gnb_handler: Optional[Callable[[bytes], bytes]] = None
         self.target_dl_ip: str = "127.0.0.3"
@@ -914,6 +919,15 @@ class AmfN2Server:
                 upf_teid=upf_teid_ho,
             )
 
+            ho_type = named_ies.get("handover_type")
+            if ho_type == "fivegs-to-eps" and self.mme_n26_ip and self.mme_n26_port:
+                asyncio.create_task(
+                    self._handle_interrat_ho_n26_async(
+                        ctx, amf_ue_id, ran_ue_id, target_pci, getattr(ctx, "source_gnb_id", 1)
+                    )
+                )
+                return None, current_gnb_id, None
+
             if target_pci in self.gnb_sessions:
                 target_writer = self.gnb_sessions[target_pci]
                 asyncio.create_task(
@@ -1538,3 +1552,54 @@ class AmfN2Server:
         else:
             protected_acc = plain_acc
         return protected_acc
+
+    async def _handle_interrat_ho_n26_async(
+        self,
+        ctx: Any,
+        amf_ue_id: int,
+        ran_ue_id: int,
+        target_pci: int,
+        source_gnb: int,
+    ) -> None:
+        """Forward Inter-RAT 5G->4G handover request to MME over real TCP N26 socket."""
+        try:
+            reader, writer = await asyncio.open_connection(self.mme_n26_ip, self.mme_n26_port)
+            payload = json.dumps({
+                "msg_type": "ForwardRelocationRequest",
+                "supi": getattr(ctx, "supi", "imsi-001010000000001"),
+                "amf_ue_id": amf_ue_id,
+                "target_pci": target_pci,
+            }).encode("utf-8") + b"\n"
+            writer.write(payload)
+            await writer.drain()
+            _ = await reader.readline()
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+            from emu5g.rrc.nr_rrc_dcch import encode_rrc_reconfiguration
+            rrc_reconf = encode_rrc_reconfiguration(
+                tx_id=1,
+                reconfiguration_with_sync={
+                    "target_pci": target_pci,
+                    "new_c_rnti": 0x4601,
+                    "t304": "ms1000",
+                },
+            )
+            t_to_s_container = build_target_to_source_container(rrc_reconf)
+            cmd_bytes = encode_handover_command(
+                amf_ue_ngap_id=amf_ue_id,
+                ran_ue_ngap_id=ran_ue_id,
+                target_to_source_container=t_to_s_container,
+                pdu_session_id=1,
+            )
+            src_writer = self.gnb_sessions.get(source_gnb)
+            if src_writer:
+                peer = src_writer.get_extra_info("peername")
+                dst_ip = peer[0] if peer else "127.0.0.2"
+                await self._send_pdu(src_writer, cmd_bytes, dst_ip, "HandoverCommand", gnb_id=source_gnb)
+        except Exception as e:
+            logger.error(f"AMF N26 Inter-RAT handover error: {e}")
+

@@ -213,15 +213,28 @@ class Ue4gNode:
         }
         self.air_client.send(prach)
 
+
+    def complete_interrat_handover(self, target_pci: int = 2) -> None:
+        """Complete Inter-RAT 5G->4G Handover by attaching to target LTE eNB and sending RRCConnectionReconfigurationComplete."""
+        self.move_to_cell(target_pci)
+        self.state = "ATTACHED"
+        self.rrc_state = "RRC_CONNECTED"
+        self.ecm_state = "ECM-CONNECTED"
+        self.bearer_active = True
+        self.drb_active = True
+        self.default_bearer_id = 5
+        self.allocated_ip = self.allocated_ip or "10.45.0.2"
+        self.k_nas_int = b"\x00" * 16
+        self.k_nas_enc = b"\x00" * 16
+        self.security_active = True
+        cmp_bytes = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=1)
+        self._send_rrc_ul_dcch(cmp_bytes, "RRCConnectionReconfigurationComplete")
+
     def move_to_cell(self, new_pci: int) -> None:
         """Move UE radio serving cell to new_pci over AirProcess (UPDATE_PCI)."""
         self.pci = new_pci
         if self.air_client:
-            self.air_client.send({
-                "msg_type": "UPDATE_PCI",
-                "ue_id": self.ue_id,
-                "pci": new_pci,
-            })
+            self.air_client.update_pci(new_pci)
 
     def send_measurement_report(
         self,

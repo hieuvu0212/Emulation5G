@@ -27,6 +27,8 @@ from __future__ import annotations
 
 
 import asyncio
+import json
+import socket
 
 import logging
 
@@ -380,6 +382,7 @@ class MmeNode:
         s10_port: Optional[int] = None,
         peer_mme_ip: Optional[str] = None,
         peer_mme_s10_port: int = 2123,
+        n26_port: Optional[int] = None,
 
         enable_full_attach: bool = False,
 
@@ -431,6 +434,9 @@ class MmeNode:
         self.peer_mme_s10_port = peer_mme_s10_port
         self._s10_transport: Optional[asyncio.DatagramTransport] = None
         self._pending_s10: Dict[int, asyncio.Future[bytes]] = {}
+        self.n26_port = n26_port
+        self._n26_server: Optional[asyncio.Server] = None
+        self._n26_pending_ho: Dict[int, asyncio.Future[Dict[str, Any]]] = {}
 
         self.enable_full_attach = enable_full_attach or (sgw_node is not None)
 
@@ -3087,6 +3093,12 @@ class MmeNode:
             if self.s10_port == 0:
                 self.s10_port = t10.get_extra_info("sockname")[1]
 
+        if self.n26_port is not None:
+            self._n26_server = await asyncio.start_server(
+                self._handle_n26_conn, host=self.ip, port=self.n26_port
+            )
+            if self.n26_port == 0 and self._n26_server.sockets:
+                self.n26_port = self._n26_server.sockets[0].getsockname()[1]
         self.is_running = True
 
         logger.info(f"MME#{self.mme_id} started on {self.ip}")
@@ -3549,6 +3561,17 @@ class MmeNode:
             self._s11_transport.close()
 
             self._s11_transport = None
+        if self._n26_server:
+            self._n26_server.close()
+            try:
+                await asyncio.wait_for(self._n26_server.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
+            self._n26_server = None
+        for fut in list(self._n26_pending_ho.values()):
+            if not fut.done():
+                fut.cancel()
+        self._n26_pending_ho.clear()
         if self._s10_transport:
             self._s10_transport.close()
             self._s10_transport = None
@@ -3731,6 +3754,11 @@ class MmeNode:
                     ctx["target_enb_ue_s1ap_id"] = enb_ue_id
                     ctx["target_enb_ip"] = pdu_info.get("enb_ip", "127.0.0.30")
                     ctx["target_enb_teid"] = pdu_info.get("enb_teid", 3001)
+                    if mme_ue_id in self._n26_pending_ho:
+                        fut = self._n26_pending_ho.pop(mme_ue_id)
+                        if not fut.done():
+                            fut.set_result({"enb_ip": ctx["target_enb_ip"], "enb_teid": ctx["target_enb_teid"], "target_enb_ue_id": enb_ue_id})
+                        continue
                     source_writer = ctx.get("source_writer")
                     source_enb_ue_id = ctx.get("source_enb_ue_s1ap_id", 1)
                     h_cmd = build_handover_command(
@@ -3782,7 +3810,8 @@ class MmeNode:
                         cause_group="radioNetwork",
                         cause_value="successful-handover",
                     )
-                    self._emit_s1ap_trace(source_writer, "UEContextReleaseCommand", rel_cmd, is_ul=False, enb_label=f"enb{source_enb_ue_id}")
+                    if source_writer:
+                        self._emit_s1ap_trace(source_writer, "UEContextReleaseCommand", rel_cmd, is_ul=False, enb_label=f"enb{source_enb_ue_id}")
                     if source_writer:
                         send_frame(source_writer, rel_cmd)
                         await source_writer.drain()
@@ -3938,8 +3967,11 @@ class MmeNode:
         writer = self._enb_writers.get(mme_ue_id)
         if writer:
             self._emit_s1ap_trace(writer, "E-RABReleaseCommand", rel_cmd, is_ul=False, enb_label=f"enb{enb_ue_id}")
-            send_frame(writer, rel_cmd)
-            await writer.drain()
+            try:
+                send_frame(writer, rel_cmd)
+                await writer.drain()
+            except Exception:
+                pass
 
     def handle_create_bearer_request(
 
@@ -4126,4 +4158,100 @@ class MmeNode:
             ebi=erab_id,
 
         )
+
+    async def _handle_n26_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task:
+            self._client_tasks.add(cur_task)
+        self.active_connections.append(writer)
+        try:
+            line = await reader.readline()
+            if not line:
+                return
+            req = json.loads(line.decode("utf-8"))
+            if req.get("msg_type") == "ForwardRelocationRequest":
+                supi = req.get("supi", "imsi-001010000000001")
+                imsi = supi.replace("imsi-", "")
+                target_pci = int(req.get("target_pci", 2))
+                mme_ue_id = self._next_mme_ue_id
+                self._next_mme_ue_id += 1
+
+                sgw_s11_teid = 100
+                sgw_s1u_ip = self.sgw_ip or "127.0.0.22"
+                sgw_s1u_teid = 1001
+                ue_ip = "10.45.0.2"
+                if self._s11_transport and self.sgw_ip:
+                    try:
+                        cs_seq = self._next_gtp_seq()
+                        cs_req = build_gtpv2_msg(
+                            msg_type=MSG_CREATE_SESSION_REQUEST,
+                            teid=0,
+                            seq=cs_seq,
+                            ies=[
+                                make_imsi_ie(imsi),
+                                make_f_teid_ie(IFACE_S11_MME_GTP_C, mme_ue_id, self.ip),
+                                make_bearer_context_ie(make_ebi_ie(5)),
+                            ],
+                        )
+                        cs_resp_bytes = await self.send_s11_request(cs_req, "CreateSessionRequest", cs_seq)
+                        cs_msg = parse_gtpv2_msg(cs_resp_bytes)
+                        for ie in cs_msg.get("ies", []):
+                            if ie["type"] == IE_F_TEID:
+                                fi = decode_f_teid_ie(ie["val"])
+                                sgw_s11_teid = fi.get("teid", sgw_s11_teid)
+                            elif ie["type"] == IE_PAA and len(ie["val"]) >= 5:
+                                ue_ip = socket.inet_ntoa(ie["val"][1:5])
+                    except Exception as exc:
+                        logger.debug(f"MME N26 SGW CreateSession note: {exc}")
+
+                ctx = {
+                    "imsi": imsi,
+                    "mme_ue_s1ap_id": mme_ue_id,
+                    "default_bearer_id": 5,
+                    "bearers": {5: {"qci": 9}},
+                    "state": "HANDOVER_IN_PROGRESS",
+                    "is_interrat": True,
+                    "sgw_s11_teid": sgw_s11_teid,
+                    "sgw_s1u_ip": sgw_s1u_ip,
+                    "sgw_s1u_teid": sgw_s1u_teid,
+                    "allocated_ip": ue_ip,
+                }
+                self.ue_contexts[mme_ue_id] = ctx
+
+                target_writer = self._enb_writers_by_cell.get(target_pci)
+                if not target_writer and self._s1ap_writers:
+                    target_writer = self._s1ap_writers[-1]
+                ctx["target_writer"] = target_writer
+
+                fut = self._loop.create_future() if self._loop else asyncio.get_running_loop().create_future()
+                self._n26_pending_ho[mme_ue_id] = fut
+
+                h_req = build_handover_request(
+                    mme_ue_s1ap_id=mme_ue_id,
+                    erab_id=5,
+                    qci=9,
+                    sgw_ip=sgw_s1u_ip,
+                    sgw_teid=sgw_s1u_teid,
+                )
+                self._emit_s1ap_trace(target_writer, "HandoverRequest", h_req, is_ul=False, enb_label=f"enb{target_pci}")
+                if target_writer:
+                    send_frame(target_writer, h_req)
+                    await target_writer.drain()
+
+                ho_res = await asyncio.wait_for(fut, timeout=3.0)
+                resp_line = json.dumps({"msg_type": "ForwardRelocationResponse", **ho_res}).encode("utf-8") + b"\n"
+                writer.write(resp_line)
+                await writer.drain()
+        except Exception as e:
+            logger.error(f"MME N26 conn error: {e}")
+        finally:
+            if cur_task:
+                self._client_tasks.discard(cur_task)
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+            except Exception:
+                pass
+            if writer in self.active_connections:
+                self.active_connections.remove(writer)
 

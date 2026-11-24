@@ -135,6 +135,8 @@ class UeRrcConnController:
         self.a3_entering_timestamp: Optional[int] = None
         self.measurement_reports_sent: List[Dict[str, Any]] = []
         self.pdu_manager: Optional[Any] = None
+        self.redirected_carrier_info: Optional[Dict[str, Any]] = None
+        self.on_eps_fallback_callback: Optional[Any] = None
 
         self._t300_timer_handle: Optional[Any] = None
         self._wait_timer_handle: Optional[Any] = None
@@ -480,6 +482,9 @@ class UeRrcConnController:
             c_rnti = msg.get("c_rnti")
             if self.c_rnti is None or c_rnti is None or c_rnti != self.c_rnti:
                 return  # not for this UE
+            if msg.get("eps_fallback_handover") and callable(self.on_eps_fallback_callback):
+                self.on_eps_fallback_callback("handover", {"target_pci": msg.get("target_pci", 2)})
+                return
             pdcp_hex = msg.get("pdcp_pdu")
             if not pdcp_hex:
                 logger.warning(f"UE {self.ue_id}: DL-DCCH missing pdcp_pdu; discarding")
@@ -1489,6 +1494,9 @@ class UeRrcConnController:
     def _handle_rrc_release(self, decoded_rel: Dict[str, Any]) -> None:
         """Handle incoming RRCRelease message per TS 38.331 §5.3.8."""
         sc = decoded_rel.get("suspend_config")
+        red = decoded_rel.get("redirected_carrier_info")
+        if red is not None:
+            self.redirected_carrier_info = red
         now_ms = self.clock.now_ms() if self.clock else 0
         if sc is not None:
             self.inactive_as_context = {
@@ -1527,6 +1535,8 @@ class UeRrcConnController:
             self.drb1_pdcp = None
             self.as_security_active = False
             logger.info(f"UE {self.ue_id}: Entered RRC_IDLE per RRCRelease without suspendConfig")
+            if red is not None and callable(self.on_eps_fallback_callback):
+                self.on_eps_fallback_callback("redirection", red)
             if self.trace_callback:
                 self.trace_callback(make_trace_event(
                     run_id=self.run_id,

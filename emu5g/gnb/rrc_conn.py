@@ -118,6 +118,9 @@ class GnbRrcConnController:
         auto_meas_config: bool = False,
         default_meas_config: Optional[Dict[str, Any]] = None,
         inactivity_timeout_s: Optional[float] = None,
+        eps_fallback_mode: Optional[str] = None,
+        redirect_earfcn: int = 1850,
+        target_enb_pci: int = 2,
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -178,6 +181,9 @@ class GnbRrcConnController:
         self.bi = bi
         self.require_ciphering = require_ciphering
         self.auto_capability_enquiry = auto_capability_enquiry
+        self.eps_fallback_mode = eps_fallback_mode
+        self.redirect_earfcn = redirect_earfcn
+        self.target_enb_pci = target_enb_pci
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
         self.nr_arfcn = nr_arfcn
@@ -1667,18 +1673,48 @@ class GnbRrcConnController:
             logger.warning(f"gNB {self.cell_id}: Failed to decode UL-DCCH as RRCSetupComplete or ULInformationTransfer: {e}; discarding")
             return None
 
+
+    def trigger_eps_fallback(self, c_rnti: int) -> None:
+        """Trigger EPS Fallback (Redirection or Inter-RAT Handover) towards 4G EPC."""
+        ctx = self.ue_contexts.get(c_rnti)
+        if not ctx:
+            return
+        if self.eps_fallback_mode == "redirection":
+            logger.info(f"gNB {self.cell_id}: Triggering EPS Fallback via RRCRelease Redirection (EARFCN={self.redirect_earfcn})")
+            self.send_rrc_release(
+                c_rnti=c_rnti,
+                redirected_carrier_info={"eutra": {"earfcn": self.redirect_earfcn, "cn_type": "epc"}},
+            )
+        elif self.eps_fallback_mode == "handover" and self.n2_client:
+            logger.info(f"gNB {self.cell_id}: Triggering EPS Fallback via Inter-RAT N2 Handover (target eNB PCI={self.target_enb_pci})")
+            ctx["eps_fallback_ho"] = True
+            loop = getattr(self.n2_client, "_loop", None)
+            coro = self.n2_client.send_handover_required(
+                c_rnti=c_rnti,
+                target_pci=self.target_enb_pci,
+                handover_type="fivegs-to-eps",
+            )
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(coro, loop)
+            else:
+                try:
+                    asyncio.get_running_loop().create_task(coro)
+                except RuntimeError:
+                    coro.close()
+
     def send_rrc_release(
         self,
         c_rnti: int,
         suspend_config: Optional[Dict[str, Any]] = None,
         tx_id: int = 1,
+        redirected_carrier_info: Optional[Dict[str, Any]] = None,
     ) -> bytes:
         """Transmit DL-DCCH RRCRelease to UE (TS 38.331 §5.3.8)."""
         ctx = self.ue_contexts.get(c_rnti)
         if not ctx:
             raise KeyError(f"Unknown C-RNTI: {c_rnti:#x}")
 
-        rrc_bytes = encode_rrc_release(tx_id=tx_id, suspend_config=suspend_config)
+        rrc_bytes = encode_rrc_release(tx_id=tx_id, suspend_config=suspend_config, redirected_carrier_info=redirected_carrier_info)
         srb1_pdcp: Optional[PdcpEntity] = ctx.get("srb1_pdcp")
         if srb1_pdcp:
             pdcp_pdu = srb1_pdcp.send(rrc_bytes)
@@ -1826,6 +1862,8 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
+                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
+                "target_pci": self.target_enb_pci,
             })
 
         res = {
@@ -1959,6 +1997,8 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
+                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
+                "target_pci": getattr(self, "target_enb_pci", 2),
             })
 
         if getattr(self, 'trace_collector', None):
@@ -2630,6 +2670,8 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
+                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
+                "target_pci": getattr(self, "target_enb_pci", 2),
             })
 
         return rrc_container

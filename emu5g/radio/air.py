@@ -491,7 +491,7 @@ class AirProcess:
         logger.debug(f"Registered {entity_type} {entity_id} at pos {pos}")
 
     def _handle_update_position(self, sock: socket.socket, msg: dict) -> None:
-        entity_id = self._sock_to_entity.get(sock) or msg.get("entity_id")
+        entity_id = self._sock_to_entity.get(sock) or msg.get("entity_id") or msg.get("ue_id")
         pos = msg.get("position")
         if not pos or len(pos) < 2:
             return

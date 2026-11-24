@@ -570,6 +570,7 @@ class GnbN2Client:
         c_rnti: int,
         target_pci: int = 2,
         source_to_target_container: Optional[bytes] = None,
+        handover_type: str = "intra5gs",
     ) -> None:
         """Transmit NGAP HandoverRequired to AMF (TS 38.413 §8.4.1)."""
         ran_ue_id = self.c_rnti_to_ran_id.get(c_rnti, c_rnti)
@@ -579,6 +580,7 @@ class GnbN2Client:
             ran_ue_ngap_id=ran_ue_id,
             target_pci=target_pci,
             source_to_target_container=source_to_target_container,
+            handover_type=handover_type,
         )
         await self._send_pdu(pdu, "HandoverRequired")
 
