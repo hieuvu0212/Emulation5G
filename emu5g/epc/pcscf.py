@@ -364,7 +364,7 @@ class PcscfNode:
                     pass
 
             # Allow dedicated bearer setup to complete over GTP/S1AP/RRC before 183 Session Progress
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0.30)
 
             sip_183 = build_sip_183_session_progress(
                 via=dec["via"],

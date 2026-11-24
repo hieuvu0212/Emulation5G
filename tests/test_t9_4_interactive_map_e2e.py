@@ -239,7 +239,7 @@ def test_story9_e2e_real_interactive_map_handover(tmp_path):
             async with async_playwright() as p:
                 browser = await p.chromium.launch(executable_path=CHROME_PATH, headless=True)
                 page = await browser.new_page(viewport={"width": 1280, "height": 800})
-                await page.goto(f"http://127.0.0.100:{web_port}/", wait_until="networkidle")
+                await page.goto(f"http://127.0.0.100:{web_port}/", wait_until="domcontentloaded")
                 await page.wait_for_timeout(500)
                 await page.screenshot(path=str(screenshot_path))
                 await browser.close()
