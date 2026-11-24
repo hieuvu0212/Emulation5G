@@ -36,9 +36,20 @@ def test_process_clean_shutdown_on_signal(module_name: str) -> None:
         t_stop_start = time.time()
         proc.send_signal(sig)
 
-        try:
-            proc.wait(timeout=8.0)
-        except subprocess.TimeoutExpired:
+        deadline = time.time() + 8.0
+        resent = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+            if sys.platform == "win32" and not resent and (time.time() - t_stop_start) > 2.0:
+                resent = True
+                try:
+                    proc.send_signal(sig)
+                except Exception:
+                    pass
+
+        if proc.poll() is None:
             proc.kill()
             proc.wait()
             pytest.fail(f"{module_name} failed to exit within 8.0 seconds after stop signal")

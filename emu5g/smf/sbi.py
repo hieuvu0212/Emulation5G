@@ -714,7 +714,7 @@ class SmfServer:
         logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
         if self.n4_client and not getattr(self.n4_client, "associated", False):
             try:
-                await self.n4_client.setup_association()
+                await asyncio.wait_for(self.n4_client.setup_association(), timeout=0.5)
             except Exception as e:
                 logger.debug("SMF auto-setup association deferred/failed: %s", e)
 
