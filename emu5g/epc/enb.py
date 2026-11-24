@@ -904,6 +904,7 @@ class EnbNode:
                     cause = pdu_info.get("cause_value", "")
                     if cause != "successful-handover" and ue_id and self.air_client:
                         self._send_rrc_dl_dcch(ue_id, rrc_rel, "RRCConnectionRelease")
+                    self._emit_s1ap_trace(dst="mme", name="UEContextReleaseComplete", raw=s1ap_cmp)
                     self._send_to_mme(s1ap_cmp)
                     ctx = self.ue_contexts.pop(enb_ue_id, None)
                     if ctx:
