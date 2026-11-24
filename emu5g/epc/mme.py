@@ -263,6 +263,12 @@ from emu5g.epc.s1ap import (
     PROC_UE_CONTEXT_RELEASE_REQUEST,
 
     PROC_UPLINK_NAS_TRANSPORT,
+    PROC_PATH_SWITCH_REQUEST,
+    PROC_HANDOVER_PREPARATION,
+    PROC_HANDOVER_RESOURCE_ALLOCATION,
+    PROC_ENB_STATUS_TRANSFER,
+    PROC_MME_STATUS_TRANSFER,
+    PROC_HANDOVER_NOTIFICATION,
 
     build_downlink_nas_transport,
 
@@ -453,9 +459,15 @@ class MmeNode:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending_s11: Dict[int, asyncio.Future[bytes]] = {}
         self._enb_writers: Dict[int, asyncio.StreamWriter] = {}
+        self._enb_writers_by_cell: Dict[int, asyncio.StreamWriter] = {}
         self._s1ap_writers: List[asyncio.StreamWriter] = []
 
 
+
+    def _next_gtp_seq(self) -> int:
+        seq = self._gtp_seq
+        self._gtp_seq += 1
+        return seq
 
     def allocate_ue_context(self, enb_ue_s1ap_id: int) -> int:
 
@@ -3587,6 +3599,9 @@ class MmeNode:
                     nas_pdu = pdu_info.get("nas_pdu", b"")
 
                     mme_ue_id, resp = await self.process_initial_ue_message_async(enb_ue_id, nas_pdu)
+                    cell_id = pdu_info.get("cell_id")
+                    if cell_id is not None:
+                        self._enb_writers_by_cell[cell_id] = writer
                     if mme_ue_id:
                         self._enb_writers[mme_ue_id] = writer
                     if not resp:
@@ -3674,6 +3689,165 @@ class MmeNode:
                     await writer.drain()
                 elif proc_code == PROC_UE_CONTEXT_RELEASE:
                     self.process_ue_context_release_complete(mme_ue_id, enb_ue_id)
+                elif proc_code == PROC_PATH_SWITCH_REQUEST:
+                    enb_ip = pdu_info.get("enb_ip", "127.0.0.30")
+                    enb_teid = pdu_info.get("enb_teid", 3001)
+                    target_enb_ue_id = enb_ue_id
+                    source_mme_ue_id = pdu_info.get("source_mme_ue_s1ap_id") or pdu_info.get("mme_ue_s1ap_id") or mme_ue_id
+                    ctx = self.ue_contexts.get(source_mme_ue_id, {})
+                    b_ctx = make_bearer_context_ie(
+                        make_ebi_ie(ctx.get("default_bearer_id", 5) or 5)
+                        + make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, enb_teid, enb_ip)
+                    )
+                    mb_seq = self._next_gtp_seq()
+                    mb_req = build_gtpv2_msg(
+                        msg_type=MSG_MODIFY_BEARER_REQUEST,
+                        teid=ctx.get("sgw_s11_teid", 100),
+                        seq=mb_seq,
+                        ies=[b_ctx],
+                    )
+                    await self.send_s11_request(mb_req, "ModifyBearerRequest", mb_seq)
+                    ctx["enb_s1u_ip"] = enb_ip
+                    ctx["enb_s1u_teid"] = enb_teid
+                    ctx["enb_ue_s1ap_id"] = target_enb_ue_id
+                    self._enb_writers[source_mme_ue_id] = writer
+                    psw_ack = build_path_switch_request_ack(
+                        mme_ue_s1ap_id=source_mme_ue_id,
+                        enb_ue_s1ap_id=target_enb_ue_id,
+                        erab_id=ctx.get("default_bearer_id", 5) or 5,
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{target_enb_ue_id}",
+                            "raw_hex": psw_ack.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "PathSwitchRequestAcknowledge",
+                        })
+                    send_frame(writer, psw_ack)
+                    await writer.drain()
+                elif proc_code == PROC_HANDOVER_PREPARATION:
+                    target_cell_id = pdu_info.get("target_cell_id", 2)
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    ctx["source_enb_ue_s1ap_id"] = enb_ue_id
+                    ctx["source_writer"] = writer
+                    ctx["target_cell_id"] = target_cell_id
+                    target_writer = self._enb_writers_by_cell.get(target_cell_id)
+                    if not target_writer:
+                        for w in self._s1ap_writers:
+                            if w != writer:
+                                target_writer = w
+                                break
+                    ctx["target_writer"] = target_writer
+                    h_req = build_handover_request(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        erab_id=ctx.get("default_bearer_id", 5) or 5,
+                        qci=9,
+                        sgw_ip=ctx.get("sgw_s1u_ip", "127.0.0.22"),
+                        sgw_teid=ctx.get("sgw_s1u_teid", 1001),
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{target_cell_id}",
+                            "raw_hex": h_req.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "HandoverRequest",
+                        })
+                    if target_writer:
+                        send_frame(target_writer, h_req)
+                        await target_writer.drain()
+                elif proc_code == PROC_HANDOVER_RESOURCE_ALLOCATION:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    ctx["target_enb_ue_s1ap_id"] = enb_ue_id
+                    ctx["target_enb_ip"] = pdu_info.get("enb_ip", "127.0.0.30")
+                    ctx["target_enb_teid"] = pdu_info.get("enb_teid", 3001)
+                    source_writer = ctx.get("source_writer")
+                    source_enb_ue_id = ctx.get("source_enb_ue_s1ap_id", 1)
+                    h_cmd = build_handover_command(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=source_enb_ue_id,
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{source_enb_ue_id}",
+                            "raw_hex": h_cmd.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "HandoverCommand",
+                        })
+                    if source_writer:
+                        send_frame(source_writer, h_cmd)
+                        await source_writer.drain()
+                elif proc_code == PROC_ENB_STATUS_TRANSFER:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    target_writer = ctx.get("target_writer")
+                    target_enb_ue_id = ctx.get("target_enb_ue_s1ap_id", 2)
+                    mme_st = build_mme_status_transfer(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=target_enb_ue_id,
+                        erab_id=ctx.get("default_bearer_id", 5) or 5,
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{target_enb_ue_id}",
+                            "raw_hex": mme_st.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "MMEStatusTransfer",
+                        })
+                    if target_writer:
+                        send_frame(target_writer, mme_st)
+                        await target_writer.drain()
+                elif proc_code == PROC_HANDOVER_NOTIFICATION:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    target_enb_ip = ctx.get("target_enb_ip", "127.0.0.30")
+                    target_enb_teid = ctx.get("target_enb_teid", 3001)
+                    b_ctx = make_bearer_context_ie(
+                        make_ebi_ie(ctx.get("default_bearer_id", 5) or 5)
+                        + make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, target_enb_teid, target_enb_ip)
+                    )
+                    mb_seq = self._next_gtp_seq()
+                    mb_req = build_gtpv2_msg(
+                        msg_type=MSG_MODIFY_BEARER_REQUEST,
+                        teid=ctx.get("sgw_s11_teid", 100),
+                        seq=mb_seq,
+                        ies=[b_ctx],
+                    )
+                    await self.send_s11_request(mb_req, "ModifyBearerRequest", mb_seq)
+                    ctx["enb_s1u_ip"] = target_enb_ip
+                    ctx["enb_s1u_teid"] = target_enb_teid
+                    ctx["enb_ue_s1ap_id"] = enb_ue_id
+                    self._enb_writers[mme_ue_id] = writer
+                    source_writer = ctx.get("source_writer")
+                    source_enb_ue_id = ctx.get("source_enb_ue_s1ap_id", 1)
+                    rel_cmd = build_ue_context_release_command(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=source_enb_ue_id,
+                        cause_group="radioNetwork",
+                        cause_value="successful-handover",
+                    )
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "s1ap",
+                            "src": f"mme{self.mme_id}",
+                            "dst": f"enb{source_enb_ue_id}",
+                            "raw_hex": rel_cmd.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "UEContextReleaseCommand",
+                        })
+                    if source_writer:
+                        send_frame(source_writer, rel_cmd)
+                        await source_writer.drain()
 
         except Exception as e:
 

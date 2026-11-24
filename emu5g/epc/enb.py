@@ -23,8 +23,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.gtpu.codec import decode_gtpu
 from emu5g.epc.rrc import (
+    build_measurement_report,
     build_mib,
     build_rrc_connection_reconfiguration_attach,
+    build_rrc_connection_reconfiguration_mobility,
     build_rrc_connection_release,
     build_rrc_connection_setup,
     build_rrc_paging,
@@ -32,22 +34,47 @@ from emu5g.epc.rrc import (
     build_sib1,
     build_system_information,
     build_ue_capability_enquiry,
+    decode_measurement_report,
     decode_rrc_connection_request,
     decode_rrc_connection_setup_complete,
     decode_rrc_paging,
     decode_rrc_ul_dcch,
 )
 from emu5g.epc.s1ap import (
+    PROC_ENB_STATUS_TRANSFER as S1_PROC_ENB_STATUS_TRANSFER,
+    PROC_HANDOVER_NOTIFICATION as S1_PROC_HANDOVER_NOTIF,
+    PROC_HANDOVER_PREPARATION as S1_PROC_HANDOVER_PREP,
+    PROC_HANDOVER_RESOURCE_ALLOCATION as S1_PROC_HANDOVER_RES_ALLOC,
     PROC_INITIAL_CONTEXT_SETUP,
+    PROC_MME_STATUS_TRANSFER as S1_PROC_MME_STATUS_TRANSFER,
     PROC_PAGING,
+    PROC_PATH_SWITCH_REQUEST,
     PROC_UE_CONTEXT_RELEASE,
+    build_enb_status_transfer,
+    build_handover_command,
+    build_handover_notify,
+    build_handover_request,
+    build_handover_request_ack,
+    build_handover_required,
     build_initial_context_setup_response,
     build_initial_ue_message,
+    build_mme_status_transfer,
+    build_path_switch_request,
     build_ue_context_release_complete,
     build_ue_context_release_request,
     build_uplink_nas_transport,
     decode_s1ap_pdu,
     plmn_to_bytes,
+)
+from emu5g.epc.x2ap import (
+    PROC_HANDOVER_PREPARATION as X2_PROC_HANDOVER_PREP,
+    PROC_SN_STATUS_TRANSFER as X2_PROC_SN_STATUS_TRANSFER,
+    PROC_UE_CONTEXT_RELEASE as X2_PROC_UE_CONTEXT_RELEASE,
+    build_x2ap_handover_request,
+    build_x2ap_handover_request_ack,
+    build_x2ap_sn_status_transfer,
+    build_x2ap_ue_context_release,
+    decode_x2ap_pdu,
 )
 
 logger = logging.getLogger(__name__)
@@ -125,6 +152,37 @@ class EnbNode:
         self._enb_to_ue_id: Dict[int, str] = {}
         self._ue_to_enb_id: Dict[str, int] = {}
         self._ue_to_mme_id: Dict[str, int] = {}
+        self._x2_peers: Dict[int, Dict[str, Any]] = {}
+        self._x2_writers: List[asyncio.StreamWriter] = []
+        self._x2_ue_map: Dict[int, int] = {}
+        self.prefer_s1_handover: bool = False
+        self.handover_completed: bool = False
+
+    def _emit_x2ap_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "x2ap",
+            "src": src,
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
+
+    def _emit_s1ap_trace(self, dst: str, name: str, raw: bytes) -> None:
+        if not self.trace_callback:
+            return
+        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        self.trace_callback({
+            "proto": "s1ap",
+            "src": f"enb{self.enb_id}",
+            "dst": dst,
+            "raw_hex": raw.hex(),
+            "ts_sim_ms": ts,
+            "name": name,
+        })
 
     def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
         if not self.trace_callback:
@@ -411,6 +469,141 @@ class EnbNode:
         )
         self._mme_recv_task = asyncio.create_task(self._mme_recv_loop())
 
+    async def connect_x2(self, peer_pci: int, peer_ip: str, peer_port: int = 36422) -> None:
+        """Connect to peer eNB over X2AP TCP client connection."""
+        self._loop = asyncio.get_running_loop()
+        reader, writer = await asyncio.open_connection(peer_ip, peer_port)
+        task = asyncio.create_task(self._x2_client_recv_loop(reader, writer, peer_pci))
+        self._client_tasks.add(task)
+        self._x2_peers[peer_pci] = {
+            "writer": writer,
+            "reader": reader,
+            "ip": peer_ip,
+            "port": peer_port,
+            "task": task,
+        }
+        self._x2_writers.append(writer)
+        self.active_connections.append(writer)
+
+    async def _x2_client_recv_loop(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer_pci: int
+    ) -> None:
+        try:
+            while self.is_running:
+                data = await async_read_frame(reader)
+                if not data:
+                    break
+                await self._process_x2ap_msg(data, writer, peer_pci=peer_pci)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.debug(f"eNB#{self.enb_id} X2 client loop error: {e}")
+
+    async def _process_x2ap_msg(
+        self, data: bytes, writer: asyncio.StreamWriter, peer_pci: Optional[int] = None
+    ) -> None:
+        try:
+            dec = decode_x2ap_pdu(data)
+        except Exception as e:
+            logger.error(f"eNB#{self.enb_id} Failed to decode X2AP PDU: {e}")
+            return
+
+        proc = dec.get("procedure_code")
+        pdu_type = dec.get("pdu_type")
+
+        if proc == X2_PROC_HANDOVER_PREP and pdu_type == "initiatingMessage":
+            old_id = dec.get("old_enb_ue_x2ap_id", 1)
+            target_enb_ue_id = self._next_enb_ue_id
+            self._next_enb_ue_id += 1
+            target_teid = 3000 + target_enb_ue_id
+            ctx = {
+                "enb_ue_s1ap_id": target_enb_ue_id,
+                "old_enb_ue_x2ap_id": old_id,
+                "mme_ue_s1ap_id": dec.get("mme_ue_s1ap_id", 1),
+                "erab_id": 5,
+                "target_enb_teid": target_teid,
+                "target_enb_ip": self.ip,
+                "state": "HANDOVER_PREPARED",
+                "is_x2_target": True,
+                "peer_writer": writer,
+            }
+            self.ue_contexts[target_enb_ue_id] = ctx
+            self._x2_ue_map[old_id] = target_enb_ue_id
+
+            ack_raw = build_x2ap_handover_request_ack(
+                old_enb_ue_x2ap_id=old_id,
+                new_enb_ue_x2ap_id=target_enb_ue_id,
+                erab_id=5,
+                target_enb_ip=self.ip,
+                target_enb_teid=target_teid,
+            )
+            dst_name = f"enb{old_id}" if old_id else "enb_source"
+            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=dst_name, name="HandoverRequestAcknowledge", raw=ack_raw)
+            send_frame(writer, ack_raw)
+
+        elif proc == X2_PROC_HANDOVER_PREP and pdu_type == "successfulOutcome":
+            old_id = dec.get("old_enb_ue_x2ap_id", 1)
+            new_id = dec.get("new_enb_ue_x2ap_id", 1)
+            ctx = self.ue_contexts.get(old_id, {})
+            ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(old_id)
+
+            target_pci = peer_pci or 2
+            reconf_mob = build_rrc_connection_reconfiguration_mobility(
+                rrc_transaction_identifier=1,
+                target_phys_cell_id=target_pci,
+                c_rnti=0x4321,
+            )
+            if ue_id and self.air_client:
+                self._send_rrc_dl_dcch(ue_id, reconf_mob, "RRCConnectionReconfiguration")
+
+            sn_raw = build_x2ap_sn_status_transfer(
+                old_enb_ue_x2ap_id=old_id,
+                new_enb_ue_x2ap_id=new_id,
+                erab_id=5,
+                ul_pdcp_sn=0,
+                dl_pdcp_sn=0,
+            )
+            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="SNStatusTransfer", raw=sn_raw)
+            send_frame(writer, sn_raw)
+
+        elif proc == X2_PROC_SN_STATUS_TRANSFER:
+            pass
+
+        elif proc == X2_PROC_UE_CONTEXT_RELEASE:
+            old_id = dec.get("old_enb_ue_x2ap_id", 1)
+            self._cancel_inactivity_timer(old_id)
+            self.ue_contexts.pop(old_id, None)
+            self.handover_completed = True
+
+    async def trigger_x2_handover(self, enb_ue_id: int, target_cell_id: int = 2) -> None:
+        """Trigger X2 Handover towards target_cell_id."""
+        ctx = self.ue_contexts.get(enb_ue_id, {})
+        mme_ue_id = ctx.get("mme_ue_s1ap_id", 1)
+        peer = self._x2_peers.get(target_cell_id)
+        if not peer:
+            raise RuntimeError(f"X2 peer for cell {target_cell_id} not connected")
+        x2_req = build_x2ap_handover_request(
+            old_enb_ue_x2ap_id=enb_ue_id,
+            mme_ue_s1ap_id=mme_ue_id,
+            target_cell_id=target_cell_id,
+            erab_id=ctx.get("erab_id", 5),
+            sgw_ip=ctx.get("sgw_ip", "127.0.0.22"),
+            sgw_teid=ctx.get("sgw_teid", 1001),
+        )
+        self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_cell_id}", name="HandoverRequest", raw=x2_req)
+        send_frame(peer["writer"], x2_req)
+
+    async def trigger_s1_handover(self, enb_ue_id: int, target_cell_id: int = 2) -> None:
+        """Trigger S1 Handover towards target_cell_id."""
+        ctx = self.ue_contexts.get(enb_ue_id, {})
+        mme_ue_id = ctx.get("mme_ue_s1ap_id", 1)
+        h_req = build_handover_required(
+            mme_ue_s1ap_id=mme_ue_id,
+            enb_ue_s1ap_id=enb_ue_id,
+            target_cell_id=target_cell_id,
+        )
+        self._send_to_mme(h_req)
+
     def _send_to_mme(self, data: bytes) -> None:
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._do_write_mme, data)
@@ -420,6 +613,21 @@ class EnbNode:
     def _do_write_mme(self, data: bytes) -> None:
         if self.is_running and self._mme_writer and not self._mme_writer.is_closing():
             send_frame(self._mme_writer, data)
+
+    def _send_to_writer(self, writer: asyncio.StreamWriter, data: bytes) -> None:
+        if self._loop and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._do_write, writer, data)
+        elif writer and not writer.is_closing():
+            send_frame(writer, data)
+
+    def _do_write(self, writer: asyncio.StreamWriter, data: bytes) -> None:
+        if self.is_running and writer and not writer.is_closing():
+            send_frame(writer, data)
+
+    def _send_to_x2_peer(self, peer_pci: int, data: bytes) -> None:
+        peer = self._x2_peers.get(peer_pci)
+        if peer and peer.get("writer"):
+            self._send_to_writer(peer["writer"], data)
 
     def _send_rrc_dl_dcch(self, ue_id: str, raw: bytes, name: str) -> None:
         self._emit_rrc_trace("lte-rrc.dl.dcch", f"enb{self.enb_id}", ue_id, name, raw)
@@ -487,6 +695,7 @@ class EnbNode:
                     return
 
                 rrc_mtype = ul_info.get("msg_type")
+                logger.info(f"eNB#{self.enb_id} UL_DCCH rrc_mtype={rrc_mtype}")
                 if rrc_mtype == "securityModeComplete":
                     ctx["as_security_active"] = True
                     cap_enq = build_ue_capability_enquiry(rrc_transaction_identifier=0)
@@ -506,7 +715,70 @@ class EnbNode:
                         self._send_rrc_dl_dcch(ue_id, recfg, "RRCConnectionReconfiguration")
                     return
 
+                elif rrc_mtype == "measurementReport":
+                    meas = ul_info.get("meas_results", {})
+                    target_pci = meas.get("target_pci", 2)
+                    mme_ue_id = ctx.get("mme_ue_s1ap_id") or self._ue_to_mme_id.get(ue_id, enb_ue_id)
+                    if not self.prefer_s1_handover and target_pci in self._x2_peers:
+                        peer = self._x2_peers[target_pci]
+                        x2_req = build_x2ap_handover_request(
+                            old_enb_ue_x2ap_id=enb_ue_id,
+                            mme_ue_s1ap_id=mme_ue_id,
+                            target_cell_id=target_pci,
+                            erab_id=ctx.get("erab_id", 5),
+                            sgw_ip=ctx.get("sgw_ip", "127.0.0.22"),
+                            sgw_teid=ctx.get("sgw_teid", 1001),
+                        )
+                        self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="HandoverRequest", raw=x2_req)
+                        self._send_to_x2_peer(target_pci, x2_req)
+                    else:
+                        h_req = build_handover_required(
+                            mme_ue_s1ap_id=mme_ue_id,
+                            enb_ue_s1ap_id=enb_ue_id,
+                            target_cell_id=target_pci,
+                        )
+                        self._send_to_mme(h_req)
+                    return
+
                 elif rrc_mtype == "rrcConnectionReconfigurationComplete":
+                    matched_uid = None
+                    for uid, uctx in list(self.ue_contexts.items()):
+                        if uctx.get("is_x2_target") or uctx.get("is_s1_target"):
+                            matched_uid = uid
+                            break
+
+                    if matched_uid is not None:
+                        uctx = self.ue_contexts[matched_uid]
+                        uctx["drb_active"] = True
+                        if ue_id:
+                            self._enb_to_ue_id[matched_uid] = ue_id
+                            self._ue_to_enb_id[ue_id] = matched_uid
+                            uctx["ue_id"] = ue_id
+
+                        if uctx.get("is_x2_target"):
+                            uctx["is_x2_target"] = False
+                            psw_req = build_path_switch_request(
+                                enb_ue_s1ap_id=matched_uid,
+                                source_mme_ue_s1ap_id=uctx.get("mme_ue_s1ap_id", 1),
+                                erab_id=uctx.get("erab_id", 5),
+                                enb_ip=self.ip,
+                                enb_teid=uctx.get("target_enb_teid", 3000 + matched_uid),
+                            )
+                            self._send_to_mme(psw_req)
+                            self._reset_inactivity_timer(matched_uid)
+                            return
+                        elif uctx.get("is_s1_target"):
+                            uctx["is_s1_target"] = False
+                            h_not = build_handover_notify(
+                                mme_ue_s1ap_id=uctx.get("mme_ue_s1ap_id", 1),
+                                enb_ue_s1ap_id=matched_uid,
+                                tac=self.tac,
+                                cell_id=self.cell_id,
+                            )
+                            self._send_to_mme(h_not)
+                            self._reset_inactivity_timer(matched_uid)
+                            return
+
                     ctx["drb_active"] = True
                     ctx["release_requested"] = False
                     enb_teid = 2000 + enb_ue_id
@@ -603,13 +875,78 @@ class EnbNode:
                 if proc_code == PROC_UE_CONTEXT_RELEASE:
                     self._cancel_inactivity_timer(enb_ue_id)
                     rrc_rel, s1ap_cmp = self.handle_ue_context_release_command(data)
-                    if ue_id and self.air_client:
+                    cause = pdu_info.get("cause_value", "")
+                    if cause != "successful-handover" and ue_id and self.air_client:
                         self._send_rrc_dl_dcch(ue_id, rrc_rel, "RRCConnectionRelease")
                     self._send_to_mme(s1ap_cmp)
                     ctx = self.ue_contexts.pop(enb_ue_id, None)
                     if ctx:
                         ctx["drb_active"] = False
                         ctx["state"] = "RRC_IDLE"
+                    self.handover_completed = True
+                    continue
+
+                if proc_code == PROC_PATH_SWITCH_REQUEST:
+                    ctx = self.ue_contexts.get(enb_ue_id, {})
+                    old_id = ctx.get("old_enb_ue_x2ap_id", 1)
+                    peer_writer = ctx.get("peer_writer")
+                    if not peer_writer:
+                        for p in self._x2_peers.values():
+                            peer_writer = p.get("writer")
+                            break
+                    rel_raw = build_x2ap_ue_context_release(
+                        old_enb_ue_x2ap_id=old_id,
+                        new_enb_ue_x2ap_id=enb_ue_id,
+                    )
+                    self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{old_id}", name="UEContextRelease", raw=rel_raw)
+                    if peer_writer:
+                        send_frame(peer_writer, rel_raw)
+                    self.handover_completed = True
+                    continue
+
+                if proc_code == S1_PROC_HANDOVER_RES_ALLOC:
+                    target_enb_ue_id = self._next_enb_ue_id
+                    self._next_enb_ue_id += 1
+                    target_teid = 3000 + target_enb_ue_id
+                    ctx = {
+                        "enb_ue_s1ap_id": target_enb_ue_id,
+                        "mme_ue_s1ap_id": mme_ue_id,
+                        "erab_id": pdu_info.get("erab_id", 5),
+                        "target_enb_teid": target_teid,
+                        "target_enb_ip": self.ip,
+                        "state": "HANDOVER_PREPARED",
+                        "is_s1_target": True,
+                    }
+                    self.ue_contexts[target_enb_ue_id] = ctx
+                    self._ue_to_mme_id["ue4g_001010000000001"] = mme_ue_id
+                    hack = build_handover_request_ack(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=target_enb_ue_id,
+                        erab_id=pdu_info.get("erab_id", 5),
+                        enb_ip=self.ip,
+                        enb_teid=target_teid,
+                    )
+                    self._send_to_mme(hack)
+                    continue
+
+                if proc_code == S1_PROC_HANDOVER_PREP:
+                    target_pci = 2
+                    enb_st = build_enb_status_transfer(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=enb_ue_id,
+                        erab_id=5,
+                    )
+                    self._send_to_mme(enb_st)
+                    reconf_mob = build_rrc_connection_reconfiguration_mobility(
+                        rrc_transaction_identifier=1,
+                        target_phys_cell_id=target_pci,
+                        c_rnti=0x4321,
+                    )
+                    if ue_id and self.air_client:
+                        self._send_rrc_dl_dcch(ue_id, reconf_mob, "RRCConnectionReconfiguration")
+                    continue
+
+                if proc_code == S1_PROC_MME_STATUS_TRANSFER:
                     continue
 
                 if proc_code == PROC_PAGING:
@@ -693,13 +1030,17 @@ class EnbNode:
         if cur_task:
             self._client_tasks.add(cur_task)
         self.active_connections.append(writer)
+        self._x2_writers.append(writer)
         try:
             while self.is_running:
-                data = await reader.read(4096)
+                data = await async_read_frame(reader)
                 if not data:
                     break
-        except Exception:
+                await self._process_x2ap_msg(data, writer)
+        except asyncio.CancelledError:
             pass
+        except Exception as e:
+            logger.debug(f"eNB#{self.enb_id} X2 server conn error: {e}")
         finally:
             if cur_task:
                 self._client_tasks.discard(cur_task)
@@ -710,6 +1051,8 @@ class EnbNode:
                 pass
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
+            if writer in self._x2_writers:
+                self._x2_writers.remove(writer)
 
     async def _handle_uu_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         cur_task = asyncio.current_task()

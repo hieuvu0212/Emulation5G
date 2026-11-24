@@ -1174,6 +1174,12 @@ def decode_rrc_dl_dcch(raw: bytes) -> Dict[str, Any]:
             drbs = rrc_ded.get("drb-ToAddModList", [])
             res["drb_ids"] = [d.get("drb-Identity") for d in drbs]
             res["eps_bearer_ids"] = [d.get("eps-BearerIdentity") for d in drbs]
+            if "mobilityControlInfo" in r8:
+                mob = r8["mobilityControlInfo"]
+                res["mobility_control_info"] = {
+                    "target_phys_cell_id": mob.get("targetPhysCellId"),
+                    "c_rnti": mob.get("newUE-Identity"),
+                }
         elif mtype == "dlInformationTransfer":
             crit = body.get("criticalExtensions", (None, (None, {})))
             r8 = crit[1][1] if crit[0] == "c1" else {}
@@ -1209,4 +1215,21 @@ def decode_rrc_ul_dcch(raw: bytes) -> Dict[str, Any]:
             crit = body.get("criticalExtensions", (None, (None, {})))
             r8 = crit[1][1] if crit[0] == "c1" else {}
             res["nas_pdu"] = r8.get("dedicatedInfoNAS", b"")
+        elif mtype == "measurementReport":
+            crit = body.get("criticalExtensions", (None, (None, {})))
+            r8 = crit[1][1] if crit[0] == "c1" else {}
+            meas_results = r8.get("measResults", {})
+            target_pci = None
+            target_rsrp = None
+            neigh = meas_results.get("measResultNeighCells")
+            if neigh and neigh[0] == "measResultListEUTRA" and neigh[1]:
+                first_neigh = neigh[1][0]
+                target_pci = first_neigh.get("physCellId")
+                target_rsrp = first_neigh.get("measResult", {}).get("rsrpResult")
+            res["meas_results"] = {
+                "meas_id": meas_results.get("measId"),
+                "pcell_rsrp": meas_results.get("measResultPCell", {}).get("rsrpResult"),
+                "target_pci": target_pci,
+                "target_rsrp": target_rsrp,
+            }
         return res

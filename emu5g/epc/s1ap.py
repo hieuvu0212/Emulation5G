@@ -2278,7 +2278,12 @@ def decode_s1ap_pdu(raw: bytes) -> Dict[str, Any]:
 
 
 
-        result["target_id"] = extracted_ies[ID_TARGET_ID]
+        target_id_val = extracted_ies[ID_TARGET_ID]
+        result["target_id"] = target_id_val
+        if isinstance(target_id_val, tuple) and target_id_val[0] == "targeteNB-ID":
+            enb_id_tuple = target_id_val[1].get("global-ENB-ID", {}).get("eNB-ID")
+            if enb_id_tuple and isinstance(enb_id_tuple, tuple) and isinstance(enb_id_tuple[1], tuple):
+                result["target_cell_id"] = enb_id_tuple[1][0]
 
 
 
@@ -4381,6 +4386,8 @@ def build_path_switch_request_ack(
 
 
     k_enb_star: bytes = b"\xaa" * 32,
+    erab_id: int = 5,
+    **kwargs: Any,
 
 
 

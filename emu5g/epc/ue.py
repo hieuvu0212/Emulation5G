@@ -57,6 +57,7 @@ from emu5g.epc.nas import (
     wrap_nas_security,
 )
 from emu5g.epc.rrc import (
+    build_measurement_report,
     build_rrc_connection_reconfiguration_complete,
     build_rrc_connection_request,
     build_rrc_connection_setup_complete,
@@ -192,6 +193,24 @@ class Ue4gNode:
                 "ue_id": self.ue_id,
                 "pci": new_pci,
             })
+
+    def send_measurement_report(
+        self,
+        target_pci: int = 2,
+        target_rsrp: int = 85,
+        pcell_rsrp: int = 50,
+    ) -> bytes:
+        """Send LTE MeasurementReport (Event A3) over AirProcess to current serving eNB."""
+        mr_bytes = build_measurement_report(
+            meas_id=1,
+            pcell_rsrp=pcell_rsrp,
+            pcell_rsrq=15,
+            target_phys_cell_id=target_pci,
+            target_rsrp=target_rsrp,
+            target_rsrq=28,
+        )
+        self._send_rrc_ul_dcch(mr_bytes, "MeasurementReport")
+        return mr_bytes
 
     async def start_detach(self, switch_off: int = 0) -> None:
         """Initiate UE-originated (MO) Detach over real AirProcess -> eNB -> MME -> SGW."""
@@ -544,6 +563,11 @@ class Ue4gNode:
                     return
 
                 elif rrc_mtype == "rrcConnectionReconfiguration":
+                    mob_info = dl_info.get("mobility_control_info")
+                    if mob_info:
+                        target_pci = mob_info.get("target_phys_cell_id")
+                        if target_pci is not None:
+                            self.move_to_cell(target_pci)
                     if dl_info.get("drb_ids"):
                         self.drb_active = True
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
@@ -552,7 +576,7 @@ class Ue4gNode:
                     if nas_list:
                         for inner_nas in nas_list:
                             self._handle_dl_nas(inner_nas, via_ul_info_transfer=True)
-                    elif dl_info.get("drb_ids"):
+                    elif dl_info.get("drb_ids") or mob_info:
                         self.rrc_state = "RRC_CONNECTED"
                         self.ecm_state = "ECM-CONNECTED"
                         self.state = "ATTACHED"
