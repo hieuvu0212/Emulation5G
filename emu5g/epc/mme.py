@@ -253,6 +253,7 @@ from emu5g.epc.nas import (
 )
 
 from emu5g.epc.s1ap import (
+    build_e_rab_modification_confirm,
 
     PROC_DOWNLINK_NAS_TRANSPORT,
     PROC_E_RAB_RELEASE,
@@ -3866,6 +3867,43 @@ class MmeNode:
                     if self._s11_transport:
                         sgw_addr = ctx.get("pending_delete_bearer_addr", (self.sgw_ip, self.sgw_s11_port))
                         self._s11_transport.sendto(db_res, sgw_addr)
+                elif proc_code == 50:
+                    ctx = self.ue_contexts.get(mme_ue_id, {})
+                    ies_map = pdu_info.get("ies", {})
+                    bearer_list = ies_map.get(199, [])
+                    target_ip = "127.0.0.2"
+                    target_teid = 5001
+                    erab_id = 5
+                    if bearer_list and len(bearer_list) > 0:
+                        first_item = bearer_list[0].get("value", (None, {}))[1]
+                        erab_id = first_item.get("e-RAB-ID", 5)
+                        tla = first_item.get("transportLayerAddress", (0, 32))[0]
+                        target_ip = f"{(tla >> 24) & 0xFF}.{(tla >> 16) & 0xFF}.{(tla >> 8) & 0xFF}.{tla & 0xFF}"
+                        dl_teid_raw = first_item.get("dL-GTP-TEID", (5001).to_bytes(4, "big"))
+                        target_teid = int.from_bytes(dl_teid_raw, "big")
+
+                    # Forward DL path update to SGW via GTPv2 Modify Bearer Request
+                    b_ctx = make_bearer_context_ie(
+                        [make_ebi_ie(erab_id), make_f_teid_ie(IFACE_S1_U_ENB_GTP_U, target_teid, target_ip)]
+                    )
+                    mb_seq = self._next_gtp_seq()
+                    mb_req = build_gtpv2_msg(
+                        msg_type=MSG_MODIFY_BEARER_REQUEST,
+                        teid=ctx.get("sgw_s11_teid", 100),
+                        seq=mb_seq,
+                        ies=[b_ctx],
+                    )
+                    await self.send_s11_request(mb_req, "ModifyBearerRequest", mb_seq)
+
+                    # Reply S1AP E-RABModificationConfirm to MeNB
+                    conf = build_e_rab_modification_confirm(
+                        mme_ue_s1ap_id=mme_ue_id,
+                        enb_ue_s1ap_id=enb_ue_id,
+                        erab_id=erab_id,
+                    )
+                    self._emit_s1ap_trace(writer, "E-RABModificationConfirm", conf, is_ul=False, enb_label=f"enb{enb_ue_id}")
+                    send_frame(writer, conf)
+                    await writer.drain()
         except Exception as e:
 
             logger.debug(f"MME S1AP conn error: {e}")

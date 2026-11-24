@@ -132,6 +132,12 @@ ID_E_RAB_RELEASE_LIST_BEARER_REL_COMP = 69
 
 ID_E_RAB_RELEASE_ITEM_BEARER_REL_COMP = 15
 
+PROC_E_RAB_MODIFICATION_INDICATION = 50
+ID_E_RAB_TO_BE_MODIFIED_LIST_BEARER_MOD_IND = 199
+ID_E_RAB_TO_BE_MODIFIED_ITEM_BEARER_MOD_IND = 200
+ID_E_RAB_MODIFY_LIST_BEARER_MOD_CONF = 203
+ID_E_RAB_MODIFY_ITEM_BEARER_MOD_CONF = 204
+
 
 
 PROC_PAGING = 10
@@ -4905,3 +4911,75 @@ def build_e_rab_release_response(
 
         return PDU.to_aper()
 
+
+
+
+def build_e_rab_modification_indication(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    erab_id: int = 5,
+    sgnb_ip: str = "127.0.0.2",
+    sgnb_teid: int = 5001,
+) -> bytes:
+    """Encode S1AP E-RABModificationIndication (TS 36.413 section 9.1.3.16)."""
+    with _ASN1_LOCK:
+        ip_parts = [int(p) for p in sgnb_ip.split(".")]
+        ip_int = (ip_parts[0] << 24) | (ip_parts[1] << 16) | (ip_parts[2] << 8) | ip_parts[3]
+
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_E_RAB_MODIFICATION_INDICATION,
+                "criticality": "reject",
+                "value": (
+                    "E-RABModificationIndication",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "reject", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "reject", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                            {"id": ID_E_RAB_TO_BE_MODIFIED_LIST_BEARER_MOD_IND, "criticality": "reject", "value": ("E-RABToBeModifiedListBearerModInd", [
+                                {"id": ID_E_RAB_TO_BE_MODIFIED_ITEM_BEARER_MOD_IND, "criticality": "reject", "value": ("E-RABToBeModifiedItemBearerModInd", {
+                                    "e-RAB-ID": erab_id,
+                                    "transportLayerAddress": (ip_int, 32),
+                                    "dL-GTP-TEID": sgnb_teid.to_bytes(4, "big")
+                                })}
+                            ])}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_e_rab_modification_confirm(
+    mme_ue_s1ap_id: int,
+    enb_ue_s1ap_id: int,
+    erab_id: int = 5,
+) -> bytes:
+    """Encode S1AP E-RABModificationConfirm (TS 36.413 section 9.1.3.17)."""
+    with _ASN1_LOCK:
+        val = (
+            "successfulOutcome",
+            {
+                "procedureCode": PROC_E_RAB_MODIFICATION_INDICATION,
+                "criticality": "ignore",
+                "value": (
+                    "E-RABModificationConfirm",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MME_UE_S1AP_ID, "criticality": "ignore", "value": ("MME-UE-S1AP-ID", mme_ue_s1ap_id)},
+                            {"id": ID_ENB_UE_S1AP_ID, "criticality": "ignore", "value": ("ENB-UE-S1AP-ID", enb_ue_s1ap_id)},
+                            {"id": ID_E_RAB_MODIFY_LIST_BEARER_MOD_CONF, "criticality": "ignore", "value": ("E-RABModifyListBearerModConf", [
+                                {"id": ID_E_RAB_MODIFY_ITEM_BEARER_MOD_CONF, "criticality": "ignore", "value": ("E-RABModifyItemBearerModConf", {
+                                    "e-RAB-ID": erab_id
+                                })}
+                            ])}
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()

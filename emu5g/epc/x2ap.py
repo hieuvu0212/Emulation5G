@@ -37,6 +37,22 @@ ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_LIST = 18
 ID_E_RABS_SUBJECT_TO_STATUS_TRANSFER_ITEM = 19
 ID_GUMMEI = 23
 
+PROC_SGNB_ADDITION_PREPARATION = 27
+PROC_SGNB_RECONFIGURATION_COMPLETION = 28
+
+ID_MENB_UE_X2AP_ID = 111
+ID_SGNB_UE_X2AP_ID = 207
+ID_SGNB_SECURITY_KEY = 203
+ID_SGNB_UE_AMBR = 204
+ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_LIST = 205
+ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_ITEM = 209
+ID_MENB_TO_SGNB_CONTAINER = 206
+ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_LIST = 210
+ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_ITEM = 213
+ID_SGNB_TO_MENB_CONTAINER = 211
+ID_RESPONSE_INFORMATION_SGNB_RECONF_COMP = 214
+ID_NR_UE_SECURITY_CAPABILITIES = 248
+
 
 def build_x2ap_handover_request(
     old_enb_ue_x2ap_id: int,
@@ -198,6 +214,125 @@ def build_x2ap_ue_context_release(
         return PDU.to_aper()
 
 
+
+def build_x2ap_sgnb_addition_request(
+    menb_ue_x2ap_id: int,
+    erab_id: int = 5,
+    qci: int = 9,
+    sgw_ip: str = "127.0.0.22",
+    sgw_teid: int = 1001,
+    k_sgnb: bytes = b"\xaa" * 32,
+    cg_config_info: bytes = b"\x00\x00",
+) -> bytes:
+    """Encode X2AP SgNBAdditionRequest (TS 36.423 section 9.1.4.1)."""
+    with _ASN1_LOCK:
+        ip_parts = [int(p) for p in sgw_ip.split(".")]
+        ip_int = (ip_parts[0] << 24) | (ip_parts[1] << 16) | (ip_parts[2] << 8) | ip_parts[3]
+
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_SGNB_ADDITION_PREPARATION,
+                "criticality": "reject",
+                "value": (
+                    "SgNBAdditionRequest",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MENB_UE_X2AP_ID, "criticality": "reject", "value": ("UE-X2AP-ID", menb_ue_x2ap_id)},
+                            {"id": ID_NR_UE_SECURITY_CAPABILITIES, "criticality": "reject", "value": ("NRUESecurityCapabilities", {"nRencryptionAlgorithms": (0, 16), "nRintegrityProtectionAlgorithms": (0x4000, 16)})},
+                            {"id": ID_SGNB_SECURITY_KEY, "criticality": "reject", "value": ("SgNBSecurityKey", (int.from_bytes(k_sgnb, "big"), 256))},
+                            {"id": ID_SGNB_UE_AMBR, "criticality": "reject", "value": ("UEAggregateMaximumBitRate", {"uEaggregateMaximumBitRateDownlink": 100000000, "uEaggregateMaximumBitRateUplink": 50000000})},
+                            {"id": ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_LIST, "criticality": "reject", "value": ("E-RABs-ToBeAdded-SgNBAddReqList", [
+                                {"id": ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_ITEM, "criticality": "ignore", "value": ("E-RABs-ToBeAdded-SgNBAddReq-Item", {
+                                    "e-RAB-ID": erab_id,
+                                    "drb-ID": 1,
+                                    "en-DC-ResourceConfiguration": {"pDCPatSgNB": "present", "mCGresources": "not-present", "sCGresources": "present"},
+                                    "resource-configuration": ("sgNBPDCPpresent", {
+                                        "full-E-RAB-Level-QoS-Parameters": {"qCI": qci, "allocationAndRetentionPriority": {"priorityLevel": 1, "pre-emptionCapability": "shall-not-trigger-pre-emption", "pre-emptionVulnerability": "not-pre-emptable"}},
+                                        "s1-UL-GTPtunnelEndpoint": {"transportLayerAddress": (ip_int, 32), "gTP-TEID": sgw_teid.to_bytes(4, "big")}
+                                    })
+                                })}
+                            ])},
+                            {"id": ID_MENB_TO_SGNB_CONTAINER, "criticality": "reject", "value": ("MeNBtoSgNBContainer", cg_config_info)},
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_x2ap_sgnb_addition_request_ack(
+    menb_ue_x2ap_id: int,
+    sgnb_ue_x2ap_id: int,
+    erab_id: int = 5,
+    sgnb_ip: str = "127.0.0.2",
+    sgnb_teid: int = 5001,
+    cg_config: bytes = b"\x00\x00",
+) -> bytes:
+    """Encode X2AP SgNBAdditionRequestAcknowledge (TS 36.423 section 9.1.4.2)."""
+    with _ASN1_LOCK:
+        ip_parts = [int(p) for p in sgnb_ip.split(".")]
+        ip_int = (ip_parts[0] << 24) | (ip_parts[1] << 16) | (ip_parts[2] << 8) | ip_parts[3]
+
+        val = (
+            "successfulOutcome",
+            {
+                "procedureCode": PROC_SGNB_ADDITION_PREPARATION,
+                "criticality": "reject",
+                "value": (
+                    "SgNBAdditionRequestAcknowledge",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MENB_UE_X2AP_ID, "criticality": "ignore", "value": ("UE-X2AP-ID", menb_ue_x2ap_id)},
+                            {"id": ID_SGNB_UE_X2AP_ID, "criticality": "ignore", "value": ("SgNB-UE-X2AP-ID", sgnb_ue_x2ap_id)},
+                            {"id": ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_LIST, "criticality": "ignore", "value": ("E-RABs-Admitted-ToBeAdded-SgNBAddReqAckList", [
+                                {"id": ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_ITEM, "criticality": "ignore", "value": ("E-RABs-Admitted-ToBeAdded-SgNBAddReqAck-Item", {
+                                    "e-RAB-ID": erab_id,
+                                    "en-DC-ResourceConfiguration": {"pDCPatSgNB": "present", "mCGresources": "not-present", "sCGresources": "present"},
+                                    "resource-configuration": ("sgNBPDCPpresent", {
+                                        "s1-DL-GTPtunnelEndpoint": {"transportLayerAddress": (ip_int, 32), "gTP-TEID": sgnb_teid.to_bytes(4, "big")}
+                                    })
+                                })}
+                            ])},
+                            {"id": ID_SGNB_TO_MENB_CONTAINER, "criticality": "ignore", "value": ("SgNBtoMeNBContainer", cg_config)},
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
+def build_x2ap_sgnb_reconfiguration_complete(
+    menb_ue_x2ap_id: int,
+    sgnb_ue_x2ap_id: int,
+) -> bytes:
+    """Encode X2AP SgNBReconfigurationComplete (TS 36.423 section 9.1.4.4)."""
+    with _ASN1_LOCK:
+        val = (
+            "initiatingMessage",
+            {
+                "procedureCode": PROC_SGNB_RECONFIGURATION_COMPLETION,
+                "criticality": "ignore",
+                "value": (
+                    "SgNBReconfigurationComplete",
+                    {
+                        "protocolIEs": [
+                            {"id": ID_MENB_UE_X2AP_ID, "criticality": "ignore", "value": ("UE-X2AP-ID", menb_ue_x2ap_id)},
+                            {"id": ID_SGNB_UE_X2AP_ID, "criticality": "ignore", "value": ("SgNB-UE-X2AP-ID", sgnb_ue_x2ap_id)},
+                            {"id": ID_RESPONSE_INFORMATION_SGNB_RECONF_COMP, "criticality": "ignore", "value": ("ResponseInformationSgNBReconfComp", ("success-SgNBReconfComp", {}))},
+                        ]
+                    }
+                ),
+            },
+        )
+        PDU.set_val(val)
+        return PDU.to_aper()
+
+
 def decode_x2ap_pdu(raw: bytes) -> Dict[str, Any]:
     """Decode raw APER X2AP PDU into human-readable dictionary."""
     with _ASN1_LOCK:
@@ -228,5 +363,13 @@ def decode_x2ap_pdu(raw: bytes) -> Dict[str, Any]:
                 result["target_cell_id"] = ie_val
             elif ie_id == ID_TARGET_ENB_TO_SOURCE_CONTAINER:
                 result["target_to_source_container"] = ie_val
+            elif ie_id == ID_MENB_UE_X2AP_ID:
+                result["menb_ue_x2ap_id"] = ie_val
+            elif ie_id == ID_SGNB_UE_X2AP_ID:
+                result["sgnb_ue_x2ap_id"] = ie_val
+            elif ie_id == ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_LIST:
+                result["admitted_list"] = ie_val
+            elif ie_id == ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_LIST:
+                result["to_be_added_list"] = ie_val
 
         return result

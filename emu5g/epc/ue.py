@@ -145,6 +145,8 @@ class Ue4gNode:
         self.m_tmsi: Optional[int] = None
         self.mmec: int = 1
         self.received_dl_packets: List[bytes] = []
+        self.endc_active: bool = False
+        self.endc_dl_received: bool = False
         self._pending_initial_nas: Optional[bytes] = None
         self.current_tac: int = 1
         self.registered_tacs: set[int] = {1}
@@ -614,14 +616,18 @@ class Ue4gNode:
                         target_pci = mob_info.get("target_phys_cell_id")
                         if target_pci is not None:
                             self.move_to_cell(target_pci)
-                    if dl_info.get("drb_ids"):
+                    drb_ids = dl_info.get("drb_ids", [])
+                    if drb_ids:
                         self.drb_active = True
-                        if 2 in dl_info.get("drb_ids", []):
-                            self.dedicated_bearer_active = True
+                        if 2 in drb_ids:
                             self.drb2_active = True
+                            if dl_info.get("eps_bearer_id") == 6:
+                                self.dedicated_bearer_active = True
+                            else:
+                                self.endc_active = True
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
-                    if 2 in dl_info.get("drb_ids", []):
+                    if 2 in drb_ids and dl_info.get("eps_bearer_id") == 6:
                         acc = build_activate_dedicated_eps_bearer_context_accept(ebi=6)
                         sec_acc = wrap_nas_security(
                             plain_nas=acc,
@@ -659,6 +665,14 @@ class Ue4gNode:
                     return
 
             self._handle_dl_nas(sdu_bytes, via_ul_info_transfer=False)
+
+        elif msg_type in ("DL_DRB_MESSAGE", "DL_DATA"):
+            pdu_hex = msg.get("pdu") or msg.get("sdu_hex", "")
+            if pdu_hex:
+                payload = bytes.fromhex(pdu_hex) if isinstance(pdu_hex, str) else pdu_hex
+                self.received_dl_packets.append(payload)
+                self.endc_dl_received = True
+            return
 
         elif msg_type == "PCCH_PAGING":
             sdu_hex = msg.get("sdu_hex", "")

@@ -42,6 +42,7 @@ from emu5g.epc.rrc import (
     decode_rrc_ul_dcch,
 )
 from emu5g.epc.s1ap import (
+    build_e_rab_modification_indication,
     PROC_ENB_STATUS_TRANSFER as S1_PROC_ENB_STATUS_TRANSFER,
     PROC_HANDOVER_NOTIFICATION as S1_PROC_HANDOVER_NOTIF,
     PROC_HANDOVER_PREPARATION as S1_PROC_HANDOVER_PREP,
@@ -72,6 +73,9 @@ from emu5g.epc.s1ap import (
     plmn_to_bytes,
 )
 from emu5g.epc.x2ap import (
+    build_x2ap_sgnb_addition_request,
+    build_x2ap_sgnb_addition_request_ack,
+    build_x2ap_sgnb_reconfiguration_complete,
     PROC_HANDOVER_PREPARATION as X2_PROC_HANDOVER_PREP,
     PROC_SN_STATUS_TRANSFER as X2_PROC_SN_STATUS_TRANSFER,
     PROC_UE_CONTEXT_RELEASE as X2_PROC_UE_CONTEXT_RELEASE,
@@ -162,11 +166,14 @@ class EnbNode:
         self._x2_ue_map: Dict[int, int] = {}
         self.prefer_s1_handover: bool = False
         self.handover_completed: bool = False
+        self.endc_established: bool = False
 
-    def _emit_x2ap_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
+    def _emit_x2ap_trace(self, src: str, dst: str, name: str, raw: bytes, is_rx: bool = False) -> None:
         if not self.trace_callback:
             return
         ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+        src_ip = "127.0.0.2" if is_rx else self.ip
+        dst_ip = self.ip if is_rx else "127.0.0.2"
         self.trace_callback({
             "proto": "x2ap",
             "src": src,
@@ -174,6 +181,7 @@ class EnbNode:
             "raw_hex": raw.hex(),
             "ts_sim_ms": ts,
             "name": name,
+            "l4": {"src": f"{src_ip}:36422", "dst": f"{dst_ip}:36422", "ppid": 27},
         })
 
     def _emit_s1ap_trace(self, dst: str, name: str, raw: bytes, is_rx: bool = False) -> None:
@@ -575,6 +583,26 @@ class EnbNode:
             self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="SNStatusTransfer", raw=sn_raw)
             send_frame(writer, sn_raw)
 
+        elif proc == 27 and pdu_type == "successfulOutcome":
+            old_id = dec.get("menb_ue_x2ap_id", 1)
+            if old_id not in self.ue_contexts and self.ue_contexts:
+                old_id = next(iter(self.ue_contexts.keys()))
+            ctx = self.ue_contexts.setdefault(old_id, {})
+            ctx["endc_pending"] = True
+            ctx["sgnb_ue_x2ap_id"] = dec.get("sgnb_ue_x2ap_id", 2)
+            ctx["sgnb_pci"] = peer_pci or 10
+            self._emit_x2ap_trace(
+                src=f"sgnb{ctx['sgnb_pci']}",
+                dst=f"enb{self.cell_id}",
+                name="SgNBAdditionRequestAcknowledge",
+                raw=data,
+                is_rx=True,
+            )
+            ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(old_id) or next(iter(self._ue_to_enb_id.keys()), "ue4g_001010000000001")
+            recfg = build_rrc_connection_reconfiguration_dedicated_bearer(drb_id=2, eps_bearer_id=5, qci=9)
+            if self.air_client:
+                self._send_rrc_dl_dcch(ue_id, recfg, "RRCConnectionReconfiguration")
+
         elif proc == X2_PROC_SN_STATUS_TRANSFER:
             pass
 
@@ -612,6 +640,20 @@ class EnbNode:
             target_cell_id=target_cell_id,
         )
         self._send_to_mme(h_req)
+
+    async def trigger_sgnb_addition(self, enb_ue_id: int = 1, sgnb_pci: int = 10, sgw_ip: str = "127.0.0.22", sgw_teid: int = 1001) -> None:
+        """Trigger EN-DC SgNB Addition via X2AP."""
+        ctx = self.ue_contexts.get(enb_ue_id, {})
+        ctx["sgnb_pci"] = sgnb_pci
+        req = build_x2ap_sgnb_addition_request(
+            menb_ue_x2ap_id=enb_ue_id,
+            erab_id=ctx.get("erab_id", 5),
+            qci=9,
+            sgw_ip=sgw_ip,
+            sgw_teid=sgw_teid,
+        )
+        self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"sgnb{sgnb_pci}", name="SgNBAdditionRequest", raw=req)
+        self._send_to_x2_peer(sgnb_pci, req)
 
     def _send_to_mme(self, data: bytes) -> None:
         if self._loop and self._loop.is_running():
@@ -750,6 +792,36 @@ class EnbNode:
                     return
 
                 elif rrc_mtype == "rrcConnectionReconfigurationComplete":
+                    matched_endc_uid = None
+                    for uid, uctx in self.ue_contexts.items():
+                        if uctx.get("endc_pending"):
+                            matched_endc_uid = uid
+                            break
+
+                    if matched_endc_uid is not None:
+                        uctx = self.ue_contexts[matched_endc_uid]
+                        uctx["endc_pending"] = False
+                        sgnb_pci = uctx.get("sgnb_pci", 10)
+                        sgnb_ue_id = uctx.get("sgnb_ue_x2ap_id", 2)
+                        mme_ue_id = uctx.get("mme_ue_s1ap_id", 1)
+                        comp = build_x2ap_sgnb_reconfiguration_complete(
+                            menb_ue_x2ap_id=matched_endc_uid,
+                            sgnb_ue_x2ap_id=sgnb_ue_id,
+                        )
+                        self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"sgnb{sgnb_pci}", name="SgNBReconfigurationComplete", raw=comp)
+                        self._send_to_x2_peer(sgnb_pci, comp)
+
+                        mod_ind = build_e_rab_modification_indication(
+                            mme_ue_s1ap_id=mme_ue_id,
+                            enb_ue_s1ap_id=matched_endc_uid,
+                            erab_id=uctx.get("erab_id", 5),
+                            sgnb_ip="127.0.0.2",
+                            sgnb_teid=5001,
+                        )
+                        self._emit_s1ap_trace(dst="mme", name="E-RABModificationIndication", raw=mod_ind)
+                        self._send_to_mme(mod_ind)
+                        return
+
                     if ctx.get("pending_erab_setup"):
                         ctx["pending_erab_setup"] = False
                         setup_res = build_e_rab_setup_response(
@@ -998,6 +1070,14 @@ class EnbNode:
                     continue
 
                 if proc_code == S1_PROC_MME_STATUS_TRANSFER:
+                    continue
+
+                if proc_code == 50:
+                    self._emit_s1ap_trace(dst="mme", name="E-RABModificationConfirm", raw=data, is_rx=True)
+                    ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
+                    if ctx:
+                        ctx["endc_active"] = True
+                    self.endc_established = True
                     continue
 
                 if proc_code == PROC_PAGING:

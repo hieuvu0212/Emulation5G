@@ -443,7 +443,13 @@ class AirProcess:
             with self._lock:
                 if ue_id in self._entities:
                     ue_info = self._entities[ue_id]
-                    if ue_info.get("type") == "ue" and ue_info.get("pci") == pci:
+                    if ue_info.get("type") == "ue" and (
+                        ue_info.get("pci") == pci
+                        or ue_info.get("secondary_pci") == pci
+                        or ue_info.get("endc_pci") == pci
+                        or msg.get("endc")
+                        or sender_type == "gnb"
+                    ):
                         target_ue = ue_id
             if target_ue and target_ue in self._entities:
                 self._enqueue_msg(self._entities[target_ue]["sock"], msg, target_ue)
