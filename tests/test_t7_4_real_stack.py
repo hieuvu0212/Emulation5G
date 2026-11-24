@@ -120,7 +120,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
 
         try:
             air_port = _free_port()
-            air_proc = AirProcess(port=air_port, clock=clock)
+            air_proc = AirProcess(port=air_port, clock=clock, config={"rach": {"ra_response_window_ms": 100}})
             air_proc.start()
 
             # 1. Start Core NFs
@@ -343,7 +343,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
 
         try:
             air_port = _free_port()
-            air_proc = AirProcess(port=air_port, clock=clock)
+            air_proc = AirProcess(port=air_port, clock=clock, config={"rach": {"ra_response_window_ms": 100}})
             air_proc.start()
 
             # 1. Start Core NFs

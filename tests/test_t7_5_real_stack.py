@@ -141,7 +141,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
 
         try:
             air_port = _free_port()
-            air_proc = AirProcess(port=air_port, clock=clock)
+            air_proc = AirProcess(port=air_port, clock=clock, config={"rach": {"ra_response_window_ms": 100}})
             air_proc.start()
 
             # 1. Start EPC Core NFs

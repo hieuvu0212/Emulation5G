@@ -179,6 +179,7 @@ def test_story6_e2e_rlf_and_reestablishment(tmp_path):
             "cells": {
                 "gnb1": {"pci": 1, "position": [0.0, 0.0], "fc_ghz": 3.5, "p_tx_dbm": 43.0, "prb": 273},
             },
+            "rach": {"ra_response_window_ms": 100},
         }
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
@@ -366,7 +367,7 @@ def test_story6_e2e_registration_reject_by_real_amf_udm(tmp_path):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
             air_port = s.getsockname()[1]
-        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}})
+        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}, "rach": {"ra_response_window_ms": 100}})
         air_proc.start()
 
         gnb_n2 = GnbN2Client(
@@ -501,7 +502,7 @@ def test_story6_e2e_t3560_and_t3550_drop_proxy_retransmission(tmp_path):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
             air_port = s.getsockname()[1]
-        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}})
+        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}, "rach": {"ra_response_window_ms": 100}})
         air_proc.start()
 
         gnb_n2 = GnbN2Client(
@@ -656,7 +657,7 @@ def test_story6_e2e_deregistration(tmp_path):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
             air_port = s.getsockname()[1]
-        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}})
+        air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock, config={"cells": {"gnb1": {"pci": 1, "position": [0.0, 0.0]}}, "rach": {"ra_response_window_ms": 100}})
         air_proc.start()
 
         gnb_n2 = GnbN2Client(
