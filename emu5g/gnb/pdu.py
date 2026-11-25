@@ -176,9 +176,9 @@ class GnbPduController:
             transfer_bytes = sess.get("transfer")
             sess_added: List[int] = []
             sess_released: List[int] = []
-            if isinstance(transfer_bytes, (bytes, bytearray)) and transfer_bytes:
+            if transfer_bytes:
                 try:
-                    t_dec = decode_pdu_session_resource_modify_request_transfer(bytes(transfer_bytes))
+                    t_dec = decode_pdu_session_resource_modify_request_transfer(bytes(transfer_bytes) if isinstance(transfer_bytes, (bytes, bytearray)) else transfer_bytes)
                     for flow in t_dec.get("add_or_modify_flows", []):
                         fqfi = flow.get("qfi")
                         f5qi = flow.get("five_qi")

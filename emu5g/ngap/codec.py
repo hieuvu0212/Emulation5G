@@ -1693,14 +1693,19 @@ def encode_pdu_session_resource_modify_request_transfer(
         return transfer.to_aper()
 
 
-def decode_pdu_session_resource_modify_request_transfer(raw_bytes: bytes) -> Dict[str, Any]:
-    """Decode PDUSessionResourceModifyRequestTransfer APER bytes."""
+def decode_pdu_session_resource_modify_request_transfer(raw_bytes: Any) -> Dict[str, Any]:
+    """Decode PDUSessionResourceModifyRequestTransfer APER bytes or pycrate tuple."""
     if not raw_bytes:
         return {"ambr": None, "add_or_modify_flows": [], "release_flows": []}
-    with _ASN1_LOCK:
-        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyRequestTransfer
-        transfer.from_aper(raw_bytes)
-        val = transfer.get_val()
+    if isinstance(raw_bytes, tuple) and len(raw_bytes) >= 2 and isinstance(raw_bytes[1], dict):
+        val = raw_bytes[1]
+    elif isinstance(raw_bytes, dict):
+        val = raw_bytes
+    else:
+        with _ASN1_LOCK:
+            transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyRequestTransfer
+            transfer.from_aper(raw_bytes)
+            val = transfer.get_val()
 
     ambr = None
     add_or_modify_flows: List[Dict[str, Any]] = []
@@ -1772,14 +1777,19 @@ def encode_pdu_session_resource_modify_response_transfer(
         return transfer.to_aper()
 
 
-def decode_pdu_session_resource_modify_response_transfer(raw_bytes: bytes) -> Dict[str, Any]:
-    """Decode PDUSessionResourceModifyResponseTransfer APER bytes."""
+def decode_pdu_session_resource_modify_response_transfer(raw_bytes: Any) -> Dict[str, Any]:
+    """Decode PDUSessionResourceModifyResponseTransfer APER bytes or pycrate tuple."""
     if not raw_bytes:
         return {"added_qfis": [], "failed_flows": []}
-    with _ASN1_LOCK:
-        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyResponseTransfer
-        transfer.from_aper(raw_bytes)
-        val = transfer.get_val()
+    if isinstance(raw_bytes, tuple) and len(raw_bytes) >= 2 and isinstance(raw_bytes[1], dict):
+        val = raw_bytes[1]
+    elif isinstance(raw_bytes, dict):
+        val = raw_bytes
+    else:
+        with _ASN1_LOCK:
+            transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyResponseTransfer
+            transfer.from_aper(raw_bytes)
+            val = transfer.get_val()
 
     added_qfis = [
         item.get("qosFlowIdentifier")
