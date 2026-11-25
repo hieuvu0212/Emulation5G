@@ -30,7 +30,7 @@ from emu5g.ausf.ue_auth import AusfServer
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.pcscf import PcscfNode
-from emu5g.epc.sip import SipUeClient
+from emu5g.epc.sip import SipUeClient, UePduTransport
 from emu5g.gnb.n2 import GnbN2Client
 from emu5g.gnb.n3 import GnbN3Client
 from emu5g.gnb.pdu import GnbPduController
@@ -44,6 +44,7 @@ from emu5g.udm.ueau import UdmServer
 from emu5g.ue.pdu import UePduManager
 from emu5g.ue.rrc_conn import STATE_RRC_CONNECTED, UeRrcConnController
 from emu5g.ue.usim import Usim
+from emu5g.upf.n3 import UpfN3Server
 from emu5g.upf.n4 import UpfN4Server
 
 TSHARK = r"D:\Tools\Wireshark\tshark.exe"
@@ -118,6 +119,7 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
         amf: Optional[AmfN2Server] = None
         amf_pdu: Optional[AmfPduController] = None
         upf_n4: Optional[UpfN4Server] = None
+        upf_n3: Optional[UpfN3Server] = None
         smf_n4: Optional[SmfN4Client] = None
         smf: Optional[SmfServer] = None
         air_proc: Optional[AirProcess] = None
@@ -171,6 +173,16 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
             upf_n4 = UpfN4Server(ip="127.0.0.7", port=0, clock=clock, trace_callback=_on_trace)
             await upf_n4.start()
 
+            upf_n3 = UpfN3Server(
+                ip="127.0.0.7",
+                port=0,
+                n6_port=0,
+                upf_n4=upf_n4,
+                clock=clock,
+                trace_callback=_on_trace,
+            )
+            await upf_n3.start()
+
             smf_n4 = SmfN4Client(
                 smf_ip="127.0.0.4",
                 smf_port=0,
@@ -223,9 +235,16 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
                 auto_capability_enquiry=True,
             )
             gnb_pdu = GnbPduController(n2_client=gnb_n2, rrc_conn=gnb_rrc, gnb_ip="127.0.0.2", clock=clock, trace_callback=_on_trace)
-            gnb_n3_port = _free_udp_port("127.0.0.2")
-            gnb_n3 = GnbN3Client(gnb_ip="127.0.0.2", port=gnb_n3_port, gnb_pdu=gnb_pdu, clock=clock, trace_callback=_on_trace)
+            gnb_n3 = GnbN3Client(
+                gnb_ip="127.0.0.2",
+                port=0,
+                upf_port=upf_n3.port,
+                gnb_pdu=gnb_pdu,
+                clock=clock,
+                trace_callback=_on_trace,
+            )
             await gnb_n3.start()
+            upf_n3.gnb_port = gnb_n3.port
             gnb_pdu.n3_client = gnb_n3
             gnb_rrc.pdu_controller = gnb_pdu
 
@@ -285,6 +304,7 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
                 ue_ip=sess.ue_ip,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                transport=UePduTransport(ue_pdu=ue_pdu, pdu_session_id=1),
             )
             await sip_client.start(pcscf.ip, pcscf.sip_udp_port)
             sip_client.register()
@@ -351,6 +371,8 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
                 await smf_n4.stop()
             if amf_pdu:
                 await amf_pdu.stop()
+            if upf_n3:
+                await upf_n3.stop()
             if upf_n4:
                 await upf_n4.stop()
             if pcf:
@@ -369,6 +391,9 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
     # 8. Wireshark / tshark unconditional validation (zero malformed, independent filters)
     assert os.path.exists(TSHARK), f"tshark not found at {TSHARK}"
     _tshark_check_zero_malformed(pcap_path)
+
+    f_gtp_sip = _tshark_query(pcap_path, "gtp && sip")
+    assert len(f_gtp_sip) >= 6, f"Expected SIP over GTP-U (N3 User Plane): {f_gtp_sip}"
 
     f_reg = _tshark_query(pcap_path, 'sip.CSeq.method == "REGISTER"')
     assert len(f_reg) >= 2
@@ -412,6 +437,7 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
     assert len(f_rrc_rel_drb) >= 1, f"Missing NR RRC drb-ToReleaseList on SIP BYE: {f_rrc_rel_drb}"
 
     # Strictly ascending frame order verification including all queried frame sets
+    assert f_gtp_sip[0] <= f_reg[0]
     assert (
         f_reg[0]
         < f_401[0]

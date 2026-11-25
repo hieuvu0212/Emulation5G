@@ -160,6 +160,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
                 s1u_port=0,
                 pgw_ip=pgw.ip,
                 pgw_s5c_port=pgw.s5c_port,
+                pgw_s5u_port=pgw.s5u_port,
                 trace_callback=_on_trace,
                 local_clock=clock,
             )
@@ -189,6 +190,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             await mme.start()
 
             enb = EnbNode(
+                sgw_s1u_port=sgw.s1u_port,
                 ip="127.0.0.20",
                 s1ap_port=0,
                 x2ap_port=0,
@@ -201,6 +203,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             await enb.start()
+            sgw.enb_s1u_port = enb.s1u_port
             enb.setup_air(air_port=air_port, local_clock=clock)
             await enb.connect_mme()
 
@@ -335,6 +338,9 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
 
     # Individual messages verification
     # SIP IMS registration
+    f_gtp_sip = _tshark_query(pcap_path, 'gtp && sip')
+    assert len(f_gtp_sip) >= 6, f"Expected SIP over GTP-U (S1-U/S5-U User Plane): {f_gtp_sip}"
+
     f_reg = _tshark_query(pcap_path, 'sip.CSeq.method == "REGISTER"')
     assert len(f_reg) >= 2, f"Missing SIP REGISTER frames: {f_reg}"
     f_reg1 = f_reg[0]
@@ -476,6 +482,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
     f_db_res_val = f_db_res[-1]
 
     # Strictly ascending 3GPP frame order assertion
+    assert f_gtp_sip[0] <= f_reg1
     assert (
         f_reg1
         < f_401_val
