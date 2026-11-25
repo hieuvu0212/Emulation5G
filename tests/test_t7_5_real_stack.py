@@ -282,21 +282,27 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             assert ue4g.dedicated_bearer_active is True, "Dedicated bearer (DRB2/QCI 1) not active on UE"
             assert ue4g.drb2_active is True, "DRB2 not active on UE"
             assert ue4g.call_connected is True, "VoLTE call was not established"
-            mme_ue_id = 1
+            mme_ue_id = next(uid for uid, c in mme.ue_contexts.items() if c.get("imsi") == imsi)
             assert 6 in mme.ue_contexts[mme_ue_id]["bearers"], "Dedicated bearer 6 not found in MME context"
             assert mme.ue_contexts[mme_ue_id]["bearers"][6]["qci"] == 1, "Bearer 6 QCI is not 1"
 
-            # 6. Teardown VoLTE Call (SIP BYE -> automatic Rx STR/STA -> Gx RAR remove/RAA -> Delete Bearer)
+            # 6. Teardown VoLTE Call (SIP BYE -> automatic Rx STR/STA -> Gx RAR remove/RAA -> Delete Bearer -> RRC DRB release)
             ue4g.end_volte_call(called_user="001010000000002")
 
             for _ in range(100):
                 await asyncio.sleep(0.03)
                 clock.advance_by(10)
-                if ue4g.call_closed and (6 not in mme.ue_contexts[mme_ue_id].get("bearers", {})):
+                if (
+                    ue4g.call_closed
+                    and not ue4g.dedicated_bearer_active
+                    and not ue4g.drb2_active
+                    and (6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}))
+                ):
                     break
 
             assert ue4g.call_closed is True, "VoLTE call was not closed by BYE"
-
+            assert ue4g.dedicated_bearer_active is False, "Dedicated bearer still active on UE after BYE"
+            assert ue4g.drb2_active is False, "DRB2 still active on UE after BYE"
             assert 6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}), "Dedicated bearer 6 not removed from MME"
 
         finally:
@@ -376,12 +382,12 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
     f_erab_req_val = f_erab_req[-1]
 
     f_rrc_reconf = _tshark_query(pcap_path, 'lte-rrc.rrcConnectionReconfiguration_element')
-    assert len(f_rrc_reconf) >= 2, f"Missing dedicated bearer RRCConnectionReconfiguration: {f_rrc_reconf}"
-    f_rrc_reconf_val = f_rrc_reconf[-1]
+    assert len(f_rrc_reconf) >= 3, f"Missing dedicated bearer setup/release RRCConnectionReconfiguration: {f_rrc_reconf}"
+    f_rrc_reconf_val = f_rrc_reconf[1]
 
     f_rrc_cmp = _tshark_query(pcap_path, 'lte-rrc.rrcConnectionReconfigurationComplete_element')
-    assert len(f_rrc_cmp) >= 2, f"Missing dedicated bearer RRCConnectionReconfigurationComplete: {f_rrc_cmp}"
-    f_rrc_cmp_val = f_rrc_cmp[-1]
+    assert len(f_rrc_cmp) >= 3, f"Missing dedicated bearer setup/release RRCConnectionReconfigurationComplete: {f_rrc_cmp}"
+    f_rrc_cmp_val = f_rrc_cmp[1]
 
     f_erab_res = _tshark_query(pcap_path, 's1ap.procedureCode == 5 && s1ap.successfulOutcome_element')
     assert len(f_erab_res) >= 1, f"Missing S1AP E-RABSetupResponse: {f_erab_res}"
@@ -445,9 +451,21 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
     f_rar_rem_val = f_rar[-1]
     f_raa_rem_val = f_raa[-1]
 
+    f_db_req = _tshark_query(pcap_path, 'gtpv2.message_type == 99')
+    assert len(f_db_req) >= 2, f"Missing GTPv2 Delete Bearer Request on S5/S11: {f_db_req}"
+    f_db_req_s11_val = f_db_req[-1]
+
     f_rel_cmd = _tshark_query(pcap_path, 's1ap.procedureCode == 7 && s1ap.initiatingMessage_element')
     assert len(f_rel_cmd) >= 1, f"Missing S1AP E-RABReleaseCommand: {f_rel_cmd}"
     f_rel_cmd_val = f_rel_cmd[-1]
+
+    f_rrc_drb_rel = _tshark_query(pcap_path, 'lte-rrc.drb_ToReleaseList')
+    assert len(f_rrc_drb_rel) >= 1, f"Missing LTE RRC drb-ToReleaseList: {f_rrc_drb_rel}"
+    f_rrc_drb_rel_val = f_rrc_drb_rel[-1]
+
+    f_rrc_rel_cmp = _tshark_query(pcap_path, 'lte-rrc.rrcConnectionReconfigurationComplete_element')
+    assert len(f_rrc_rel_cmp) >= 3, f"Missing RRCConnectionReconfigurationComplete after DRB release: {f_rrc_rel_cmp}"
+    f_rrc_rel_cmp_val = f_rrc_rel_cmp[-1]
 
     f_rel_res = _tshark_query(pcap_path, 's1ap.procedureCode == 7 && s1ap.successfulOutcome_element')
     assert len(f_rel_res) >= 1, f"Missing S1AP E-RABReleaseResponse: {f_rel_res}"
@@ -488,7 +506,10 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
         < f_sta_val
         < f_rar_rem_val
         < f_raa_rem_val
+        < f_db_req_s11_val
         < f_rel_cmd_val
+        < f_rrc_drb_rel_val
+        < f_rrc_rel_cmp_val
         < f_rel_res_val
         < f_db_res_val
     ), (

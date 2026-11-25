@@ -120,7 +120,17 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
 
         try:
             air_port = _free_port()
-            air_proc = AirProcess(port=air_port, clock=clock, config={"rach": {"ra_response_window_ms": 100}})
+            air_proc = AirProcess(
+                port=air_port,
+                clock=clock,
+                config={
+                    "rach": {"ra_response_window_ms": 100},
+                    "cells": {
+                        "enb1": {"pci": 1, "position": [0.0, 0.0], "p_tx_dbm": 46.0},
+                        "enb2": {"pci": 2, "position": [1000.0, 0.0], "p_tx_dbm": 46.0},
+                    },
+                },
+            )
             air_proc.start()
 
             # 1. Start Core NFs
@@ -172,6 +182,9 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 mme_s1ap_port=mme.s1ap_port,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                auto_meas_config=True,
+                auto_broadcast=True,
+                position=(0.0, 0.0),
             )
             await enb1.start()
             enb1.setup_air(air_port=air_port, local_clock=clock)
@@ -188,6 +201,8 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 mme_s1ap_port=mme.s1ap_port,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                auto_broadcast=True,
+                position=(1000.0, 0.0),
             )
             await enb2.start()
             enb2.setup_air(air_port=air_port, local_clock=clock)
@@ -207,25 +222,28 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 enable_full_attach=True,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                position=(100.0, 0.0),
             )
             ue4g.connect_air()
             await asyncio.sleep(0.15)
 
             await ue4g.start_attach()
 
-            # Drive clock until UE is ATTACHED on Source eNB1
+            # Drive clock until UE is ATTACHED and received Event A3 measConfig on Source eNB1
             for _ in range(120):
                 await asyncio.sleep(0.03)
                 clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.drb_active:
+                if ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active:
                     break
 
             assert ue4g.state == "ATTACHED"
+            assert ue4g.meas_config_active
             assert ue4g.allocated_ip == "10.45.0.2"
             assert ue4g.pci == 1
 
-            # 5. UE reports Event A3 (Neighbor cell 2 RSRP 85 dBm > PCell 1 RSRP 50 dBm)
-            ue4g.send_measurement_report(target_pci=2, target_rsrp=85, pcell_rsrp=50)
+            # 5. Move UE towards eNB2 coverage so AirProcess broadcasts trigger Event A3 autonomously
+            assert ue4g.air_client is not None
+            ue4g.air_client.update_position(850.0, 0.0)
 
             # Drive clock through X2 Handover & Path Switch sequence
             for _ in range(120):
@@ -239,11 +257,15 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
             assert enb1.handover_completed
             assert enb2.handover_completed
 
-            # 6. Verify SGW downlink tunnel was switched to Target eNB2
-            mme_ue_id = 1
-            sgw_teid = sgw.mme_teid_to_sgw_teid.get(mme_ue_id, 100)
-            assert sgw.sessions[sgw_teid]["enb_s1u_ip"] == "127.0.0.30"
-            assert sgw.sessions[sgw_teid]["enb_s1u_teid"] == 3001
+            # 6. Verify SGW downlink tunnel was switched to Target eNB2 dynamically
+            mme_ue_id, mme_ctx = next(
+                (uid, c) for uid, c in mme.ue_contexts.items() if c.get("imsi") == imsi
+            )
+            expected_teid = mme_ctx["enb_s1u_teid"]
+            assert expected_teid and expected_teid > 0
+            sgw_teid = sgw.mme_teid_to_sgw_teid[mme_ue_id]
+            assert sgw.sessions[sgw_teid]["enb_s1u_ip"] == enb2.ip
+            assert sgw.sessions[sgw_teid]["enb_s1u_teid"] == expected_teid
 
         finally:
             if ue4g:
@@ -314,10 +336,10 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
     f9 = f_psw_ack[-1]
     f10 = f_ue_rel[-1]
 
-    assert f1 < f2 < f4 < f5 < f6 < f7 <= f8 < f9 < f10, (
+    assert f1 < f2 < f3 < f4 < f5 < f6 < f7 < f8 < f9 < f10, (
         f"Strict X2 Handover sequence violated: "
-        f"HO-Req({f1}) < HO-Ack({f2}) < SN-Status({f4}) < "
-        f"ReconfCmp({f5}) < PathSwitchReq({f6}) < MB-Req({f7}) <= MB-Resp({f8}) < "
+        f"HO-Req({f1}) < HO-Ack({f2}) < RRC-Mob({f3}) < SN-Status({f4}) < "
+        f"ReconfCmp({f5}) < PathSwitchReq({f6}) < MB-Req({f7}) < MB-Resp({f8}) < "
         f"PathSwitchAck({f9}) < UE-Rel({f10})"
     )
 
@@ -383,7 +405,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
             )
             await mme.start()
 
-            # 2. Start Source eNB1 and Target eNB2 (without direct X2 connection -> S1 Handover)
+            # 2. Start Source eNB1 and Target eNB2 (S1 Handover mode via init arg)
             enb1 = EnbNode(
                 ip="127.0.0.20",
                 s1ap_port=0,
@@ -395,8 +417,11 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 mme_s1ap_port=mme.s1ap_port,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                handover_mode="s1",
+                auto_meas_config=True,
+                auto_broadcast=True,
+                position=(0.0, 0.0),
             )
-            enb1.prefer_s1_handover = True
             await enb1.start()
             enb1.setup_air(air_port=air_port, local_clock=clock)
             await enb1.connect_mme()
@@ -412,6 +437,8 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 mme_s1ap_port=mme.s1ap_port,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                auto_broadcast=True,
+                position=(1000.0, 0.0),
             )
             await enb2.start()
             enb2.setup_air(air_port=air_port, local_clock=clock)
@@ -428,25 +455,28 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 enable_full_attach=True,
                 trace_callback=_on_trace,
                 local_clock=clock,
+                position=(100.0, 0.0),
             )
             ue4g.connect_air()
             await asyncio.sleep(0.15)
 
             await ue4g.start_attach()
 
-            # Drive clock until UE is ATTACHED on Source eNB1
+            # Drive clock until UE is ATTACHED and received Event A3 measConfig on Source eNB1
             for _ in range(120):
                 await asyncio.sleep(0.03)
                 clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.drb_active:
+                if ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active:
                     break
 
             assert ue4g.state == "ATTACHED"
+            assert ue4g.meas_config_active
             assert ue4g.allocated_ip == "10.45.0.2"
             assert ue4g.pci == 1
 
-            # 4. UE triggers Event A3 or Source eNB triggers S1 Handover towards Cell 2
-            ue4g.send_measurement_report(target_pci=2, target_rsrp=85, pcell_rsrp=50)
+            # 4. Move UE into Cell 2 coverage so AirProcess broadcasts trigger Event A3 autonomously
+            assert ue4g.air_client is not None
+            ue4g.air_client.update_position(850.0, 0.0)
 
             # Drive clock through S1 Handover sequence
             for _ in range(120):
@@ -459,11 +489,15 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
             assert ue4g.state == "ATTACHED"
             assert enb1.handover_completed
 
-            # 5. Verify SGW downlink tunnel switched to Target eNB2
-            mme_ue_id = 1
-            sgw_teid = sgw.mme_teid_to_sgw_teid.get(mme_ue_id, 100)
-            assert sgw.sessions[sgw_teid]["enb_s1u_ip"] == "127.0.0.30"
-            assert sgw.sessions[sgw_teid]["enb_s1u_teid"] == 3001
+            # 5. Verify SGW downlink tunnel switched to Target eNB2 dynamically
+            mme_ue_id, mme_ctx = next(
+                (uid, c) for uid, c in mme.ue_contexts.items() if c.get("imsi") == imsi
+            )
+            expected_teid = mme_ctx["enb_s1u_teid"]
+            assert expected_teid and expected_teid > 0
+            sgw_teid = sgw.mme_teid_to_sgw_teid[mme_ue_id]
+            assert sgw.sessions[sgw_teid]["enb_s1u_ip"] == enb2.ip
+            assert sgw.sessions[sgw_teid]["enb_s1u_teid"] == expected_teid
 
         finally:
             if ue4g:
@@ -546,9 +580,9 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
     f12 = f_rel_cmd[-1]
     f13 = f_rel_cmp[-1]
 
-    assert f1 < f2 < f3 < f4 < f6 < f7 < f8 < f9 < f10 <= f11 < f12 < f13, (
+    assert f1 < f2 < f3 < f4 < f6 < f7 < f5 < f8 < f9 < f10 < f11 < f12 < f13, (
         f"Strict S1 Handover sequence violated: "
         f"HO-Reqd({f1}) < HO-Req({f2}) < HO-Ack({f3}) < HO-Cmd({f4}) < "
-        f"eNB-ST({f6}) < MME-ST({f7}) < ReconfCmp({f8}) < HO-Not({f9}) < "
-        f"MB-Req({f10}) <= MB-Resp({f11}) < Rel-Cmd({f12}) < Rel-Cmp({f13})"
+        f"eNB-ST({f6}) < MME-ST({f7}) < RRC-Mob({f5}) < ReconfCmp({f8}) < HO-Not({f9}) < "
+        f"MB-Req({f10}) < MB-Resp({f11}) < Rel-Cmd({f12}) < Rel-Cmp({f13})"
     )
