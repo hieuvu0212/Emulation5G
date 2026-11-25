@@ -344,8 +344,15 @@ class PcscfNode:
                         await resp.read()
                 await asyncio.sleep(0.15)
             else:
+                import re as _re
+                ue_ip = None
+                for hdr_k in ("contact", "via"):
+                    m_ip = _re.search(r"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", str(dec.get(hdr_k, "")))
+                    if m_ip:
+                        ue_ip = m_ip.group(1)
+                        break
                 reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
-                aar = build_rx_aar(session_id="pcscf;1", bandwidth_kbps=64, media_type=0)
+                aar = build_rx_aar(session_id=f"pcscf;{call_id}", bandwidth_kbps=64, media_type=0, ue_ip=ue_ip)
                 self._emit_rx_trace("P-CSCF", "PCRF", "AAR", aar)
                 writer.write(aar)
                 await writer.drain()
@@ -387,8 +394,15 @@ class PcscfNode:
             elif self.smf_url:
                 pass
             else:
+                import re as _re
+                ue_ip = None
+                for hdr_k in ("contact", "via"):
+                    m_ip = _re.search(r"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", str(dec.get(hdr_k, "")))
+                    if m_ip:
+                        ue_ip = m_ip.group(1)
+                        break
                 reader, writer = await asyncio.open_connection(self.pcrf_ip, self.pcrf_rx_port)
-                rx_str = build_rx_str(session_id="pcscf;1", termination_cause=1, hbid=12, eeid=22)
+                rx_str = build_rx_str(session_id=f"pcscf;{call_id}", termination_cause=1, hbid=12, eeid=22, ue_ip=ue_ip)
                 self._emit_rx_trace("P-CSCF", "PCRF", "STR", rx_str)
                 writer.write(rx_str)
                 await writer.drain()

@@ -205,20 +205,43 @@ class PgwNode:
                 writer.write(raa)
                 await writer.drain()
 
+                ue_ip = rar_info.get("framed_ip")
+                sess = None
+                if ue_ip:
+                    for s in self.sessions.values():
+                        if s.get("ue_ip") == ue_ip:
+                            sess = s
+                            break
+                elif len(self.sessions) == 1:
+                    sess = next(iter(self.sessions.values()))
+
                 if rar_info.get("rule_remove"):
-                    self.trigger_delete_bearer(ebi=6)
+                    rem_rule = rar_info["rule_remove"]
+                    ebi = None
+                    if sess is not None:
+                        ebi = sess.get("rules", {}).pop(rem_rule, None)
+                    if ebi is not None:
+                        self.trigger_delete_bearer(ebi=ebi, ue_ip=sess.get("ue_ip"))
+                    else:
+                        logger.warning(f"PGW: No active bearer mapped for removed rule '{rem_rule}' (ue_ip={ue_ip})")
                 else:
-                    # Initiate dedicated bearer setup (QCI 1) via GTPv2 S5-C to SGW
-                    sess = next(iter(self.sessions.values()), None)
-                    sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
+                    if sess is None:
+                        logger.warning(f"PGW: No session matching UE IP {ue_ip} for Gx rule install")
+                        continue
+                    rule_name = rar_info.get("rule_name") or "volte-voice"
+                    qci = rar_info.get("qci") or 1
+                    next_ebi = sess.get("next_dedicated_ebi", 6)
+                    sess["next_dedicated_ebi"] = next_ebi + 1
+                    sess.setdefault("rules", {})[rule_name] = next_ebi
+                    sgw_s5c_teid = sess["sgw_s5c_teid"]
                     cb_req = build_create_bearer_request(
                         mme_s11_teid=sgw_s5c_teid,
                         seq=100,
-                        ebi=6,
-                        qci=1,
+                        ebi=next_ebi,
+                        qci=qci,
                         sgw_s1u_teid=1002,
                         charging_id=9876,
-                        linked_ebi=sess.get("ebi", 5) if sess else 5,
+                        linked_ebi=sess.get("ebi", 5),
                     )
                     self._emit_trace("CreateBearerRequest_S5", cb_req, (self.sgw_ip, self.sgw_s5c_port))
                     if self._s5c_transport:
@@ -238,10 +261,20 @@ class PgwNode:
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
 
-    def trigger_delete_bearer(self, ebi: int = 6) -> None:
+    def trigger_delete_bearer(self, ebi: int = 6, ue_ip: Optional[str] = None) -> None:
         """Trigger PGW-initiated dedicated bearer deactivation (TS 23.401 §5.4.4.2)."""
-        sess = next(iter(self.sessions.values()), None)
-        sgw_s5c_teid = sess["sgw_s5c_teid"] if sess else 10
+        sess = None
+        if ue_ip:
+            for s in self.sessions.values():
+                if s.get("ue_ip") == ue_ip:
+                    sess = s
+                    break
+        elif len(self.sessions) == 1:
+            sess = next(iter(self.sessions.values()))
+        if not sess:
+            logger.warning(f"PGW: Cannot delete bearer ebi={ebi}, no matching session for ue_ip={ue_ip}")
+            return
+        sgw_s5c_teid = sess["sgw_s5c_teid"]
         db_req = build_delete_bearer_request(
             mme_s11_teid=sgw_s5c_teid,
             seq=101,

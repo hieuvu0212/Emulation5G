@@ -173,10 +173,14 @@ class PcrfNode:
 
                 hdr_info = decode_diameter_msg(full_pkt)
                 if hdr_info.get("command_code") == CMD_SESSION_TERMINATION:
+                    import socket as _sock
                     sess_id = "pcscf;1"
+                    framed_ip = None
                     for a in hdr_info.get("avps", []):
                         if a["code"] == 263:
                             sess_id = a["data"].decode("utf-8", errors="ignore")
+                        elif a["code"] == 8 and len(a["data"]) == 4:
+                            framed_ip = _sock.inet_ntoa(a["data"])
                     sta = build_rx_sta(
                         session_id=sess_id,
                         result_code=DIAMETER_SUCCESS,
@@ -186,11 +190,12 @@ class PcrfNode:
                     self._emit_trace("PCRF", "P-CSCF", "STA", sta)
                     writer.write(sta)
                     await writer.drain()
-                    await self._trigger_gx_rar_remove()
+                    await self._trigger_gx_rar_remove(ue_ip=framed_ip, session_id=f"pgw;{sess_id}")
                 else:
                     dec = decode_rx_aar(full_pkt)
+                    sess_id = dec.get("session_id", "pcscf;1")
                     aaa = build_rx_aaa(
-                        session_id=dec.get("session_id", "pcscf;1"),
+                        session_id=sess_id,
                         result_code=DIAMETER_SUCCESS,
                         hbid=dec.get("hop_by_hop_id", 10),
                         eeid=dec.get("end_to_end_id", 20),
@@ -200,7 +205,7 @@ class PcrfNode:
                     await writer.drain()
 
                     # Trigger Gx RAR towards PGW
-                    await self._trigger_gx_rar()
+                    await self._trigger_gx_rar(ue_ip=dec.get("framed_ip"), session_id=f"pgw;{sess_id}")
         except asyncio.IncompleteReadError:
             pass
         except Exception as e:
@@ -216,11 +221,11 @@ class PcrfNode:
             if writer in self.active_connections:
                 self.active_connections.remove(writer)
 
-    async def _trigger_gx_rar(self) -> None:
+    async def _trigger_gx_rar(self, ue_ip: Optional[str] = None, session_id: str = "pgw;1") -> None:
         """Connect to PGW over TCP Gx and send RAR (QCI 1, volte-voice)."""
         try:
             reader, writer = await asyncio.open_connection(self.pgw_ip, self.pgw_gx_port)
-            rar = build_gx_rar(session_id="pgw;1", qci=1, rule_name="volte-voice", hbid=11, eeid=21)
+            rar = build_gx_rar(session_id=session_id, qci=1, rule_name="volte-voice", hbid=11, eeid=21, ue_ip=ue_ip)
             self._emit_trace("PCRF", "PGW", "RAR", rar)
             writer.write(rar)
             await writer.drain()
@@ -239,11 +244,11 @@ class PcrfNode:
         except Exception as e:
             logger.error(f"PCRF error triggering Gx RAR to PGW: {e}")
 
-    async def _trigger_gx_rar_remove(self) -> None:
+    async def _trigger_gx_rar_remove(self, ue_ip: Optional[str] = None, session_id: str = "pgw;1") -> None:
         """Connect to PGW over TCP Gx and send RAR removing volte-voice rule."""
         try:
             reader, writer = await asyncio.open_connection(self.pgw_ip, self.pgw_gx_port)
-            rar = build_gx_rar_remove(session_id="pgw;1", rule_name="volte-voice", hbid=13, eeid=23)
+            rar = build_gx_rar_remove(session_id=session_id, rule_name="volte-voice", hbid=13, eeid=23, ue_ip=ue_ip)
             self._emit_trace("PCRF", "PGW", "RAR", rar)
             writer.write(rar)
             await writer.drain()

@@ -4115,9 +4115,9 @@ class MmeNode:
 
         erab_id: int = 6,
 
-        cause_group: str = "radioNetwork",
+        cause_group: str = "nas",
 
-        cause_value: str = "user-inactivity",
+        cause_value: str = "normal-release",
 
     ) -> bytes:
 

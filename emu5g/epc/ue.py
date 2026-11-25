@@ -109,6 +109,7 @@ class Ue4gNode:
         enable_full_attach: bool = False,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
+        position: Tuple[float, float] = (0.0, 0.0),
     ) -> None:
         self.imsi = imsi
         self.k = k
@@ -162,6 +163,10 @@ class Ue4gNode:
         self.selected_integ_alg: int = 2
         self.tc_rnti: Optional[int] = None
         self.last_error: Optional[str] = None
+        self.position: Tuple[float, float] = position
+        self.meas_config_active: bool = False
+        self.latest_cell_rsrp: Dict[int, float] = {}
+        self._meas_reported_pcis: set[int] = set()
 
     def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
         if not self.trace_callback:
@@ -196,6 +201,7 @@ class Ue4gNode:
             entity_type="ue",
             air_port=self.air_port,
             pci=self.pci,
+            position=self.position,
             local_clock=self.local_clock,
         )
         self.air_client.on_message_callback = self._handle_air_message
@@ -235,6 +241,7 @@ class Ue4gNode:
     def move_to_cell(self, new_pci: int) -> None:
         """Move UE radio serving cell to new_pci over AirProcess (UPDATE_PCI)."""
         self.pci = new_pci
+        self._meas_reported_pcis.clear()
         if self.air_client:
             self.air_client.update_pci(new_pci)
 
@@ -581,10 +588,6 @@ class Ue4gNode:
             })
 
         elif msg_type in ("DL_DCCH", "DL_DCCH_MESSAGE"):
-            if msg.get("rrc_type") == "DEACTIVATE_BEARER":
-                self.dedicated_bearer_active = False
-                self.drb2_active = False
-                return
             sdu_hex = msg.get("sdu_hex", "")
             if not sdu_hex:
                 return
@@ -611,6 +614,8 @@ class Ue4gNode:
                     return
 
                 elif rrc_mtype == "rrcConnectionReconfiguration":
+                    if "meas_config" in dl_info:
+                        self.meas_config_active = True
                     mob_info = dl_info.get("mobility_control_info")
                     if mob_info:
                         target_pci = mob_info.get("target_phys_cell_id")
@@ -625,6 +630,10 @@ class Ue4gNode:
                                 self.dedicated_bearer_active = True
                             else:
                                 self.endc_active = True
+                    drb_rel_list = dl_info.get("drb_to_release_list", [])
+                    if 2 in drb_rel_list:
+                        self.dedicated_bearer_active = False
+                        self.drb2_active = False
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
                     if 2 in drb_ids and (dl_info.get("eps_bearer_id") == 6 or 6 in dl_info.get("eps_bearer_ids", [])):
@@ -724,8 +733,29 @@ class Ue4gNode:
                 self.received_dl_packets.append(bytes.fromhex(pdu_hex))
 
         elif msg_type == "BROADCAST":
+            msg_pci = msg.get("pci")
+            rsrp_val = msg.get("rsrp_dbm")
+            if msg_pci is not None and rsrp_val is not None:
+                self.latest_cell_rsrp[int(msg_pci)] = float(rsrp_val)
+                if (
+                    self.meas_config_active
+                    and self.state == "ATTACHED"
+                    and self.rrc_state == "RRC_CONNECTED"
+                    and self.pci in self.latest_cell_rsrp
+                ):
+                    serv_rsrp = self.latest_cell_rsrp[self.pci]
+                    for n_pci, n_rsrp in list(self.latest_cell_rsrp.items()):
+                        if n_pci != self.pci and n_pci not in self._meas_reported_pcis and n_rsrp > serv_rsrp + 2.0:
+                            self._meas_reported_pcis.add(n_pci)
+                            serv_q = max(0, min(97, int(round(serv_rsrp + 140.0))))
+                            neigh_q = max(0, min(97, int(round(n_rsrp + 140.0))))
+                            self.send_measurement_report(
+                                target_pci=n_pci,
+                                target_rsrp=neigh_q,
+                                pcell_rsrp=serv_q,
+                            )
             sib1_hex = msg.get("sib1_hex", "")
-            if not sib1_hex or msg.get("pci") != self.pci:
+            if not sib1_hex or msg_pci != self.pci:
                 return
             try:
                 sib1_info = decode_sib1(bytes.fromhex(sib1_hex))

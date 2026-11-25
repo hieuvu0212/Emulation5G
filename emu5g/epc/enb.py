@@ -27,7 +27,9 @@ from emu5g.epc.rrc import (
     build_mib,
     build_rrc_connection_reconfiguration_attach,
     build_rrc_connection_reconfiguration_dedicated_bearer,
+    build_rrc_connection_reconfiguration_meas_config,
     build_rrc_connection_reconfiguration_mobility,
+    build_rrc_connection_reconfiguration_release_bearer,
     build_rrc_connection_release,
     build_rrc_connection_setup,
     build_rrc_paging,
@@ -120,6 +122,11 @@ class EnbNode:
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
         inactivity_timeout_s: Optional[float] = None,
+        handover_mode: str = "x2",
+        auto_meas_config: bool = False,
+        auto_broadcast: bool = False,
+        broadcast_interval_ms: int = 20,
+        position: Optional[Tuple[float, float]] = None,
     ) -> None:
         self.ip = ip
         self.s1ap_port = s1ap_port
@@ -164,7 +171,13 @@ class EnbNode:
         self._x2_peers: Dict[int, Dict[str, Any]] = {}
         self._x2_writers: List[asyncio.StreamWriter] = []
         self._x2_ue_map: Dict[int, int] = {}
-        self.prefer_s1_handover: bool = False
+        self.handover_mode = handover_mode
+        self.prefer_s1_handover: bool = (handover_mode == "s1")
+        self.auto_meas_config: bool = auto_meas_config
+        self.auto_broadcast: bool = auto_broadcast
+        self.broadcast_interval_ms: int = broadcast_interval_ms
+        self.position: Optional[Tuple[float, float]] = position
+        self._broadcast_timer: Optional[Any] = None
         self.handover_completed: bool = False
         self.endc_established: bool = False
 
@@ -445,6 +458,12 @@ class EnbNode:
         """Gracefully stop eNB servers."""
         self._stopped = True
         self.is_running = False
+        if self._broadcast_timer is not None and self.local_clock and hasattr(self.local_clock, "cancel"):
+            try:
+                self.local_clock.cancel(self._broadcast_timer)
+            except Exception:
+                pass
+            self._broadcast_timer = None
         for uid in list(self._inactivity_timers.keys()):
             self._cancel_inactivity_timer(uid)
 
@@ -515,10 +534,23 @@ class EnbNode:
             entity_type="enb",
             air_port=air_port,
             pci=self.cell_id,
+            position=self.position,
             local_clock=clock,
         )
         self.air_client.on_message_callback = self._handle_air_message
         self.air_client.connect()
+        if self.auto_broadcast:
+            self._schedule_broadcast(clock)
+
+    def _schedule_broadcast(self, clock: Optional[Any]) -> None:
+        if not clock or not hasattr(clock, "call_later") or self._stopped:
+            return
+        def _tick() -> None:
+            if self._stopped or not self.air_client:
+                return
+            self.broadcast_sib1()
+            self._schedule_broadcast(clock)
+        self._broadcast_timer = clock.call_later(self.broadcast_interval_ms, _tick)
 
     async def connect_mme(self) -> None:
         """Connect to MME over S1AP TCP client connection."""
@@ -866,6 +898,16 @@ class EnbNode:
                         self._send_to_mme(mod_ind, "E-RABModificationIndication")
                         return
 
+                    if ctx.get("pending_erab_release"):
+                        rel_erab = ctx.pop("pending_erab_release")
+                        rel_res = build_e_rab_release_response(
+                            mme_ue_s1ap_id=ctx.get("mme_ue_s1ap_id", 1),
+                            enb_ue_s1ap_id=enb_ue_id,
+                            erab_id=rel_erab,
+                        )
+                        self._send_to_mme(rel_res, "E-RABReleaseResponse")
+                        return
+
                     if ctx.get("pending_erab_setup"):
                         ctx["pending_erab_setup"] = False
                         setup_res = build_e_rab_setup_response(
@@ -930,6 +972,10 @@ class EnbNode:
                     )
                     self._send_to_mme(init_ctxt_resp)
                     self._reset_inactivity_timer(enb_ue_id)
+                    if self.auto_meas_config and not ctx.get("meas_config_sent") and ue_id:
+                        ctx["meas_config_sent"] = True
+                        meas_recfg = build_rrc_connection_reconfiguration_meas_config(rrc_transaction_identifier=2)
+                        self._send_rrc_dl_dcch(ue_id, meas_recfg, "RRCConnectionReconfiguration")
                     return
 
                 elif rrc_mtype == "ulInformationTransfer":
@@ -1096,17 +1142,20 @@ class EnbNode:
 
                 if proc_code == PROC_E_RAB_RELEASE:
                     ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
-                    rel_res = build_e_rab_release_response(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id, erab_id=6)
-                    self._send_to_mme(rel_res, "E-RABReleaseResponse")
+                    rel_erab = pdu_info.get("erab_id") or 6
                     ue_k = (ctx.get("ue_id") if ctx else None) or ue_id or "ue4g_001010000000001"
+                    if ctx is not None:
+                        ctx["pending_erab_release"] = rel_erab
+                        ctx["mme_ue_s1ap_id"] = mme_ue_id
                     if self.air_client:
-                        self.air_client.send({
-                            "msg_type": "DL_DCCH_MESSAGE",
-                            "ue_id": ue_k,
-                            "pci": self.cell_id,
-                            "rrc_type": "DEACTIVATE_BEARER",
-                            "ebi": 6,
-                        })
+                        rrc_rel_drb = build_rrc_connection_reconfiguration_release_bearer(
+                            rrc_transaction_identifier=2,
+                            drb_id=2,
+                        )
+                        self._send_rrc_dl_dcch(ue_k, rrc_rel_drb, "RRCConnectionReconfiguration")
+                    else:
+                        rel_res = build_e_rab_release_response(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id, erab_id=rel_erab)
+                        self._send_to_mme(rel_res, "E-RABReleaseResponse")
                     continue
 
                 if proc_code == S1_PROC_MME_STATUS_TRANSFER:
