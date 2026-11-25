@@ -448,6 +448,7 @@ class SgwNode:
             seq=msg["seq"],
             ebi=6,
         )
+        self._emit_s11_trace("DeleteBearerRequest", db_req, (mme_ip, mme_port))
         if self._s11_transport:
             self._s11_transport.sendto(db_req, (mme_ip, mme_port))
 

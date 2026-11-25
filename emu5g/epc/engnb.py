@@ -181,14 +181,6 @@ class EnGnbNode:
         if proc == PROC_SGNB_ADDITION_PREPARATION:
             # SgNBAdditionRequest received from MeNB
             menb_ue_id = dec.get("menb_ue_x2ap_id", 1)
-            self._emit_x2ap_trace(
-                src=f"enb1",
-                dst=f"sgnb{self.cell_id}",
-                name="SgNBAdditionRequest",
-                raw=data,
-                is_rx=True,
-                peer_ip=peer_ip,
-            )
 
             # Build SgNBAdditionRequestAcknowledge
             ack = build_x2ap_sgnb_addition_request_ack(
@@ -211,14 +203,6 @@ class EnGnbNode:
 
         elif proc == PROC_SGNB_RECONFIGURATION_COMPLETION:
             # SgNBReconfigurationComplete received from MeNB
-            self._emit_x2ap_trace(
-                src=f"enb1",
-                dst=f"sgnb{self.cell_id}",
-                name="SgNBReconfigurationComplete",
-                raw=data,
-                is_rx=True,
-                peer_ip=peer_ip,
-            )
             self.scg_active = True
             logger.info(f"en-gNB#{self.cell_id}: EN-DC SCG Bearer is now ACTIVE")
 
@@ -238,18 +222,6 @@ class EnGnbNode:
 
         self.dl_packets_received.append(payload)
         self.dl_packets_forwarded += 1
-
-        if self.trace_callback:
-            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-            self.trace_callback({
-                "proto": "gtp",
-                "src": "sgw1",
-                "dst": f"sgnb{self.cell_id}",
-                "raw_hex": data.hex(),
-                "ts_sim_ms": ts,
-                "name": "GTP-U G-PDU (DL)",
-                "l4": {"src": f"{addr[0]}:{addr[1]}", "dst": f"{self.ip}:{self.s1u_port}"},
-            })
 
         # Forward over AirProcess to UE
         if self.air_client:

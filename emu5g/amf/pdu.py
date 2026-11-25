@@ -55,7 +55,7 @@ class AmfPduController:
         self.auth_controller = auth_controller
         self.smf_url = smf_url
         self.smf_callback = smf_callback
-        self.clock = clock
+        self.clock = clock if clock is not None else getattr(n2_server, "clock", None)
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
 
@@ -69,10 +69,9 @@ class AmfPduController:
         return self._http_client
 
     def _now_ms(self) -> int:
-        if self.clock:
-            return self.clock.now_ms()
-        import time
-        return int(time.time() * 1000)
+        if self.clock is None:
+            raise RuntimeError("AmfPduController requires a virtual clock for deterministic trace timestamps")
+        return self.clock.now_ms()
 
     async def handle_ul_nas_transport(self, ctx: Any, plain_pdu: bytes) -> None:
         """Handle plain UL NAS Transport (0x67) from UE per TS 24.501 §8.2.10."""

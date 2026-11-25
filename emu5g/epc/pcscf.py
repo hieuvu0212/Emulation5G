@@ -210,7 +210,6 @@ class PcscfNode:
 
         method = dec.get("method")
         call_id = dec.get("call_id", "")
-        self._emit_sip_trace("UE", "P-CSCF", method or "SIP", data, addr)
 
         if method == "REGISTER":
             if "authorization" not in dec.get("headers", {}):

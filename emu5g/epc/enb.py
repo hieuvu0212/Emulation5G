@@ -168,12 +168,47 @@ class EnbNode:
         self.handover_completed: bool = False
         self.endc_established: bool = False
 
-    def _emit_x2ap_trace(self, src: str, dst: str, name: str, raw: bytes, is_rx: bool = False) -> None:
+    def _resolve_x2_peer_ip(self, label: str, writer: Optional[asyncio.StreamWriter] = None) -> str:
+        if writer is not None:
+            try:
+                peer = writer.get_extra_info("peername")
+                if peer and isinstance(peer, tuple) and peer[0]:
+                    return str(peer[0])
+            except Exception:
+                pass
+        for pci, pinfo in self._x2_peers.items():
+            if f"enb{pci}" == label or f"sgnb{pci}" == label:
+                if pinfo.get("ip"):
+                    return str(pinfo["ip"])
+                w = pinfo.get("writer")
+                if w is not None:
+                    try:
+                        peer = w.get_extra_info("peername")
+                        if peer and isinstance(peer, tuple) and peer[0]:
+                            return str(peer[0])
+                    except Exception:
+                        pass
+        for pinfo in self._x2_peers.values():
+            if pinfo.get("ip"):
+                return str(pinfo["ip"])
+        return self.ip
+
+    def _emit_x2ap_trace(
+        self,
+        src: str,
+        dst: str,
+        name: str,
+        raw: bytes,
+        is_rx: bool = False,
+        writer: Optional[asyncio.StreamWriter] = None,
+        peer_ip: Optional[str] = None,
+    ) -> None:
         if not self.trace_callback:
             return
         ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-        src_ip = "127.0.0.2" if is_rx else self.ip
-        dst_ip = self.ip if is_rx else "127.0.0.2"
+        resolved_peer = peer_ip or self._resolve_x2_peer_ip(src if is_rx else dst, writer=writer)
+        src_ip = resolved_peer if is_rx else self.ip
+        dst_ip = self.ip if is_rx else resolved_peer
         self.trace_callback({
             "proto": "x2ap",
             "src": src,
@@ -188,8 +223,16 @@ class EnbNode:
         if not self.trace_callback:
             return
         ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-        src_ip = self.mme_ip if is_rx else self.ip
-        dst_ip = self.ip if is_rx else self.mme_ip
+        mme_peer_ip = self.mme_ip
+        if self._mme_writer is not None:
+            try:
+                peer = self._mme_writer.get_extra_info("peername")
+                if peer and isinstance(peer, tuple) and peer[0]:
+                    mme_peer_ip = str(peer[0])
+            except Exception:
+                pass
+        src_ip = mme_peer_ip if is_rx else self.ip
+        dst_ip = self.ip if is_rx else mme_peer_ip
         self.trace_callback({
             "proto": "s1ap",
             "src": dst if is_rx else f"enb{self.enb_id}",
@@ -489,7 +532,8 @@ class EnbNode:
     async def connect_x2(self, peer_pci: int, peer_ip: str, peer_port: int = 36422) -> None:
         """Connect to peer eNB over X2AP TCP client connection."""
         self._loop = asyncio.get_running_loop()
-        reader, writer = await asyncio.open_connection(peer_ip, peer_port)
+        local_addr = (self.ip, 0) if self.ip and self.ip != "0.0.0.0" else None
+        reader, writer = await asyncio.open_connection(peer_ip, peer_port, local_addr=local_addr)
         task = asyncio.create_task(self._x2_client_recv_loop(reader, writer, peer_pci))
         self._client_tasks.add(task)
         self._x2_peers[peer_pci] = {
@@ -555,7 +599,7 @@ class EnbNode:
                 target_enb_teid=target_teid,
             )
             dst_name = f"enb{old_id}" if old_id else "enb_source"
-            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=dst_name, name="HandoverRequestAcknowledge", raw=ack_raw)
+            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=dst_name, name="HandoverRequestAcknowledge", raw=ack_raw, writer=writer)
             send_frame(writer, ack_raw)
 
         elif proc == X2_PROC_HANDOVER_PREP and pdu_type == "successfulOutcome":
@@ -580,7 +624,7 @@ class EnbNode:
                 ul_pdcp_sn=0,
                 dl_pdcp_sn=0,
             )
-            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="SNStatusTransfer", raw=sn_raw)
+            self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="SNStatusTransfer", raw=sn_raw, writer=writer)
             send_frame(writer, sn_raw)
 
         elif proc == 27 and pdu_type == "successfulOutcome":
@@ -591,13 +635,6 @@ class EnbNode:
             ctx["endc_pending"] = True
             ctx["sgnb_ue_x2ap_id"] = dec.get("sgnb_ue_x2ap_id", 2)
             ctx["sgnb_pci"] = peer_pci or 10
-            self._emit_x2ap_trace(
-                src=f"sgnb{ctx['sgnb_pci']}",
-                dst=f"enb{self.cell_id}",
-                name="SgNBAdditionRequestAcknowledge",
-                raw=data,
-                is_rx=True,
-            )
             ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(old_id) or next(iter(self._ue_to_enb_id.keys()), "ue4g_001010000000001")
             recfg = build_rrc_connection_reconfiguration_dedicated_bearer(drb_id=2, eps_bearer_id=5, qci=9)
             if self.air_client:
@@ -655,7 +692,15 @@ class EnbNode:
         self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"sgnb{sgnb_pci}", name="SgNBAdditionRequest", raw=req)
         self._send_to_x2_peer(sgnb_pci, req)
 
-    def _send_to_mme(self, data: bytes) -> None:
+    def _send_to_mme(self, data: bytes, msg_name: Optional[str] = None) -> None:
+        if self.is_running and self._mme_writer and not self._mme_writer.is_closing():
+            resolved_name = msg_name
+            if not resolved_name:
+                try:
+                    resolved_name = decode_s1ap_pdu(data).get("message_name", "S1AP")
+                except Exception:
+                    resolved_name = "S1AP"
+            self._emit_s1ap_trace(dst="mme", name=resolved_name, raw=data)
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._do_write_mme, data)
         elif self._mme_writer:
@@ -818,8 +863,7 @@ class EnbNode:
                             sgnb_ip="127.0.0.2",
                             sgnb_teid=5001,
                         )
-                        self._emit_s1ap_trace(dst="mme", name="E-RABModificationIndication", raw=mod_ind)
-                        self._send_to_mme(mod_ind)
+                        self._send_to_mme(mod_ind, "E-RABModificationIndication")
                         return
 
                     if ctx.get("pending_erab_setup"):
@@ -831,8 +875,7 @@ class EnbNode:
                             enb_ip=self.ip,
                             enb_teid=2002,
                         )
-                        self._emit_s1ap_trace(dst="mme", name="E-RABSetupResponse", raw=setup_res)
-                        self._send_to_writer(self._mme_writer, setup_res)
+                        self._send_to_mme(setup_res, "E-RABSetupResponse")
                         return
                     matched_uid = None
                     for uid, uctx in list(self.ue_contexts.items()):
@@ -869,8 +912,7 @@ class EnbNode:
                                 tac=self.tac,
                                 cell_id=self.cell_id,
                             )
-                            self._emit_s1ap_trace(dst="mme", name="HandoverNotify", raw=h_not)
-                            self._send_to_mme(h_not)
+                            self._send_to_mme(h_not, "HandoverNotify")
                             self._reset_inactivity_timer(matched_uid)
                             return
 
@@ -973,8 +1015,7 @@ class EnbNode:
                     cause = pdu_info.get("cause_value", "")
                     if cause != "successful-handover" and ue_id and self.air_client:
                         self._send_rrc_dl_dcch(ue_id, rrc_rel, "RRCConnectionRelease")
-                    self._emit_s1ap_trace(dst="mme", name="UEContextReleaseComplete", raw=s1ap_cmp)
-                    self._send_to_mme(s1ap_cmp)
+                    self._send_to_mme(s1ap_cmp, "UEContextReleaseComplete")
                     ctx = self.ue_contexts.pop(enb_ue_id, None)
                     if ctx:
                         ctx["drb_active"] = False
@@ -994,7 +1035,7 @@ class EnbNode:
                         old_enb_ue_x2ap_id=old_id,
                         new_enb_ue_x2ap_id=enb_ue_id,
                     )
-                    self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{old_id}", name="UEContextRelease", raw=rel_raw)
+                    self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{old_id}", name="UEContextRelease", raw=rel_raw, writer=peer_writer)
                     if peer_writer:
                         send_frame(peer_writer, rel_raw)
                     self.handover_completed = True
@@ -1056,8 +1097,7 @@ class EnbNode:
                 if proc_code == PROC_E_RAB_RELEASE:
                     ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
                     rel_res = build_e_rab_release_response(mme_ue_s1ap_id=mme_ue_id, enb_ue_s1ap_id=enb_ue_id, erab_id=6)
-                    self._emit_s1ap_trace(dst="mme", name="E-RABReleaseResponse", raw=rel_res)
-                    self._send_to_writer(self._mme_writer, rel_res)
+                    self._send_to_mme(rel_res, "E-RABReleaseResponse")
                     ue_k = (ctx.get("ue_id") if ctx else None) or ue_id or "ue4g_001010000000001"
                     if self.air_client:
                         self.air_client.send({
@@ -1073,7 +1113,6 @@ class EnbNode:
                     continue
 
                 if proc_code == 50:
-                    self._emit_s1ap_trace(dst="mme", name="E-RABModificationConfirm", raw=data, is_rx=True)
                     ctx = self.ue_contexts.get(enb_ue_id) or next(iter(self.ue_contexts.values()), None)
                     if ctx:
                         ctx["endc_active"] = True

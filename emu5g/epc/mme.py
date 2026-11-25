@@ -2823,16 +2823,7 @@ class MmeNode:
 
         for w in list(self._s1ap_writers):
             if not w.is_closing():
-                if self.trace_callback:
-                    ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-                    self.trace_callback({
-                        "proto": "s1ap",
-                        "src": f"mme{self.mme_id}",
-                        "dst": "enb1",
-                        "raw_hex": s1ap_paging.hex(),
-                        "ts_sim_ms": ts,
-                        "name": "Paging",
-                    })
+                self._emit_s1ap_trace(w, "Paging", s1ap_paging, is_ul=False, enb_label="enb1")
                 send_frame(w, s1ap_paging)
                 try:
                     await w.drain()
@@ -2981,16 +2972,7 @@ class MmeNode:
             writer = next((w for w in self._s1ap_writers if not w.is_closing()), None)
         if writer is None:
             raise RuntimeError(f"MME#{self.mme_id}: No active S1AP connection to send DetachRequestMT")
-        if self.trace_callback:
-            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
-            self.trace_callback({
-                "proto": "s1ap",
-                "src": f"mme{self.mme_id}",
-                "dst": f"enb{enb_ue_id}",
-                "raw_hex": s1ap_pdu.hex(),
-                "ts_sim_ms": ts,
-                "name": "DownlinkNASTransport",
-            })
+        self._emit_s1ap_trace(writer, "DownlinkNASTransport", s1ap_pdu, is_ul=False, enb_label=f"enb{enb_ue_id}")
         send_frame(writer, s1ap_pdu)
         await writer.drain()
 
@@ -3639,10 +3621,6 @@ class MmeNode:
                 enb_ue_id = pdu_info.get("enb_ue_s1ap_id", 1)
 
                 mme_ue_id = pdu_info.get("mme_ue_s1ap_id")
-
-
-
-                self._emit_s1ap_trace(writer, pdu_info.get("message_name", "S1AP"), data, is_ul=True, enb_label=f"enb{enb_ue_id}")
 
 
 

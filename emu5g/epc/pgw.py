@@ -220,6 +220,7 @@ class PgwNode:
                         charging_id=9876,
                         linked_ebi=sess.get("ebi", 5) if sess else 5,
                     )
+                    self._emit_trace("CreateBearerRequest_S5", cb_req, (self.sgw_ip, self.sgw_s5c_port))
                     if self._s5c_transport:
                         self._s5c_transport.sendto(cb_req, (self.sgw_ip, self.sgw_s5c_port))
         except asyncio.IncompleteReadError:
@@ -246,6 +247,7 @@ class PgwNode:
             seq=101,
             ebi=ebi,
         )
+        self._emit_trace("DeleteBearerRequest_S5", db_req, (self.sgw_ip, self.sgw_s5c_port))
         if self._s5c_transport:
             self._s5c_transport.sendto(db_req, (self.sgw_ip, self.sgw_s5c_port))
 
