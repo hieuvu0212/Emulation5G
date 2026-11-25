@@ -499,6 +499,11 @@ class PcapNGWriter:
         if proto == "pfcp" or iface == "N4":
             sport = src_port_override or 8805
             dport = dst_port_override or 8805
+            if 8805 not in (sport, dport):
+                if event.get("src") == "UPF":
+                    sport = 8805
+                else:
+                    dport = 8805
             packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1

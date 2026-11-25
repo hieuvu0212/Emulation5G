@@ -152,10 +152,12 @@ class UpfN4Server:
         """Start listening on UDP socket."""
         self._running = True
         self._loop = asyncio.get_running_loop()
-        await self._loop.create_datagram_endpoint(
+        transport, _ = await self._loop.create_datagram_endpoint(
             lambda: UpfN4Protocol(self),
             local_addr=(self.ip, self.port),
         )
+        if self.port == 0:
+            self.port = transport.get_extra_info("sockname")[1]
         logger.info("UPF N4 server listening on %s:%d", self.ip, self.port)
 
     async def stop(self) -> None:

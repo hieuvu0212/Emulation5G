@@ -64,7 +64,7 @@ class PcscfNode:
         local_clock: Optional[Any] = None,
         on_invite_callback: Optional[Any] = None,
         on_bye_callback: Optional[Any] = None,
-        smf_url: Optional[str] = None,
+        pcf_url: Optional[str] = None,
     ) -> None:
         self.ip = ip
         self.sip_udp_port = sip_udp_port
@@ -77,7 +77,7 @@ class PcscfNode:
         self.local_clock = local_clock
         self.on_invite_callback = on_invite_callback
         self.on_bye_callback = on_bye_callback
-        self.smf_url = smf_url
+        self.pcf_url = pcf_url
 
         self._sip_tcp_server: Optional[asyncio.Server] = None
         self._rx_server: Optional[asyncio.Server] = None
@@ -331,17 +331,37 @@ class PcscfNode:
                 res = self.on_invite_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
-            elif self.smf_url:
+            elif self.pcf_url:
+                import re as _re
                 import aiohttp
-                from_uri = dec.get('from_uri', '001010000000001')
-                supi = from_uri if from_uri.startswith('imsi-') else f'imsi-{from_uri}'
+                from_uri = dec.get("from_uri", "001010000000001")
+                supi = from_uri if from_uri.startswith("imsi-") else f"imsi-{from_uri}"
+                ue_ip = None
+                for hdr_k in ("contact", "via"):
+                    m_ip = _re.search(r"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", str(dec.get(hdr_k, "")))
+                    if m_ip:
+                        ue_ip = m_ip.group(1)
+                        break
                 async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True)) as sess:
                     async with sess.post(
-                        f'{self.smf_url}/nsmf-pdusession/v1/vonr/modify',
-                        json={'supi': supi, 'pdu_session_id': 1, 'qfi': 2, 'five_qi': 1, 'dl_mbps': 64, 'ul_mbps': 64},
-                        timeout=aiohttp.ClientTimeout(total=3.0),
+                        f"{self.pcf_url}/npcf-policyauthorization/v1/app-sessions",
+                        json={
+                            "supi": supi,
+                            "pduSessionId": 1,
+                            "ueIp": ue_ip,
+                            "medType": "AUDIO",
+                            "fiveQi": 1,
+                            "qfi": 2,
+                            "gbrKbps": 64,
+                            "dlMbps": 64,
+                            "ulMbps": 64,
+                        },
+                        timeout=aiohttp.ClientTimeout(total=5.0),
                     ) as resp:
-                        await resp.read()
+                        loc = resp.headers.get("Location")
+                        data_resp = await resp.json() if resp.status in (200, 201) else {}
+                        if call_id in self.sessions:
+                            self.sessions[call_id]["app_session_location"] = loc or f"/npcf-policyauthorization/v1/app-sessions/{data_resp.get('appSessionId', '')}"
                 await asyncio.sleep(0.15)
             else:
                 import re as _re
@@ -391,8 +411,15 @@ class PcscfNode:
                 res = self.on_bye_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
-            elif self.smf_url:
-                pass
+            elif self.pcf_url:
+                import aiohttp
+                sess_ctx = self.sessions.get(call_id, {})
+                loc = sess_ctx.get("app_session_location")
+                if loc:
+                    target_url = f"{self.pcf_url}{loc}"
+                    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True)) as sess:
+                        async with sess.delete(target_url, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                            await resp.read()
             else:
                 import re as _re
                 ue_ip = None

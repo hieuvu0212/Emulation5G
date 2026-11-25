@@ -60,15 +60,15 @@ class SmfServer:
         ip_pool: Optional[IpPool] = None,
         n4_client: Optional[SmfN4Client] = None,
         amf_url: str = "http://127.0.0.5:80",
-        pcf_url: Optional[str] = "http://127.0.0.9:80",
+        pcf_url: Optional[str] = None,
         clock: Optional[Any] = None,
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
-        amf_callback: Optional[Callable[[str, bytes, Optional[bytes], int], Any]] = None,
         assoc_wait_timeout_s: float = 5.0,
     ) -> None:
         self.host = host
         self.port = port
+        self.url: str = f"http://{host}:{port}"
         self.ip_pool = ip_pool or IpPool()
         self.n4_client = n4_client
         if self.n4_client is not None:
@@ -80,7 +80,6 @@ class SmfServer:
         self.clock = clock
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
-        self.amf_callback = amf_callback
 
         self.allowed_dnns: Set[str] = {"internet", "ims"}
         self.supported_s_nssais: Set[int] = {1}
@@ -104,7 +103,7 @@ class SmfServer:
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts", self._handle_create_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify", self._handle_modify_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/release", self._handle_release_sm_context)
-        self.app.router.add_post("/nsmf-pdusession/v1/vonr/modify", self._handle_vonr_modify)
+        self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/sm-policy-notify", self._handle_sm_policy_notify)
 
     def find_session(self, supi: str, pdu_session_id: int) -> Optional[SmSessionContext]:
         """Find session context matching supi and pdu_session_id."""
@@ -134,8 +133,9 @@ class SmfServer:
         session.pending_dl_mbps = dl_mbps
         session.pending_ul_mbps = ul_mbps
 
-        session.qfi = qfi
-        session.five_qi = five_qi
+        session.pending_dedicated_flow = bool(delete_rule or five_qi == 1 or qfi >= 2)
+        session.qfi = 1 if delete_rule else qfi
+        session.five_qi = 9 if delete_rule else five_qi
         if self.n4_client and session.cp_seid and session.up_seid:
             try:
                 if delete_rule:
@@ -231,7 +231,7 @@ class SmfServer:
             session.dl_mbps = session.pending_dl_mbps
             session.ul_mbps = session.pending_ul_mbps
 
-        if self.n4_client and session.cp_seid and session.up_seid:
+        if self.n4_client and session.cp_seid and session.up_seid and not getattr(session, 'pending_dedicated_flow', False):
             try:
                 await self.n4_client.modify_session_qer(
                     cp_seid=session.cp_seid,
@@ -292,11 +292,11 @@ class SmfServer:
             if count < 4:
                 self.t3592_retrans_count[(supi, pdu_session_id)] = count + 1
                 logger.info("SMF: Retransmitting Release Command (attempt %d/4)", count + 1)
-                await self._send_n1_n2_transfer(supi, pdu_session_id, rel_cmd, n2_transfer)
                 if self.clock and hasattr(self.clock, "call_at"):
                     self.t3592_timers[(supi, pdu_session_id)] = self.clock.call_at(
                         self._now_ms() + 5000, lambda: asyncio.create_task(_retrans_t3592())
                     )
+                await self._send_n1_n2_transfer(supi, pdu_session_id, rel_cmd, n2_transfer)
             else:
                 logger.warning("SMF: T3592 expired 4 times, releasing locally")
                 self.handle_pdu_session_release_complete(supi, pdu_session_id)
@@ -344,7 +344,7 @@ class SmfServer:
 
     async def _get_http_client(self) -> aiohttp.ClientSession:
         if self._http_client is None or self._http_client.closed:
-            self._http_client = aiohttp.ClientSession()
+            self._http_client = aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True))
         return self._http_client
 
     def _now_ms(self) -> int:
@@ -380,39 +380,33 @@ class SmfServer:
         n1_msg: bytes,
         n2_transfer: Optional[bytes] = None,
     ) -> bool:
-        """Forward N1/N2 message transfer to AMF (TS 29.518 §5.2.2.3)."""
-        if self.amf_callback:
-            try:
-                res = self.amf_callback(supi, n1_msg, n2_transfer, pdu_session_id)
-                if asyncio.iscoroutine(res):
-                    await res
-                return True
-            except Exception as e:
-                logger.warning(f"SMF direct AMF callback failed: {e}")
-
-        # HTTP SBI call to AMF
+        """Forward N1/N2 message transfer to AMF via Namf_Communication HTTP SBI (TS 29.518 ?5.2.2.3)."""
         req_json: Dict[str, Any] = {
+            "pduSessionId": pdu_session_id,
             "n1MessageContainer": {
                 "n1MessageClass": "SM",
                 "n1MessageContent": {"contentId": "n1msg"},
-            }
+            },
         }
-        parts = [
-            {"content_type": "application/json", "headers": {"Content-ID": "json"}, "body": json.dumps(req_json).encode("utf-8")},
-            {"content_type": "application/vnd.3gpp.5gnas", "headers": {"Content-ID": "n1msg"}, "body": n1_msg},
-        ]
-
+        sm_type = n1_msg[3] if len(n1_msg) >= 4 else 0
+        ngap_type = "PDU_RES_MOD_REQ" if sm_type == 0xCB else ("PDU_RES_REL_CMD" if sm_type == 0xD3 else "PDU_RES_SETUP_REQ")
         if n2_transfer is not None:
             req_json["n2InfoContainer"] = {
                 "n2InformationClass": "SM",
                 "smInfo": {
                     "pduSessionId": pdu_session_id,
                     "n2InfoContent": {
-                        "ngapIeType": "PDU_RES_SETUP_REQ",
+                        "ngapIeType": ngap_type,
                         "ngapData": {"contentId": "n2msg"},
                     },
                 },
             }
+
+        parts = [
+            {"content_type": "application/json", "headers": {"Content-ID": "json"}, "body": json.dumps(req_json).encode("utf-8")},
+            {"content_type": "application/vnd.3gpp.5gnas", "headers": {"Content-ID": "n1msg"}, "body": n1_msg},
+        ]
+        if n2_transfer is not None:
             parts.append(
                 {"content_type": "application/vnd.3gpp.ngap", "headers": {"Content-ID": "n2msg"}, "body": n2_transfer}
             )
@@ -517,7 +511,26 @@ class SmfServer:
             headers = {"Location": f"/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}"}
             return web.json_response({"cause": "INSUFFICIENT_RESOURCES", "smContextRef": sm_context_ref}, status=201, headers=headers)
 
-        # Get PCF Policy Decision (5QI 9, Session-AMBR DL 100M, UL 50M, ARP 8)
+        # Get PCF Policy Decision (via HTTP N7 when pcf_url configured, else local policy helper)
+        if self.pcf_url:
+            try:
+                client = await self._get_http_client()
+                async with client.post(
+                    f"{self.pcf_url}/npcf-smpolicycontrol/v1/sm-policies",
+                    json={
+                        "supi": supi,
+                        "pduSessionId": pdu_session_id,
+                        "dnn": dnn,
+                        "ueIp": ue_ip,
+                        "smContextRef": sm_context_ref,
+                        "smfUrl": self.url,
+                    },
+                    timeout=aiohttp.ClientTimeout(total=5.0),
+                ) as pcf_resp:
+                    if pcf_resp.status == 201:
+                        _ = await pcf_resp.json()
+            except Exception as e:
+                logger.warning("SMF failed to register SM policy on PCF (%s): %s", self.pcf_url, e)
         pcf_decision = make_sm_policy_decision(supi=supi, pdu_session_id=pdu_session_id, dnn=dnn)
         five_qi = 9
         dl_mbps = 100
@@ -612,31 +625,46 @@ class SmfServer:
         return web.json_response(resp_data, status=201, headers=headers)
 
 
-    async def _handle_vonr_modify(self, request: web.Request) -> web.Response:
-        """Handle VoNR QoS Flow 5QI=1 modification trigger from P-CSCF/PCF."""
+    async def _handle_sm_policy_notify(self, request: web.Request) -> web.Response:
+        """Handle POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/sm-policy-notify from PCF."""
+        sm_context_ref = request.match_info.get("sm_context_ref", "")
         try:
             data = await request.json()
         except Exception:
             data = {}
+
+        session = self.sessions.get(sm_context_ref)
         supi = data.get("supi")
-        pdu_id = int(data.get("pdu_session_id", 1))
-        if not supi and self.sessions:
+        pdu_id = int(data.get("pduSessionId", data.get("pdu_session_id", 1)))
+        if session is not None:
+            supi = session.supi
+            pdu_id = session.pdu_session_id
+        elif not supi and self.sessions:
             first_sess = next(iter(self.sessions.values()))
             supi = first_sess.supi
             pdu_id = first_sess.pdu_session_id
+
+        if not supi:
+            return web.json_response({"error": "No active SM session"}, status=404)
+
+        delete_rule = bool(data.get("deleteRule", False) or data.get("action") == "REMOVE_QOS_FLOW")
         qfi = int(data.get("qfi", 2))
-        five_qi = int(data.get("five_qi", 1))
-        dl_mbps = int(data.get("dl_mbps", 64))
-        ul_mbps = int(data.get("ul_mbps", 64))
+        five_qi = int(data.get("fiveQi", data.get("five_qi", 1)))
+        dl_mbps = int(data.get("dlMbps", data.get("dl_mbps", 64)))
+        ul_mbps = int(data.get("ulMbps", data.get("ul_mbps", 64)))
+        gbr_kbps = int(data.get("gbrKbps", 64))
+
         ok = await self.initiate_modification(
-            supi=supi or "imsi-001010000000001",
+            supi=supi,
             pdu_session_id=pdu_id,
             dl_mbps=dl_mbps,
             ul_mbps=ul_mbps,
             qfi=qfi,
             five_qi=five_qi,
+            delete_rule=delete_rule,
+            gbr_kbps=gbr_kbps,
         )
-        return web.json_response({"status": "OK" if ok else "NOT_FOUND"}, status=200 if ok else 404)
+        return web.json_response({"ok": ok, "qfi": qfi, "five_qi": five_qi, "delete_rule": delete_rule}, status=200 if ok else 404)
 
     async def _handle_modify_sm_context(self, request: web.Request) -> web.Response:
         """Handle POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify."""
@@ -807,7 +835,10 @@ class SmfServer:
         await self.runner.setup()
         self.site = web.TCPSite(self.runner, self.host, self.port)
         await self.site.start()
-        logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
+        if self.port == 0 and self.site._server and self.site._server.sockets:
+            self.port = self.site._server.sockets[0].getsockname()[1]
+        self.url = f"http://{self.host}:{self.port}"
+        logger.info("SMF SBI server listening on %s", self.url)
         if self.n4_client:
             if getattr(self.n4_client, "associated", False):
                 self._associated_event.set()

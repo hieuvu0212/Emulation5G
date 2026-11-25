@@ -129,10 +129,12 @@ class SmfN4Client:
         """Bind SMF UDP port for PFCP communication."""
         self._running = True
         self._loop = asyncio.get_running_loop()
-        await self._loop.create_datagram_endpoint(
+        transport, _ = await self._loop.create_datagram_endpoint(
             lambda: SmfN4Protocol(self),
             local_addr=(self.smf_ip, self.smf_port),
         )
+        if self.smf_port == 0:
+            self.smf_port = transport.get_extra_info("sockname")[1]
         logger.info("SMF N4 client listening on %s:%d", self.smf_ip, self.smf_port)
 
     async def stop(self) -> None:

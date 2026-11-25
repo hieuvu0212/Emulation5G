@@ -50,6 +50,8 @@ class AmfPduController:
         clock: Optional[Any] = None,
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        host: str = "127.0.0.5",
+        port: int = 0,
     ) -> None:
         self.n2_server = n2_server
         self.auth_controller = auth_controller
@@ -58,10 +60,86 @@ class AmfPduController:
         self.clock = clock if clock is not None else getattr(n2_server, "clock", None)
         self.run_id = run_id or str(uuid.uuid4())
         self.trace_callback = trace_callback
+        self.host = host
+        self.port = port
+        self.url: str = f"http://{host}:{port}"
 
         # Map (supi, pdu_session_id) -> session info dict
         self.sessions: Dict[Tuple[str, int], Dict[str, Any]] = {}
         self._http_client: Optional[aiohttp.ClientSession] = None
+        self.app = web.Application()
+        self.app.router.add_post(
+            "/namf-comm/v1/ue-contexts/{supi}/n1-n2-messages",
+            self._handle_n1_n2_http,
+        )
+        self.runner: Optional[web.AppRunner] = None
+        self.site: Optional[web.TCPSite] = None
+
+    async def start(self) -> None:
+        """Start Namf_Communication HTTP SBI endpoint on host:port."""
+        if self.runner is not None:
+            return
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        self.site = web.TCPSite(self.runner, self.host, self.port)
+        await self.site.start()
+        if self.port == 0 and self.site._server and self.site._server.sockets:
+            self.port = self.site._server.sockets[0].getsockname()[1]
+        self.url = f"http://{self.host}:{self.port}"
+        logger.info(f"AMF Namf_Communication listening on {self.url}")
+
+    async def _handle_n1_n2_http(self, request: web.Request) -> web.Response:
+        """Handle POST /namf-comm/v1/ue-contexts/{supi}/n1-n2-messages."""
+        supi = request.match_info.get("supi", "")
+        content_type = request.headers.get("Content-Type", "")
+        raw_body = await request.read()
+
+        n1_msg = b""
+        n2_transfer: Optional[bytes] = None
+        pdu_session_id = 1
+        json_data: Dict[str, Any] = {}
+
+        if "multipart/related" in content_type:
+            parts = parse_multipart_related(content_type, raw_body)
+            json_part = next((p for p in parts if "json" in p["content_type"] or p.get("content_id") == "json"), None)
+            if json_part:
+                try:
+                    json_data = json.loads(json_part["body"].decode("utf-8"))
+                except Exception:
+                    pass
+            n1_part = next((p for p in parts if p.get("content_id") == "n1msg" or "5gnas" in p["content_type"]), None)
+            if n1_part:
+                n1_msg = n1_part["body"]
+            n2_part = next((p for p in parts if p.get("content_id") == "n2msg" or "ngap" in p["content_type"]), None)
+            if n2_part:
+                n2_transfer = n2_part["body"]
+            sm_info = (json_data.get("n2InfoContainer") or {}).get("smInfo") or {}
+            if sm_info.get("pduSessionId") is not None:
+                pdu_session_id = int(sm_info["pduSessionId"])
+            elif json_data.get("pduSessionId") is not None:
+                pdu_session_id = int(json_data["pduSessionId"])
+        else:
+            try:
+                json_data = json.loads(raw_body.decode("utf-8"))
+                if json_data.get("n1MsgHex"):
+                    n1_msg = bytes.fromhex(json_data["n1MsgHex"])
+                if json_data.get("n2TransferHex"):
+                    n2_transfer = bytes.fromhex(json_data["n2TransferHex"])
+                if json_data.get("pduSessionId") is not None:
+                    pdu_session_id = int(json_data["pduSessionId"])
+            except Exception:
+                return web.json_response(make_problem_details(400, "INVALID_REQUEST", "Invalid N1N2 body"), status=400)
+
+        if len(n1_msg) >= 4 and "pduSessionId" not in json_data and not (json_data.get("n2InfoContainer") or {}).get("smInfo"):
+            pdu_session_id = n1_msg[1] & 0x0F or 1
+
+        ok = await self.handle_n1_n2_message_transfer(
+            supi=supi,
+            n1_msg=n1_msg,
+            n2_transfer=n2_transfer,
+            pdu_session_id=pdu_session_id,
+        )
+        return web.json_response({"cause": "N1_N2_TRANSFER_INITIATED" if ok else "UE_NOT_FOUND"}, status=200 if ok else 404)
 
     async def _get_http_client(self) -> aiohttp.ClientSession:
         if self._http_client is None or self._http_client.closed:
@@ -411,6 +489,13 @@ class AmfPduController:
         for sess in sessions:
             pdu_id = sess.get("pdu_session_id", 1)
             transfer_bytes = sess.get("transfer_bytes") or sess.get("transfer") or b""
+            if isinstance(transfer_bytes, tuple):
+                from emu5g.ngap.codec import decode_pdu_session_resource_modify_response_transfer, encode_pdu_session_resource_modify_response_transfer
+                dec_tr = decode_pdu_session_resource_modify_response_transfer(transfer_bytes)
+                transfer_bytes = encode_pdu_session_resource_modify_response_transfer(
+                    added_qfis=dec_tr.get("added_qfis") or None,
+                    failed_flows=dec_tr.get("failed_flows") or None,
+                )
             if isinstance(transfer_bytes, (bytes, bytearray)) and transfer_bytes:
                 await self._post_sm_context_n2(
                     supi=supi,
@@ -477,10 +562,17 @@ class AmfPduController:
                 logger.warning(f"AMF: Failed to deactivate UP connection on SMF: {e}")
 
     async def stop(self) -> None:
-        """Close HTTP client."""
+        """Close HTTP client and SBI server."""
         if self._http_client and not self._http_client.closed:
             await self._http_client.close()
             self._http_client = None
+        if self.runner:
+            try:
+                await asyncio.wait_for(self.runner.cleanup(), timeout=1.0)
+            except Exception:
+                pass
+            self.runner = None
+            self.site = None
 
     def trigger_paging(self, ctx: Any) -> None:
         """Initiate NGAP Paging for UE in CM-IDLE (TS 38.413 §8.5.1, TS 23.502 §4.2.3.3)."""
