@@ -36,7 +36,6 @@ from emu5g.epc.pcrf import PcrfNode
 from emu5g.epc.pcscf import PcscfNode
 from emu5g.epc.pgw import PgwNode
 from emu5g.epc.sgw import SgwNode
-from emu5g.epc.ue import Ue4gNode
 from emu5g.gnb.n2 import GnbN2Client
 from emu5g.gnb.n3 import GnbN3Client
 from emu5g.gnb.pdu import GnbPduController
@@ -361,19 +360,6 @@ async def _run_eps_fallback_scenario(
             enable_full_attach=True,
             trace_callback=_on_trace,
         )
-        if fallback_mode == "handover":
-            ue.ue4g = Ue4gNode(
-                imsi=imsi,
-                k=k,
-                opc=opc,
-                sqn=32,
-                pci=1,
-                air_port=air_port,
-                enable_full_attach=True,
-                trace_callback=_on_trace,
-                local_clock=clock,
-            )
-            ue.ue4g.connect_air()
 
         await asyncio.sleep(0.05)
         ue_ip = await ue.start_5g(dnn="ims")
@@ -531,17 +517,35 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
     f_ho_rqd = _tshark_query(pcap_path, "ngap.procedureCode == 12 && ngap.initiatingMessage_element")
     assert len(f_ho_rqd) >= 1, "Missing NGAP HandoverRequired"
 
+    f_fr_req = _tshark_query(pcap_path, "gtpv2.message_type == 133")
+    assert len(f_fr_req) >= 1, "Missing GTPv2-C Forward Relocation Request on N26"
+
     f_ho_req = _tshark_query(pcap_path, "s1ap.procedureCode == 1 && s1ap.initiatingMessage_element")
     assert len(f_ho_req) >= 1, "Missing S1AP HandoverRequest"
 
     f_ho_ack = _tshark_query(pcap_path, "s1ap.procedureCode == 1 && s1ap.successfulOutcome_element")
     assert len(f_ho_ack) >= 1, "Missing S1AP HandoverRequestAcknowledge"
 
+    f_fr_rsp = _tshark_query(pcap_path, "gtpv2.message_type == 134")
+    assert len(f_fr_rsp) >= 1, "Missing GTPv2-C Forward Relocation Response on N26"
+
     f_ho_cmd = _tshark_query(pcap_path, "ngap.procedureCode == 12 && ngap.successfulOutcome_element")
     assert len(f_ho_cmd) >= 1, "Missing NGAP HandoverCommand"
 
+    f_mob_nr = _tshark_query(pcap_path, "nr-rrc.mobilityFromNRCommand_element")
+    assert len(f_mob_nr) >= 1, "Missing NR RRC MobilityFromNRCommand"
+
+    f_lte_cmp = _tshark_query(pcap_path, "lte-rrc.rrcConnectionReconfigurationComplete_element")
+    assert len(f_lte_cmp) >= 1, "Missing LTE RRCConnectionReconfigurationComplete"
+
     f_ho_not = _tshark_query(pcap_path, "s1ap.procedureCode == 2")
     assert len(f_ho_not) >= 1, "Missing S1AP HandoverNotify"
+
+    f_fr_cmp = _tshark_query(pcap_path, "gtpv2.message_type == 135")
+    assert len(f_fr_cmp) >= 1, "Missing GTPv2-C Forward Relocation Complete Notification"
+
+    f_fr_ack = _tshark_query(pcap_path, "gtpv2.message_type == 136")
+    assert len(f_fr_ack) >= 1, "Missing GTPv2-C Forward Relocation Complete Acknowledge"
 
     f_s1_erab = _tshark_query(pcap_path, "s1ap.procedureCode == 5")
     assert len(f_s1_erab) >= 1, "Missing S1AP E-RABSetupRequest for VoLTE QCI 1"
@@ -554,10 +558,16 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
         < f_ngap_mod_req[0]
         < f_ngap_mod_rsp[0]
         < f_ho_rqd[0]
+        < f_fr_req[0]
         < f_ho_req[0]
         < f_ho_ack[0]
+        < f_fr_rsp[0]
         < f_ho_cmd[0]
+        < f_mob_nr[0]
+        < f_lte_cmp[0]
         < f_ho_not[0]
+        < f_fr_cmp[0]
+        < f_fr_ack[0]
         < f_s1_erab[0]
         < f_sip_200[0]
     )

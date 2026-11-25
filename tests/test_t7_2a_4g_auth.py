@@ -26,8 +26,10 @@ from emu5g.collector.pcapng import (
 )
 from emu5g.crypto.kdf import (
     derive_k_asme,
+    derive_k_asme_prime,
     derive_k_nas_enc_eps,
     derive_k_nas_int_eps,
+    kdf,
 )
 from emu5g.crypto.milenage import milenage_generate_vector
 from emu5g.epc.diameter import (
@@ -604,3 +606,15 @@ def test_5_pcapng_export_and_tshark_validation(tmp_path) -> None:
     assert "malformed" not in stderr_lower
     assert "expert warning" not in stdout_lower
     assert "expert error" not in stdout_lower
+
+
+def test_6_derive_k_asme_prime_ts33501_a14() -> None:
+    """Verify TS 33.501 Annex A.14.1 mapped K_ASME' derivation from K_AMF."""
+    k_amf = bytes(range(32))
+    dl_nas_count = 0x00000003
+    kasme_prime = derive_k_asme_prime(k_amf, dl_nas_count=dl_nas_count)
+    assert len(kasme_prime) == 32
+    assert kasme_prime == kdf(k_amf, 0x73, dl_nas_count.to_bytes(4, "big"))
+    assert derive_k_asme_prime(k_amf, dl_nas_count=4) != kasme_prime
+    with pytest.raises(ValueError):
+        derive_k_asme_prime(b"\x01" * 16, 0)
