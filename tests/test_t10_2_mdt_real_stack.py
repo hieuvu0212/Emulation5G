@@ -204,9 +204,9 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
             assert c_rnti is not None, "UE has no C-RNTI"
 
             # 5. Immediate MDT in RRC_CONNECTED:
-            # gNB sends RRCReconfiguration with measConfig
+            # gNB sends RRCReconfiguration with measConfig (isolated MDT measId=2, separate from HO A3 measId=1)
             meas_cfg = build_meas_config(
-                meas_id=1,
+                meas_id=2,
                 event_type="eventA3",
                 a3_offset_db=2,
                 time_to_trigger="ms0",
@@ -369,10 +369,16 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
     f_info_res = _tshark_query(pcap_path, "nr-rrc.ueInformationResponse_r16_element")
     assert len(f_info_res) >= 1, "Missing UEInformationResponse with logMeasReport-r16"
 
+    f_smc_cmp = _tshark_query(pcap_path, "nr-rrc.securityModeComplete_element")
+    assert len(f_smc_cmp) >= 2, f"Expected SecurityModeComplete on initial and reconnect, got {f_smc_cmp}"
+
+    f_ngap_ho = _tshark_query(pcap_path, "ngap.procedureCode == 12")
+    assert len(f_ngap_ho) == 0, f"Immediate MDT measId=2 must NOT trigger NGAP HandoverRequired, got {f_ngap_ho}"
+
     # Strictly ascending frame number order check per 3GPP TS 38.331 / TS 37.320:
     # MeasurementReport (Immediate) < LoggedMeasurementConfiguration < RRCRelease <
     # RRCSetupRequest < RRCSetup < RRCSetupComplete (logMeasAvailable) <
-    # UEInformationRequest (logMeasReportReq) < UEInformationResponse (logMeasReport)
+    # SecurityModeComplete < UEInformationRequest (logMeasReportReq) < UEInformationResponse (logMeasReport)
     assert (
         f_meas_rep[0]
         < f_log_cfg[0]
@@ -380,9 +386,42 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
         < f_req[-1]
         < f_setup[-1]
         < f_comp[-1]
+        < f_smc_cmp[-1]
         < f_info_req[0]
         < f_info_res[0]
     ), (
         f"3GPP MDT order violation: meas={f_meas_rep[0]}, log_cfg={f_log_cfg[0]}, rel={f_rel[0]}, "
-        f"req={f_req[-1]}, setup={f_setup[-1]}, comp={f_comp[-1]}, info_req={f_info_req[0]}, info_res={f_info_res[0]}"
+        f"req={f_req[-1]}, setup={f_setup[-1]}, comp={f_comp[-1]}, smc_cmp={f_smc_cmp[-1]}, "
+        f"info_req={f_info_req[0]}, info_res={f_info_res[0]}"
     )
+
+
+def test_t10_2_reject_pre_security_ue_information_request() -> None:
+    """Verify gNB and UE enforce AS SecurityModeComplete before UEInformationRequest (TS 38.331 5.3.10)."""
+    from emu5g.rrc.nr_rrc_dcch import encode_ue_information_request
+
+    clock = LocalClock()
+    gnb = GnbRrcConnController(cell_id="gnb1", clock=clock, pci=1)
+    c_rnti = 0x4601
+    gnb.ue_contexts[c_rnti] = {"ue_id": "ue1", "as_security_active": False}
+
+    with pytest.raises(RuntimeError, match="AS security activation"):
+        gnb.send_ue_information_request(c_rnti=c_rnti, log_meas_report_req=True)
+
+    with pytest.raises(RuntimeError, match="AS security activation"):
+        gnb.send_logged_measurement_configuration(c_rnti=c_rnti)
+
+    sent_air = []
+    class _DummyAir:
+        sock = True
+        def send(self, msg):
+            sent_air.append(msg)
+
+    ue = UeRrcConnController(ue_id="ue1", clock=clock, air_client=_DummyAir())
+    ue.state = STATE_RRC_CONNECTED
+    ue.as_security_active = False
+    ue.record_logged_measurement(x=10.0, y=20.0, rsrp=-85.0, rsrq=-10.0, rel_ts=500)
+    pre_sec_req = encode_ue_information_request(tx_id=1, log_meas_report_req=True)
+    ue.handle_incoming_message({"msg_type": "DL_DCCH_MESSAGE", "pci": 1, "srb_id": 1, "pdcp_pdu": pre_sec_req.hex()})
+    assert len(sent_air) == 0, "UE must reject UEInformationRequest received before AS security activation"
+    assert len(ue.logged_measurements) == 1, "UE must retain logged measurements when rejecting pre-security request"
