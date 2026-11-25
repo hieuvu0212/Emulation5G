@@ -27,6 +27,7 @@ import socket
 import subprocess
 from typing import Any, Dict, List, Optional
 
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.enb import EnbNode
@@ -242,11 +243,7 @@ def test_1_endc_option3x_real_sockets(tmp_path) -> None:
             )
             await ue4g.start_attach()
 
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.b1_meas_config_active:
-                    break
+            await wait_until(lambda: ue4g.state == "ATTACHED" and ue4g.b1_meas_config_active, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.state == "ATTACHED"
             assert ue4g.b1_meas_config_active
@@ -256,11 +253,17 @@ def test_1_endc_option3x_real_sockets(tmp_path) -> None:
             # 4. Move UE near SgNB via AirProcess to autonomously trigger Event B1 NR MeasurementReport
             ue4g.update_position(490.0, 0.0)
 
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.endc_active and sgnb.scg_active and menb.endc_established:
-                    break
+            await wait_until(
+                lambda: (
+                    ue4g.endc_active
+                    and sgnb.scg_active
+                    and menb.endc_established
+                    and any(s.get("enb_s1u_ip") == sgnb.ip for s in sgw.sessions.values())
+                ),
+                clock,
+                step_ms=10,
+                timeout_ms=1200,
+            )
 
             assert ue4g.endc_active, "UE did not activate EN-DC SCG"
             assert sgnb.scg_active, "SgNB did not complete EN-DC setup"
@@ -287,11 +290,7 @@ def test_1_endc_option3x_real_sockets(tmp_path) -> None:
             finally:
                 sock.close()
 
-            for _ in range(50):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if len(ue4g.received_dl_packets) > 0:
-                    break
+            await wait_until(lambda: len(ue4g.received_dl_packets) > 0, clock, step_ms=10, timeout_ms=500)
 
             assert len(ue4g.received_dl_packets) >= 1, "UE did not receive DL packet via EN-DC SCG"
             assert test_payload in ue4g.received_dl_packets[-1]

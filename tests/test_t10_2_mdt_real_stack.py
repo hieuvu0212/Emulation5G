@@ -40,6 +40,7 @@ from playwright.sync_api import sync_playwright
 
 from emu5g.amf.n2 import AmfN2Server
 from emu5g.ausf.ue_auth import AusfServer
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.gnb.broadcast import GnbBroadcaster
@@ -222,20 +223,22 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
                 position=(100.0, 200.0),
             )
 
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.02)
             ue_rrc.start_connection(preamble_index=16)
 
             # 5. Advance virtual clock through Registration -> auto_mdt (Immediate + Logged config)
             # -> GnbBroadcaster triggers autonomous MeasurementReport -> gNB inactivity timer releases UE
-            for _ in range(120):
-                await asyncio.sleep(0.02)
-                clock.advance_by(50)
-                if (
+            await wait_until(
+                lambda: (
                     len(gnb_rrc.measurement_reports) >= 1
                     and ue_rrc.logged_meas_config is not None
                     and ue_rrc.state == STATE_RRC_IDLE
-                ):
-                    break
+                ),
+                clock,
+                step_ms=50,
+                timeout_ms=6000,
+                sleep_s=0.008,
+            )
 
             assert len(gnb_rrc.measurement_reports) >= 1, "gNB did not autonomously receive Immediate MDT MeasurementReport"
             assert ue_rrc.logged_meas_config is not None, "UE did not autonomously receive LoggedMeasurementConfiguration"
@@ -245,21 +248,13 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
             waypoints = [(120.0, 220.0), (150.0, 250.0), (180.0, 280.0)]
             for idx, (wx, wy) in enumerate(waypoints, start=1):
                 ue_rrc.update_position(wx, wy)
-                for _ in range(40):
-                    await asyncio.sleep(0.02)
-                    clock.advance_by(100)
-                    if len(ue_rrc.logged_measurements) >= idx:
-                        break
+                await wait_until(lambda i=idx: len(ue_rrc.logged_measurements) >= i, clock, step_ms=100, timeout_ms=4000, sleep_s=0.008)
                 assert len(ue_rrc.logged_measurements) >= idx, f"UE failed to log MDT point #{idx} autonomously"
 
             # 7. Reconnect RRC -> ServiceRequest -> SecurityModeComplete -> UEInformationRequest -> Response
             ue_rrc.start_connection(preamble_index=17)
 
-            for _ in range(120):
-                await asyncio.sleep(0.02)
-                clock.advance_by(20)
-                if len(gnb_rrc.mdt_reports) >= 3:
-                    break
+            await wait_until(lambda: len(gnb_rrc.mdt_reports) >= 3, clock, step_ms=20, timeout_ms=2400, sleep_s=0.008)
 
             assert len(gnb_rrc.mdt_reports) >= 3, f"gNB did not receive 3 logged MDT reports: {len(gnb_rrc.mdt_reports)}"
 

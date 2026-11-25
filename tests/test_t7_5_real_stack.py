@@ -36,6 +36,7 @@ import subprocess
 from typing import Any, Dict, List, Optional
 import pytest
 
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.enb import EnbNode
@@ -244,16 +245,12 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
                 local_clock=clock,
             )
             ue4g.connect_air()
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.03)
 
             await ue4g.start_attach()
 
             # Drive clock until UE is ATTACHED with Default EPS Bearer (EBI=5)
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.drb_active:
-                    break
+            await wait_until(lambda: ue4g.state == "ATTACHED" and ue4g.drb_active, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.state == "ATTACHED", f"UE failed to attach, current state={ue4g.state}"
             assert ue4g.allocated_ip == "10.45.0.2"
@@ -263,11 +260,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             await ue4g.start_sip_client(pcscf.ip, pcscf.sip_udp_port)
             ue4g.start_sip_registration()
 
-            for _ in range(80):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.sip_registered:
-                    break
+            await wait_until(lambda: ue4g.sip_registered, clock, step_ms=10, timeout_ms=800)
 
             assert ue4g.sip_registered is True, "UE failed SIP IMS registration"
 
@@ -276,11 +269,7 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
 
             # Drive clock through Rx AAR/AAA -> Gx RAR/RAA -> GTPv2 Create Bearer -> S1AP E-RABSetup
             # -> LTE RRC Dedicated Bearer -> SIP progress dialog
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.call_connected and ue4g.dedicated_bearer_active:
-                    break
+            await wait_until(lambda: ue4g.call_connected and ue4g.dedicated_bearer_active, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.dedicated_bearer_active is True, "Dedicated bearer (DRB2/QCI 1) not active on UE"
             assert ue4g.drb2_active is True, "DRB2 not active on UE"
@@ -292,16 +281,17 @@ def test_volte_ims_service_and_dedicated_bearer_real_sockets(tmp_path) -> None:
             # 6. Teardown VoLTE Call (SIP BYE -> automatic Rx STR/STA -> Gx RAR remove/RAA -> Delete Bearer -> RRC DRB release)
             ue4g.end_volte_call(called_user="001010000000002")
 
-            for _ in range(100):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if (
+            await wait_until(
+                lambda: (
                     ue4g.call_closed
                     and not ue4g.dedicated_bearer_active
                     and not ue4g.drb2_active
                     and (6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}))
-                ):
-                    break
+                ),
+                clock,
+                step_ms=10,
+                timeout_ms=1000,
+            )
 
             assert ue4g.call_closed is True, "VoLTE call was not closed by BYE"
             assert ue4g.dedicated_bearer_active is False, "Dedicated bearer still active on UE after BYE"

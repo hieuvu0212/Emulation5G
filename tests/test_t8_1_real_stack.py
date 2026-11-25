@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 from emu5g.amf.n2 import AmfN2Server
 from emu5g.amf.pdu import AmfPduController
 from emu5g.ausf.ue_auth import AusfServer
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.pcscf import PcscfNode
@@ -273,26 +274,17 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
             )
             ue_pdu = UePduManager(ue_rrc=ue_rrc, ue_nas=ue_rrc.nas, clock=clock, trace_callback=_on_trace)
 
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.03)
             ue_rrc.start_connection(preamble_index=16)
 
-            for _ in range(100):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue_rrc.state == STATE_RRC_CONNECTED and ue_rrc.nas.state == "5GMM-REGISTERED":
-                    break
+            await wait_until(lambda: ue_rrc.state == STATE_RRC_CONNECTED and ue_rrc.nas.state == "5GMM-REGISTERED", clock, step_ms=10, timeout_ms=1000)
 
             assert ue_rrc.state == STATE_RRC_CONNECTED
             assert ue_rrc.nas.state == "5GMM-REGISTERED"
 
             # Establish IMS PDU Session (QFI=1, 5QI=9)
             ue_pdu.initiate_establishment(pdu_session_id=1, dnn="ims", s_nssai=1, pti=1)
-            for _ in range(100):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                sess = ue_pdu.sessions.get(1)
-                if sess and sess.state == "ACTIVE" and sess.drb_id == 1:
-                    break
+            await wait_until(lambda: (ue_pdu.sessions.get(1) is not None and ue_pdu.sessions.get(1).state == "ACTIVE" and ue_pdu.sessions.get(1).drb_id == 1), clock, step_ms=10, timeout_ms=1000)
 
             sess = ue_pdu.sessions.get(1)
             assert sess is not None and sess.state == "ACTIVE", "IMS PDU Session not active"
@@ -309,22 +301,16 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
             await sip_client.start(pcscf.ip, pcscf.sip_udp_port)
             sip_client.register()
 
-            for _ in range(80):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if sip_client.sip_registered:
-                    break
+            await wait_until(lambda: sip_client.sip_registered, clock, step_ms=10, timeout_ms=800)
             assert sip_client.sip_registered is True, "UE failed SIP registration on 5G VoNR"
 
             # 6. UE initiates VoNR Call -> SIP INVITE -> PCF N5 -> SMF -> UPF & AMF -> NGAP/NAS/RRC -> DRB2
             sip_client.start_call(called_user="001010000000002")
 
-            for _ in range(150):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                smf_sess = smf.find_session("imsi-001010000000001", 1)
-                if sip_client.call_connected and sess.drb2_active and smf_sess and smf_sess.five_qi == 1 and smf_sess.qos_flow_modified:
-                    break
+            def _vonr_ready() -> bool:
+                s = smf.find_session("imsi-001010000000001", 1)
+                return bool(sip_client.call_connected and sess.drb2_active and s and s.five_qi == 1 and s.qos_flow_modified)
+            await wait_until(_vonr_ready, clock, step_ms=10, timeout_ms=1500)
 
             assert sess.drb2_active is True, "Dedicated DRB2 (5QI 1) not configured on UE"
             assert sip_client.call_connected is True, "VoNR SIP call did not connect"
@@ -336,11 +322,7 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
 
             # 7. UE terminates VoNR Call -> SIP BYE -> PCF DELETE -> SMF PFCP Remove & RRC drb-ToReleaseList -> DRB2 released
             sip_client.end_call()
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if sip_client.call_closed and not sess.drb2_active and smf_sess.five_qi == 9 and (2 not in upf_sess.qers):
-                    break
+            await wait_until(lambda: sip_client.call_closed and not sess.drb2_active and smf_sess.five_qi == 9 and (2 not in upf_sess.qers), clock, step_ms=10, timeout_ms=1200)
             assert sip_client.call_closed is True, "VoNR SIP call did not close cleanly"
             assert sess.drb2_active is False, "Dedicated DRB2 should be released after SIP BYE"
             assert smf_sess.five_qi == 9 and smf_sess.qfi == 1

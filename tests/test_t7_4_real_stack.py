@@ -32,6 +32,7 @@ import subprocess
 from typing import Any, Dict, List, Optional
 import pytest
 
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.enb import EnbNode
@@ -225,16 +226,12 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
                 position=(100.0, 0.0),
             )
             ue4g.connect_air()
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.03)
 
             await ue4g.start_attach()
 
             # Drive clock until UE is ATTACHED and received Event A3 measConfig on Source eNB1
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active:
-                    break
+            await wait_until(lambda: ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.state == "ATTACHED"
             assert ue4g.meas_config_active
@@ -246,11 +243,7 @@ def test_1_x2_handover_real_sockets(tmp_path) -> None:
             ue4g.air_client.update_position(850.0, 0.0)
 
             # Drive clock through X2 Handover & Path Switch sequence
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if enb1.handover_completed and enb2.handover_completed and ue4g.pci == 2:
-                    break
+            await wait_until(lambda: enb1.handover_completed and enb2.handover_completed and ue4g.pci == 2, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.pci == 2, f"UE did not switch to cell 2, current PCI={ue4g.pci}"
             assert ue4g.state == "ATTACHED"
@@ -458,16 +451,12 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
                 position=(100.0, 0.0),
             )
             ue4g.connect_air()
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.03)
 
             await ue4g.start_attach()
 
             # Drive clock until UE is ATTACHED and received Event A3 measConfig on Source eNB1
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active:
-                    break
+            await wait_until(lambda: ue4g.state == "ATTACHED" and ue4g.drb_active and ue4g.meas_config_active, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.state == "ATTACHED"
             assert ue4g.meas_config_active
@@ -479,11 +468,7 @@ def test_2_s1_handover_real_sockets(tmp_path) -> None:
             ue4g.air_client.update_position(850.0, 0.0)
 
             # Drive clock through S1 Handover sequence
-            for _ in range(120):
-                await asyncio.sleep(0.03)
-                clock.advance_by(10)
-                if enb1.handover_completed and ue4g.pci == 2:
-                    break
+            await wait_until(lambda: enb1.handover_completed and ue4g.pci == 2, clock, step_ms=10, timeout_ms=1200)
 
             assert ue4g.pci == 2, f"UE did not switch to cell 2, current PCI={ue4g.pci}"
             assert ue4g.state == "ATTACHED"

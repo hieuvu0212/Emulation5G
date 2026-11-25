@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 from emu5g.amf.n2 import AmfN2Server
 from emu5g.amf.pdu import AmfPduController
 from emu5g.ausf.ue_auth import AusfServer
+from tests.helpers import wait_until
 from emu5g.collector.pcapng import PcapNGWriter
 from emu5g.common.simclock import LocalClock
 from emu5g.epc.enb import EnbNode
@@ -361,7 +362,7 @@ async def _run_eps_fallback_scenario(
             trace_callback=_on_trace,
         )
 
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.02)
         ue_ip = await ue.start_5g(dnn="ims")
         assert ue_ip == "10.45.0.2"
 
@@ -370,11 +371,7 @@ async def _run_eps_fallback_scenario(
         # User initiates voice call over 5G -> N5 -> SMF -> 5QI=1 Mod Req -> gNB triggers EPS Fallback
         ue.start_call(called_user="001010000000002")
 
-        for _ in range(300):
-            await asyncio.sleep(0.03)
-            clock.advance_by(10)
-            if ue.active_rat == "EUTRA" and ue.call_connected:
-                break
+        await wait_until(lambda: ue.active_rat == "EUTRA" and ue.call_connected, clock, step_ms=10, timeout_ms=3000)
 
         if fallback_mode == "redirection":
             assert ue.redirection_triggered is True, "UE did not receive RRCRelease Redirection"
@@ -389,11 +386,7 @@ async def _run_eps_fallback_scenario(
 
         # End VoLTE call cleanly (SIP BYE -> Diameter Rx/Gx -> Delete Bearer)
         ue.end_call(called_user="001010000000002")
-        for _ in range(80):
-            await asyncio.sleep(0.03)
-            clock.advance_by(10)
-            if ue.call_closed:
-                break
+        await wait_until(lambda: ue.call_closed, clock, step_ms=10, timeout_ms=800)
         assert ue.call_closed is True
 
     finally:
