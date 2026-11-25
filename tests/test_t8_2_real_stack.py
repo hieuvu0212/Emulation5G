@@ -159,7 +159,6 @@ def test_t8_2_eps_fallback_redirection_real_sockets(tmp_path) -> None:
             udm_port = _free_port("127.0.0.9")
             ausf_port = _free_port("127.0.0.8")
             amf_port = _free_port("127.0.0.5")
-            n4_port = 8805
             smf_port = _free_port("127.0.0.4")
 
             udm = UdmServer(host="127.0.0.9", port=udm_port, subscribers_path="data/subscribers.yaml")
@@ -180,33 +179,34 @@ def test_t8_2_eps_fallback_redirection_real_sockets(tmp_path) -> None:
             )
             await amf.start()
 
-            upf_n4 = UpfN4Server(ip="127.0.0.7", port=n4_port, clock=clock, trace_callback=_on_trace)
+            upf_n4 = UpfN4Server(ip="127.0.0.7", port=0, clock=clock, trace_callback=_on_trace)
             await upf_n4.start()
 
             smf_n4 = SmfN4Client(
                 smf_ip="127.0.0.4",
-                smf_port=n4_port,
+                smf_port=0,
                 upf_ip="127.0.0.7",
-                upf_port=n4_port,
+                upf_port=upf_n4.port,
                 clock=clock,
                 trace_callback=_on_trace,
             )
             await smf_n4.start()
 
             ip_pool = IpPool(network="10.45.0.0/16")
+            amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace, host="127.0.0.5", port=0)
+            await amf_pdu.start()
+            amf.pdu_controller = amf_pdu
+
             smf = SmfServer(
                 host="127.0.0.4",
                 port=smf_port,
                 ip_pool=ip_pool,
                 n4_client=smf_n4,
+                amf_url=amf_pdu.url,
                 clock=clock,
                 trace_callback=_on_trace,
             )
             await smf.start()
-
-            amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace)
-            amf.pdu_controller = amf_pdu
-            smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
 
             # 3. Start gNodeB (PCI 1) with eps_fallback_mode="redirection"
             gnb_n2 = GnbN2Client(
@@ -646,7 +646,6 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
             udm_port = _free_port("127.0.0.9")
             ausf_port = _free_port("127.0.0.8")
             amf_port = _free_port("127.0.0.5")
-            n4_port = 8805
             smf_port = _free_port("127.0.0.4")
 
             udm = UdmServer(host="127.0.0.9", port=udm_port, subscribers_path="data/subscribers.yaml")
@@ -669,33 +668,34 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
             )
             await amf.start()
 
-            upf_n4 = UpfN4Server(ip="127.0.0.7", port=n4_port, clock=clock, trace_callback=_on_trace)
+            upf_n4 = UpfN4Server(ip="127.0.0.7", port=0, clock=clock, trace_callback=_on_trace)
             await upf_n4.start()
 
             smf_n4 = SmfN4Client(
                 smf_ip="127.0.0.4",
-                smf_port=n4_port,
+                smf_port=0,
                 upf_ip="127.0.0.7",
-                upf_port=n4_port,
+                upf_port=upf_n4.port,
                 clock=clock,
                 trace_callback=_on_trace,
             )
             await smf_n4.start()
 
             ip_pool = IpPool(network="10.45.0.0/16")
+            amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace, host="127.0.0.5", port=0)
+            await amf_pdu.start()
+            amf.pdu_controller = amf_pdu
+
             smf = SmfServer(
                 host="127.0.0.4",
                 port=smf_port,
                 ip_pool=ip_pool,
                 n4_client=smf_n4,
+                amf_url=amf_pdu.url,
                 clock=clock,
                 trace_callback=_on_trace,
             )
             await smf.start()
-
-            amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace)
-            amf.pdu_controller = amf_pdu
-            smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
 
             # 3. Start gNodeB with eps_fallback_mode="handover" pointing to 4G eNB (PCI 2)
             gnb_n2 = GnbN2Client(

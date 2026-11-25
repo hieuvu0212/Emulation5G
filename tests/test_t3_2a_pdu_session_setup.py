@@ -190,8 +190,8 @@ def test_1_e2e_pdu_session_establishment_and_drb1_setup():
         mock_gnb_n2 = MockGnbN2Client()
         gnb_pdu = GnbPduController(n2_client=mock_gnb_n2, rrc_conn=mock_gnb_rrc)
 
-        # Link callbacks for in-process testing
-        smf_server.amf_callback = amf_pdu.handle_n1_n2_message_transfer
+        await amf_pdu.start()
+        smf_server.amf_url = amf_pdu.url
         amf_pdu.smf_callback = lambda supi, pdu_id, dnn, s_nssai, n1: _direct_smf_create(
             smf_server, supi, pdu_id, dnn, s_nssai, n1
         )
@@ -323,6 +323,8 @@ def test_1_e2e_pdu_session_establishment_and_drb1_setup():
             assert far2.forwarding_parameters.outer_header_creation["ipv4"] == "127.0.0.2"
 
         finally:
+            await smf_server.stop()
+            await amf_pdu.stop()
             await smf_n4.stop()
             await upf.stop()
 

@@ -111,12 +111,12 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
             s.bind(("127.0.0.4", 0))
             smf_port = s.getsockname()[1]
         ip_pool = IpPool(network="10.45.0.0/16")
-        smf = SmfServer(host="127.0.0.4", port=smf_port, ip_pool=ip_pool, n4_client=smf_n4, trace_callback=_on_trace)
-        await smf.start()
-
-        amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace)
+        amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace, host="127.0.0.5", port=0)
+        await amf_pdu.start()
         amf.pdu_controller = amf_pdu
-        smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
+
+        smf = SmfServer(host="127.0.0.4", port=smf_port, ip_pool=ip_pool, n4_client=smf_n4, amf_url=amf_pdu.url, trace_callback=_on_trace)
+        await smf.start()
 
         # 3. Start Air Process with 2 Cell Locations
         air_config = {
@@ -456,12 +456,12 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
             s.bind(("127.0.0.4", 0))
             smf_port = s.getsockname()[1]
         ip_pool = IpPool(network="10.45.0.0/16")
-        smf = SmfServer(host="127.0.0.4", port=smf_port, ip_pool=ip_pool, n4_client=smf_n4, trace_callback=_on_trace)
-        await smf.start()
-
-        amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace)
+        amf_pdu = AmfPduController(n2_server=amf, smf_url=f"http://127.0.0.4:{smf_port}", trace_callback=_on_trace, host="127.0.0.5", port=0)
+        await amf_pdu.start()
         amf.pdu_controller = amf_pdu
-        smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
+
+        smf = SmfServer(host="127.0.0.4", port=smf_port, ip_pool=ip_pool, n4_client=smf_n4, amf_url=amf_pdu.url, trace_callback=_on_trace)
+        await smf.start()
 
         # 3. Start Air Process with 2 Cell Locations
         air_config = {

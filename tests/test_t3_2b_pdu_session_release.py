@@ -203,8 +203,8 @@ def test_1_e2e_pdu_session_release_flow():
         mock_gnb_n2 = MockGnbN2Client()
         gnb_pdu = GnbPduController(n2_client=mock_gnb_n2, rrc_conn=mock_gnb_rrc, clock=clock)
 
-        # Wire callbacks
-        smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
+        await amf_pdu.start()
+        smf.amf_url = amf_pdu.url
 
         async def _amf_to_smf_callback(supi, pdu_id, dnn_or_cmd, s_nssai_or_msg, n1_or_none=None):
             if n1_or_none is not None:
@@ -340,6 +340,8 @@ def test_1_e2e_pdu_session_release_flow():
             assert len(ip_pool.get_active_allocations()) == 0
 
         finally:
+            await smf.stop()
+            await amf_pdu.stop()
             await smf_n4.stop()
             await upf.stop()
 
@@ -365,7 +367,8 @@ def test_2_e2e_pdu_session_modification_flow():
         mock_gnb_n2 = MockGnbN2Client()
         gnb_pdu = GnbPduController(n2_client=mock_gnb_n2, rrc_conn=mock_gnb_rrc, clock=clock)
 
-        smf.amf_callback = amf_pdu.handle_n1_n2_message_transfer
+        await amf_pdu.start()
+        smf.amf_url = amf_pdu.url
 
         async def _amf_to_smf_callback(supi, pdu_id, dnn_or_cmd, s_nssai_or_msg, n1_or_none=None):
             n1_msg = n1_or_none if n1_or_none is not None else (s_nssai_or_msg if isinstance(s_nssai_or_msg, (bytes, bytearray)) else b"")
@@ -464,6 +467,8 @@ def test_2_e2e_pdu_session_modification_flow():
             assert qer1.mbr == (100_000_000, 200_000_000)
 
         finally:
+            await smf.stop()
+            await amf_pdu.stop()
             await smf_n4.stop()
             await upf.stop()
 
@@ -588,64 +593,94 @@ def test_4_edge_cases_and_timer_retransmission():
         smf = SmfServer(host="127.0.0.4", port=80, ip_pool=ip_pool, clock=clock)
 
         sent_to_amf = []
-        async def _mock_amf_cb(supi, n1_msg, n2_transfer, pdu_id):
-            sent_to_amf.append((supi, pdu_id, n1_msg, n2_transfer))
+        from aiohttp import web as _web
+        from emu5g.common.multipart import parse_multipart_related as _parse_mp
 
-        smf.amf_callback = _mock_amf_cb
+        async def _amf_sink(request: _web.Request) -> _web.Response:
+            supi_arg = request.match_info.get("supi", "")
+            ct = request.headers.get("Content-Type", "")
+            body = await request.read()
+            parts = _parse_mp(ct, body)
+            n1_part = next((p for p in parts if p.get("content_id") == "n1msg"), None)
+            n2_part = next((p for p in parts if p.get("content_id") == "n2msg"), None)
+            n1_b = n1_part["body"] if n1_part else b""
+            n2_b = n2_part["body"] if n2_part else None
+            pdu_id_val = n1_b[1] & 0x0F if len(n1_b) >= 4 else 1
+            sent_to_amf.append((supi_arg, pdu_id_val, n1_b, n2_b))
+            return _web.json_response({"cause": "N1_N2_TRANSFER_INITIATED"}, status=200)
 
-        # 1. Edge Case: UE requests release for non-existent PDU Session ID 7 -> Reject #43
-        ok = await smf.handle_ue_pdu_session_release_request(
-            supi="imsi-001010000000001",
-            pdu_session_id=7,
-        )
-        assert ok is False
-        assert len(sent_to_amf) == 1
-        supi, pdu_id, n1_msg, n2_transfer = sent_to_amf[0]
-        assert pdu_id == 7
-        assert n2_transfer is None
-        dec_rej = decode_pdu_session_release_reject(n1_msg)
-        assert dec_rej["cause"] == CAUSE_INVALID_PDU_SESSION_IDENTITY  # 43
+        mock_app = _web.Application()
+        mock_app.router.add_post("/namf-comm/v1/ue-contexts/{supi}/n1-n2-messages", _amf_sink)
+        mock_runner = _web.AppRunner(mock_app)
+        await mock_runner.setup()
+        mock_site = _web.TCPSite(mock_runner, "127.0.0.5", 0)
+        await mock_site.start()
+        sink_port = mock_site._server.sockets[0].getsockname()[1]
+        smf.amf_url = f"http://127.0.0.5:{sink_port}"
 
-        # 2. Timer T3592 retransmission:
-        # Create a valid session ID 1
-        session = SmSessionContext(
-            sm_context_ref="ref-timer-1",
-            supi="imsi-001010000000001",
-            pdu_session_id=1,
-            dnn="internet",
-            s_nssai=1,
-            ue_ip="10.45.0.2",
-            state="ACTIVE",
-        )
-        smf.sessions["ref-timer-1"] = session
+        try:
+            # 1. Edge Case: UE requests release for non-existent PDU Session ID 7 -> Reject #43
+            ok = await smf.handle_ue_pdu_session_release_request(
+                supi="imsi-001010000000001",
+                pdu_session_id=7,
+            )
+            assert ok is False
+            assert len(sent_to_amf) == 1
+            supi, pdu_id, n1_msg, n2_transfer = sent_to_amf[0]
+            assert pdu_id == 7
+            assert n2_transfer is None
+            dec_rej = decode_pdu_session_release_reject(n1_msg)
+            assert dec_rej["cause"] == CAUSE_INVALID_PDU_SESSION_IDENTITY  # 43
 
-        sent_to_amf.clear()
-        await smf.handle_ue_pdu_session_release_request(
-            supi="imsi-001010000000001",
-            pdu_session_id=1,
-        )
-        assert len(sent_to_amf) == 1
-        assert (("imsi-001010000000001", 1)) in smf.t3592_timers
+            # 2. Timer T3592 retransmission:
+            # Create a valid session ID 1
+            session = SmSessionContext(
+                sm_context_ref="ref-timer-1",
+                supi="imsi-001010000000001",
+                pdu_session_id=1,
+                dnn="internet",
+                s_nssai=1,
+                ue_ip="10.45.0.2",
+                state="ACTIVE",
+            )
+            smf.sessions["ref-timer-1"] = session
 
-        # Advance virtual clock past 5000 ms -> 1st retransmission
-        clock.on_tick(5001)
-        await asyncio.sleep(0.01)
-        assert len(sent_to_amf) == 2
-        assert smf.t3592_retrans_count[("imsi-001010000000001", 1)] == 1
+            sent_to_amf.clear()
+            await smf.handle_ue_pdu_session_release_request(
+                supi="imsi-001010000000001",
+                pdu_session_id=1,
+            )
+            assert len(sent_to_amf) == 1
+            assert (("imsi-001010000000001", 1)) in smf.t3592_timers
 
-        # Advance virtual clock past 10000 ms -> 2nd retransmission
-        clock.on_tick(10001)
-        await asyncio.sleep(0.01)
-        assert len(sent_to_amf) == 3
-        assert smf.t3592_retrans_count[("imsi-001010000000001", 1)] == 2
+            # Advance virtual clock past 5000 ms -> 1st retransmission
+            clock.on_tick(5001)
+            for _ in range(30):
+                await asyncio.sleep(0.01)
+                if len(sent_to_amf) >= 2:
+                    break
+            assert len(sent_to_amf) == 2
+            assert smf.t3592_retrans_count[("imsi-001010000000001", 1)] == 1
 
-        # When Complete arrives, timer and retrans counter are cleared
-        smf.handle_pdu_session_release_complete(
-            supi="imsi-001010000000001",
-            pdu_session_id=1,
-        )
-        assert (("imsi-001010000000001", 1)) not in smf.t3592_timers
-        assert (("imsi-001010000000001", 1)) not in smf.t3592_retrans_count
-        assert "ref-timer-1" not in smf.sessions
+            # Advance virtual clock past 10000 ms -> 2nd retransmission
+            clock.on_tick(11000)
+            for _ in range(30):
+                await asyncio.sleep(0.01)
+                if len(sent_to_amf) >= 3:
+                    break
+            assert len(sent_to_amf) == 3
+            assert smf.t3592_retrans_count[("imsi-001010000000001", 1)] == 2
+
+            # When Complete arrives, timer and retrans counter are cleared
+            smf.handle_pdu_session_release_complete(
+                supi="imsi-001010000000001",
+                pdu_session_id=1,
+            )
+            assert (("imsi-001010000000001", 1)) not in smf.t3592_timers
+            assert (("imsi-001010000000001", 1)) not in smf.t3592_retrans_count
+            assert "ref-timer-1" not in smf.sessions
+        finally:
+            await smf.stop()
+            await mock_runner.cleanup()
 
     asyncio.run(_run())
