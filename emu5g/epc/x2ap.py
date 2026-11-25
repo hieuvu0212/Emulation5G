@@ -369,7 +369,36 @@ def decode_x2ap_pdu(raw: bytes) -> Dict[str, Any]:
                 result["sgnb_ue_x2ap_id"] = ie_val
             elif ie_id == ID_E_RABS_ADMITTED_TO_BE_ADDED_SGNB_ADD_REQ_ACK_LIST:
                 result["admitted_list"] = ie_val
+                for item in ie_val or []:
+                    iv = item.get("value", (None, {}))[1]
+                    rc = iv.get("resource-configuration", ())
+                    if isinstance(rc, tuple) and rc[0] == "sgNBPDCPpresent" and isinstance(rc[1], dict):
+                        ep = rc[1].get("s1-DL-GTPtunnelEndpoint", {})
+                        tla = ep.get("transportLayerAddress")
+                        if tla:
+                            ip_int = tla[0]
+                            result["sgnb_ip"] = ".".join(str((ip_int >> (8 * (3 - i))) & 0xFF) for i in range(4))
+                        if ep.get("gTP-TEID"):
+                            result["sgnb_teid"] = int.from_bytes(ep["gTP-TEID"], "big")
             elif ie_id == ID_E_RABS_TO_BE_ADDED_SGNB_ADD_REQ_LIST:
                 result["to_be_added_list"] = ie_val
+                for item in ie_val or []:
+                    iv = item.get("value", (None, {}))[1]
+                    rc = iv.get("resource-configuration", ())
+                    if isinstance(rc, tuple) and rc[0] == "sgNBPDCPpresent" and isinstance(rc[1], dict):
+                        ep = rc[1].get("s1-UL-GTPtunnelEndpoint", {})
+                        tla = ep.get("transportLayerAddress")
+                        if tla:
+                            ip_int = tla[0]
+                            result["sgw_ip"] = ".".join(str((ip_int >> (8 * (3 - i))) & 0xFF) for i in range(4))
+                        if ep.get("gTP-TEID"):
+                            result["sgw_teid"] = int.from_bytes(ep["gTP-TEID"], "big")
+            elif ie_id == ID_MENB_TO_SGNB_CONTAINER:
+                result["cg_config_info"] = bytes(ie_val)
+            elif ie_id == ID_SGNB_TO_MENB_CONTAINER:
+                result["cg_config"] = bytes(ie_val)
+            elif ie_id == ID_SGNB_SECURITY_KEY:
+                if isinstance(ie_val, tuple):
+                    result["k_sgnb"] = ie_val[0].to_bytes(32, "big")
 
         return result

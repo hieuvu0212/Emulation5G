@@ -8,13 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import socket
-import struct
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.common.framing import async_read_frame, send_frame
-from emu5g.gtpu.codec import decode_gtpu, encode_gtpu
 from emu5g.epc.x2ap import (
     PROC_SGNB_ADDITION_PREPARATION,
     PROC_SGNB_RECONFIGURATION_COMPLETION,
@@ -22,6 +19,7 @@ from emu5g.epc.x2ap import (
     decode_x2ap_pdu,
 )
 from emu5g.radio.air import AirClient, LocalClock
+from emu5g.rrc.nr_rrc_dcch import build_cg_config
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +39,12 @@ class EnGnbNode:
         self,
         ip: str = "127.0.0.2",
         x2_port: int = 0,
-        s1u_port: int = 2152,
+        s1u_port: int = 0,
         cell_id: int = 10,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[LocalClock] = None,
+        broadcast_interval_ms: int = 20,
+        position: Tuple[float, float] = (0.0, 0.0),
     ) -> None:
         self.ip = ip
         self.x2_port = x2_port
@@ -52,11 +52,14 @@ class EnGnbNode:
         self.cell_id = cell_id
         self.trace_callback = trace_callback
         self.local_clock = local_clock or LocalClock()
+        self.broadcast_interval_ms = broadcast_interval_ms
+        self.position = position
 
         self.is_running = False
         self._x2_server: Optional[asyncio.Server] = None
         self._s1u_transport: Optional[asyncio.DatagramTransport] = None
         self.air_client: Optional[AirClient] = None
+        self._broadcast_timer: Optional[Any] = None
 
         self.active_connections: List[asyncio.StreamWriter] = []
         self._client_tasks: set[asyncio.Task] = set()
@@ -64,6 +67,9 @@ class EnGnbNode:
         self.sgnb_ue_x2ap_id = 2
         self.allocated_s1u_teid = 5001
         self.scg_active = False
+        self.s_kgnb: Optional[bytes] = None
+        self._active_ue_ids: List[str] = []
+        self._teid_to_ue_id: Dict[int, str] = {}
         self.dl_packets_received: List[bytes] = []
         self.dl_packets_forwarded: int = 0
 
@@ -72,13 +78,11 @@ class EnGnbNode:
         self.is_running = True
         loop = asyncio.get_running_loop()
 
-        # 1. Start X2AP TCP Server
         self._x2_server = await asyncio.start_server(
             self._handle_x2_client, self.ip, self.x2_port
         )
         self.x2_port = self._x2_server.sockets[0].getsockname()[1]
 
-        # 2. Start S1-U UDP Server
         transport, _ = await loop.create_datagram_endpoint(
             lambda: _EnGnbS1uProtocol(self),
             local_addr=(self.ip, self.s1u_port),
@@ -88,20 +92,61 @@ class EnGnbNode:
         logger.info(f"en-gNB#{self.cell_id} started on X2 TCP {self.ip}:{self.x2_port}, S1-U UDP {self.ip}:{self.s1u_port}")
 
     def setup_air(self, air_port: int, local_clock: Optional[LocalClock] = None) -> None:
-        """Connect to AirProcess medium."""
+        """Connect to AirProcess medium and broadcast NR SSB presence."""
         clock = local_clock or self.local_clock
         self.air_client = AirClient(
             entity_id=f"gnb{self.cell_id}",
             entity_type="gnb",
             air_port=air_port,
             pci=self.cell_id,
+            position=self.position,
             local_clock=clock,
         )
+        self.air_client.on_message_callback = self._handle_air_message
         self.air_client.connect()
+        self._broadcast_nr_ssb()
+        self._schedule_broadcast(clock)
+
+    def _broadcast_nr_ssb(self) -> None:
+        if not self.is_running or not self.air_client:
+            return
+        try:
+            self.air_client.send({
+                "msg_type": "BROADCAST",
+                "rat": "NR",
+                "pci": self.cell_id,
+                "ssb_arfcn": 636666,
+            })
+        except Exception:
+            pass
+
+    def _schedule_broadcast(self, clock: Optional[Any]) -> None:
+        if not clock or not hasattr(clock, "call_later") or not self.is_running:
+            return
+        def _tick() -> None:
+            if not self.is_running or not self.air_client:
+                return
+            self._broadcast_nr_ssb()
+            self._schedule_broadcast(clock)
+        self._broadcast_timer = clock.call_later(self.broadcast_interval_ms, _tick)
+
+    def _handle_air_message(self, msg: Dict[str, Any]) -> None:
+        if msg.get("msg_type") == "PRACH_MSG1":
+            ue_id = msg.get("ue_id")
+            if ue_id:
+                if ue_id not in self._active_ue_ids:
+                    self._active_ue_ids.append(ue_id)
+                self._teid_to_ue_id[self.allocated_s1u_teid] = ue_id
 
     async def stop(self) -> None:
         """Stop all network interfaces cleanly."""
         self.is_running = False
+        if self._broadcast_timer is not None and self.local_clock and hasattr(self.local_clock, "cancel"):
+            try:
+                self.local_clock.cancel(self._broadcast_timer)
+            except Exception:
+                pass
+            self._broadcast_timer = None
 
         if self.air_client:
             self.air_client.close()
@@ -179,20 +224,21 @@ class EnGnbNode:
         proc = dec.get("procedure_code")
 
         if proc == PROC_SGNB_ADDITION_PREPARATION:
-            # SgNBAdditionRequest received from MeNB
             menb_ue_id = dec.get("menb_ue_x2ap_id", 1)
+            self.s_kgnb = dec.get("k_sgnb")
+            cg_cfg = build_cg_config(scg_pci=self.cell_id, drb_id=2, eps_bearer_id=5)
 
-            # Build SgNBAdditionRequestAcknowledge
             ack = build_x2ap_sgnb_addition_request_ack(
                 menb_ue_x2ap_id=menb_ue_id,
                 sgnb_ue_x2ap_id=self.sgnb_ue_x2ap_id,
                 erab_id=5,
                 sgnb_ip=self.ip,
                 sgnb_teid=self.allocated_s1u_teid,
+                cg_config=cg_cfg,
             )
             self._emit_x2ap_trace(
                 src=f"sgnb{self.cell_id}",
-                dst=f"enb1",
+                dst="enb1",
                 name="SgNBAdditionRequestAcknowledge",
                 raw=ack,
                 is_rx=False,
@@ -202,34 +248,31 @@ class EnGnbNode:
             await writer.drain()
 
         elif proc == PROC_SGNB_RECONFIGURATION_COMPLETION:
-            # SgNBReconfigurationComplete received from MeNB
             self.scg_active = True
             logger.info(f"en-gNB#{self.cell_id}: EN-DC SCG Bearer is now ACTIVE")
 
     def on_s1u_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
-        """Handle incoming GTPv1-U DL datagram from SGW."""
+        """Handle incoming GTPv1-U DL datagram from SGW and forward to SCG UE via Air."""
         if len(data) < 8:
             return
         teid = int.from_bytes(data[4:8], "big")
-        payload = data[8:]
-        # GTP header flags check: if extension header / sequence number present
         flags = data[0]
-        offset = 8
-        if flags & 0x07:
-            offset = 12
-            if len(data) >= offset:
-                payload = data[offset:]
+        offset = 12 if (flags & 0x07) and len(data) >= 12 else 8
+        payload = data[offset:]
+
+        ue_id = self._teid_to_ue_id.get(teid) or (self._active_ue_ids[-1] if self._active_ue_ids else None)
+        if not ue_id:
+            logger.warning(f"en-gNB#{self.cell_id}: No UE mapped for S1-U TEID 0x{teid:x}")
+            return
 
         self.dl_packets_received.append(payload)
         self.dl_packets_forwarded += 1
 
-        # Forward over AirProcess to UE
         if self.air_client:
             self.air_client.send({
                 "msg_type": "DL_DRB_MESSAGE",
-                "ue_id": "ue4g_001010000000001",
+                "ue_id": ue_id,
                 "pci": self.cell_id,
                 "drb_id": 2,
                 "pdu": payload.hex(),
-                "endc": True,
             })

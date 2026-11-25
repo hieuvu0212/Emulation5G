@@ -32,9 +32,12 @@ from typing import Any, Callable, Dict, List, Optional
 
 from emu5g.crypto.kdf import (
     derive_k_asme,
+    derive_k_enb,
     derive_k_nas_enc_eps,
     derive_k_nas_int_eps,
+    derive_s_kgnb,
 )
+from emu5g.rrc.nr_rrc_dcch import decode_nr_scg_config_pci
 from emu5g.crypto.milenage import milenage_generate_vector
 from emu5g.crypto.nia2 import compute_nia2
 from emu5g.epc.nas import (
@@ -71,6 +74,7 @@ from emu5g.epc.nas import (
 )
 from emu5g.epc.rrc import (
     build_measurement_report,
+    build_measurement_report_nr,
     build_rrc_connection_reconfiguration_complete,
     build_rrc_connection_request,
     build_rrc_connection_setup_complete,
@@ -157,6 +161,10 @@ class Ue4gNode:
         self.detach_accept_received: bool = False
         self._tau_in_progress: bool = False
         self._pending_tac: Optional[int] = None
+        self.kasme: Optional[bytes] = None
+        self.k_enb: Optional[bytes] = None
+        self.s_kgnb: Optional[bytes] = None
+        self.secondary_pci: Optional[int] = None
         self.k_nas_enc: Optional[bytes] = None
         self.k_nas_int: Optional[bytes] = None
         self.ul_nas_count: int = 0
@@ -167,8 +175,13 @@ class Ue4gNode:
         self.last_error: Optional[str] = None
         self.position: Tuple[float, float] = position
         self.meas_config_active: bool = False
+        self.b1_meas_config_active: bool = False
+        self.b1_meas_id: int = 2
+        self.b1_threshold_rsrp: int = 70
         self.latest_cell_rsrp: Dict[int, float] = {}
+        self.nr_cell_rsrp: Dict[int, float] = {}
         self._meas_reported_pcis: set[int] = set()
+        self._b1_reported_pcis: set[int] = set()
 
     def _emit_rrc_trace(self, channel: str, src: str, dst: str, name: str, raw: bytes) -> None:
         if not self.trace_callback:
@@ -252,12 +265,43 @@ class Ue4gNode:
         cmp_bytes = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
         self._send_rrc_ul_dcch(cmp_bytes, "RRCConnectionReconfigurationComplete")
 
+    def update_position(self, x: float, y: float) -> None:
+        """Update UE position locally and via AirProcess."""
+        self.position = (float(x), float(y))
+        if self.air_client:
+            self.air_client.update_position(float(x), float(y))
+
     def move_to_cell(self, new_pci: int) -> None:
         """Move UE radio serving cell to new_pci over AirProcess (UPDATE_PCI)."""
         self.pci = new_pci
         self._meas_reported_pcis.clear()
+        self._b1_reported_pcis.clear()
         if self.air_client:
             self.air_client.update_pci(new_pci)
+
+    def _maybe_send_b1_nr_report(self) -> None:
+        if (
+            not self.b1_meas_config_active
+            or self.state != "ATTACHED"
+            or self.rrc_state != "RRC_CONNECTED"
+            or not self.nr_cell_rsrp
+        ):
+            return
+        serv_rsrp = self.latest_cell_rsrp.get(self.pci, -90.0)
+        pcell_q = max(0, min(97, int(round(serv_rsrp + 140.0))))
+        for nr_pci, nr_rsrp in list(self.nr_cell_rsrp.items()):
+            nr_q = max(0, min(127, int(round(nr_rsrp + 156.0))))
+            if nr_pci not in self._b1_reported_pcis and nr_q > self.b1_threshold_rsrp:
+                self._b1_reported_pcis.add(nr_pci)
+                mr_bytes = build_measurement_report_nr(
+                    meas_id=self.b1_meas_id,
+                    pcell_rsrp=pcell_q,
+                    pcell_rsrq=15,
+                    nr_pci=nr_pci,
+                    nr_rsrp=nr_q,
+                    nr_rsrq=28,
+                )
+                self._send_rrc_ul_dcch(mr_bytes, "MeasurementReport")
 
     def send_measurement_report(
         self,
@@ -366,6 +410,7 @@ class Ue4gNode:
             sqn_xor_ak = autn[:6]
             plmn = plmn_to_bytes("001", "01")
             kasme = derive_k_asme(ck, ik, plmn, sqn_xor_ak)
+            self.kasme = kasme
             self.k_nas_enc = derive_k_nas_enc_eps(kasme, algorithm_id=self.selected_cipher_alg)
             self.k_nas_int = derive_k_nas_int_eps(kasme, algorithm_id=self.selected_integ_alg)
 
@@ -435,6 +480,8 @@ class Ue4gNode:
             self.ebi = ebi
             self.default_bearer_id = ebi
 
+            if self.kasme is not None:
+                self.k_enb = derive_k_enb(self.kasme, self.ul_nas_count)
             esm_acc = build_activate_default_eps_bearer_context_accept(ebi=ebi, pti=1)
             cmp_msg = build_attach_complete(esm_pdu=esm_acc)
             cmp_wire = wrap_nas_security(
@@ -628,8 +675,32 @@ class Ue4gNode:
                     return
 
                 elif rrc_mtype == "rrcConnectionReconfiguration":
-                    if "meas_config" in dl_info:
+                    b1_cfg = dl_info.get("b1_nr_meas_config")
+                    if b1_cfg:
+                        self.b1_meas_config_active = True
+                        self.b1_meas_id = int(b1_cfg.get("meas_id", 2))
+                        self.b1_threshold_rsrp = int(b1_cfg.get("b1_threshold_rsrp", 70))
+                    elif "meas_config" in dl_info:
                         self.meas_config_active = True
+                    nr_cfg = dl_info.get("nr_config")
+                    if nr_cfg:
+                        sk_cnt = int(nr_cfg.get("sk_counter", 1))
+                        if self.k_enb is not None:
+                            self.s_kgnb = derive_s_kgnb(self.k_enb, sk_cnt)
+                        scg_pci = decode_nr_scg_config_pci(nr_cfg.get("nr_scg_config", b""))
+                        if scg_pci is not None:
+                            self.secondary_pci = int(scg_pci)
+                            if self.air_client:
+                                self.air_client.update_secondary_pci(self.secondary_pci)
+                                self.air_client.send({
+                                    "msg_type": "PRACH_MSG1",
+                                    "ue_id": self.ue_id,
+                                    "pci": self.secondary_pci,
+                                    "preamble_index": 5,
+                                    "slot": 0,
+                                })
+                        self.endc_active = True
+                        self.drb2_active = True
                     mob_info = dl_info.get("mobility_control_info")
                     if mob_info:
                         target_pci = mob_info.get("target_phys_cell_id")
@@ -650,6 +721,8 @@ class Ue4gNode:
                         self.drb2_active = False
                     recfg_cmp = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
                     self._send_rrc_ul_dcch(recfg_cmp, "RRCConnectionReconfigurationComplete")
+                    if b1_cfg:
+                        self._maybe_send_b1_nr_report()
                     if 2 in drb_ids and (dl_info.get("eps_bearer_id") == 6 or 6 in dl_info.get("eps_bearer_ids", [])):
                         acc = build_activate_dedicated_eps_bearer_context_accept(ebi=6)
                         sec_acc = wrap_nas_security(
@@ -758,6 +831,10 @@ class Ue4gNode:
             msg_pci = msg.get("pci")
             rsrp_val = msg.get("rsrp_dbm")
             if msg_pci is not None and rsrp_val is not None:
+                if msg.get("rat") == "NR":
+                    self.nr_cell_rsrp[int(msg_pci)] = float(rsrp_val)
+                    self._maybe_send_b1_nr_report()
+                    return
                 self.latest_cell_rsrp[int(msg_pci)] = float(rsrp_val)
                 if (
                     self.meas_config_active

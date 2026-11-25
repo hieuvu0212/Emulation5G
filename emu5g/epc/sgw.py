@@ -637,6 +637,8 @@ class SgwNode:
                         idx += 4 + l
 
             if enb_ip and enb_teid:
+                if (sess.get("enb_s1u_ip"), sess.get("enb_s1u_teid")) != (enb_ip, enb_teid):
+                    sess.pop("enb_s1u_port", None)
                 sess["enb_s1u_ip"] = enb_ip
                 sess["enb_s1u_teid"] = enb_teid
                 sess["state"] = "ACTIVE"

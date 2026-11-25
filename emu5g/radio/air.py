@@ -364,6 +364,10 @@ class AirProcess:
             self._handle_update_position(sock, msg)
         elif msg_type in ("UPDATE_CELL", "UPDATE_PCI"):
             self._handle_update_pci(sock, msg)
+        elif msg_type == "UPDATE_SECONDARY_PCI":
+            self._handle_update_secondary_pci(sock, msg)
+        elif msg_type == "UPDATE_SECONDARY_PCI":
+            self._handle_update_secondary_pci(sock, msg)
         elif msg_type in ("BROADCAST", "PCCH_PAGING"):
             if sender_type not in ("gnb", "enb"):
                 logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
@@ -446,9 +450,6 @@ class AirProcess:
                     if ue_info.get("type") == "ue" and (
                         ue_info.get("pci") == pci
                         or ue_info.get("secondary_pci") == pci
-                        or ue_info.get("endc_pci") == pci
-                        or msg.get("endc")
-                        or sender_type == "gnb"
                     ):
                         target_ue = ue_id
             if target_ue and target_ue in self._entities:
@@ -515,6 +516,14 @@ class AirProcess:
             if entity_id in self._entities:
                 self._entities[entity_id]["pci"] = int(pci)
                 logger.debug(f"Updated PCI of {entity_id} to {pci}")
+
+    def _handle_update_secondary_pci(self, sock: socket.socket, msg: dict) -> None:
+        entity_id = self._sock_to_entity.get(sock) or msg.get("entity_id")
+        pci = msg.get("secondary_pci")
+        with self._lock:
+            if entity_id in self._entities:
+                self._entities[entity_id]["secondary_pci"] = int(pci) if pci is not None else None
+                logger.debug(f"Updated secondary_pci of {entity_id} to {pci}")
 
     def _handle_broadcast(self, msg: dict) -> None:
         """Distribute broadcast message to UEs whose RSRP >= sensitivity threshold."""
@@ -831,6 +840,14 @@ class AirClient:
             "msg_type": "UPDATE_PCI",
             "entity_id": self.entity_id,
             "pci": pci,
+        })
+
+    def update_secondary_pci(self, secondary_pci: Optional[int]) -> None:
+        """Update UE SCG secondary PCI in Air medium for EN-DC."""
+        self.send({
+            "msg_type": "UPDATE_SECONDARY_PCI",
+            "entity_id": self.entity_id,
+            "secondary_pci": secondary_pci,
         })
 
     def send_ul_drb(self, drb_id: int, pdu_session_id: int, pdu_bytes: bytes, c_rnti: int = 1) -> None:

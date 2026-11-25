@@ -68,9 +68,11 @@ class PgwNode:
         s5c_port: int = 2123,
         s5u_port: int = 2152,
         gx_port: int = 3868,
+        sgi_port: int = 0,
         pgw_id: int = 1,
         sgw_ip: str = "127.0.0.22",
         sgw_s5c_port: int = 2123,
+        sgw_s5u_port: Optional[int] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -78,14 +80,17 @@ class PgwNode:
         self.s5c_port = s5c_port
         self.s5u_port = s5u_port
         self.gx_port = gx_port
+        self.sgi_port = sgi_port
         self.pgw_id = pgw_id
         self.sgw_ip = sgw_ip
         self.sgw_s5c_port = sgw_s5c_port
+        self.sgw_s5u_port = sgw_s5u_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
 
         self._s5c_transport: Optional[asyncio.DatagramTransport] = None
         self._s5u_transport: Optional[asyncio.DatagramTransport] = None
+        self._sgi_transport: Optional[asyncio.DatagramTransport] = None
         self._gx_server: Optional[asyncio.Server] = None
         self.is_running: bool = False
         self.active_connections: List[asyncio.StreamWriter] = []
@@ -123,6 +128,15 @@ class PgwNode:
         self._s5u_transport = t5u
         if self.s5u_port == 0:
             self.s5u_port = t5u.get_extra_info("sockname")[1]
+
+        # 2b. External SGi UDP Endpoint
+        tsgi, _ = await loop.create_datagram_endpoint(
+            lambda: _PgwUdpProtocol(self, "SGi"),
+            local_addr=(self.ip, self.sgi_port),
+        )
+        self._sgi_transport = tsgi
+        if self.sgi_port == 0:
+            self.sgi_port = tsgi.get_extra_info("sockname")[1]
 
         # 3. Gx TCP Server
         self._gx_server = await asyncio.start_server(
@@ -174,6 +188,9 @@ class PgwNode:
         if self._s5u_transport:
             self._s5u_transport.close()
             self._s5u_transport = None
+        if self._sgi_transport:
+            self._sgi_transport.close()
+            self._sgi_transport = None
         for pt in list(self._sgi_udp_proxies.values()):
             if not pt.is_closing():
                 pt.close()
@@ -310,7 +327,7 @@ class PgwNode:
 
     def _forward_dl_to_sgw(self, sess: Dict[str, Any], ipv4_pkt: bytes) -> None:
         sgw_ip = sess.get("sgw_ip") or self.sgw_ip
-        sgw_port = sess.get("sgw_s5u_port") or 2152
+        sgw_port = sess.get("sgw_s5u_port") or self.sgw_s5u_port or 2152
         sgw_teid = sess.get("sgw_s5u_teid")
         if not sgw_ip or not sgw_teid or not self._s5u_transport:
             return
@@ -395,6 +412,15 @@ class PgwNode:
             self.handle_s5c_message(data, addr)
         elif iface == "S5-U":
             self._handle_s5u_datagram(data, addr)
+        elif iface == "SGi":
+            try:
+                ip_info = parse_ipv4_packet(data)
+            except Exception:
+                return
+            dst_ip = ip_info.get("dst_ip")
+            sess = next((s for s in self.sessions.values() if s.get("ue_ip") == dst_ip), None)
+            if sess:
+                self._forward_dl_to_sgw(sess, data)
 
     def handle_s5c_message(self, data: bytes, addr: Tuple[str, int]) -> Optional[bytes]:
         """Handle GTPv2-C S5-C signaling from SGW over real UDP socket."""

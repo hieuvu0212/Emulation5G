@@ -2225,7 +2225,36 @@ def decode_rrc_dl_dcch(raw: bytes) -> Dict[str, Any]:
             res["eps_bearer_id"] = res["eps_bearer_ids"][0] if res["eps_bearer_ids"] else None
             res["drb_to_release_list"] = list(rrc_ded.get("drb-ToReleaseList", []))
             if "measConfig" in r8:
-                res["meas_config"] = r8["measConfig"]
+                mc = r8["measConfig"]
+                res["meas_config"] = mc
+                for rc in mc.get("reportConfigToAddModList", []):
+                    r_ch = rc.get("reportConfig", ())
+                    if len(r_ch) == 2 and r_ch[0] == "reportConfigInterRAT":
+                        tt = r_ch[1].get("triggerType", ())
+                        if len(tt) == 2 and tt[0] == "event":
+                            ev = tt[1].get("eventId", ())
+                            if len(ev) == 2 and ev[0] == "eventB1-NR-r15":
+                                thr = ev[1].get("b1-ThresholdNR-r15", ())
+                                mid = next((m.get("measId") for m in mc.get("measIdToAddModList", []) if m.get("reportConfigId") == rc.get("reportConfigId")), 2)
+                                res["b1_nr_meas_config"] = {
+                                    "meas_id": mid,
+                                    "b1_threshold_rsrp": thr[1] if len(thr) == 2 else 70,
+                                }
+            ext = r8
+            while isinstance(ext, dict) and "nonCriticalExtension" in ext:
+                ext = ext["nonCriticalExtension"]
+                if isinstance(ext, dict) and "nr-Config-r15" in ext:
+                    nr_cfg = ext["nr-Config-r15"]
+                    if isinstance(nr_cfg, tuple) and nr_cfg[0] == "setup":
+                        setup_d = nr_cfg[1]
+                        scg_b = bytes(setup_d.get("nr-SecondaryCellGroupConfig-r15", b""))
+                        rb_b = bytes(ext.get("nr-RadioBearerConfig1-r15", b""))
+                        res["nr_config"] = {
+                            "sk_counter": ext.get("sk-Counter-r15", 1),
+                            "nr_scg_config": scg_b,
+                            "nr_rb_config": rb_b,
+                        }
+                    break
             if "mobilityControlInfo" in r8:
                 mob = r8["mobilityControlInfo"]
                 res["mobility_control_info"] = {
@@ -2274,14 +2303,143 @@ def decode_rrc_ul_dcch(raw: bytes) -> Dict[str, Any]:
             target_pci = None
             target_rsrp = None
             neigh = meas_results.get("measResultNeighCells")
+            nr_neighbors = []
             if neigh and neigh[0] == "measResultListEUTRA" and neigh[1]:
                 first_neigh = neigh[1][0]
                 target_pci = first_neigh.get("physCellId")
                 target_rsrp = first_neigh.get("measResult", {}).get("rsrpResult")
+            elif neigh and neigh[0] == "measResultNeighCellListNR-r15" and neigh[1]:
+                for n_item in neigh[1]:
+                    nr_neighbors.append({
+                        "pci": n_item.get("pci-r15"),
+                        "rsrp": n_item.get("measResultCell-r15", {}).get("rsrpResult-r15"),
+                        "rsrq": n_item.get("measResultCell-r15", {}).get("rsrqResult-r15"),
+                    })
+                target_pci = nr_neighbors[0]["pci"]
+                target_rsrp = nr_neighbors[0]["rsrp"]
             res["meas_results"] = {
                 "meas_id": meas_results.get("measId"),
                 "pcell_rsrp": meas_results.get("measResultPCell", {}).get("rsrpResult"),
                 "target_pci": target_pci,
                 "target_rsrp": target_rsrp,
+                "nr_neighbors": nr_neighbors,
             }
         return res
+
+def build_rrc_connection_reconfiguration_b1_nr(
+    rrc_transaction_identifier: int = 2,
+    meas_id: int = 2,
+    meas_obj_id: int = 2,
+    report_cfg_id: int = 2,
+    carrier_freq_nr: int = 636666,
+    b1_threshold_nr_rsrp: int = 70,
+) -> bytes:
+    """Encode LTE DL-DCCH RRCConnectionReconfiguration configuring Event B1 for NR (TS 36.331)."""
+    with _ASN1_LOCK:
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": ("c1", ("rrcConnectionReconfiguration", {
+                "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                "criticalExtensions": ("c1", ("rrcConnectionReconfiguration-r8", {
+                    "measConfig": {
+                        "measObjectToAddModList": [{
+                            "measObjectId": meas_obj_id,
+                            "measObject": ("measObjectNR-r15", {
+                                "carrierFreq-r15": carrier_freq_nr,
+                                "rs-ConfigSSB-r15": {
+                                    "measTimingConfig-r15": {
+                                        "periodicityAndOffset-r15": ("sf20-r15", 0),
+                                        "ssb-Duration-r15": "sf1",
+                                    },
+                                    "subcarrierSpacingSSB-r15": "kHz30",
+                                },
+                                "quantityConfigSet-r15": 1,
+                            }),
+                        }],
+                        "reportConfigToAddModList": [{
+                            "reportConfigId": report_cfg_id,
+                            "reportConfig": ("reportConfigInterRAT", {
+                                "triggerType": ("event", {
+                                    "eventId": ("eventB1-NR-r15", {
+                                        "b1-ThresholdNR-r15": ("nr-RSRP-r15", b1_threshold_nr_rsrp),
+                                        "reportOnLeave-r15": False,
+                                    }),
+                                    "hysteresis": 2,
+                                    "timeToTrigger": "ms160",
+                                }),
+                                "maxReportCells": 4,
+                                "reportInterval": "ms480",
+                                "reportAmount": "r1",
+                            }),
+                        }],
+                        "measIdToAddModList": [{
+                            "measId": meas_id,
+                            "measObjectId": meas_obj_id,
+                            "reportConfigId": report_cfg_id,
+                        }],
+                    },
+                })),
+            }))
+        })
+        return msg.to_uper()
+
+
+def build_measurement_report_nr(
+    meas_id: int = 2,
+    pcell_rsrp: int = 55,
+    pcell_rsrq: int = 20,
+    nr_pci: int = 10,
+    nr_rsrp: int = 85,
+    nr_rsrq: int = 28,
+) -> bytes:
+    """Encode LTE UL-DCCH MeasurementReport reporting NR cell RSRP for Event B1 (TS 36.331)."""
+    with _ASN1_LOCK:
+        msg = R.UL_DCCH_Message
+        msg.set_val({
+            "message": ("c1", ("measurementReport", {
+                "criticalExtensions": ("c1", ("measurementReport-r8", {
+                    "measResults": {
+                        "measId": meas_id,
+                        "measResultPCell": {"rsrpResult": pcell_rsrp, "rsrqResult": pcell_rsrq},
+                        "measResultNeighCells": ("measResultNeighCellListNR-r15", [{
+                            "pci-r15": nr_pci,
+                            "measResultCell-r15": {"rsrpResult-r15": nr_rsrp, "rsrqResult-r15": nr_rsrq},
+                        }]),
+                    }
+                }))
+            }))
+        })
+        return msg.to_uper()
+
+
+def build_rrc_connection_reconfiguration_endc(
+    rrc_transaction_identifier: int = 1,
+    nr_scg_config: bytes = b"",
+    sk_counter: int = 1,
+    nr_rb_config: bytes = b"",
+) -> bytes:
+    """Encode LTE DL-DCCH RRCConnectionReconfiguration Rel-15 EN-DC nr-Config-r15 (TS 36.331)."""
+    with _ASN1_LOCK:
+        v1510: Dict[str, Any] = {
+            "nr-Config-r15": ("setup", {
+                "endc-ReleaseAndAdd-r15": False,
+                "nr-SecondaryCellGroupConfig-r15": bytes(nr_scg_config),
+            }),
+            "sk-Counter-r15": sk_counter & 0xFFFF,
+        }
+        if nr_rb_config:
+            v1510["nr-RadioBearerConfig1-r15"] = bytes(nr_rb_config)
+        msg = R.DL_DCCH_Message
+        msg.set_val({
+            "message": ("c1", ("rrcConnectionReconfiguration", {
+                "rrc-TransactionIdentifier": rrc_transaction_identifier & 0x03,
+                "criticalExtensions": ("c1", ("rrcConnectionReconfiguration-r8", {
+                    "nonCriticalExtension": {"nonCriticalExtension": {"nonCriticalExtension": {
+                        "nonCriticalExtension": {"nonCriticalExtension": {"nonCriticalExtension": {
+                            "nonCriticalExtension": {"nonCriticalExtension": v1510}
+                        }}}
+                    }}}
+                })),
+            }))
+        })
+        return msg.to_uper()

@@ -21,12 +21,16 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.common.framing import async_read_frame, send_frame
+from emu5g.crypto.kdf import derive_s_kgnb
 from emu5g.gtpu.codec import decode_gtpu, encode_gtpu
+from emu5g.rrc.nr_rrc_dcch import build_cg_config_info, decode_cg_config
 from emu5g.epc.rrc import (
     build_measurement_report,
     build_mib,
     build_rrc_connection_reconfiguration_attach,
+    build_rrc_connection_reconfiguration_b1_nr,
     build_rrc_connection_reconfiguration_dedicated_bearer,
+    build_rrc_connection_reconfiguration_endc,
     build_rrc_connection_reconfiguration_meas_config,
     build_rrc_connection_reconfiguration_mobility,
     build_rrc_connection_reconfiguration_release_bearer,
@@ -126,6 +130,9 @@ class EnbNode:
         inactivity_timeout_s: Optional[float] = None,
         handover_mode: str = "x2",
         auto_meas_config: bool = False,
+        enable_endc: bool = False,
+        endc_sgnb_pci: int = 10,
+        b1_threshold_rsrp: int = 70,
         auto_broadcast: bool = False,
         broadcast_interval_ms: int = 20,
         position: Optional[Tuple[float, float]] = None,
@@ -177,6 +184,9 @@ class EnbNode:
         self.handover_mode = handover_mode
         self.prefer_s1_handover: bool = (handover_mode == "s1")
         self.auto_meas_config: bool = auto_meas_config
+        self.enable_endc: bool = enable_endc
+        self.endc_sgnb_pci: int = endc_sgnb_pci
+        self.b1_threshold_rsrp: int = b1_threshold_rsrp
         self.auto_broadcast: bool = auto_broadcast
         self.broadcast_interval_ms: int = broadcast_interval_ms
         self.position: Optional[Tuple[float, float]] = position
@@ -649,9 +659,6 @@ class EnbNode:
                 target_phys_cell_id=target_pci,
                 c_rnti=0x4321,
             )
-            if ue_id and self.air_client:
-                self._send_rrc_dl_dcch(ue_id, reconf_mob, "RRCConnectionReconfiguration")
-
             sn_raw = build_x2ap_sn_status_transfer(
                 old_enb_ue_x2ap_id=old_id,
                 new_enb_ue_x2ap_id=new_id,
@@ -659,6 +666,9 @@ class EnbNode:
                 ul_pdcp_sn=0,
                 dl_pdcp_sn=0,
             )
+            if ue_id and self.air_client:
+                self._send_rrc_dl_dcch(ue_id, reconf_mob, "RRCConnectionReconfiguration")
+
             self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"enb{target_pci}", name="SNStatusTransfer", raw=sn_raw, writer=writer)
             send_frame(writer, sn_raw)
 
@@ -669,9 +679,22 @@ class EnbNode:
             ctx = self.ue_contexts.setdefault(old_id, {})
             ctx["endc_pending"] = True
             ctx["sgnb_ue_x2ap_id"] = dec.get("sgnb_ue_x2ap_id", 2)
-            ctx["sgnb_pci"] = peer_pci or 10
-            ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(old_id) or next(iter(self._ue_to_enb_id.keys()), "ue4g_001010000000001")
-            recfg = build_rrc_connection_reconfiguration_dedicated_bearer(drb_id=2, eps_bearer_id=5, qci=9)
+            ctx["sgnb_pci"] = peer_pci or self.endc_sgnb_pci
+            if dec.get("sgnb_ip"):
+                ctx["sgnb_ip"] = dec["sgnb_ip"]
+            if dec.get("sgnb_teid") is not None:
+                ctx["sgnb_teid"] = dec["sgnb_teid"]
+            cg_raw = dec.get("cg_config", b"")
+            cg_dec = decode_cg_config(cg_raw) if cg_raw else {}
+            ue_id = ctx.get("ue_id") or self._enb_to_ue_id.get(old_id) or next(iter(self._ue_to_enb_id.keys()), None)
+            if not ue_id:
+                return
+            recfg = build_rrc_connection_reconfiguration_endc(
+                rrc_transaction_identifier=1,
+                nr_scg_config=cg_dec.get("scg_cell_group_config", b""),
+                sk_counter=ctx.get("sk_counter", 1),
+                nr_rb_config=cg_dec.get("scg_rb_config", b""),
+            )
             if self.air_client:
                 self._send_rrc_dl_dcch(ue_id, recfg, "RRCConnectionReconfiguration")
 
@@ -713,16 +736,28 @@ class EnbNode:
         )
         self._send_to_mme(h_req)
 
-    async def trigger_sgnb_addition(self, enb_ue_id: int = 1, sgnb_pci: int = 10, sgw_ip: str = "127.0.0.22", sgw_teid: int = 1001) -> None:
-        """Trigger EN-DC SgNB Addition via X2AP."""
-        ctx = self.ue_contexts.get(enb_ue_id, {})
+    def _initiate_sgnb_addition(self, enb_ue_id: int, sgnb_pci: int) -> None:
+        """Initiate X2AP SgNB Addition upon Event B1 NR MeasurementReport."""
+        ctx = self.ue_contexts.setdefault(enb_ue_id, {})
+        if ctx.get("sgnb_added") or ctx.get("endc_pending"):
+            return
+        ctx["sgnb_added"] = True
         ctx["sgnb_pci"] = sgnb_pci
+        sk_counter = ctx.get("sk_counter", 1)
+        ctx["sk_counter"] = sk_counter
+        k_enb = ctx.get("k_enb")
+        k_sgnb = derive_s_kgnb(k_enb, sk_counter) if k_enb else (bytes([0xAA]) * 32)
+        ctx["s_kgnb"] = k_sgnb
+        erab_id = ctx.get("erab_id", 5)
+        cg_info = build_cg_config_info(drb_id=2, eps_bearer_id=erab_id)
         req = build_x2ap_sgnb_addition_request(
             menb_ue_x2ap_id=enb_ue_id,
-            erab_id=ctx.get("erab_id", 5),
+            erab_id=erab_id,
             qci=9,
-            sgw_ip=sgw_ip,
-            sgw_teid=sgw_teid,
+            sgw_ip=ctx.get("sgw_ip") or "127.0.0.22",
+            sgw_teid=ctx.get("sgw_teid") or 1001,
+            k_sgnb=k_sgnb,
+            cg_config_info=cg_info,
         )
         self._emit_x2ap_trace(src=f"enb{self.cell_id}", dst=f"sgnb{sgnb_pci}", name="SgNBAdditionRequest", raw=req)
         self._send_to_x2_peer(sgnb_pci, req)
@@ -897,6 +932,12 @@ class EnbNode:
 
                 elif rrc_mtype == "measurementReport":
                     meas = ul_info.get("meas_results", {})
+                    nr_neighbors = meas.get("nr_neighbors", [])
+                    if nr_neighbors:
+                        sgnb_pci = nr_neighbors[0].get("pci") or self.endc_sgnb_pci
+                        if sgnb_pci in self._x2_peers:
+                            self._initiate_sgnb_addition(enb_ue_id=enb_ue_id, sgnb_pci=sgnb_pci)
+                        return
                     target_pci = meas.get("target_pci", 2)
                     mme_ue_id = ctx.get("mme_ue_s1ap_id") or self._ue_to_mme_id.get(ue_id, enb_ue_id)
                     if not self.prefer_s1_handover and target_pci in self._x2_peers:
@@ -930,7 +971,8 @@ class EnbNode:
                     if matched_endc_uid is not None:
                         uctx = self.ue_contexts[matched_endc_uid]
                         uctx["endc_pending"] = False
-                        sgnb_pci = uctx.get("sgnb_pci", 10)
+                        self.endc_established = True
+                        sgnb_pci = uctx.get("sgnb_pci", self.endc_sgnb_pci)
                         sgnb_ue_id = uctx.get("sgnb_ue_x2ap_id", 2)
                         mme_ue_id = uctx.get("mme_ue_s1ap_id", 1)
                         comp = build_x2ap_sgnb_reconfiguration_complete(
@@ -944,8 +986,8 @@ class EnbNode:
                             mme_ue_s1ap_id=mme_ue_id,
                             enb_ue_s1ap_id=matched_endc_uid,
                             erab_id=uctx.get("erab_id", 5),
-                            sgnb_ip="127.0.0.2",
-                            sgnb_teid=5001,
+                            sgnb_ip=uctx.get("sgnb_ip", "127.0.0.2"),
+                            sgnb_teid=uctx.get("sgnb_teid", 5001),
                         )
                         self._send_to_mme(mod_ind, "E-RABModificationIndication")
                         return
@@ -1028,6 +1070,13 @@ class EnbNode:
                         ctx["meas_config_sent"] = True
                         meas_recfg = build_rrc_connection_reconfiguration_meas_config(rrc_transaction_identifier=2)
                         self._send_rrc_dl_dcch(ue_id, meas_recfg, "RRCConnectionReconfiguration")
+                    if self.enable_endc and not ctx.get("b1_meas_config_sent") and ue_id:
+                        ctx["b1_meas_config_sent"] = True
+                        b1_recfg = build_rrc_connection_reconfiguration_b1_nr(
+                            rrc_transaction_identifier=2,
+                            b1_threshold_nr_rsrp=self.b1_threshold_rsrp,
+                        )
+                        self._send_rrc_dl_dcch(ue_id, b1_recfg, "RRCConnectionReconfiguration")
                     return
 
                 elif rrc_mtype == "ulInformationTransfer":

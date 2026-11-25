@@ -396,3 +396,17 @@ def derive_k_asme_prime(k_amf: bytes, dl_nas_count: int = 0) -> bytes:
     if len(k_amf) != 32:
         raise ValueError(f"K_AMF must be 32 bytes, got {len(k_amf)}")
     return kdf(k_amf, 0x73, dl_nas_count.to_bytes(4, "big"))
+
+
+def derive_s_kgnb(k_enb: bytes, scg_counter: int = 0) -> bytes:
+    """Derive EN-DC Secondary Node key S-KgNB per TS 33.401 Annex G.2.
+
+    FC = 0x1C
+    P0 = SCG Counter (2 octets, big-endian)
+    L0 = 2
+    Key = K_eNB (32 octets)
+    Returns 32-byte (256-bit) S-KgNB.
+    """
+    if len(k_enb) != 32:
+        raise ValueError(f"K_eNB must be 32 bytes, got {len(k_enb)}")
+    return kdf(k_enb, 0x1C, (scg_counter & 0xFFFF).to_bytes(2, "big"))
