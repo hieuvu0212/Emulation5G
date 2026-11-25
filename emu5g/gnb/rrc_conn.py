@@ -22,6 +22,7 @@ from emu5g.rrc.nr_rrc_dcch import (
     encode_ue_information_request,
     decode_ue_information_request,
     decode_ue_information_response,
+    encode_mobility_from_nr_command,
 )
 """gNB RRC Connection and Contention Resolution Controller (Task T1.1 per TS 38.331 and TS 38.321).
 
@@ -1996,7 +1997,6 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
-                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
                 "target_pci": self.target_enb_pci,
             })
 
@@ -2131,7 +2131,6 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
-                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
                 "target_pci": getattr(self, "target_enb_pci", 2),
             })
 
@@ -2764,6 +2763,42 @@ class GnbRrcConnController:
 
         cmd_dec = decode_handover_command(cmd_bytes)
         t_to_s_raw = cmd_dec.get("target_to_source_container", b"")
+        if cmd_dec.get("handover_type") == "fivegs-to-eps" or ctx.get("eps_fallback_ho"):
+            nas_sec = cmd_dec.get("nas_security_parameters") or b"\x00\x00\x00\x01"
+            mob_bytes = encode_mobility_from_nr_command(
+                tx_id=1,
+                target_rat="eutra",
+                target_container=t_to_s_raw,
+                nas_security_param=nas_sec,
+            )
+            srb1_pdcp = ctx.get("srb1_pdcp")
+            enc_pdu = srb1_pdcp.send(mob_bytes) if srb1_pdcp else mob_bytes
+            ue_id_str = ctx.get("ue_id", "ue1")
+            if self.trace_callback:
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src=f"gNB#{self.pci}",
+                    dst=f"UE#{ue_id_str}",
+                    iface="Uu",
+                    proto="nr-rrc",
+                    channel="nr-rrc.dl.dcch",
+                    name="MobilityFromNRCommand",
+                    kind="msg",
+                    raw_hex=mob_bytes.hex(),
+                    plain_hex=mob_bytes.hex(),
+                ))
+            if self.air_client:
+                self.air_client.send({
+                    "msg_type": "DL_DCCH_MESSAGE",
+                    "ue_id": ue_id_str,
+                    "pci": self.pci,
+                    "c_rnti": source_c_rnti,
+                    "channel": "nr-rrc.dl.dcch",
+                    "pdcp_pdu": enc_pdu.hex(),
+                })
+            return mob_bytes
+
         rrc_container = b""
         if t_to_s_raw:
             try:
@@ -2804,7 +2839,6 @@ class GnbRrcConnController:
                 "c_rnti": source_c_rnti,
                 "channel": "nr-rrc.dl.dcch",
                 "pdcp_pdu": enc_pdu.hex(),
-                "eps_fallback_handover": bool(ctx.get("eps_fallback_ho")),
                 "target_pci": getattr(self, "target_enb_pci", 2),
             })
 

@@ -68,6 +68,7 @@ from emu5g.epc.s1ap import (
     build_initial_ue_message,
     build_mme_status_transfer,
     build_path_switch_request,
+    build_target_to_source_container,
     build_ue_context_release_complete,
     build_ue_context_release_request,
     build_uplink_nas_transport,
@@ -1156,12 +1157,19 @@ class EnbNode:
                     }
                     self.ue_contexts[target_enb_ue_id] = ctx
                     self._ue_to_mme_id["ue4g_001010000000001"] = mme_ue_id
+                    lte_mob = build_rrc_connection_reconfiguration_mobility(
+                        rrc_transaction_identifier=1,
+                        target_phys_cell_id=self.cell_id,
+                        c_rnti=0x4321,
+                    )
+                    tgt_container = build_target_to_source_container(lte_mob)
                     hack = build_handover_request_ack(
                         mme_ue_s1ap_id=mme_ue_id,
                         enb_ue_s1ap_id=target_enb_ue_id,
                         erab_id=pdu_info.get("erab_id", 5),
                         enb_ip=self.ip,
                         enb_teid=target_teid,
+                        target_to_source_container=tgt_container,
                     )
                     self._send_to_mme(hack)
                     continue

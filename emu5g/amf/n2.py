@@ -21,7 +21,28 @@ from emu5g.amf.ue_ctx import AmfUeContext
 from emu5g.common.framing import async_read_frame, send_frame
 from emu5g.common.ids import IdAllocator
 from emu5g.common.trace import make_trace_event
-from emu5g.crypto.kdf import derive_k_gnb, derive_nh
+from emu5g.crypto.kdf import derive_k_asme_prime, derive_k_gnb, derive_nh
+from emu5g.epc.gtpv2 import (
+    CAUSE_REQUEST_ACCEPTED,
+    IE_F_CONTAINER,
+    IE_F_TEID,
+    IFACE_S10_S3_N26,
+    MSG_FORWARD_RELOCATION_COMPLETE_ACK,
+    MSG_FORWARD_RELOCATION_COMPLETE_NOTIFICATION,
+    MSG_FORWARD_RELOCATION_REQUEST,
+    MSG_FORWARD_RELOCATION_RESPONSE,
+    build_gtpv2_msg,
+    decode_f_container_ie,
+    decode_f_teid_ie,
+    make_bearer_context_ie,
+    make_cause_ie,
+    make_ebi_ie,
+    make_f_container_ie,
+    make_f_teid_ie,
+    make_imsi_ie,
+    make_mm_context_eps_ie,
+    parse_gtpv2_msg,
+)
 from emu5g.nas.fgmm import decode_registration_request
 from emu5g.nas.security import (
     NAS_DIR_UPLINK,
@@ -132,6 +153,11 @@ class AmfN2Server:
         self.active_connections: List[asyncio.StreamWriter] = []
         self._client_tasks: Set[asyncio.Task] = set()
         self._running = False
+        self._n26_transport: Optional[asyncio.DatagramTransport] = None
+        self.n26_port: int = 0
+        self._n26_gtp_seq: int = 1
+        self._pending_n26_reqs: Dict[int, asyncio.Future[bytes]] = {}
+        self._n26_teid_to_amf: Dict[int, Tuple[int, int, int]] = {}
 
     async def start(self) -> None:
         """Start listening on N2 TCP socket."""
@@ -177,6 +203,13 @@ class AmfN2Server:
             except Exception:
                 pass
         self.active_connections.clear()
+        if self._n26_transport:
+            self._n26_transport.close()
+            self._n26_transport = None
+        for fut in list(self._pending_n26_reqs.values()):
+            if not fut.done():
+                fut.cancel()
+        self._pending_n26_reqs.clear()
         self.gnb_sessions.clear()
         await asyncio.sleep(0.05)
         logger.info("AMF N2 server stopped")
@@ -1555,6 +1588,58 @@ class AmfN2Server:
             protected_acc = plain_acc
         return protected_acc
 
+    async def _ensure_n26_transport(self) -> None:
+        """Ensure real UDP GTPv2-C N26 socket is bound for AMF<->MME signaling."""
+        if self._n26_transport and not self._n26_transport.is_closing():
+            return
+        loop = asyncio.get_running_loop()
+        amf = self
+
+        class _AmfN26Proto(asyncio.DatagramProtocol):
+            def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+                amf._on_n26_datagram(data, addr)
+
+        t, _ = await loop.create_datagram_endpoint(_AmfN26Proto, local_addr=(self.ip, 0))
+        self._n26_transport = t
+        self.n26_port = t.get_extra_info("sockname")[1]
+
+    def _on_n26_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        """Handle incoming GTPv2-C messages from MME over N26 UDP socket."""
+        try:
+            msg = parse_gtpv2_msg(data)
+        except Exception as exc:
+            logger.debug("AMF N26 invalid GTPv2-C datagram: %s", exc)
+            return
+        mtype = msg.get("msg_type")
+        if mtype == MSG_FORWARD_RELOCATION_RESPONSE:
+            fut = self._pending_n26_reqs.pop(msg["seq"], None)
+            if fut and not fut.done():
+                fut.set_result(data)
+            return
+        if mtype == MSG_FORWARD_RELOCATION_COMPLETE_NOTIFICATION:
+            ack = build_gtpv2_msg(
+                msg_type=MSG_FORWARD_RELOCATION_COMPLETE_ACK,
+                teid=msg.get("teid", 0),
+                seq=msg["seq"],
+                ies=[make_cause_ie(CAUSE_REQUEST_ACCEPTED)],
+            )
+            if self.trace_callback:
+                now_ms = self.clock.now_ms() if self.clock else 0
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst="MME",
+                    kind="msg",
+                    name="ForwardRelocationCompleteAcknowledge",
+                    proto="gtpv2",
+                    iface="N26",
+                    raw_hex=ack.hex(),
+                    l4={"src": f"{self.ip}:{self.n26_port}", "dst": f"{addr[0]}:{addr[1]}"},
+                ))
+            if self._n26_transport and not self._n26_transport.is_closing():
+                self._n26_transport.sendto(ack, addr)
+
     async def _handle_interrat_ho_n26_async(
         self,
         ctx: Any,
@@ -1563,39 +1648,67 @@ class AmfN2Server:
         target_pci: int,
         source_gnb: int,
     ) -> None:
-        """Forward Inter-RAT 5G->4G handover request to MME over real TCP N26 socket."""
+        """Forward Inter-RAT 5G->4G handover request to MME over real UDP GTPv2-C N26 socket."""
         try:
-            reader, writer = await asyncio.open_connection(self.mme_n26_ip, self.mme_n26_port)
-            payload = json.dumps({
-                "msg_type": "ForwardRelocationRequest",
-                "supi": getattr(ctx, "supi", "imsi-001010000000001"),
-                "amf_ue_id": amf_ue_id,
-                "target_pci": target_pci,
-            }).encode("utf-8") + b"\n"
-            writer.write(payload)
-            await writer.drain()
-            _ = await reader.readline()
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except Exception:
-                pass
+            await self._ensure_n26_transport()
+            supi = getattr(ctx, "supi", "imsi-001010000000001")
+            imsi = supi.replace("imsi-", "")
+            k_amf = getattr(ctx, "k_amf", None) or (b"\x11" * 32)
+            dl_nas_count = int(getattr(ctx, "nas_dl_count", 0))
+            kasme_prime = derive_k_asme_prime(k_amf, dl_nas_count=dl_nas_count)
 
-            from emu5g.rrc.nr_rrc_dcch import encode_rrc_reconfiguration
-            rrc_reconf = encode_rrc_reconfiguration(
-                tx_id=1,
-                reconfiguration_with_sync={
-                    "target_pci": target_pci,
-                    "new_c_rnti": 0x4601,
-                    "t304": "ms1000",
-                },
+            amf_n26_teid = 5000 + amf_ue_id
+            self._n26_teid_to_amf[amf_n26_teid] = (amf_ue_id, ran_ue_id, source_gnb)
+            seq = self._n26_gtp_seq
+            self._n26_gtp_seq = (self._n26_gtp_seq + 1) & 0xFFFFFF or 1
+
+            fr_req = build_gtpv2_msg(
+                msg_type=MSG_FORWARD_RELOCATION_REQUEST,
+                teid=0,
+                seq=seq,
+                ies=[
+                    make_imsi_ie(imsi),
+                    make_f_teid_ie(IFACE_S10_S3_N26, amf_n26_teid, self.ip),
+                    make_mm_context_eps_ie(kasme=kasme_prime, dl_nas_count=dl_nas_count, ul_nas_count=0, ksi_asme=1),
+                    make_bearer_context_ie(make_ebi_ie(5)),
+                ],
             )
-            t_to_s_container = build_target_to_source_container(rrc_reconf)
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[bytes] = loop.create_future()
+            self._pending_n26_reqs[seq] = fut
+            if self.trace_callback:
+                now_ms = self.clock.now_ms() if self.clock else 0
+                self.trace_callback(make_trace_event(
+                    run_id=self.run_id,
+                    ts_sim_ms=now_ms,
+                    src="AMF",
+                    dst="MME",
+                    kind="msg",
+                    name="ForwardRelocationRequest",
+                    proto="gtpv2",
+                    iface="N26",
+                    raw_hex=fr_req.hex(),
+                    l4={"src": f"{self.ip}:{self.n26_port}", "dst": f"{self.mme_n26_ip}:{self.mme_n26_port}"},
+                ))
+            assert self._n26_transport is not None
+            self._n26_transport.sendto(fr_req, (self.mme_n26_ip, self.mme_n26_port))
+
+            fr_resp_bytes = await asyncio.wait_for(fut, timeout=10.0)
+            fr_resp = parse_gtpv2_msg(fr_resp_bytes)
+            lte_rrc_bytes = b""
+            for ie in fr_resp.get("ies", []):
+                if ie["type"] == IE_F_CONTAINER:
+                    lte_rrc_bytes = decode_f_container_ie(ie["val"])["data"]
+                elif ie["type"] == IE_F_TEID:
+                    ctx.mme_n26_teid = decode_f_teid_ie(ie["val"])["teid"]
+
             cmd_bytes = encode_handover_command(
                 amf_ue_ngap_id=amf_ue_id,
                 ran_ue_ngap_id=ran_ue_id,
-                target_to_source_container=t_to_s_container,
+                target_to_source_container=lte_rrc_bytes,
                 pdu_session_id=1,
+                handover_type="fivegs-to-eps",
+                nas_security_parameters=dl_nas_count.to_bytes(4, "big"),
             )
             src_writer = self.gnb_sessions.get(source_gnb)
             if src_writer:
@@ -1604,4 +1717,3 @@ class AmfN2Server:
                 await self._send_pdu(src_writer, cmd_bytes, dst_ip, "HandoverCommand", gnb_id=source_gnb)
         except Exception as e:
             logger.error(f"AMF N26 Inter-RAT handover error: {e}")
-

@@ -53,10 +53,11 @@ from emu5g.rrc.nr_rrc_ccch import (
 )
 import hmac
 from emu5g.crypto.nia2 import compute_nia2
-from emu5g.crypto.kdf import derive_k_gnb, derive_k_rrc_enc, derive_k_rrc_int
+from emu5g.crypto.kdf import derive_k_asme_prime, derive_k_gnb, derive_k_rrc_enc, derive_k_rrc_int
 from emu5g.protocols.pdcp import PdcpIntegrityError
 from emu5g.rrc.nr_rrc_dcch import (
     decode_dl_information_transfer,
+    decode_mobility_from_nr_command,
     decode_rrc_reconfiguration,
     encode_measurement_report,
     decode_rrc_security_mode_command,
@@ -488,9 +489,7 @@ class UeRrcConnController:
             c_rnti = msg.get("c_rnti")
             if self.c_rnti is None or c_rnti is None or c_rnti != self.c_rnti:
                 return  # not for this UE
-            if msg.get("eps_fallback_handover") and callable(self.on_eps_fallback_callback):
-                self.on_eps_fallback_callback("handover", {"target_pci": msg.get("target_pci", 2)})
-                return
+
             pdcp_hex = msg.get("pdcp_pdu")
             if not pdcp_hex:
                 logger.warning(f"UE {self.ue_id}: DL-DCCH missing pdcp_pdu; discarding")
@@ -573,6 +572,30 @@ class UeRrcConnController:
                     logger.info(f"UE {self.ue_id}: Received UEInformationRequest: {decoded_info_req}")
                     if decoded_info_req.get("log_meas_report_req"):
                         self.send_ue_information_response(tx_id=decoded_info_req.get("tx_id", 1))
+                    return
+
+                try:
+                    decoded_mob = decode_mobility_from_nr_command(rrc_bytes)
+                except Exception:
+                    decoded_mob = None
+
+                if decoded_mob is not None:
+                    nas_sec = decoded_mob.get("nas_security_param") or b"\x00\x00\x00\x00"
+                    dl_nas_cnt = int.from_bytes(nas_sec[:4], "big") if len(nas_sec) >= 4 else 0
+                    k_asme_p = (
+                        derive_k_asme_prime(self.nas.k_amf, dl_nas_count=dl_nas_cnt)
+                        if (self.nas and getattr(self.nas, "k_amf", None))
+                        else None
+                    )
+                    if callable(self.on_eps_fallback_callback):
+                        self.on_eps_fallback_callback(
+                            "handover",
+                            {
+                                "lte_rrc_bytes": decoded_mob["target_container"],
+                                "k_asme": k_asme_p,
+                                "nas_security_param": nas_sec,
+                            },
+                        )
                     return
 
                 try:

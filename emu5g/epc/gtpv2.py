@@ -1759,3 +1759,25 @@ def decode_mm_context_eps_ie(val: bytes) -> Dict[str, Any]:
         "ul_nas_count": ul_nas_count,
         "kasme": kasme,
     }
+
+
+# N26 / S10 Inter-RAT Handover Message Types (TS 29.274 §6.1, §7.3)
+MSG_FORWARD_RELOCATION_REQUEST = 133
+MSG_FORWARD_RELOCATION_RESPONSE = 134
+MSG_FORWARD_RELOCATION_COMPLETE_NOTIFICATION = 135
+MSG_FORWARD_RELOCATION_COMPLETE_ACK = 136
+IFACE_S10_S3_N26 = 12
+IE_F_CONTAINER = 118
+
+
+def make_f_container_ie(container_type: int, data: bytes, instance: int = 0) -> bytes:
+    """Encode GTPv2-C F-Container IE (Type 118) per TS 29.274 §8.53."""
+    val = bytes([container_type & 0x0F]) + bytes(data)
+    return make_gtpv2_ie(IE_F_CONTAINER, val, instance)
+
+
+def decode_f_container_ie(val: bytes) -> Dict[str, Any]:
+    """Decode GTPv2-C F-Container IE (Type 118) value bytes."""
+    if not val:
+        return {"container_type": 0, "data": b""}
+    return {"container_type": val[0] & 0x0F, "data": bytes(val[1:])}

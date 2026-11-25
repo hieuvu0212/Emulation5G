@@ -525,6 +525,11 @@ class PcapNGWriter:
         if proto in ("gtpv2", "gtpv2-c"):
             sport = src_port_override or 2123
             dport = dst_port_override or 2123
+            if 2123 not in (sport, dport):
+                if "Response" in name or "Ack" in name:
+                    sport = 2123
+                else:
+                    dport = 2123
             packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1

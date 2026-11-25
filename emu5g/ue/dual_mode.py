@@ -194,9 +194,7 @@ class DualModeUe:
             self._launch_fallback_task(self._run_redirection_to_lte(target_pci))
         elif mode == "handover":
             self.handover_triggered = True
-            target_pci = int(info.get("target_pci", 2))
-            if self.ue4g is not None:
-                self._launch_fallback_task(self._finish_handover_volte_call(target_pci, info))
+            self._launch_fallback_task(self._finish_handover_volte_call(info))
 
     def _launch_fallback_task(self, coro: Any) -> None:
         try:
@@ -247,20 +245,39 @@ class DualModeUe:
                 await asyncio.sleep(0.01)
             self.ue4g.start_volte_call(called_user=self._pending_called_user)
 
-    async def _finish_handover_volte_call(self, target_pci: int, info: Dict[str, Any]) -> None:
+    async def _finish_handover_volte_call(self, info: Dict[str, Any]) -> None:
         if self.sip_5g is not None:
             self.sip_5g.stop()
         self.active_rat = "EUTRA"
-        if self.ue4g is not None:
-            if hasattr(self.ue4g, "complete_interrat_handover"):
-                self.ue4g.complete_interrat_handover(target_pci=target_pci)
-            if self.pcscf_ip and self.pcscf_port:
-                self.ue4g.call_id = f"call-volte-ho-{self.imsi}@{self.ue4g.allocated_ip or '10.45.0.2'}"
-                await self.ue4g.start_sip_client(self.pcscf_ip, self.pcscf_port)
-                self.ue4g.start_sip_registration()
-                while not self.ue4g.sip_registered:
-                    await asyncio.sleep(0.01)
-                self.ue4g.start_volte_call(called_user=self._pending_called_user)
+        nr_sess = self.ue5g_pdu.sessions.get(1)
+        nr_ip = nr_sess.ue_ip if nr_sess else None
+        if self.ue4g is None:
+            self.ue4g = Ue4gNode(
+                imsi=self.imsi,
+                k=self.k,
+                opc=self.opc,
+                sqn=self.sqn,
+                pci=self.nr_pci,
+                air_port=self.air_port,
+                enable_full_attach=self.enable_full_attach,
+                trace_callback=self.trace_callback,
+                local_clock=self.clock,
+                position=self.position,
+            )
+            self.ue4g.connect_air()
+            await asyncio.sleep(0.02)
+        self.ue4g.apply_interrat_handover(
+            lte_rrc_bytes=info["lte_rrc_bytes"],
+            k_asme=info["k_asme"],
+            allocated_ip=nr_ip,
+        )
+        if self.pcscf_ip and self.pcscf_port:
+            self.ue4g.call_id = f"call-volte-ho-{self.imsi}@{self.ue4g.allocated_ip or '10.45.0.2'}"
+            await self.ue4g.start_sip_client(self.pcscf_ip, self.pcscf_port)
+            self.ue4g.start_sip_registration()
+            while not self.ue4g.sip_registered:
+                await asyncio.sleep(0.01)
+            self.ue4g.start_volte_call(called_user=self._pending_called_user)
 
     async def stop(self) -> None:
         """Stop timers, background tasks, SIP clients, and Air connections."""

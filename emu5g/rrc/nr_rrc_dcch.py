@@ -2161,3 +2161,55 @@ def decode_ue_information_response(raw_bytes: bytes) -> Dict[str, Any]:
         },
         "ies": ies,
     }
+
+def encode_mobility_from_nr_command(
+    tx_id: int = 1,
+    target_rat: str = "eutra",
+    target_container: bytes = b"",
+    nas_security_param: Optional[bytes] = None,
+) -> bytes:
+    """Encode NR DL-DCCH MobilityFromNRCommand (TS 38.331 §6.2.2)."""
+    ies: Dict[str, Any] = {
+        "targetRAT-Type": target_rat,
+        "targetRAT-MessageContainer": bytes(target_container),
+    }
+    if nas_security_param is not None:
+        ies["nas-SecurityParamFromNR"] = bytes(nas_security_param)
+    val = {
+        "message": (
+            "c1",
+            (
+                "mobilityFromNRCommand",
+                {
+                    "rrc-TransactionIdentifier": tx_id & 0x03,
+                    "criticalExtensions": ("mobilityFromNRCommand", ies),
+                },
+            ),
+        )
+    }
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.set_val(val)
+        return NR.DL_DCCH_Message.to_uper()
+
+
+def decode_mobility_from_nr_command(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode NR DL-DCCH MobilityFromNRCommand UPER bytes."""
+    with _ASN1_LOCK:
+        NR.DL_DCCH_Message.from_uper(raw_bytes)
+        val = NR.DL_DCCH_Message.get_val()
+    msg_choice = val.get("message", ())
+    if not msg_choice or msg_choice[0] != "c1":
+        raise ValueError(f"Expected c1 in DL-DCCH-Message, got {msg_choice}")
+    c1 = msg_choice[1]
+    if c1[0] != "mobilityFromNRCommand":
+        raise ValueError(f"Expected mobilityFromNRCommand, got {c1[0]}")
+    body = c1[1]
+    crit = body.get("criticalExtensions", ())
+    ies = crit[1] if crit and crit[0] == "mobilityFromNRCommand" else {}
+    return {
+        "message_type": "mobilityFromNRCommand",
+        "tx_id": body.get("rrc-TransactionIdentifier", 0),
+        "target_rat": ies.get("targetRAT-Type", "eutra"),
+        "target_container": bytes(ies.get("targetRAT-MessageContainer", b"")),
+        "nas_security_param": bytes(ies["nas-SecurityParamFromNR"]) if "nas-SecurityParamFromNR" in ies else None,
+    }

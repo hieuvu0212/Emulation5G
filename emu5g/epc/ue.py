@@ -224,20 +224,32 @@ class Ue4gNode:
         self.air_client.send(prach)
 
 
-    def complete_interrat_handover(self, target_pci: int = 2) -> None:
-        """Complete Inter-RAT 5G->4G Handover by attaching to target LTE eNB and sending RRCConnectionReconfigurationComplete."""
-        self.move_to_cell(target_pci)
+    def apply_interrat_handover(
+        self,
+        lte_rrc_bytes: bytes,
+        k_asme: bytes,
+        allocated_ip: Optional[str] = None,
+    ) -> None:
+        """Apply LTE RRCConnectionReconfiguration (mobilityControlInfo) from MobilityFromNRCommand and derive EPS keys."""
+        dec = decode_rrc_dl_dcch(lte_rrc_bytes)
+        mob = dec.get("mobility_control_info") or {}
+        target_pci = mob.get("target_phys_cell_id")
+        if target_pci is None:
+            raise ValueError("LTE RRC container missing mobilityControlInfo.targetPhysCellId")
+        tx_id = dec.get("rrc_transaction_identifier", 1)
+        self.k_nas_enc = derive_k_nas_enc_eps(k_asme, 2)
+        self.k_nas_int = derive_k_nas_int_eps(k_asme, 2)
+        self.move_to_cell(int(target_pci))
+        if allocated_ip:
+            self.allocated_ip = allocated_ip
         self.state = "ATTACHED"
         self.rrc_state = "RRC_CONNECTED"
         self.ecm_state = "ECM-CONNECTED"
         self.bearer_active = True
         self.drb_active = True
         self.default_bearer_id = 5
-        self.allocated_ip = self.allocated_ip or "10.45.0.2"
-        self.k_nas_int = b"\x00" * 16
-        self.k_nas_enc = b"\x00" * 16
         self.security_active = True
-        cmp_bytes = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=1)
+        cmp_bytes = build_rrc_connection_reconfiguration_complete(rrc_transaction_identifier=tx_id)
         self._send_rrc_ul_dcch(cmp_bytes, "RRCConnectionReconfigurationComplete")
 
     def move_to_cell(self, new_pci: int) -> None:
