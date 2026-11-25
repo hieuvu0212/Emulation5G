@@ -106,7 +106,6 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
 
         smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
         await smf_n4.start()
-        await smf_n4.setup_association()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.4", 0))
@@ -452,7 +451,6 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
 
         smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
         await smf_n4.start()
-        await smf_n4.setup_association()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.4", 0))

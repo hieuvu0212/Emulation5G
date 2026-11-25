@@ -95,7 +95,6 @@ def test_story4_e2e_idle_paging_service_request_ping(tmp_path):
 
         smf_n4 = SmfN4Client(smf_ip="127.0.0.4", smf_port=8805, upf_ip="127.0.0.7", upf_port=8805, clock=clock)
         await smf_n4.start()
-        await smf_n4.setup_association()
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.4", 0))
