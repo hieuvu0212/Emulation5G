@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import struct
 import time
+from emu5g.gtpu.codec import decode_gtpu, encode_gtpu
+from emu5g.ue.ip import IP_PROTO_UDP, build_ipv4_packet, build_udp_datagram, parse_ipv4_packet, parse_udp_datagram
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.epc.diameter import DIAMETER_SUCCESS, build_gx_raa, decode_gx_rar
@@ -92,6 +95,8 @@ class PgwNode:
         self._next_s5u_teid = 7001
         self._next_ue_ip_idx = 2
         self.sessions: Dict[int, Dict[str, Any]] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._sgi_udp_proxies: Dict[Tuple[str, int, str, int], asyncio.DatagramTransport] = {}
 
     async def start(self) -> None:
         """Start listening on PGW interfaces."""
@@ -99,6 +104,7 @@ class PgwNode:
             return
 
         loop = asyncio.get_running_loop()
+        self._loop = loop
 
         # 1. S5-C GTPv2-C Endpoint
         t5c, _ = await loop.create_datagram_endpoint(
@@ -168,6 +174,10 @@ class PgwNode:
         if self._s5u_transport:
             self._s5u_transport.close()
             self._s5u_transport = None
+        for pt in list(self._sgi_udp_proxies.values()):
+            if not pt.is_closing():
+                pt.close()
+        self._sgi_udp_proxies.clear()
         await asyncio.sleep(0.05)
 
         logger.info(f"PGW#{self.pgw_id} stopped")
@@ -298,10 +308,93 @@ class PgwNode:
             "l4": {"src": f"{self.ip}:2123", "dst": f"{dst_addr[0]}:2123"},
         })
 
+    def _forward_dl_to_sgw(self, sess: Dict[str, Any], ipv4_pkt: bytes) -> None:
+        sgw_ip = sess.get("sgw_ip") or self.sgw_ip
+        sgw_port = sess.get("sgw_s5u_port") or 2152
+        sgw_teid = sess.get("sgw_s5u_teid")
+        if not sgw_ip or not sgw_teid or not self._s5u_transport:
+            return
+        dl_gtp = encode_gtpu(teid=sgw_teid, payload=ipv4_pkt, qfi=None, is_dl=True)
+        if self.trace_callback:
+            ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+            self.trace_callback({
+                "proto": "gtp",
+                "src": f"pgw{self.pgw_id}",
+                "dst": "sgw1",
+                "raw_hex": dl_gtp.hex(),
+                "ts_sim_ms": ts,
+                "name": "GTP-U G-PDU (DL S5-U)",
+                "udp_sport": self.s5u_port,
+                "udp_dport": sgw_port,
+                "l4": {"src": f"{self.ip}:{self.s5u_port}", "dst": f"{sgw_ip}:{sgw_port}"},
+            })
+        self._s5u_transport.sendto(dl_gtp, (sgw_ip, sgw_port))
+
+    def _forward_ul_udp_via_sgi(
+        self,
+        sess: Dict[str, Any],
+        ue_ip: str,
+        ue_port: int,
+        dst_ip: str,
+        dst_port: int,
+        payload: bytes,
+    ) -> None:
+        key = (ue_ip, ue_port, dst_ip, dst_port)
+        existing = self._sgi_udp_proxies.get(key)
+        if existing is not None and not existing.is_closing():
+            existing.sendto(payload, (dst_ip, dst_port))
+            return
+        if not self._loop:
+            return
+        node = self
+
+        class _PgwSgiProxy(asyncio.DatagramProtocol):
+            def connection_made(self, transport: asyncio.BaseTransport) -> None:
+                t_udp = transport  # type: ignore[assignment]
+                node._sgi_udp_proxies[key] = t_udp
+                t_udp.sendto(payload, (dst_ip, dst_port))
+
+            def datagram_received(self, data: bytes, raddr: Tuple[str, int]) -> None:
+                udp_pkt = build_udp_datagram(src_port=dst_port, dst_port=ue_port, payload=data, src_ip=dst_ip, dst_ip=ue_ip)
+                ip_pkt = build_ipv4_packet(src_ip=dst_ip, dst_ip=ue_ip, proto=IP_PROTO_UDP, payload=udp_pkt)
+                node._forward_dl_to_sgw(sess, ip_pkt)
+
+        asyncio.ensure_future(
+            self._loop.create_datagram_endpoint(_PgwSgiProxy, local_addr=(self.ip, 0))
+        )
+
+    def _handle_s5u_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        try:
+            gtp = decode_gtpu(data)
+        except Exception:
+            return
+        teid = gtp["teid"]
+        sess = next((s for s in self.sessions.values() if s.get("pgw_s5u_teid") == teid), None)
+        if not sess:
+            return
+        sess["sgw_s5u_port"] = addr[1]
+        sess["sgw_ip"] = addr[0]
+        try:
+            ip_info = parse_ipv4_packet(gtp["payload"])
+            if ip_info.get("proto") == IP_PROTO_UDP:
+                udp_info = parse_udp_datagram(ip_info["payload"])
+                self._forward_ul_udp_via_sgi(
+                    sess=sess,
+                    ue_ip=ip_info["src_ip"],
+                    ue_port=udp_info["src_port"],
+                    dst_ip=ip_info["dst_ip"],
+                    dst_port=udp_info["dst_port"],
+                    payload=udp_info["payload"],
+                )
+        except Exception as exc:
+            logger.debug(f"PGW#{self.pgw_id}: S5-U inner IP/UDP parse error: {exc}")
+
     def on_udp_datagram(self, iface: str, data: bytes, addr: Tuple[str, int]) -> None:
         """Process incoming UDP datagram on S5-C or S5-U."""
         if iface == "S5-C":
             self.handle_s5c_message(data, addr)
+        elif iface == "S5-U":
+            self._handle_s5u_datagram(data, addr)
 
     def handle_s5c_message(self, data: bytes, addr: Tuple[str, int]) -> Optional[bytes]:
         """Handle GTPv2-C S5-C signaling from SGW over real UDP socket."""
@@ -321,6 +414,8 @@ class PgwNode:
             imsi = "unknown"
             sgw_s5c_teid = 0
             ebi = 5
+            sgw_s5u_teid = 0
+            sgw_s5u_ip = addr[0]
             for ie in msg["ies"]:
                 t = ie["type"]
                 v = ie["val"]
@@ -329,8 +424,20 @@ class PgwNode:
                 elif t == IE_F_TEID:
                     f_info = decode_f_teid_ie(v)
                     sgw_s5c_teid = f_info.get("teid", 0)
-                elif t == IE_BEARER_CONTEXT and len(v) >= 5 and v[0] == IE_EBI:
-                    ebi = v[4] & 0x0F
+                elif t == IE_BEARER_CONTEXT:
+                    bidx = 0
+                    while bidx + 4 <= len(v):
+                        bt = v[bidx]
+                        bl = struct.unpack(">H", v[bidx + 1 : bidx + 3])[0]
+                        bv = v[bidx + 4 : bidx + 4 + bl]
+                        if bt == IE_EBI and bv:
+                            ebi = bv[0] & 0x0F
+                        elif bt == IE_F_TEID:
+                            finfo = decode_f_teid_ie(bv)
+                            if finfo.get("teid"):
+                                sgw_s5u_teid = finfo["teid"]
+                                sgw_s5u_ip = finfo.get("ipv4", addr[0])
+                        bidx += 4 + bl
 
             pgw_s5c_teid = self._next_s5c_teid
             self._next_s5c_teid += 1
@@ -346,6 +453,8 @@ class PgwNode:
                 "pgw_s5c_teid": pgw_s5c_teid,
                 "pgw_s5u_teid": pgw_s5u_teid,
                 "sgw_s5c_teid": sgw_s5c_teid,
+                "sgw_s5u_teid": sgw_s5u_teid,
+                "sgw_ip": sgw_s5u_ip,
                 "state": "ACTIVE",
             }
 

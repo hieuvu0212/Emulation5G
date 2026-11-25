@@ -31,6 +31,9 @@ from emu5g.protocols.pdcp import PdcpEntity
 from emu5g.protocols.sdap import SdapEntity
 from emu5g.ue.ip import (
     IP_PROTO_ICMP,
+    IP_PROTO_UDP,
+    build_udp_datagram,
+    parse_udp_datagram,
     build_icmp_echo_request,
     build_ipv4_packet,
 )
@@ -78,6 +81,7 @@ class UePduManager:
 
         self.sessions: Dict[int, UePduSession] = {}
         self.received_pings: list[Dict[str, Any]] = []
+        self.on_dl_udp: Optional[Callable[..., None]] = None
         if self.ue_rrc:
             self.ue_rrc.pdu_manager = self
         if self.ue_nas:
@@ -412,6 +416,43 @@ class UePduManager:
         qfi, ip_packet = session.sdap_entity.process_dl(sdap_pdu)
         return qfi, ip_packet
 
+    def send_udp_over_drb(
+        self,
+        pdu_session_id: int = 1,
+        dst_ip: str = "127.0.0.26",
+        src_port: int = 5060,
+        dst_port: int = 5060,
+        udp_payload: bytes = b"",
+        qfi: Optional[int] = None,
+    ) -> bytes:
+        """Encapsulate UDP datagram in IPv4/SDAP/PDCP and send over Air UL_DRB_MESSAGE."""
+        session = self.sessions.get(pdu_session_id)
+        if not session or not session.ue_ip:
+            raise RuntimeError(f"PDU Session {pdu_session_id} does not have an allocated IP")
+        udp_pkt = build_udp_datagram(
+            src_port=src_port,
+            dst_port=dst_port,
+            payload=udp_payload,
+            src_ip=session.ue_ip,
+            dst_ip=dst_ip,
+        )
+        ip_pkt = build_ipv4_packet(
+            src_ip=session.ue_ip,
+            dst_ip=dst_ip,
+            proto=IP_PROTO_UDP,
+            payload=udp_pkt,
+        )
+        actual_qfi = qfi if qfi is not None else session.qfi
+        drb_pdu = self.send_ip_packet(pdu_session_id=pdu_session_id, ip_bytes=ip_pkt, qfi=actual_qfi)
+        if self.ue_rrc and getattr(self.ue_rrc, "air_client", None):
+            self.ue_rrc.air_client.send_ul_drb(
+                drb_id=session.drb_id or 1,
+                pdu_session_id=pdu_session_id,
+                pdu_bytes=drb_pdu,
+                c_rnti=getattr(self.ue_rrc, "c_rnti", 1) or 1,
+            )
+        return ip_pkt
+
     def send_ping(
         self,
         pdu_session_id: int = 1,
@@ -453,9 +494,14 @@ class UePduManager:
         try:
             qfi, ip_packet = self.receive_drb_packet(pdu_id, raw_pdu)
             ip_info = parse_ipv4_packet(ip_packet)
-            icmp_info = parse_icmp_packet(ip_info["payload"])
-            entry = {"ip": ip_info, "icmp": icmp_info, "qfi": qfi, "raw": ip_packet}
-            self.received_pings.append(entry)
+            if ip_info.get("proto") == IP_PROTO_UDP:
+                udp_info = parse_udp_datagram(ip_info["payload"])
+                if self.on_dl_udp:
+                    self.on_dl_udp(pdu_id, qfi, ip_info, udp_info)
+            else:
+                icmp_info = parse_icmp_packet(ip_info["payload"])
+                entry = {"ip": ip_info, "icmp": icmp_info, "qfi": qfi, "raw": ip_packet}
+                self.received_pings.append(entry)
             if getattr(self, "on_dl_packet", None):
                 self.on_dl_packet(pdu_id, qfi, ip_packet)
         except Exception as e:

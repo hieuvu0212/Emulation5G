@@ -23,10 +23,13 @@ from emu5g.ue.ip import (
     ICMP_TYPE_ECHO_REPLY,
     ICMP_TYPE_ECHO_REQUEST,
     IP_PROTO_ICMP,
+    IP_PROTO_UDP,
     build_icmp_echo_reply,
     build_ipv4_packet,
+    build_udp_datagram,
     parse_icmp_packet,
     parse_ipv4_packet,
+    parse_udp_datagram,
 )
 from emu5g.upf.rules import (
     APPLY_ACTION_BUFF,
@@ -82,6 +85,7 @@ class UpfN3Server:
         n6_port: int = 2154,
         dn_ip: str = "127.0.0.8",
         dn_port: int = 2153,
+        gnb_port: int = GTPU_PORT,
         upf_n4: Optional[Any] = None,
         mtu: int = 1500,
         clock: Optional[Any] = None,
@@ -92,7 +96,9 @@ class UpfN3Server:
         self.n6_port = n6_port
         self.dn_ip = dn_ip
         self.dn_port = dn_port
+        self.gnb_port = gnb_port
         self.upf_n4 = upf_n4
+        self._n6_udp_proxies: Dict[Tuple[str, int, str, int], asyncio.DatagramTransport] = {}
         if self.upf_n4 is not None:
             self.upf_n4.n3_server = self
         self.mtu = mtu
@@ -114,12 +120,16 @@ class UpfN3Server:
             local_addr=(self.ip, self.port),
         )
         self.transport = transport
+        if self.port == 0:
+            self.port = transport.get_extra_info("sockname")[1]
 
         n6_trans, _ = await loop.create_datagram_endpoint(
             lambda: UpfN6Protocol(self),
             local_addr=(self.ip, self.n6_port),
         )
         self.n6_transport = n6_trans
+        if self.n6_port == 0:
+            self.n6_port = n6_trans.get_extra_info("sockname")[1]
         logger.info(f"UPF listening on N3 {self.ip}:{self.port} and N6 {self.ip}:{self.n6_port}")
 
     async def stop(self) -> None:
@@ -130,6 +140,10 @@ class UpfN3Server:
         if self.n6_transport and not self.n6_transport.is_closing():
             self.n6_transport.close()
         self.n6_transport = None
+        for pt in list(self._n6_udp_proxies.values()):
+            if not pt.is_closing():
+                pt.close()
+        self._n6_udp_proxies.clear()
         await asyncio.sleep(0.05)
         logger.info("UPF N3 and N6 stopped")
 
@@ -208,15 +222,75 @@ class UpfN3Server:
             logger.warning(f"UPF N3: Failed to parse inner IPv4 packet: {e}")
             return
 
+        matched_sess.gnb_n3_addr = addr  # type: ignore[attr-defined]
         # Check UL FAR
         far_ul = matched_sess.fars.get(matched_pdr.far_id)
         if far_ul and far_ul.apply_action == APPLY_ACTION_FORW:
-            # Forward decapsulated packet out N6 interface to Data Network
+            if ip_info["proto"] == IP_PROTO_UDP and self._loop is not None:
+                try:
+                    udp_info = parse_udp_datagram(ip_info["payload"])
+                    dst_ip = ip_info["dst_ip"]
+                    dst_port = udp_info["dst_port"]
+                    if (dst_ip, dst_port) != (self.dn_ip, self.dn_port):
+                        self._forward_ul_udp_via_n6_proxy(
+                            ue_ip=ip_info["src_ip"],
+                            ue_port=udp_info["src_port"],
+                            dst_ip=dst_ip,
+                            dst_port=dst_port,
+                            payload=udp_info["payload"],
+                        )
+                        return
+                except Exception as exc:
+                    logger.warning(f"UPF N3: Failed UDP N6 forward: {exc}")
+            # Forward decapsulated raw IPv4 packet out N6 interface to Data Network
             if self.n6_transport:
                 self.n6_transport.sendto(inner_ip, (self.dn_ip, self.dn_port))
                 logger.info(
                     f"UPF N3: Forwarded UL packet ({len(inner_ip)} bytes) out N6 to DN {self.dn_ip}:{self.dn_port}"
                 )
+
+    def _forward_ul_udp_via_n6_proxy(
+        self,
+        ue_ip: str,
+        ue_port: int,
+        dst_ip: str,
+        dst_port: int,
+        payload: bytes,
+    ) -> None:
+        key = (ue_ip, ue_port, dst_ip, dst_port)
+        existing = self._n6_udp_proxies.get(key)
+        if existing is not None and not existing.is_closing():
+            existing.sendto(payload, (dst_ip, dst_port))
+            return
+
+        assert self._loop is not None
+        server = self
+
+        class _N6ProxyProto(asyncio.DatagramProtocol):
+            def connection_made(self, transport: asyncio.BaseTransport) -> None:
+                t_udp = transport  # type: ignore[assignment]
+                server._n6_udp_proxies[key] = t_udp
+                t_udp.sendto(payload, (dst_ip, dst_port))
+
+            def datagram_received(self, data: bytes, raddr: Tuple[str, int]) -> None:
+                udp_pkt = build_udp_datagram(
+                    src_port=dst_port,
+                    dst_port=ue_port,
+                    payload=data,
+                    src_ip=dst_ip,
+                    dst_ip=ue_ip,
+                )
+                ipv4_pkt = build_ipv4_packet(
+                    src_ip=dst_ip,
+                    dst_ip=ue_ip,
+                    proto=IP_PROTO_UDP,
+                    payload=udp_pkt,
+                )
+                server.handle_n6_datagram(ipv4_pkt, raddr)
+
+        asyncio.ensure_future(
+            self._loop.create_datagram_endpoint(_N6ProxyProto, local_addr=(self.ip, 0))
+        )
 
     def handle_n6_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Process downlink IPv4 packet arriving from Data Network on N6."""
@@ -272,19 +346,25 @@ class UpfN3Server:
             )
 
             if self.transport:
-                self.transport.sendto(dl_gtp, (gnb_ip, GTPU_PORT))
-                self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, GTPU_PORT), "data": dl_gtp})
+                gnb_addr_rec = getattr(matched_sess, "gnb_n3_addr", None)
+                dl_port = gnb_addr_rec[1] if gnb_addr_rec else self.gnb_port
+                self.transport.sendto(dl_gtp, (gnb_ip, dl_port))
+                self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, dl_port), "data": dl_gtp})
                 logger.info(
-                    f"UPF N6: Sent DL GTP-U packet (TEID 0x{gnb_dl_teid:08X}) to gNB {gnb_ip}:{GTPU_PORT}"
+                    f"UPF N6: Sent DL GTP-U packet (TEID 0x{gnb_dl_teid:08X}) to gNB {gnb_ip}:{dl_port}"
                 )
 
                 if self.trace_callback:
-                    now_ms = int(self.clock.now() * 1000) if self.clock else 1050
+                    now_ms = int(self.clock.now_ms()) if (self.clock and hasattr(self.clock, "now_ms")) else (int(self.clock.now() * 1000) if self.clock else 1050)
                     self.trace_callback({
                         "kind": "msg",
                         "proto": "gtp",
+                        "src": "UPF",
+                        "dst": "gNB",
+                        "name": "GTP-U G-PDU (DL)",
                         "udp_sport": self.port,
-                        "udp_dport": GTPU_PORT,
+                        "udp_dport": dl_port,
+                        "l4": {"src": f"{self.ip}:{self.port}", "dst": f"{gnb_ip}:{dl_port}"},
                         "raw_hex": dl_gtp.hex(),
                         "ts_sim_ms": now_ms,
                     })

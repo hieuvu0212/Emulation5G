@@ -512,6 +512,11 @@ class PcapNGWriter:
         if proto in ("gtpu", "gtp-u", "gtp"):
             sport = src_port_override or 2152
             dport = dst_port_override or 2152
+            if 2152 not in (sport, dport):
+                if "DL" in name or event.get("src") in ("UPF", "sgw1", "pgw1"):
+                    sport = 2152
+                else:
+                    dport = 2152
             packet = udp(src_ip, dst_ip, sport, dport, raw_bytes)
             self.write_pkt(LINKTYPE_ETHERNET, packet, ts_ms=ts_ms)
             return 1

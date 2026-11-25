@@ -23,7 +23,7 @@ import struct
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from emu5g.gtpu.codec import encode_gtpu
+from emu5g.gtpu.codec import decode_gtpu, encode_gtpu
 
 from emu5g.epc.gtpv2 import (
     CAUSE_CONTEXT_NOT_FOUND,
@@ -32,7 +32,9 @@ from emu5g.epc.gtpv2 import (
     IFACE_S11_SGW_GTP_C,
     IFACE_S1_U_ENB_GTP_U,
     IFACE_S1_U_SGW_GTP_U,
+    IFACE_S5_S8_PGW_GTP_U,
     IFACE_S5_S8_SGW_GTP_C,
+    IFACE_S5_S8_SGW_GTP_U,
     IE_BEARER_CONTEXT,
     IE_EBI,
     IE_F_TEID,
@@ -100,6 +102,7 @@ class SgwNode:
         sgw_id: int = 1,
         pgw_ip: Optional[str] = None,
         pgw_s5c_port: int = 2123,
+        pgw_s5u_port: int = 2152,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
     ) -> None:
@@ -111,6 +114,7 @@ class SgwNode:
         self.sgw_id = sgw_id
         self.pgw_ip = pgw_ip
         self.pgw_s5c_port = pgw_s5c_port
+        self.pgw_s5u_port = pgw_s5u_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
 
@@ -234,9 +238,12 @@ class SgwNode:
                 "raw_hex": gtp_pkt.hex(),
                 "ts_sim_ms": ts,
                 "name": "GTP-U G-PDU (DL)",
-                "l4": {"src": f"{self.ip}:2152", "dst": f"{enb_ip}:2152"},
+                "udp_sport": self.s1u_port,
+                "udp_dport": sess.get("enb_s1u_port", self.enb_s1u_port),
+                "l4": {"src": f"{self.ip}:{self.s1u_port}", "dst": f"{enb_ip}:{sess.get('enb_s1u_port', self.enb_s1u_port)}"},
             })
-        self._s1u_transport.sendto(gtp_pkt, (enb_ip, self.enb_s1u_port))
+        dst_enb_port = sess.get("enb_s1u_port", self.enb_s1u_port)
+        self._s1u_transport.sendto(gtp_pkt, (enb_ip, dst_enb_port))
 
     def _handle_sgi_downlink(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Handle incoming IPv4 DL packet on SGi: buffer+DDN if IDLE, else forward via S1-U."""
@@ -260,10 +267,44 @@ class SgwNode:
         else:
             self._forward_dl_to_enb(target_sess, data)
 
+    def _handle_s1u_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        try:
+            gtp = decode_gtpu(data)
+        except Exception:
+            return
+        teid = gtp["teid"]
+        payload = gtp["payload"]
+        for sess in self.sessions.values():
+            if sess.get("sgw_s1u_teid") == teid:
+                sess["enb_s1u_port"] = addr[1]
+                if sess.get("pgw_ip") and sess.get("pgw_s5u_teid") and self._s1u_transport:
+                    s5_gtp = encode_gtpu(teid=sess["pgw_s5u_teid"], payload=payload, qfi=None, is_dl=False)
+                    if self.trace_callback:
+                        ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                        self.trace_callback({
+                            "proto": "gtp",
+                            "src": f"sgw{self.sgw_id}",
+                            "dst": "pgw1",
+                            "raw_hex": s5_gtp.hex(),
+                            "ts_sim_ms": ts,
+                            "name": "GTP-U G-PDU (UL S5-U)",
+                            "udp_sport": self.s1u_port,
+                            "udp_dport": self.pgw_s5u_port,
+                            "l4": {"src": f"{self.ip}:{self.s1u_port}", "dst": f"{sess['pgw_ip']}:{self.pgw_s5u_port}"},
+                        })
+                    self._s1u_transport.sendto(s5_gtp, (sess["pgw_ip"], self.pgw_s5u_port))
+                return
+            if sess.get("sgw_s5u_teid") == teid:
+                self._forward_dl_to_enb(sess, payload)
+                return
+
     def on_udp_datagram(self, iface: str, data: bytes, addr: Tuple[str, int]) -> None:
         """Process incoming UDP datagram on S11, S1-U, or SGi."""
         if iface == "SGi":
             self._handle_sgi_downlink(data, addr)
+            return
+        if iface == "S1-U":
+            self._handle_s1u_datagram(data, addr)
             return
         if iface == "S11":
             try:
@@ -343,11 +384,17 @@ class SgwNode:
         self._next_s11_teid += 1
         sgw_s1u_teid = self._next_s1u_teid
         self._next_s1u_teid += 1
+        sgw_s5u_teid = self._next_s1u_teid
+        self._next_s1u_teid += 1
 
         # Send S5-C Create Session Request to PGW over UDP
         s5_seq = self._seq
         self._seq += 1
-        s5_b_ctx = make_bearer_context_ie(make_ebi_ie(ebi) + make_bearer_qos_ie(9))
+        s5_b_ctx = make_bearer_context_ie(
+            make_ebi_ie(ebi)
+            + make_bearer_qos_ie(9)
+            + make_f_teid_ie(IFACE_S5_S8_SGW_GTP_U, sgw_s5u_teid, self.ip)
+        )
         s5_req = build_gtpv2_msg(
             msg_type=MSG_CREATE_SESSION_REQUEST,
             teid=0,
@@ -365,6 +412,7 @@ class SgwNode:
         ue_ip = f"10.45.0.{self._next_ue_ip_idx}"
         self._next_ue_ip_idx += 1
         pgw_s5c_teid = 0
+        pgw_s5u_teid = 0
         try:
             s5_resp_raw = await self._send_s5c_request(s5_req, s5_seq)
             s5_resp = parse_gtpv2_msg(s5_resp_raw)
@@ -375,6 +423,16 @@ class SgwNode:
                         ue_ip = parsed_ip
                 elif ie["type"] == IE_F_TEID:
                     pgw_s5c_teid = decode_f_teid_ie(ie["val"]).get("teid", 0)
+                elif ie["type"] == IE_BEARER_CONTEXT:
+                    b_val = ie["val"]
+                    bidx = 0
+                    while bidx + 4 <= len(b_val):
+                        bt = b_val[bidx]
+                        bl = struct.unpack(">H", b_val[bidx + 1 : bidx + 3])[0]
+                        bv = b_val[bidx + 4 : bidx + 4 + bl]
+                        if bt == IE_F_TEID:
+                            pgw_s5u_teid = decode_f_teid_ie(bv).get("teid", 0)
+                        bidx += 4 + bl
         except Exception as e:
             logger.warning(f"SGW: S5-C PGW Create Session failed: {e}")
             return
@@ -384,7 +442,10 @@ class SgwNode:
             "ebi": ebi,
             "sgw_s11_teid": sgw_s11_teid,
             "sgw_s1u_teid": sgw_s1u_teid,
+            "sgw_s5u_teid": sgw_s5u_teid,
+            "pgw_ip": self.pgw_ip,
             "pgw_s5c_teid": pgw_s5c_teid,
+            "pgw_s5u_teid": pgw_s5u_teid,
             "mme_s11_teid": mme_s11_teid,
             "mme_s11_ip": mme_s11_ip,
             "mme_s11_port": addr[1],

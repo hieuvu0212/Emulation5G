@@ -436,6 +436,41 @@ class _SipUeUdpProto:
         pass
 
 
+class UePduTransport:
+    """User-Plane SIP transport routing UDP/IPv4 packets through 5G UePduManager DRB."""
+
+    is_direct_udp: bool = False
+
+    def __init__(self, ue_pdu: Any, pdu_session_id: int = 1, local_port: int = 5060) -> None:
+        self.ue_pdu = ue_pdu
+        self.pdu_session_id = pdu_session_id
+        self.local_port = local_port
+        self._on_datagram: Optional[Any] = None
+
+    async def start(self, pcscf_ip: str, pcscf_port: int, on_datagram: Any) -> int:
+        self._on_datagram = on_datagram
+
+        def _handle_dl(pdu_id: int, qfi: int, ip_info: Dict[str, Any], udp_info: Dict[str, Any]) -> None:
+            if pdu_id == self.pdu_session_id and self._on_datagram:
+                self._on_datagram(udp_info["payload"], (ip_info["src_ip"], udp_info["src_port"]))
+
+        self.ue_pdu.on_dl_udp = _handle_dl
+        return self.local_port
+
+    def send(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.ue_pdu.send_udp_over_drb(
+            pdu_session_id=self.pdu_session_id,
+            dst_ip=addr[0],
+            src_port=self.local_port,
+            dst_port=addr[1],
+            udp_payload=data,
+        )
+
+    def stop(self) -> None:
+        if getattr(self.ue_pdu, "on_dl_udp", None) is not None:
+            self.ue_pdu.on_dl_udp = None
+
+
 class SipUeClient:
     """Real UDP SIP client reusable across 4G VoLTE and 5G VoNR UEs."""
 
@@ -447,6 +482,7 @@ class SipUeClient:
         local_ip: str = "127.0.0.11",
         trace_callback: Optional[Any] = None,
         local_clock: Optional[Any] = None,
+        transport: Optional[Any] = None,
     ) -> None:
         self.imsi = imsi
         self.ue_ip = ue_ip
@@ -454,6 +490,7 @@ class SipUeClient:
         self.local_ip = local_ip
         self.trace_callback = trace_callback
         self.local_clock = local_clock
+        self.up_transport: Optional[Any] = transport
         self._transport: Any = None
         self._pcscf_addr: Optional[Tuple[str, int]] = None
         self.sip_port: int = 0
@@ -464,7 +501,7 @@ class SipUeClient:
         self.called_user: str = "001010000000002"
 
     def _emit(self, name: str, raw: bytes) -> None:
-        if not self.trace_callback:
+        if self.up_transport is not None or not self.trace_callback:
             return
         import time as _time
         ts = self.local_clock.now_ms() if self.local_clock else int(_time.time() * 1000)
@@ -478,9 +515,13 @@ class SipUeClient:
         })
 
     async def start(self, pcscf_ip: str, pcscf_port: int) -> None:
+        self._pcscf_addr = (pcscf_ip, pcscf_port)
+        if self.up_transport is not None:
+            self.sip_port = await self.up_transport.start(pcscf_ip, pcscf_port, self.on_datagram)
+            self._transport = self.up_transport
+            return
         import asyncio as _asyncio
         loop = _asyncio.get_running_loop()
-        self._pcscf_addr = (pcscf_ip, pcscf_port)
         t, _ = await loop.create_datagram_endpoint(
             lambda: _SipUeUdpProto(self),
             local_addr=(self.local_ip, 0),
@@ -488,8 +529,17 @@ class SipUeClient:
         self._transport = t
         self.sip_port = t.get_extra_info("sockname")[1]
 
+    def _send_sip(self, data: bytes, addr: Tuple[str, int]) -> None:
+        if self.up_transport is not None:
+            self.up_transport.send(data, addr)
+        elif self._transport is not None:
+            self._send_sip(data, addr)
+
     def stop(self) -> None:
-        if self._transport:
+        if self.up_transport is not None:
+            self.up_transport.stop()
+            self._transport = None
+        elif self._transport:
             self._transport.close()
             self._transport = None
 
@@ -504,7 +554,7 @@ class SipUeClient:
             contact_port=self.sip_port,
         )
         self._emit("REGISTER", reg)
-        self._transport.sendto(reg, self._pcscf_addr)
+        self._send_sip(reg, self._pcscf_addr)
 
     def start_call(self, called_user: str = "001010000000002") -> None:
         self.called_user = called_user
@@ -518,7 +568,7 @@ class SipUeClient:
             contact_port=self.sip_port,
         )
         self._emit("INVITE", inv)
-        self._transport.sendto(inv, self._pcscf_addr)
+        self._send_sip(inv, self._pcscf_addr)
 
     def end_call(self, called_user: Optional[str] = None) -> None:
         cu = called_user or self.called_user
@@ -533,7 +583,7 @@ class SipUeClient:
             cseq=104,
         )
         self._emit("BYE", bye)
-        self._transport.sendto(bye, self._pcscf_addr)
+        self._send_sip(bye, self._pcscf_addr)
 
     def on_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         try:
@@ -554,7 +604,7 @@ class SipUeClient:
             )
             self._emit("REGISTER", reg2)
             if self._transport:
-                self._transport.sendto(reg2, addr)
+                self._send_sip(reg2, addr)
         elif status == 200 and cseq_method == "REGISTER":
             self.sip_registered = True
         elif status == 183:
@@ -568,7 +618,7 @@ class SipUeClient:
             )
             self._emit("PRACK", prack)
             if self._transport:
-                self._transport.sendto(prack, addr)
+                self._send_sip(prack, addr)
         elif status == 200 and cseq_method == "PRACK":
             update = build_sip_update(
                 req_uri=f"sip:{self.called_user}@{addr[0]}:{addr[1]}",
@@ -580,7 +630,7 @@ class SipUeClient:
             )
             self._emit("UPDATE", update)
             if self._transport:
-                self._transport.sendto(update, addr)
+                self._send_sip(update, addr)
         elif status == 200 and cseq_method == "INVITE":
             ack = build_sip_ack(
                 req_uri=f"sip:{self.called_user}@{addr[0]}:{addr[1]}",
@@ -592,7 +642,7 @@ class SipUeClient:
             )
             self._emit("ACK", ack)
             if self._transport:
-                self._transport.sendto(ack, addr)
+                self._send_sip(ack, addr)
             self.call_connected = True
         elif status == 200 and cseq_method == "BYE":
             self.call_closed = True

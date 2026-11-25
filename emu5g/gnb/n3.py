@@ -44,12 +44,14 @@ class GnbN3Client:
         self,
         gnb_ip: str = "127.0.0.2",
         port: int = GTPU_PORT,
+        upf_port: int = GTPU_PORT,
         gnb_pdu: Optional[Any] = None,
         clock: Optional[Any] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self.gnb_ip = gnb_ip
         self.port = port
+        self.upf_port = upf_port
         self.gnb_pdu = gnb_pdu
         self.clock = clock
         self.trace_callback = trace_callback
@@ -70,6 +72,8 @@ class GnbN3Client:
             local_addr=(self.gnb_ip, self.port),
         )
         self.transport = transport
+        if self.port == 0:
+            self.port = transport.get_extra_info("sockname")[1]
         if self.gnb_pdu and not getattr(self.gnb_pdu, "n3_client", None):
             self.gnb_pdu.n3_client = self
         logger.info(f"gNodeB N3 listening on {self.gnb_ip}:{self.port}")
@@ -118,7 +122,7 @@ class GnbN3Client:
         )
 
         if self.transport:
-            self.sent_packets.append({"teid": ul_teid, "dest": (upf_ip, GTPU_PORT), "data": gtp_packet})
+            self.sent_packets.append({"teid": ul_teid, "dest": (upf_ip, self.upf_port), "data": gtp_packet})
             loop = getattr(self.transport, "_loop", None)
             if loop and loop.is_running():
                 try:
@@ -126,22 +130,26 @@ class GnbN3Client:
                 except RuntimeError:
                     cur_loop = None
                 if cur_loop is loop:
-                    self.transport.sendto(gtp_packet, (upf_ip, GTPU_PORT))
+                    self.transport.sendto(gtp_packet, (upf_ip, self.upf_port))
                 else:
-                    loop.call_soon_threadsafe(self.transport.sendto, gtp_packet, (upf_ip, GTPU_PORT))
+                    loop.call_soon_threadsafe(self.transport.sendto, gtp_packet, (upf_ip, self.upf_port))
             else:
-                self.transport.sendto(gtp_packet, (upf_ip, GTPU_PORT))
+                self.transport.sendto(gtp_packet, (upf_ip, self.upf_port))
             logger.info(
-                f"gNB N3: Forwarded UL packet ({len(ip_payload)} bytes) via GTP-U (TEID 0x{ul_teid:08X}) to {upf_ip}:{GTPU_PORT}"
+                f"gNB N3: Forwarded UL packet ({len(ip_payload)} bytes) via GTP-U (TEID 0x{ul_teid:08X}) to {upf_ip}:{self.upf_port}"
             )
 
         if self.trace_callback:
-            now_ms = int(self.clock.now() * 1000) if self.clock else 1000
+            now_ms = int(self.clock.now_ms()) if (self.clock and hasattr(self.clock, "now_ms")) else (int(self.clock.now() * 1000) if self.clock else 1000)
             self.trace_callback({
                 "kind": "msg",
                 "proto": "gtp",
+                "src": "gNB",
+                "dst": "UPF",
+                "name": "GTP-U G-PDU (UL)",
                 "udp_sport": self.port,
-                "udp_dport": GTPU_PORT,
+                "udp_dport": self.upf_port,
+                "l4": {"src": f"{self.gnb_ip}:{self.port}", "dst": f"{upf_ip}:{self.upf_port}"},
                 "raw_hex": gtp_packet.hex(),
                 "ts_sim_ms": now_ms,
             })
@@ -161,17 +169,6 @@ class GnbN3Client:
         inner_payload = gtp["payload"]
 
         self.received_packets.append({"teid": dl_teid, "qfi": qfi, "data": data, "addr": addr})
-
-        if self.trace_callback:
-            now_ms = int(self.clock.now() * 1000) if self.clock else 1060
-            self.trace_callback({
-                "kind": "msg",
-                "proto": "gtp",
-                "udp_sport": addr[1],
-                "udp_dport": self.port,
-                "raw_hex": data.hex(),
-                "ts_sim_ms": now_ms,
-            })
 
         # Match DL TEID to local UE tunnel
         matched_c_rnti = None

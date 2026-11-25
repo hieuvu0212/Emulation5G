@@ -25,6 +25,7 @@ from emu5g.epc.sip import (
 )
 
 import asyncio
+from emu5g.ue.ip import IP_PROTO_UDP, build_ipv4_packet, build_udp_datagram, parse_ipv4_packet, parse_udp_datagram
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -129,6 +130,7 @@ class Ue4gNode:
         self.dedicated_bearer_active: bool = False
         self.drb2_active: bool = False
         self._sip_udp_transport: Optional[Any] = None
+        self._sip_over_up: bool = False
         self._sip_pcscf_addr: Optional[Tuple[str, int]] = None
         self.sip_port: int = 5060
         self.call_id: str = "call-001@10.45.0.2"
@@ -681,6 +683,14 @@ class Ue4gNode:
                 payload = bytes.fromhex(pdu_hex) if isinstance(pdu_hex, str) else pdu_hex
                 self.received_dl_packets.append(payload)
                 self.endc_dl_received = True
+                if self._sip_over_up and len(payload) >= 20:
+                    try:
+                        ip_info = parse_ipv4_packet(payload)
+                        if ip_info.get("proto") == IP_PROTO_UDP:
+                            udp_info = parse_udp_datagram(ip_info["payload"])
+                            self.on_sip_datagram(udp_info["payload"], (ip_info["src_ip"], udp_info["src_port"]))
+                    except Exception:
+                        pass
             return
 
         elif msg_type == "PCCH_PAGING":
@@ -848,10 +858,17 @@ class Ue4gNode:
             "name": name,
         })
 
-    async def start_sip_client(self, pcscf_ip: str, pcscf_port: int) -> None:
-        """Start UDP datagram endpoint for VoLTE SIP signaling towards P-CSCF."""
-        loop = asyncio.get_running_loop()
+    async def start_sip_client(self, pcscf_ip: str, pcscf_port: int, use_user_plane: Optional[bool] = None) -> None:
+        """Start SIP client over LTE DRB1/S1-U/S5-U User Plane (default when attached) or direct UDP fallback."""
         self._sip_pcscf_addr = (pcscf_ip, pcscf_port)
+        up_mode = use_user_plane if use_user_plane is not None else bool(self.air_client is not None and self.allocated_ip)
+        if up_mode:
+            self._sip_over_up = True
+            self.sip_port = 5060
+            logger.info(f"UE {self.imsi} SIP client attached over User Plane (UE IP={self.allocated_ip}, P-CSCF={pcscf_ip}:{pcscf_port})")
+            return
+        self._sip_over_up = False
+        loop = asyncio.get_running_loop()
         t, _ = await loop.create_datagram_endpoint(
             lambda: _UeSipUdpProtocol(self),
             local_addr=("127.0.0.11", 0),
@@ -860,11 +877,39 @@ class Ue4gNode:
         self.sip_port = t.get_extra_info("sockname")[1]
         logger.info(f"UE {self.imsi} SIP client started on 127.0.0.11:{self.sip_port}")
 
+    def _send_sip_pdu(self, data: bytes, addr: Tuple[str, int], name: str) -> None:
+        if self._sip_over_up and self.air_client is not None:
+            src_ip = self.allocated_ip or "10.45.0.2"
+            udp_pkt = build_udp_datagram(
+                src_port=self.sip_port,
+                dst_port=addr[1],
+                payload=data,
+                src_ip=src_ip,
+                dst_ip=addr[0],
+            )
+            ip_pkt = build_ipv4_packet(
+                src_ip=src_ip,
+                dst_ip=addr[0],
+                proto=IP_PROTO_UDP,
+                payload=udp_pkt,
+            )
+            self.air_client.send({
+                "msg_type": "UL_DRB_MESSAGE",
+                "ue_id": self.ue_id,
+                "pci": self.pci,
+                "drb_id": 1,
+                "pdu": ip_pkt.hex(),
+            })
+            return
+        self._emit_sip_trace("UE", "P-CSCF", name, data)
+        if self._sip_udp_transport:
+            self._sip_udp_transport.sendto(data, addr)
+
     def start_sip_registration(self, pcscf_ip: Optional[str] = None, pcscf_port: Optional[int] = None) -> None:
         """Send SIP REGISTER without auth to P-CSCF."""
         if pcscf_ip and pcscf_port:
             self._sip_pcscf_addr = (pcscf_ip, pcscf_port)
-        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        assert self._sip_pcscf_addr is not None and (self._sip_over_up or self._sip_udp_transport is not None)
         reg = build_sip_register(
             user_uri=self.imsi,
             domain="ims.mnc001.mcc001.3gppnetwork.org",
@@ -873,8 +918,7 @@ class Ue4gNode:
             contact_ip=self.allocated_ip or "10.45.0.2",
             contact_port=self.sip_port,
         )
-        self._emit_sip_trace("UE", "P-CSCF", "REGISTER", reg)
-        self._sip_udp_transport.sendto(reg, self._sip_pcscf_addr)
+        self._send_sip_pdu(reg, self._sip_pcscf_addr, "REGISTER")
 
     def on_sip_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Handle incoming SIP message from P-CSCF."""
@@ -897,9 +941,7 @@ class Ue4gNode:
                 contact_ip=self.allocated_ip or "10.45.0.2",
                 contact_port=self.sip_port,
             )
-            self._emit_sip_trace("UE", "P-CSCF", "REGISTER", reg2)
-            if self._sip_udp_transport:
-                self._sip_udp_transport.sendto(reg2, addr)
+            self._send_sip_pdu(reg2, addr, "REGISTER")
 
         elif status == 200 and cseq_method == "REGISTER":
             self.sip_registered = True
@@ -914,9 +956,7 @@ class Ue4gNode:
                 to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
                 call_id=self.call_id,
             )
-            self._emit_sip_trace("UE", "P-CSCF", "PRACK", prack)
-            if self._sip_udp_transport:
-                self._sip_udp_transport.sendto(prack, addr)
+            self._send_sip_pdu(prack, addr, "PRACK")
 
         elif status == 200 and cseq_method == "PRACK":
             update = build_sip_update(
@@ -927,9 +967,7 @@ class Ue4gNode:
                 to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
                 call_id=self.call_id,
             )
-            self._emit_sip_trace("UE", "P-CSCF", "UPDATE", update)
-            if self._sip_udp_transport:
-                self._sip_udp_transport.sendto(update, addr)
+            self._send_sip_pdu(update, addr, "UPDATE")
 
         elif status == 180:
             logger.info(f"UE {self.imsi}: Received 180 Ringing")
@@ -943,9 +981,7 @@ class Ue4gNode:
                 to_hdr="<sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org>;tag=calltag02",
                 call_id=self.call_id,
             )
-            self._emit_sip_trace("UE", "P-CSCF", "ACK", ack)
-            if self._sip_udp_transport:
-                self._sip_udp_transport.sendto(ack, addr)
+            self._send_sip_pdu(ack, addr, "ACK")
             self.call_connected = True
             logger.info(f"UE {self.imsi}: VoLTE call established")
 
@@ -956,7 +992,7 @@ class Ue4gNode:
 
     def start_volte_call(self, called_user: str = "001010000000002") -> None:
         """Initiate VoLTE call with SIP INVITE containing SDP offer."""
-        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        assert self._sip_pcscf_addr is not None and (self._sip_over_up or self._sip_udp_transport is not None)
         invite = build_sip_invite(
             calling_user=self.imsi,
             called_user=called_user,
@@ -965,12 +1001,11 @@ class Ue4gNode:
             contact_ip=self.allocated_ip or "10.45.0.2",
             contact_port=self.sip_port,
         )
-        self._emit_sip_trace("UE", "P-CSCF", "INVITE", invite)
-        self._sip_udp_transport.sendto(invite, self._sip_pcscf_addr)
+        self._send_sip_pdu(invite, self._sip_pcscf_addr, "INVITE")
 
     def end_volte_call(self, called_user: str = "001010000000002") -> None:
         """Terminate active VoLTE call with SIP BYE."""
-        assert self._sip_pcscf_addr is not None and self._sip_udp_transport is not None
+        assert self._sip_pcscf_addr is not None and (self._sip_over_up or self._sip_udp_transport is not None)
         bye = build_sip_bye(
             req_uri=f"sip:{called_user}@{self._sip_pcscf_addr[0]}:{self._sip_pcscf_addr[1]}",
             via_ip=self.allocated_ip or "10.45.0.2",
@@ -980,8 +1015,7 @@ class Ue4gNode:
             call_id=self.call_id,
             cseq=104,
         )
-        self._emit_sip_trace("UE", "P-CSCF", "BYE", bye)
-        self._sip_udp_transport.sendto(bye, self._sip_pcscf_addr)
+        self._send_sip_pdu(bye, self._sip_pcscf_addr, "BYE")
 
     def stop(self) -> None:
         """Close AirClient connection."""

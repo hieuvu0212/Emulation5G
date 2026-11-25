@@ -21,7 +21,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from emu5g.common.framing import async_read_frame, send_frame
-from emu5g.gtpu.codec import decode_gtpu
+from emu5g.gtpu.codec import decode_gtpu, encode_gtpu
 from emu5g.epc.rrc import (
     build_measurement_report,
     build_mib,
@@ -119,6 +119,7 @@ class EnbNode:
         q_rxlevmin: int = -128,
         mme_ip: str = "127.0.0.21",
         mme_s1ap_port: int = 36412,
+        sgw_s1u_port: int = 2152,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         local_clock: Optional[Any] = None,
         inactivity_timeout_s: Optional[float] = None,
@@ -141,6 +142,7 @@ class EnbNode:
         self.q_rxlevmin = q_rxlevmin
         self.mme_ip = mme_ip
         self.mme_s1ap_port = mme_s1ap_port
+        self.sgw_s1u_port = sgw_s1u_port
         self.trace_callback = trace_callback
         self.local_clock = local_clock
         self.inactivity_timeout_s = inactivity_timeout_s
@@ -804,6 +806,34 @@ class EnbNode:
             }
             if self.air_client:
                 self.air_client.send(msg4)
+
+        elif msg_type in ("UL_DRB_DATA", "UL_DRB_MESSAGE"):
+            pdu_hex = msg.get("pdu") or msg.get("sdu_hex", "")
+            if not pdu_hex:
+                return
+            ip_bytes = bytes.fromhex(pdu_hex) if isinstance(pdu_hex, str) else pdu_hex
+            enb_ue_id = self._ue_to_enb_id.get(ue_id) if ue_id else None
+            ctx = self.ue_contexts.get(enb_ue_id) if enb_ue_id else next(iter(self.ue_contexts.values()), None)
+            if not ctx or not ctx.get("sgw_ip") or not ctx.get("sgw_teid") or not self._s1u_transport:
+                return
+            self._reset_inactivity_timer(ctx.get("enb_ue_s1ap_id", 1))
+            gtp_pkt = encode_gtpu(teid=ctx["sgw_teid"], payload=ip_bytes, qfi=None, is_dl=False)
+            sgw_ip = ctx["sgw_ip"]
+            if self.trace_callback:
+                ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
+                self.trace_callback({
+                    "proto": "gtp",
+                    "src": f"enb{self.enb_id}",
+                    "dst": "sgw1",
+                    "raw_hex": gtp_pkt.hex(),
+                    "ts_sim_ms": ts,
+                    "name": "GTP-U G-PDU (UL S1-U)",
+                    "udp_sport": self.s1u_port,
+                    "udp_dport": self.sgw_s1u_port,
+                    "l4": {"src": f"{self.ip}:{self.s1u_port}", "dst": f"{sgw_ip}:{self.sgw_s1u_port}"},
+                })
+            self._s1u_transport.sendto(gtp_pkt, (sgw_ip, self.sgw_s1u_port))
+            return
 
         elif msg_type == "UL_DCCH_MESSAGE":
             sdu_hex = msg.get("sdu_hex", "")

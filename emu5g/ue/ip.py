@@ -13,6 +13,7 @@ import struct
 from typing import Any, Dict, Optional, Tuple
 
 IP_PROTO_ICMP = 1
+IP_PROTO_UDP = 17
 
 ICMP_TYPE_ECHO_REPLY = 0
 ICMP_TYPE_ECHO_REQUEST = 8
@@ -145,5 +146,41 @@ def parse_icmp_packet(data: bytes) -> Dict[str, Any]:
         "checksum": cksum,
         "ident": ident,
         "seq": seq,
+        "payload": payload,
+    }
+
+
+def build_udp_datagram(
+    src_port: int,
+    dst_port: int,
+    payload: bytes,
+    src_ip: Optional[str] = None,
+    dst_ip: Optional[str] = None,
+) -> bytes:
+    """Build a UDP datagram (RFC 768) with optional IPv4 pseudo-header checksum."""
+    udp_len = 8 + len(payload)
+    cksum = 0
+    if src_ip and dst_ip:
+        pseudo = (
+            ipaddress.IPv4Address(src_ip).packed
+            + ipaddress.IPv4Address(dst_ip).packed
+            + struct.pack(">BBH", 0, IP_PROTO_UDP, udp_len)
+        )
+        hdr_zero = struct.pack(">HHHH", src_port & 0xFFFF, dst_port & 0xFFFF, udp_len, 0)
+        cksum = compute_checksum(pseudo + hdr_zero + payload) or 0xFFFF
+    return struct.pack(">HHHH", src_port & 0xFFFF, dst_port & 0xFFFF, udp_len, cksum) + payload
+
+
+def parse_udp_datagram(data: bytes) -> Dict[str, Any]:
+    """Parse a UDP datagram (RFC 768)."""
+    if len(data) < 8:
+        raise ValueError(f"UDP datagram too short: {len(data)} bytes")
+    src_port, dst_port, length, checksum = struct.unpack(">HHHH", data[:8])
+    payload = data[8:length] if length >= 8 and length <= len(data) else data[8:]
+    return {
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "length": length,
+        "checksum": checksum,
         "payload": payload,
     }
