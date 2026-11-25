@@ -3022,13 +3022,6 @@ def encode_handover_request_ack(
             "value": ("TargetToSource-TransparentContainer", target_to_source_container),
         },
     ]
-    if nas_security_parameters is not None:
-        ies.append({
-            "id": C.id_NASSecurityParametersFromNGRAN.get_val(),
-            "criticality": "ignore",
-            "value": ("NASSecurityParametersFromNGRAN", bytes(nas_security_parameters)),
-        })
-
     val = (
         "successfulOutcome",
         {
@@ -3096,8 +3089,6 @@ def decode_handover_request_ack(raw_bytes: bytes) -> Dict[str, Any]:
             res["pdu_sessions"] = items
         elif iid == C.id_TargetToSource_TransparentContainer.get_val():
             res["target_to_source_container"] = vdata
-        elif iid == C.id_NASSecurityParametersFromNGRAN.get_val():
-            res["nas_security_parameters"] = bytes(vdata)
     return res
 
 
@@ -3123,6 +3114,12 @@ def encode_handover_command(
             "value": ("TargetToSource-TransparentContainer", target_to_source_container),
         },
     ]
+    if nas_security_parameters is not None:
+        ies.append({
+            "id": C.id_NASSecurityParametersFromNGRAN.get_val(),
+            "criticality": "ignore",
+            "value": ("NASSecurityParametersFromNGRAN", bytes(nas_security_parameters)),
+        })
 
     val = (
         "successfulOutcome",
@@ -3167,6 +3164,8 @@ def decode_handover_command(raw_bytes: bytes) -> Dict[str, Any]:
             res["handover_type"] = vdata
         elif iid == C.id_TargetToSource_TransparentContainer.get_val():
             res["target_to_source_container"] = vdata
+        elif iid == C.id_NASSecurityParametersFromNGRAN.get_val():
+            res["nas_security_parameters"] = bytes(vdata)
     return res
 
 
