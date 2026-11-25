@@ -356,36 +356,68 @@ class AmfPduController:
                     logger.warning(f"AMF: Re-encoding response transfer failed: {e}")
                     transfer_bytes = b""
 
-            sess_info = self.sessions.get((supi, pdu_id), {})
-            sm_context_ref = sess_info.get("sm_context_ref")
+            await self._post_sm_context_n2(
+                supi=supi,
+                pdu_id=pdu_id,
+                n2_sm_info_type="PDU_RES_SETUP_RSP",
+                transfer_bytes=transfer_bytes if isinstance(transfer_bytes, (bytes, bytearray)) else b"",
+            )
 
-            if not sm_context_ref:
-                logger.warning(f"AMF: No sm_context_ref stored for ({supi}, {pdu_id}); using fallback")
-                sm_context_ref = "default"
+    async def _post_sm_context_n2(
+        self,
+        supi: str,
+        pdu_id: int,
+        n2_sm_info_type: str,
+        transfer_bytes: bytes,
+    ) -> None:
+        """Forward N2 SM response transfer bytes to SMF sm-contexts/{ref}/modify."""
+        sess_info = self.sessions.get((supi, pdu_id), {})
+        sm_context_ref = sess_info.get("sm_context_ref")
+        if not sm_context_ref:
+            logger.warning(f"AMF: No sm_context_ref stored for ({supi}, {pdu_id}); using fallback")
+            sm_context_ref = "default"
 
-            # Call SMF POST /nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify
-            parts = [
-                {
-                    "content_type": "application/json",
-                    "headers": {"Content-ID": "json"},
-                    "body": json.dumps({"n2SmInfoType": "PDU_RES_SETUP_RSP"}).encode("utf-8"),
-                },
-                {
-                    "content_type": "application/vnd.3gpp.ngap",
-                    "headers": {"Content-ID": "n2msg"},
-                    "body": transfer_bytes if isinstance(transfer_bytes, (bytes, bytearray)) else b"",
-                },
-            ]
-            body, content_type_hdr = build_multipart_related(parts)
-            url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify"
-            headers = {"Content-Type": content_type_hdr}
+        parts = [
+            {
+                "content_type": "application/json",
+                "headers": {"Content-ID": "json"},
+                "body": json.dumps({"n2SmInfoType": n2_sm_info_type}).encode("utf-8"),
+            },
+            {
+                "content_type": "application/vnd.3gpp.ngap",
+                "headers": {"Content-ID": "n2msg"},
+                "body": transfer_bytes,
+            },
+        ]
+        body, content_type_hdr = build_multipart_related(parts)
+        url = f"{self.smf_url}/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify"
+        headers = {"Content-Type": content_type_hdr}
+        try:
+            client = await self._get_http_client()
+            async with client.post(url, data=body, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
+                logger.info(f"AMF: SMF modify context ({n2_sm_info_type}) returned status {resp.status}")
+        except Exception as e:
+            logger.warning(f"AMF failed to call SMF modify context at {url}: {e}")
 
-            try:
-                client = await self._get_http_client()
-                async with client.post(url, data=body, headers=headers, timeout=aiohttp.ClientTimeout(total=5.0)) as resp:
-                    logger.info(f"AMF: SMF modify context returned status {resp.status}")
-            except Exception as e:
-                logger.warning(f"AMF failed to call SMF modify context at {url}: {e}")
+    async def handle_pdu_session_resource_modify_response(
+        self,
+        ctx: Any,
+        msg: Dict[str, Any],
+    ) -> None:
+        """Handle NGAP PDUSessionResourceModifyResponse from gNodeB."""
+        named_ies = msg.get("named_ies", {})
+        sessions = named_ies.get("sessions", [])
+        supi = getattr(ctx, "supi", "") or f"imsi-{ctx.amf_ue_ngap_id}"
+        for sess in sessions:
+            pdu_id = sess.get("pdu_session_id", 1)
+            transfer_bytes = sess.get("transfer_bytes") or sess.get("transfer") or b""
+            if isinstance(transfer_bytes, (bytes, bytearray)) and transfer_bytes:
+                await self._post_sm_context_n2(
+                    supi=supi,
+                    pdu_id=pdu_id,
+                    n2_sm_info_type="PDU_RES_MOD_RSP",
+                    transfer_bytes=bytes(transfer_bytes),
+                )
 
     async def handle_path_switch_sm_update(
         self,

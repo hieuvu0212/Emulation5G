@@ -1322,6 +1322,9 @@ class UeRrcConnController:
                 sdap_cfgs = decoded.get("sdap_configs", [])
                 pdu_id_val = sdap_cfgs[0].get("pdu-Session", 1) if sdap_cfgs else 1
                 self.pdu_manager.configure_drb2(pdu_session_id=pdu_id_val, drb_id=2, k_gnb=k_gnb_cur, qfi=2)
+        for rel_drb in decoded.get("drb_to_release_list", []):
+            if rel_drb == 2 and getattr(self, "pdu_manager", None):
+                self.pdu_manager.release_drb2(drb_id=2)
 
         # 1.5 Configure DRB1 on pdu_manager if present
         if getattr(self, "pdu_manager", None):

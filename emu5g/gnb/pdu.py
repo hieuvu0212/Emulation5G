@@ -8,14 +8,16 @@ Coordinates DRB1 radio bearer establishment with UE and N3 GTP tunnel with UPF:
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 
 from emu5g.common.ids import IdAllocator
 from emu5g.crypto.kdf import derive_k_up_enc, derive_k_up_int
 from emu5g.ngap.codec import (
+    decode_pdu_session_resource_modify_request_transfer,
     decode_pdu_session_resource_setup_request_transfer,
     encode_pdu_session_resource_modify_response,
+    encode_pdu_session_resource_modify_response_transfer,
     encode_pdu_session_resource_release_response,
     encode_pdu_session_resource_setup_response,
     encode_pdu_session_resource_setup_response_transfer,
@@ -163,15 +165,44 @@ class GnbPduController:
             self.pending_modifies[c_rnti] = []
 
         nas_list = []
+        dedicated_qfis: List[int] = []
+        release_drb_ids: List[int] = []
+        released_qfis: List[int] = []
         for sess in sessions:
             pdu_id = sess.get("pdu_session_id", 1)
             nas_pdu = sess.get("nas_pdu")
             if nas_pdu:
                 nas_list.append(nas_pdu)
+            transfer_bytes = sess.get("transfer")
+            sess_added: List[int] = []
+            sess_released: List[int] = []
+            if isinstance(transfer_bytes, (bytes, bytearray)) and transfer_bytes:
+                try:
+                    t_dec = decode_pdu_session_resource_modify_request_transfer(bytes(transfer_bytes))
+                    for flow in t_dec.get("add_or_modify_flows", []):
+                        fqfi = flow.get("qfi")
+                        f5qi = flow.get("five_qi")
+                        if fqfi is not None and (f5qi == 1 or fqfi >= 2):
+                            sess_added.append(fqfi)
+                            if fqfi not in dedicated_qfis:
+                                dedicated_qfis.append(fqfi)
+                    for rflow in t_dec.get("release_flows", []):
+                        rqfi = rflow.get("qfi")
+                        if rqfi is not None:
+                            sess_released.append(rqfi)
+                            if rqfi not in released_qfis:
+                                released_qfis.append(rqfi)
+                            if rqfi >= 2 and 2 not in release_drb_ids:
+                                release_drb_ids.append(2)
+                except Exception as exc:
+                    logger.warning(f"gNB: Failed to decode PDUSessionResourceModifyRequestTransfer: {exc}")
+
             self.pending_modifies[c_rnti].append({
                 "pdu_session_id": pdu_id,
                 "amf_ue_id": amf_ue_id,
                 "ran_ue_id": ran_ue_id,
+                "added_qfis": sess_added,
+                "released_qfis": sess_released,
             })
 
         if self.rrc_conn:
@@ -181,9 +212,10 @@ class GnbPduController:
                 tx_id=1,
                 srb_id=2,
                 dedicated_nas_list=nas_list,
-                drb_id=2,
-                pdu_session_id=pdu_id,
-                qfi_list=[2],
+                drb_id=2 if dedicated_qfis else None,
+                pdu_session_id=pdu_id if dedicated_qfis else None,
+                qfi_list=dedicated_qfis or None,
+                drb_to_release_list=release_drb_ids or None,
             )
 
     def handle_pdu_session_resource_release_command(
@@ -282,10 +314,14 @@ class GnbPduController:
                 ran_ue_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, sess["ran_ue_id"])
                 amf_ue_id = self.n2_client.ran_id_to_amf_id.get(ran_ue_id, sess["amf_ue_id"])
 
+                mod_transfer = encode_pdu_session_resource_modify_response_transfer(
+                    added_qfis=sess.get("added_qfis") or None,
+                )
                 pdu = encode_pdu_session_resource_modify_response(
                     amf_ue_ngap_id=amf_ue_id,
                     ran_ue_ngap_id=ran_ue_id,
                     pdu_session_id=pdu_id,
+                    transfer_bytes=mod_transfer,
                 )
                 await self.n2_client._send_pdu(pdu, "PDUSessionResourceModifyResponse")
                 logger.info(

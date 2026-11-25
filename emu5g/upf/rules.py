@@ -79,6 +79,7 @@ class QER:
     qer_id: int
     gate_status: Tuple[int, int] = (0, 0)  # (ULGate, DLGate): 0=Open, 1=Closed
     mbr: Optional[Tuple[int, int]] = None  # (UL_bps, DL_bps)
+    gbr: Optional[Tuple[int, int]] = None  # (UL_bps, DL_bps)
     qfi: Optional[int] = None
 
 

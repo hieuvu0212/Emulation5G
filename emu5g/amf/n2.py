@@ -784,6 +784,8 @@ class AmfN2Server:
             ctx = self.ue_contexts.get(amf_ue_id)
             if ctx:
                 ctx.pdu_session_modified = True
+                if self.pdu_controller and hasattr(self.pdu_controller, "handle_pdu_session_resource_modify_response"):
+                    asyncio.create_task(self.pdu_controller.handle_pdu_session_resource_modify_response(ctx, msg))
             return None, None, None
 
         elif msg_name == "PDUSessionResourceSetupResponse":

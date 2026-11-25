@@ -48,6 +48,8 @@ class UePduSession:
     state: str = "ESTABLISHING"  # ESTABLISHING, ACTIVE, REJECTED, RELEASED
     ue_ip: Optional[str] = None
     qfi: int = 1
+    five_qi: int = 9
+    qos_flow_descriptions: list = field(default_factory=list)
     drb_id: Optional[int] = None
     pdcp_entity: Optional[PdcpEntity] = None
     sdap_entity: Optional[SdapEntity] = None
@@ -241,6 +243,18 @@ class UePduManager:
             try:
                 mod_cmd = decode_pdu_session_modification_command(sm_pdu)
                 session.session_ambr = mod_cmd.get("session_ambr")
+                if mod_cmd.get("qos_flow_descriptions"):
+                    session.qos_flow_descriptions = mod_cmd["qos_flow_descriptions"]
+                if mod_cmd.get("delete_rule"):
+                    session.qfi = 1
+                    session.five_qi = 9
+                    session.drbs.pop(2, None)
+                    session.drb2_active = False
+                else:
+                    if mod_cmd.get("qfi") is not None:
+                        session.qfi = mod_cmd["qfi"]
+                    if mod_cmd.get("five_qi") is not None:
+                        session.five_qi = mod_cmd["five_qi"]
                 session.state = "ACTIVE"
                 logger.info(
                     f"UE: PDU Session {pdu_session_id} modified QoS: {session.session_ambr}"
@@ -318,6 +332,19 @@ class UePduManager:
         if drb_id == 2:
             session.drb2_active = True
         logger.info(f"UE: Configured dedicated DRB{drb_id} (QFI={qfi}) for PDU Session {pdu_session_id}")
+
+    def release_drb2(
+        self,
+        pdu_session_id: Optional[int] = None,
+        drb_id: int = 2,
+    ) -> None:
+        """Release dedicated DRB (e.g. DRB2 on SIP BYE) from UE PDU session."""
+        targets = [self.sessions[pdu_session_id]] if (pdu_session_id and pdu_session_id in self.sessions) else list(self.sessions.values())
+        for sess in targets:
+            sess.drbs.pop(drb_id, None)
+            if drb_id == 2:
+                sess.drb2_active = False
+        logger.info(f"UE: Released dedicated DRB{drb_id}")
 
     def configure_drb1(
         self,

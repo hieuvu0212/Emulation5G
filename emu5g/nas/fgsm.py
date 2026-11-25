@@ -16,6 +16,9 @@ import socket
 import struct
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import pycrate_mobile.TS24501_IE as ies5g
+from emu5g.common.asn1_lock import GLOBAL_ASN1_LOCK
+
 logger = logging.getLogger(__name__)
 
 # Protocol Discriminators
@@ -64,7 +67,8 @@ IEI_S_NSSAI = 0x22  # Type 4 (TLV) in UL NAS Transport
 IEI_DNN = 0x25  # Type 4 (TLV) in UL NAS Transport & 5GSM Accept
 IEI_5GSM_CAUSE = 0x59  # Type 3 (TV, 2 octets) in 5GSM Reject/Accept
 IEI_PDU_ADDRESS = 0x29  # Type 4 (TLV) in 5GSM Accept
-IEI_AUTHORIZED_QOS_RULES = 0x7A  # Type 6 (TLV-E) in 5GSM Accept
+IEI_AUTHORIZED_QOS_FLOW_DESCRIPTIONS = 0x79  # Type 6 (TLV-E) in 5GSM Accept/ModifCmd
+IEI_AUTHORIZED_QOS_RULES = 0x7A  # Type 6 (TLV-E) in 5GSM Accept/ModifCmd
 IEI_SESSION_AMBR = 0x2A  # Type 4 (TLV) in 5GSM Accept
 
 
@@ -101,41 +105,81 @@ def build_authorized_qos_rules(
     rule_id: int = 1,
     qfi: int = 1,
     precedence: int = 255,
+    op_code: int = 1,
+    dqr: Optional[int] = None,
 ) -> bytes:
-    """Build Authorized QoS rules IE (TS 24.501 §9.11.4.13).
+    """Build Authorized QoS rules IE (TS 24.501 ?9.11.4.13).
 
-    Encodes one default QoS rule with match-all packet filter.
+    Supports creating a QoS rule (op_code=1) or deleting an existing rule (op_code=2).
     Returns:
-        Raw bytes for QoS rules value (rule length 2 bytes + rule content).
+        Raw bytes for QoS rules value (container length 2 bytes + rule content).
     """
+    if op_code == 2:
+        with GLOBAL_ASN1_LOCK:
+            qr = ies5g.QoSRules()
+            qr.set_val([{"ID": rule_id & 0xFF, "OpCode": 2, "DQR": 0, "PktFilterList": []}])
+            raw_rule = qr.to_bytes()
+        return struct.pack(">H", len(raw_rule)) + raw_rule
+
+    if dqr is None:
+        dqr = 1 if qfi == 1 else 0
+
     rule_buf = bytearray()
-    # QoS rule identifier (1 octet)
     rule_buf.append(rule_id & 0xFF)
 
-    # Content buffer
     cbuf = bytearray()
-    # Rule operation code = 001 (create new), DQR = 1 (default rule), Number of packet filters = 1 -> 0x31
-    cbuf.append(0x31)
+    # OpCode (3 bits) | DQR (1 bit) | Number of packet filters = 1 (4 bits)
+    cbuf.append(((op_code & 0x07) << 5) | ((dqr & 0x01) << 4) | 0x01)
 
-    # Packet filter list:
-    # Packet filter direction = 11 (bidirectional, 2 bits) | packet filter identifier = 1 (4 bits) -> 0x31
+    # Packet filter list: bidirectional (11) | packet filter id = 1
     cbuf.append(0x31)
-    # Packet filter contents length (1 octet)
-    # Match-all packet filter component: component type identifier 0x01 (Match-all component type, no value)
     cbuf.append(1)  # Length
-    cbuf.append(0x01)  # Component type: Match-all
+    cbuf.append(0x01)  # Match-all component
 
-    # QoS rule precedence (1 octet)
+    # QoS rule precedence (1 octet) & Segregation/QFI (1 octet)
     cbuf.append(precedence & 0xFF)
-    # Segregation = 0, QFI = qfi (6 bits)
     cbuf.append(qfi & 0x3F)
 
-    # Length of QoS rule (2 octets)
     rule_buf.extend(struct.pack(">H", len(cbuf)))
     rule_buf.extend(cbuf)
 
-    # Total QoS rules container (length: 2 octets)
     return struct.pack(">H", len(rule_buf)) + bytes(rule_buf)
+
+
+def build_authorized_qos_flow_descriptions(
+    flows: List[Dict[str, Any]],
+) -> bytes:
+    """Build Authorized QoS flow descriptions IE value (TS 24.501 ?9.11.4.12).
+
+    Returns 2-byte TLV-E length prefix + QoSFlowDesc payload.
+    """
+    items: List[Dict[str, Any]] = []
+    for fl in flows:
+        op_code = int(fl.get("op_code", 1))
+        qfi = int(fl.get("qfi", 2)) & 0x3F
+        if op_code == 2:
+            items.append({"QFI": qfi, "OpCode": 2, "E": 0, "Params": []})
+            continue
+        params: List[Dict[str, Any]] = [
+            {"Type": 1, "Content": int(fl.get("five_qi", 1))},
+        ]
+        if fl.get("gfbr_ul_kbps") is not None or fl.get("gfbr_kbps") is not None:
+            gfbr_ul = int(fl.get("gfbr_ul_kbps", fl.get("gfbr_kbps", 64)))
+            gfbr_dl = int(fl.get("gfbr_dl_kbps", fl.get("gfbr_kbps", 64)))
+            params.append({"Type": 2, "Content": {"Unit": 1, "Value": gfbr_ul}})
+            params.append({"Type": 3, "Content": {"Unit": 1, "Value": gfbr_dl}})
+        if fl.get("mfbr_ul_kbps") is not None or fl.get("mfbr_kbps") is not None:
+            mfbr_ul = int(fl.get("mfbr_ul_kbps", fl.get("mfbr_kbps", 128)))
+            mfbr_dl = int(fl.get("mfbr_dl_kbps", fl.get("mfbr_kbps", 128)))
+            params.append({"Type": 4, "Content": {"Unit": 1, "Value": mfbr_ul}})
+            params.append({"Type": 5, "Content": {"Unit": 1, "Value": mfbr_dl}})
+        items.append({"QFI": qfi, "OpCode": op_code, "E": 1, "Params": params})
+
+    with GLOBAL_ASN1_LOCK:
+        qfd = ies5g.QoSFlowDesc()
+        qfd.set_val(items)
+        raw_qfd = qfd.to_bytes()
+    return struct.pack(">H", len(raw_qfd)) + raw_qfd
 
 
 def build_session_ambr(
@@ -699,23 +743,49 @@ def build_pdu_session_modification_command(
     dl_mbps: int = 200,
     ul_mbps: int = 100,
     qfi: int = 1,
+    five_qi: int = 9,
+    rule_id: Optional[int] = None,
+    delete_rule: bool = False,
+    gbr_kbps: Optional[int] = None,
+    mbr_kbps: Optional[int] = None,
 ) -> bytes:
-    """Build PDU Session Modification Command (TS 24.501 §8.3.9)."""
+    """Build PDU Session Modification Command (TS 24.501 ?8.3.9)."""
     if pdu_session_id < 1 or pdu_session_id > 15:
         raise ValueError(f"pdu_session_id must be in 1..15, got {pdu_session_id}")
+    rid = rule_id if rule_id is not None else (2 if qfi >= 2 else 1)
+    op_code = 2 if delete_rule else 1
+
     buf = bytearray()
     buf.append(EPD_5GS_SESSION_MGMT)
     buf.append(pdu_session_id & 0x0F)
     buf.append(pti & 0xFF)
     buf.append(MSG_TYPE_PDU_SESSION_MODIF_CMD)
+
     # Session-AMBR (IEI 0x2A, TLV)
     ambr_val = build_session_ambr(dl_mbps=dl_mbps, ul_mbps=ul_mbps)
     buf.append(IEI_SESSION_AMBR)
     buf.append(len(ambr_val))
     buf.extend(ambr_val)
+
     # Authorized QoS Rules (IEI 0x7A, TLV-E)
     buf.append(IEI_AUTHORIZED_QOS_RULES)
-    buf.extend(build_authorized_qos_rules(qfi=qfi))
+    buf.extend(
+        build_authorized_qos_rules(
+            rule_id=rid,
+            qfi=qfi,
+            precedence=10 if qfi >= 2 else 255,
+            op_code=op_code,
+        )
+    )
+
+    # Authorized QoS Flow Descriptions (IEI 0x79, TLV-E)
+    flow_entry: Dict[str, Any] = {"qfi": qfi, "five_qi": five_qi, "op_code": op_code}
+    if not delete_rule and (five_qi == 1 or gbr_kbps is not None):
+        flow_entry["gfbr_kbps"] = gbr_kbps if gbr_kbps is not None else 64
+        flow_entry["mfbr_kbps"] = mbr_kbps if mbr_kbps is not None else 128
+    buf.append(IEI_AUTHORIZED_QOS_FLOW_DESCRIPTIONS)
+    buf.extend(build_authorized_qos_flow_descriptions([flow_entry]))
+
     return bytes(buf)
 
 
@@ -729,7 +799,10 @@ def decode_pdu_session_modification_command(raw_bytes: bytes) -> Dict[str, Any]:
     msg_type = raw_bytes[3]
     if epd != EPD_5GS_SESSION_MGMT or msg_type != MSG_TYPE_PDU_SESSION_MODIF_CMD:
         raise ValueError(f"Invalid header for Modification Command: epd=0x{epd:02X}, type=0x{msg_type:02X}")
+
     session_ambr = None
+    qos_rules = []
+    qos_flow_descriptions = []
     idx = 4
     while idx < len(raw_bytes):
         iei = raw_bytes[idx]
@@ -748,16 +821,65 @@ def decode_pdu_session_modification_command(raw_bytes: bytes) -> Dict[str, Any]:
         elif iei == IEI_AUTHORIZED_QOS_RULES:
             if idx + 2 <= len(raw_bytes):
                 length = struct.unpack(">H", raw_bytes[idx : idx + 2])[0]
-                idx += 2 + length
+                idx += 2
+                val_bytes = raw_bytes[idx : idx + length]
+                idx += length
+                try:
+                    with GLOBAL_ASN1_LOCK:
+                        qr = ies5g.QoSRules()
+                        qr.from_bytes(val_bytes)
+                        for r_elt in qr:
+                            flow_elt = r_elt["Flow"]
+                            qfi_val = None
+                            if not flow_elt.get_trans():
+                                qfi_val = flow_elt["QFI"].get_val()
+                            qos_rules.append({
+                                "rule_id": r_elt["ID"].get_val(),
+                                "op_code": r_elt["OpCode"].get_val(),
+                                "qfi": qfi_val,
+                            })
+                except Exception:
+                    pass
+        elif iei == IEI_AUTHORIZED_QOS_FLOW_DESCRIPTIONS:
+            if idx + 2 <= len(raw_bytes):
+                length = struct.unpack(">H", raw_bytes[idx : idx + 2])[0]
+                idx += 2
+                val_bytes = raw_bytes[idx : idx + length]
+                idx += length
+                try:
+                    with GLOBAL_ASN1_LOCK:
+                        qfd = ies5g.QoSFlowDesc()
+                        qfd.from_bytes(val_bytes)
+                        for fl_elt in qfd:
+                            five_qi_val = None
+                            params_elt = fl_elt["Params"]
+                            if not params_elt.get_trans():
+                                for p_elt in params_elt:
+                                    if p_elt["Type"].get_val() == 1:
+                                        five_qi_val = p_elt["Content"].get_val()
+                            qos_flow_descriptions.append({
+                                "qfi": fl_elt["QFI"].get_val(),
+                                "op_code": fl_elt["OpCode"].get_val(),
+                                "five_qi": five_qi_val,
+                            })
+                except Exception:
+                    pass
         else:
             if idx < len(raw_bytes):
                 length = raw_bytes[idx]
                 idx += 1 + length
+
+    first_flow = qos_flow_descriptions[0] if qos_flow_descriptions else {}
     return {
         "pdu_session_id": pdu_session_id,
         "pti": pti,
         "msg_type": msg_type,
         "session_ambr": session_ambr,
+        "qos_rules": qos_rules,
+        "qos_flow_descriptions": qos_flow_descriptions,
+        "qfi": first_flow.get("qfi"),
+        "five_qi": first_flow.get("five_qi"),
+        "delete_rule": first_flow.get("op_code") == 2,
     }
 
 

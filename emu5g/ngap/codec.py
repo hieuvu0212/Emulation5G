@@ -1618,34 +1618,179 @@ def decode_pdu_session_resource_release_response(raw_bytes: bytes) -> Dict[str, 
 def encode_pdu_session_resource_modify_request_transfer(
     dl_mbps: int = 200,
     ul_mbps: int = 100,
+    qfi: Optional[int] = None,
+    five_qi: Optional[int] = None,
+    add_or_modify_flows: Optional[List[Dict[str, Any]]] = None,
+    release_flows: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
-    """Encode PDUSessionResourceModifyRequestTransfer APER bytes."""
+    """Encode PDUSessionResourceModifyRequestTransfer APER bytes (TS 38.413 ?9.3.4.3)."""
+    if add_or_modify_flows is None and qfi is not None and five_qi is not None:
+        add_or_modify_flows = [{"qfi": qfi, "five_qi": five_qi}]
+
+    protocol_ies: List[Dict[str, Any]] = [
+        {
+            "id": 130,  # id_PDUSessionAggregateMaximumBitRate
+            "criticality": "reject",
+            "value": (
+                "PDUSessionAggregateMaximumBitRate",
+                {
+                    "pDUSessionAggregateMaximumBitRateDL": dl_mbps * 1_000_000,
+                    "pDUSessionAggregateMaximumBitRateUL": ul_mbps * 1_000_000,
+                },
+            ),
+        }
+    ]
+
+    if add_or_modify_flows:
+        flow_items = []
+        for f in add_or_modify_flows:
+            fqfi = int(f.get("qfi", 2))
+            f5qi = int(f.get("five_qi", 1))
+            qos_params: Dict[str, Any] = {
+                "qosCharacteristics": ("nonDynamic5QI", {"fiveQI": f5qi}),
+                "allocationAndRetentionPriority": {
+                    "priorityLevelARP": int(f.get("priority_level_arp", 2)),
+                    "pre-emptionCapability": f.get("pre_emption_capability", "shall-not-trigger-pre-emption"),
+                    "pre-emptionVulnerability": f.get("pre_emption_vulnerability", "pre-emptable"),
+                },
+            }
+            if f.get("gbr_dl_bps") is not None or f.get("gbr_ul_bps") is not None or f5qi in (1, 2, 3, 4, 65, 66, 67):
+                qos_params["gBR-QosInformation"] = {
+                    "maximumFlowBitRateDL": int(f.get("mbr_dl_bps", 128_000)),
+                    "maximumFlowBitRateUL": int(f.get("mbr_ul_bps", 128_000)),
+                    "guaranteedFlowBitRateDL": int(f.get("gbr_dl_bps", 64_000)),
+                    "guaranteedFlowBitRateUL": int(f.get("gbr_ul_bps", 64_000)),
+                }
+            flow_items.append({
+                "qosFlowIdentifier": fqfi,
+                "qosFlowLevelQosParameters": qos_params,
+            })
+        protocol_ies.append({
+            "id": C.id_QosFlowAddOrModifyRequestList.get_val(),
+            "criticality": "reject",
+            "value": ("QosFlowAddOrModifyRequestList", flow_items),
+        })
+
+    if release_flows:
+        rel_items = []
+        for rf in release_flows:
+            if isinstance(rf, int):
+                rel_items.append({"qosFlowIdentifier": rf, "cause": ("nas", "normal-release")})
+            else:
+                rel_items.append({
+                    "qosFlowIdentifier": int(rf.get("qfi", 2)),
+                    "cause": rf.get("cause", ("nas", "normal-release")),
+                })
+        protocol_ies.append({
+            "id": C.id_QosFlowToReleaseList.get_val(),
+            "criticality": "ignore",
+            "value": ("QosFlowListWithCause", rel_items),
+        })
+
     with _ASN1_LOCK:
         transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyRequestTransfer
-        transfer.set_val({
-            "protocolIEs": [
-                {
-                    "id": 130,  # id_PDUSessionAggregateMaximumBitRate
-                    "criticality": "reject",
-                    "value": (
-                        "PDUSessionAggregateMaximumBitRate",
-                        {
-                            "pDUSessionAggregateMaximumBitRateDL": dl_mbps * 1_000_000,
-                            "pDUSessionAggregateMaximumBitRateUL": ul_mbps * 1_000_000,
-                        },
-                    ),
-                }
-            ]
-        })
+        transfer.set_val({"protocolIEs": protocol_ies})
         return transfer.to_aper()
 
 
-def encode_pdu_session_resource_modify_response_transfer() -> bytes:
+def decode_pdu_session_resource_modify_request_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDUSessionResourceModifyRequestTransfer APER bytes."""
+    if not raw_bytes:
+        return {"ambr": None, "add_or_modify_flows": [], "release_flows": []}
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyRequestTransfer
+        transfer.from_aper(raw_bytes)
+        val = transfer.get_val()
+
+    ambr = None
+    add_or_modify_flows: List[Dict[str, Any]] = []
+    release_flows: List[Dict[str, Any]] = []
+    for item in val.get("protocolIEs", []):
+        iid = item.get("id")
+        _, vdata = item.get("value", (None, None))
+        if iid == 130 and isinstance(vdata, dict):
+            ambr = {
+                "dl_bps": vdata.get("pDUSessionAggregateMaximumBitRateDL"),
+                "ul_bps": vdata.get("pDUSessionAggregateMaximumBitRateUL"),
+            }
+        elif iid == C.id_QosFlowAddOrModifyRequestList.get_val() and isinstance(vdata, list):
+            for fi in vdata:
+                qp = fi.get("qosFlowLevelQosParameters", {})
+                qc = qp.get("qosCharacteristics", (None, {}))
+                five_qi = qc[1].get("fiveQI") if isinstance(qc, tuple) and qc[0] == "nonDynamic5QI" and isinstance(qc[1], dict) else None
+                gbr = qp.get("gBR-QosInformation")
+                entry: Dict[str, Any] = {
+                    "qfi": fi.get("qosFlowIdentifier"),
+                    "five_qi": five_qi,
+                }
+                if isinstance(gbr, dict):
+                    entry["gbr_dl_bps"] = gbr.get("guaranteedFlowBitRateDL")
+                    entry["gbr_ul_bps"] = gbr.get("guaranteedFlowBitRateUL")
+                    entry["mbr_dl_bps"] = gbr.get("maximumFlowBitRateDL")
+                    entry["mbr_ul_bps"] = gbr.get("maximumFlowBitRateUL")
+                add_or_modify_flows.append(entry)
+        elif iid == C.id_QosFlowToReleaseList.get_val() and isinstance(vdata, list):
+            for rf in vdata:
+                release_flows.append({
+                    "qfi": rf.get("qosFlowIdentifier"),
+                    "cause": rf.get("cause"),
+                })
+
+    return {
+        "ambr": ambr,
+        "add_or_modify_flows": add_or_modify_flows,
+        "release_flows": release_flows,
+    }
+
+
+def encode_pdu_session_resource_modify_response_transfer(
+    added_qfis: Optional[List[int]] = None,
+    failed_flows: Optional[List[Dict[str, Any]]] = None,
+    dl_teid: Optional[int] = None,
+    gnb_ip: Optional[str] = None,
+) -> bytes:
     """Encode PDUSessionResourceModifyResponseTransfer APER bytes."""
+    val: Dict[str, Any] = {}
+    if dl_teid is not None and gnb_ip is not None:
+        val["dL-NGU-UP-TNLInformation"] = (
+            "gTPTunnel",
+            {"transportLayerAddress": (int.from_bytes(socket.inet_aton(gnb_ip), "big"), 32), "gTP-TEID": dl_teid.to_bytes(4, "big")},
+        )
+    if added_qfis:
+        val["qosFlowAddOrModifyResponseList"] = [{"qosFlowIdentifier": int(q)} for q in added_qfis]
+    if failed_flows:
+        val["qosFlowFailedToAddOrModifyList"] = [
+            {
+                "qosFlowIdentifier": int(ff.get("qfi", 2)),
+                "cause": ff.get("cause", ("radioNetwork", "ims-voice-eps-fallback-or-rat-fallback-triggered")),
+            }
+            for ff in failed_flows
+        ]
     with _ASN1_LOCK:
         transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyResponseTransfer
-        transfer.set_val({})
+        transfer.set_val(val)
         return transfer.to_aper()
+
+
+def decode_pdu_session_resource_modify_response_transfer(raw_bytes: bytes) -> Dict[str, Any]:
+    """Decode PDUSessionResourceModifyResponseTransfer APER bytes."""
+    if not raw_bytes:
+        return {"added_qfis": [], "failed_flows": []}
+    with _ASN1_LOCK:
+        transfer = NGAP.NGAP_IEs.PDUSessionResourceModifyResponseTransfer
+        transfer.from_aper(raw_bytes)
+        val = transfer.get_val()
+
+    added_qfis = [
+        item.get("qosFlowIdentifier")
+        for item in val.get("qosFlowAddOrModifyResponseList", [])
+        if "qosFlowIdentifier" in item
+    ]
+    failed_flows = [
+        {"qfi": item.get("qosFlowIdentifier"), "cause": item.get("cause")}
+        for item in val.get("qosFlowFailedToAddOrModifyList", [])
+    ]
+    return {"added_qfis": added_qfis, "failed_flows": failed_flows}
 
 
 def encode_pdu_session_resource_modify_request(

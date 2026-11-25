@@ -30,7 +30,11 @@ from emu5g.pfcp.codec import (
     IE_PDI,
     IE_PDR_ID,
     IE_QER_ID,
+    IE_GBR,
     IE_RECOVERY_TIME_STAMP,
+    IE_REMOVE_FAR,
+    IE_REMOVE_PDR,
+    IE_REMOVE_QER,
     IE_SOURCE_INTERFACE,
     PFCP_ASSOCIATION_SETUP_REQ,
     PFCP_HEARTBEAT_REQ,
@@ -289,43 +293,38 @@ class UpfN4Server:
                 sess = self.sessions.get(seid)
                 if sess:
                     ies = get_ies(msg)
-                    update_fars = find_all_sub_ies(ies, 10)  # IE_UPDATE_FAR
-                    for ufar_data in update_fars:
-                        far_id_ie = find_sub_ie(ufar_data, 108)  # IE_FAR_ID
+                    for pdr_data in find_all_sub_ies(ies, IE_CREATE_PDR):
+                        sess.add_pdr(self._parse_pdr_ie(pdr_data, sess.allocated_teid or 0))
+                    for far_data in find_all_sub_ies(ies, IE_CREATE_FAR):
+                        sess.add_far(self._parse_far_ie(far_data))
+                    for qer_data in find_all_sub_ies(ies, IE_CREATE_QER):
+                        sess.add_qer(self._parse_qer_ie(qer_data))
+                    for r_pdr in find_all_sub_ies(ies, IE_REMOVE_PDR):
+                        pid_ie = find_sub_ie(r_pdr, IE_PDR_ID)
+                        if pid_ie is not None:
+                            sess.remove_pdr(pid_ie["Val"].get_val())
+                    for r_far in find_all_sub_ies(ies, IE_REMOVE_FAR):
+                        fid_ie = find_sub_ie(r_far, IE_FAR_ID)
+                        if fid_ie is not None:
+                            sess.remove_far(fid_ie["Val"].get_val())
+                    for r_qer in find_all_sub_ies(ies, IE_REMOVE_QER):
+                        qid_ie = find_sub_ie(r_qer, IE_QER_ID)
+                        if qid_ie is not None:
+                            sess.remove_qer(qid_ie["Val"].get_val())
+
+                    for ufar_data in find_all_sub_ies(ies, 10):  # IE_UPDATE_FAR
+                        far_id_ie = find_sub_ie(ufar_data, 108)
                         far_id = far_id_ie["Val"].get_val() if far_id_ie else 2
                         far = sess.fars.get(far_id)
                         if far:
-                            action_ie = find_sub_ie(ufar_data, 44)  # IE_APPLY_ACTION
+                            action_ie = find_sub_ie(ufar_data, 44)
                             if action_ie:
-                                oct1 = action_ie["Octet1"]
-                                act_val = 0
-                                if hasattr(oct1, "__getitem__"):
-                                    if oct1["DROP"].get_val():
-                                        act_val |= 1
-                                    if oct1["FORW"].get_val():
-                                        act_val |= 2
-                                    if oct1["BUFF"].get_val():
-                                        act_val |= 4
-                                else:
-                                    act_val = oct1.get_val() if hasattr(oct1, "get_val") else 2
-                                far.apply_action = act_val
+                                far.apply_action = self._parse_apply_action(action_ie)
                             ufp_ie = find_sub_ie(ufar_data, 11)  # IE_UPDATE_FORWARDING_PARAMETERS
                             if ufp_ie:
-                                dest_if_ie = find_sub_ie(ufp_ie, 42)
-                                dest_if = dest_if_ie["Val"].get_val() if dest_if_ie else 0
-                                ohc_ie = find_sub_ie(ufp_ie, 84)  # IE_OUTER_HEADER_CREATION
-                                ohc_data = None
-                                if ohc_ie:
-                                    teid = ohc_ie["TEID"].get_val()
-                                    raw_ip = ohc_ie["IPv4Addr"].to_bytes()
-                                    ip_str = socket.inet_ntoa(raw_ip)
-                                    ohc_data = {"teid": teid, "ipv4": ip_str}
-                                far.forwarding_parameters = ForwardingParameters(
-                                    destination_interface=dest_if,
-                                    outer_header_creation=ohc_data,
-                                )
-                    update_qers = find_all_sub_ies(ies, 14)  # IE_UPDATE_QER
-                    for uqer_data in update_qers:
+                                far.forwarding_parameters = self._parse_forwarding_parameters(ufp_ie)
+
+                    for uqer_data in find_all_sub_ies(ies, 14):  # IE_UPDATE_QER
                         qer_id_ie = find_sub_ie(uqer_data, 109)
                         qer_id = qer_id_ie["Val"].get_val() if qer_id_ie else 1
                         qer = sess.qers.get(qer_id)
@@ -333,9 +332,15 @@ class UpfN4Server:
                             mbr_ie = find_sub_ie(uqer_data, 26)
                             if mbr_ie:
                                 qer.mbr = (mbr_ie["UL"].get_val(), mbr_ie["DL"].get_val())
+                            gbr_ie = find_sub_ie(uqer_data, IE_GBR)
+                            if gbr_ie:
+                                qer.gbr = (gbr_ie["UL"].get_val(), gbr_ie["DL"].get_val())
                             gate_ie = find_sub_ie(uqer_data, 25)
                             if gate_ie:
                                 qer.gate_status = (gate_ie["ULGate"].get_val(), gate_ie["DLGate"].get_val())
+                            qfi_ie = find_sub_ie(uqer_data, 124)
+                            if qfi_ie:
+                                qer.qfi = qfi_ie["QFI"].get_val()
 
                     if getattr(self, "n3_server", None):
                         for far in sess.fars.values():
@@ -452,6 +457,124 @@ class UpfN4Server:
         resp_bytes = encode_heartbeat_response(seq_num, self.recovery_time_stamp)
         self._send(resp_bytes, addr, "PFCP Heartbeat Response")
 
+    @staticmethod
+    def _parse_apply_action(action_ie: Any) -> int:
+        act_val = 0
+        oct1 = action_ie["Octet1"]
+        if hasattr(oct1, "__getitem__"):
+            if oct1["DROP"].get_val():
+                act_val |= 1
+            if oct1["FORW"].get_val():
+                act_val |= APPLY_ACTION_FORW
+            if oct1["BUFF"].get_val():
+                act_val |= APPLY_ACTION_BUFF
+        else:
+            act_val = oct1.get_val() if hasattr(oct1, "get_val") else APPLY_ACTION_FORW
+        return act_val
+
+    @staticmethod
+    def _parse_forwarding_parameters(fp_ie: Any) -> ForwardingParameters:
+        dest_if_ie = find_sub_ie(fp_ie, 42)
+        dest_if = dest_if_ie["Val"].get_val() if dest_if_ie else 0
+        ohc_ie = find_sub_ie(fp_ie, 84)  # IE_OUTER_HEADER_CREATION
+        ohc_data = None
+        if ohc_ie is not None:
+            teid = ohc_ie["TEID"].get_val()
+            ip_str = socket.inet_ntoa(ohc_ie["IPv4Addr"].to_bytes())
+            ohc_data = {"teid": teid, "ipv4": ip_str}
+        return ForwardingParameters(destination_interface=dest_if, outer_header_creation=ohc_data)
+
+    def _parse_pdr_ie(self, pdr_data: Any, allocated_teid: int) -> PDR:
+        pdr_id_ie = find_sub_ie(pdr_data, 56)
+        if pdr_id_ie is None:
+            raise MandatoryIeMissingError(IE_PDR_ID)
+        pdr_id = pdr_id_ie["Val"].get_val()
+        prec_ie = find_sub_ie(pdr_data, 29)
+        prec = prec_ie["Val"].get_val() if prec_ie else 0
+        pdi_data = find_sub_ie(pdr_data, 2)
+        if pdi_data is None:
+            raise MandatoryIeMissingError(IE_PDI)
+        src_if_ie = find_sub_ie(pdi_data, 20)
+        src_if = src_if_ie["If"].get_val() if src_if_ie else 0
+
+        fteid_ie = find_sub_ie(pdi_data, 21)
+        choose_fteid = bool(fteid_ie["CH"].get_val()) if fteid_ie else False
+        local_teid = allocated_teid if choose_fteid else None
+        local_ip = self.ip if choose_fteid else None
+        if fteid_ie and not choose_fteid and fteid_ie["V4"].get_val():
+            local_teid = fteid_ie["TEID"].get_val()
+            local_ip = socket.inet_ntoa(fteid_ie["IPv4Addr"].to_bytes())
+
+        net_inst_ie = find_sub_ie(pdi_data, 22)
+        net_inst = None
+        if net_inst_ie is not None:
+            raw_val = net_inst_ie.get_val()
+            if isinstance(raw_val, bytes):
+                net_inst = ".".join(
+                    part.decode("ascii", errors="replace")
+                    for part in raw_val.split(b"\x08")
+                    if part
+                ) or raw_val.decode("ascii", errors="replace")
+
+        ue_ip_ie = find_sub_ie(pdi_data, 93)
+        ue_ip_str = None
+        sd_val = 0
+        if ue_ip_ie is not None:
+            sd_val = ue_ip_ie["SD"].get_val()
+            if ue_ip_ie["V4"].get_val():
+                ue_ip_str = socket.inet_ntoa(ue_ip_ie["IPv4Addr"].to_bytes())
+
+        pdi = PDI(
+            source_interface=src_if,
+            local_fteid_teid=local_teid,
+            local_fteid_ip=local_ip,
+            choose_fteid=choose_fteid,
+            network_instance=net_inst,
+            ue_ip=ue_ip_str,
+            sd=sd_val,
+        )
+        ohr_ie = find_sub_ie(pdr_data, 95)
+        ohr_val = ohr_ie["Desc"].get_val() if ohr_ie else None
+        far_id_ie = find_sub_ie(pdr_data, 108)
+        far_id_val = far_id_ie["Val"].get_val() if far_id_ie else 0
+        qer_id_ie = find_sub_ie(pdr_data, 109)
+        qer_id_val = qer_id_ie["Val"].get_val() if qer_id_ie else None
+        return PDR(
+            pdr_id=pdr_id,
+            precedence=prec,
+            pdi=pdi,
+            outer_header_removal=ohr_val,
+            far_id=far_id_val,
+            qer_id=qer_id_val,
+        )
+
+    def _parse_far_ie(self, far_data: Any) -> FAR:
+        far_id_ie = find_sub_ie(far_data, 108)
+        if far_id_ie is None:
+            raise MandatoryIeMissingError(IE_FAR_ID)
+        far_id = far_id_ie["Val"].get_val()
+        action_ie = find_sub_ie(far_data, 44)
+        apply_action = self._parse_apply_action(action_ie) if action_ie else 0
+        fp_ie = find_sub_ie(far_data, 4)
+        fp = self._parse_forwarding_parameters(fp_ie) if fp_ie else None
+        return FAR(far_id=far_id, apply_action=apply_action, forwarding_parameters=fp)
+
+    @staticmethod
+    def _parse_qer_ie(qer_data: Any) -> QER:
+        qer_id_ie = find_sub_ie(qer_data, 109)
+        if qer_id_ie is None:
+            raise MandatoryIeMissingError(IE_QER_ID)
+        qer_id = qer_id_ie["Val"].get_val()
+        gate_ie = find_sub_ie(qer_data, 25)
+        gate_status = (gate_ie["ULGate"].get_val(), gate_ie["DLGate"].get_val()) if gate_ie else (0, 0)
+        mbr_ie = find_sub_ie(qer_data, 26)
+        mbr = (mbr_ie["UL"].get_val(), mbr_ie["DL"].get_val()) if mbr_ie else None
+        gbr_ie = find_sub_ie(qer_data, IE_GBR)
+        gbr = (gbr_ie["UL"].get_val(), gbr_ie["DL"].get_val()) if gbr_ie else None
+        qfi_ie = find_sub_ie(qer_data, 124)
+        qfi_val = qfi_ie["QFI"].get_val() if qfi_ie else None
+        return QER(qer_id=qer_id, gate_status=gate_status, mbr=mbr, gbr=gbr, qfi=qfi_val)
+
     def _handle_session_establishment_request(
         self,
         msg: Any,
@@ -562,118 +685,12 @@ class UpfN4Server:
         )
 
         try:
-            # Parse PDRs
             for pdr_data in raw_pdr_list:
-                pdr_id_ie = find_sub_ie(pdr_data, 56)
-                if pdr_id_ie is None:
-                    raise MandatoryIeMissingError(IE_PDR_ID)
-                pdr_id = pdr_id_ie["Val"].get_val()
-                prec_ie = find_sub_ie(pdr_data, 29)
-                prec = prec_ie["Val"].get_val() if prec_ie else 0
-                pdi_data = find_sub_ie(pdr_data, 2)
-                if pdi_data is None:
-                    raise MandatoryIeMissingError(IE_PDI)
-                src_if_ie = find_sub_ie(pdi_data, 20)
-                src_if = src_if_ie["If"].get_val() if src_if_ie else 0
-
-                fteid_ie = find_sub_ie(pdi_data, 21)
-                choose_fteid = bool(fteid_ie["CH"].get_val()) if fteid_ie else False
-
-                net_inst_ie = find_sub_ie(pdi_data, 22)
-                net_inst = None
-                if net_inst_ie is not None:
-                    raw_val = net_inst_ie.get_val()
-                    if isinstance(raw_val, bytes):
-                        # Decode APN format
-                        net_inst = ".".join(
-                            part.decode("ascii", errors="replace")
-                            for part in raw_val.split(b"\x08")
-                            if part
-                        ) or raw_val.decode("ascii", errors="replace")
-
-                ue_ip_ie = find_sub_ie(pdi_data, 93)
-                ue_ip_str = None
-                sd_val = 0
-                if ue_ip_ie is not None:
-                    sd_val = ue_ip_ie["SD"].get_val()
-                    if ue_ip_ie["V4"].get_val():
-                        ue_ip_str = socket.inet_ntoa(ue_ip_ie["IPv4Addr"].to_bytes())
-
-                pdi = PDI(
-                    source_interface=src_if,
-                    local_fteid_teid=allocated_teid if choose_fteid else None,
-                    local_fteid_ip=self.ip if choose_fteid else None,
-                    choose_fteid=choose_fteid,
-                    network_instance=net_inst,
-                    ue_ip=ue_ip_str,
-                    sd=sd_val,
-                )
-
-                ohr_ie = find_sub_ie(pdr_data, 95)
-                ohr_val = ohr_ie["Desc"].get_val() if ohr_ie else None
-                far_id_ie = find_sub_ie(pdr_data, 108)
-                far_id_val = far_id_ie["Val"].get_val() if far_id_ie else 0
-                qer_id_ie = find_sub_ie(pdr_data, 109)
-                qer_id_val = qer_id_ie["Val"].get_val() if qer_id_ie else None
-
-                pdr = PDR(
-                    pdr_id=pdr_id,
-                    precedence=prec,
-                    pdi=pdi,
-                    outer_header_removal=ohr_val,
-                    far_id=far_id_val,
-                    qer_id=qer_id_val,
-                )
-                session.add_pdr(pdr)
-
-            # Parse FARs
+                session.add_pdr(self._parse_pdr_ie(pdr_data, allocated_teid))
             for far_data in raw_far_list:
-                far_id_ie = find_sub_ie(far_data, 108)
-                if far_id_ie is None:
-                    raise MandatoryIeMissingError(IE_FAR_ID)
-                far_id = far_id_ie["Val"].get_val()
-                action_ie = find_sub_ie(far_data, 44)
-                apply_action = 0
-                if action_ie:
-                    oct1 = action_ie["Octet1"]
-                    if oct1["FORW"].get_val():
-                        apply_action |= APPLY_ACTION_FORW
-                    if oct1["BUFF"].get_val():
-                        apply_action |= APPLY_ACTION_BUFF
-                    if oct1["DROP"].get_val():
-                        apply_action |= APPLY_ACTION_DROP
-
-                fp_ie = find_sub_ie(far_data, 4)
-                fp = None
-                if fp_ie:
-                    dest_if_ie = find_sub_ie(fp_ie, 42)
-                    dest_if = dest_if_ie["Val"].get_val() if dest_if_ie else 1
-                    fp = ForwardingParameters(destination_interface=dest_if)
-
-                far = FAR(far_id=far_id, apply_action=apply_action, forwarding_parameters=fp)
-                session.add_far(far)
-
-            # Parse QERs
+                session.add_far(self._parse_far_ie(far_data))
             for qer_data in raw_qer_list:
-                qer_id_ie = find_sub_ie(qer_data, 109)
-                if qer_id_ie is None:
-                    raise MandatoryIeMissingError(IE_QER_ID)
-                qer_id = qer_id_ie["Val"].get_val()
-                gate_ie = find_sub_ie(qer_data, 25)
-                gate_status = (0, 0)
-                if gate_ie:
-                    gate_status = (gate_ie["ULGate"].get_val(), gate_ie["DLGate"].get_val())
-
-                mbr_ie = find_sub_ie(qer_data, 26)
-                mbr = None
-                if mbr_ie:
-                    mbr = (mbr_ie["UL"].get_val(), mbr_ie["DL"].get_val())
-
-                qfi_ie = find_sub_ie(qer_data, 124)
-                qfi_val = qfi_ie["QFI"].get_val() if qfi_ie else None
-
-                qer = QER(qer_id=qer_id, gate_status=gate_status, mbr=mbr, qfi=qfi_val)
-                session.add_qer(qer)
+                session.add_qer(self._parse_qer_ie(qer_data))
 
         except MandatoryIeMissingError as exc:
             self.up_seid_allocator.release(up_seid)

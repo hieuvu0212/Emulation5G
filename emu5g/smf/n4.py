@@ -496,6 +496,20 @@ class SmfN4Client:
         )
         return {"cp_seid": cp_seid, "up_seid": up_seid, "gnb_teid_dl": gnb_teid_dl}
 
+    async def _send_modification(self, up_seid: int, desc: str, **kwargs: Any) -> None:
+        def _build(seq: int) -> bytes:
+            return encode_session_modification_request(
+                seq_num=seq,
+                seid=up_seid,
+                node_id=self.node_id,
+                **kwargs,
+            )
+
+        resp_msg = await self._send_with_retry(_build, desc)
+        hdr = get_header_info(resp_msg)
+        if hdr["msg_type"] != PFCP_SESSION_MODIFICATION_RESP:
+            raise RuntimeError(f"Unexpected PFCP response type: {hdr['msg_type']}")
+
     async def modify_session_qer(
         self,
         cp_seid: int,
@@ -503,27 +517,127 @@ class SmfN4Client:
         dl_mbps: int = 200,
         ul_mbps: int = 100,
         qer_id: int = 1,
+        gbr_bps: Optional[Tuple[int, int]] = None,
+        qfi: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Send PFCP Session Modification Request to update QER MBR on UPF."""
-        update_qer = {
+        """Send PFCP Session Modification Request to update QER MBR/GBR on UPF."""
+        update_qer: Dict[str, Any] = {
             "qer_id": qer_id,
             "mbr": (ul_mbps * 1_000_000, dl_mbps * 1_000_000),
         }
+        if gbr_bps is not None:
+            update_qer["gbr"] = gbr_bps
+        if qfi is not None:
+            update_qer["qfi"] = qfi
 
-        def _build(seq: int) -> bytes:
-            return encode_session_modification_request(
-                seq_num=seq,
-                seid=up_seid,
-                node_id=self.node_id,
-                update_qer_list=[update_qer],
-            )
-
-        resp_msg = await self._send_with_retry(_build, "PFCP Session Modification Request (QER)")
-        hdr = get_header_info(resp_msg)
-        if hdr["msg_type"] != PFCP_SESSION_MODIFICATION_RESP:
-            raise RuntimeError(f"Unexpected PFCP response type: {hdr['msg_type']}")
-
+        await self._send_modification(
+            up_seid,
+            "PFCP Session Modification Request (QER)",
+            update_qer_list=[update_qer],
+        )
         return {"cp_seid": cp_seid, "up_seid": up_seid, "dl_mbps": dl_mbps, "ul_mbps": ul_mbps}
+
+    async def add_qos_flow_rules(
+        self,
+        cp_seid: int,
+        up_seid: int,
+        qfi: int = 2,
+        pdr_id_ul: int = 3,
+        pdr_id_dl: int = 4,
+        far_id_ul: int = 3,
+        far_id_dl: int = 4,
+        qer_id: int = 2,
+        precedence: int = 10,
+        mbr_bps: Tuple[int, int] = (128_000, 128_000),
+        gbr_bps: Optional[Tuple[int, int]] = (64_000, 64_000),
+        upf_teid_ul: Optional[int] = None,
+        upf_ip: Optional[str] = None,
+        gnb_teid_dl: Optional[int] = None,
+        gnb_ip: Optional[str] = None,
+        ue_ip: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create dedicated PDR/FAR/QER rules on UPF via PFCP Session Modification Request."""
+        sess_info = self.sessions.get(cp_seid, {})
+        ue_ip_val = ue_ip or sess_info.get("ue_ip")
+        upf_teid_val = upf_teid_ul or sess_info.get("upf_teid_ul") or 1
+        upf_ip_val = upf_ip or sess_info.get("upf_ip") or "127.0.0.7"
+        gnb_teid_val = gnb_teid_dl or sess_info.get("gnb_teid_dl")
+        gnb_ip_val = gnb_ip or sess_info.get("gnb_ip") or "127.0.0.2"
+
+        pdr_ul: Dict[str, Any] = {
+            "pdr_id": pdr_id_ul,
+            "precedence": precedence,
+            "pdi": {
+                "source_interface": INTERFACE_ACCESS,
+                "fteid": (upf_teid_val, upf_ip_val),
+                **({"ue_ip": ue_ip_val, "sd": 0} if ue_ip_val else {}),
+            },
+            "outer_header_removal": OUTER_HEADER_REMOVAL_GTPU_UDP_IPV4,
+            "far_id": far_id_ul,
+            "qer_id": qer_id,
+        }
+        pdr_dl: Dict[str, Any] = {
+            "pdr_id": pdr_id_dl,
+            "precedence": precedence,
+            "pdi": {
+                "source_interface": INTERFACE_CORE,
+                **({"ue_ip": ue_ip_val, "sd": 1} if ue_ip_val else {}),
+            },
+            "far_id": far_id_dl,
+            "qer_id": qer_id,
+        }
+        far_ul: Dict[str, Any] = {
+            "far_id": far_id_ul,
+            "apply_action": APPLY_ACTION_FORW,
+            "forwarding_parameters": {"destination_interface": INTERFACE_CORE},
+        }
+        dl_fp: Dict[str, Any] = {"destination_interface": INTERFACE_ACCESS}
+        if gnb_teid_val is not None:
+            dl_fp["outer_header_creation"] = {"teid": gnb_teid_val, "ipv4": gnb_ip_val}
+        far_dl: Dict[str, Any] = {
+            "far_id": far_id_dl,
+            "apply_action": APPLY_ACTION_FORW if gnb_teid_val is not None else APPLY_ACTION_BUFF,
+            "forwarding_parameters": dl_fp,
+        }
+        qer: Dict[str, Any] = {
+            "qer_id": qer_id,
+            "ul_gate": 0,
+            "dl_gate": 0,
+            "mbr": mbr_bps,
+            "qfi": qfi,
+        }
+        if gbr_bps is not None:
+            qer["gbr"] = gbr_bps
+
+        await self._send_modification(
+            up_seid,
+            f"PFCP Session Modification Request (Create QFI={qfi})",
+            create_pdr_list=[pdr_ul, pdr_dl],
+            create_far_list=[far_ul, far_dl],
+            create_qer_list=[qer],
+        )
+        return {"cp_seid": cp_seid, "up_seid": up_seid, "qfi": qfi, "qer_id": qer_id}
+
+    async def remove_qos_flow_rules(
+        self,
+        cp_seid: int,
+        up_seid: int,
+        pdr_ids: Optional[List[int]] = None,
+        far_ids: Optional[List[int]] = None,
+        qer_ids: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """Remove dedicated PDR/FAR/QER rules from UPF via PFCP Session Modification Request."""
+        pdr_list = pdr_ids if pdr_ids is not None else [3, 4]
+        far_list = far_ids if far_ids is not None else [3, 4]
+        qer_list = qer_ids if qer_ids is not None else [2]
+        await self._send_modification(
+            up_seid,
+            f"PFCP Session Modification Request (Remove QER={qer_list})",
+            remove_pdr_list=pdr_list,
+            remove_far_list=far_list,
+            remove_qer_list=qer_list,
+        )
+        return {"cp_seid": cp_seid, "up_seid": up_seid, "removed_qers": qer_list}
 
     async def delete_session(
         self,

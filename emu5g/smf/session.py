@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -26,6 +26,9 @@ class SmSessionContext:
     dl_mbps: int = 100
     ul_mbps: int = 50
     state: str = "INITIAL"
+    added_qfis: List[int] = field(default_factory=list)
+    failed_flows: List[Dict[str, Any]] = field(default_factory=list)
+    qos_flow_modified: bool = False
     created_at: float = field(default_factory=time.time)
 
     @property

@@ -46,12 +46,16 @@ IE_CREATED_PDR = 8
 IE_UPDATE_FAR = 10
 IE_UPDATE_FORWARDING_PARAMETERS = 11
 IE_UPDATE_QER = 14
+IE_REMOVE_PDR = 15
+IE_REMOVE_FAR = 16
+IE_REMOVE_QER = 18
 IE_CAUSE = 19
 IE_SOURCE_INTERFACE = 20
 IE_FTEID = 21
 IE_NETWORK_INSTANCE = 22
 IE_GATE_STATUS = 25
 IE_MBR = 26
+IE_GBR = 27
 IE_REPORT_TYPE = 39
 IE_PRECEDENCE = 29
 IE_OFFENDING_IE = 40
@@ -266,76 +270,121 @@ def encode_session_establishment_request(
             {"V4": 1, "SEID": cp_seid_val, "IPv4Addr": socket.inet_aton(cp_ip)},
         )
 
-        # Create PDRs
+        # Create PDRs, FARs, QERs
         for pdr in pdr_list:
-            pdr_sub_ies: List[Dict[str, Any]] = [
-                {"Type": IE_PDR_ID, "Data": {"Val": pdr["pdr_id"]}},
-                {"Type": IE_PRECEDENCE, "Data": {"Val": pdr["precedence"]}},
-            ]
-            pdi = pdr["pdi"]
-            pdi_sub_ies: List[Dict[str, Any]] = [
-                {"Type": IE_SOURCE_INTERFACE, "Data": {"If": pdi["source_interface"]}}
-            ]
-            if pdi.get("choose_fteid"):
-                pdi_sub_ies.append({"Type": IE_FTEID, "Data": {"CH": 1}})
-            elif pdi.get("fteid"):
-                teid_val, fteid_ip = pdi["fteid"]
-                pdi_sub_ies.append(
-                    {"Type": IE_FTEID, "Data": {"V4": 1, "TEID": teid_val, "IPv4Addr": socket.inet_aton(fteid_ip)}}
-                )
-            if pdi.get("network_instance"):
-                ni_raw = pdi["network_instance"]
-                if isinstance(ni_raw, str):
-                    # Encode APN format with length prefix
-                    ni_bytes = b"".join(bytes([len(part)]) + part.encode("ascii") for part in ni_raw.split("."))
-                else:
-                    ni_bytes = bytes(ni_raw)
-                pdi_sub_ies.append({"Type": IE_NETWORK_INSTANCE, "Data": ni_bytes})
-            if pdi.get("ue_ip"):
-                ue_ip_str = pdi["ue_ip"]
-                sd_val = pdi.get("sd", 0)
-                pdi_sub_ies.append(
-                    {"Type": IE_UE_IP_ADDRESS, "Data": {"V4": 1, "SD": sd_val, "IPv4Addr": socket.inet_aton(ue_ip_str)}}
-                )
-            pdr_sub_ies.append({"Type": IE_PDI, "Data": pdi_sub_ies})
-
-            if pdr.get("outer_header_removal") is not None:
-                pdr_sub_ies.append({"Type": IE_OUTER_HEADER_REMOVAL, "Data": {"Desc": pdr["outer_header_removal"]}})
-            if pdr.get("far_id") is not None:
-                pdr_sub_ies.append({"Type": IE_FAR_ID, "Data": {"Val": pdr["far_id"]}})
-            if pdr.get("qer_id") is not None:
-                pdr_sub_ies.append({"Type": IE_QER_ID, "Data": {"Val": pdr["qer_id"]}})
-
-            ies.add_ie(IE_CREATE_PDR, pdr_sub_ies)
-
-        # Create FARs
+            ies.add_ie(IE_CREATE_PDR, _build_pdr_sub_ies(pdr))
         for far in far_list:
-            far_sub_ies: List[Dict[str, Any]] = [
-                {"Type": IE_FAR_ID, "Data": {"Val": far["far_id"]}},
-                {"Type": IE_APPLY_ACTION, "Data": {"Octet1": far["apply_action"]}},
-            ]
-            if far.get("forwarding_parameters"):
-                fp = far["forwarding_parameters"]
-                fp_sub_ies: List[Dict[str, Any]] = [
-                    {"Type": IE_DESTINATION_INTERFACE, "Data": {"Val": fp["destination_interface"]}}
-                ]
-                far_sub_ies.append({"Type": IE_FORWARDING_PARAMETERS, "Data": fp_sub_ies})
-            ies.add_ie(IE_CREATE_FAR, far_sub_ies)
-
-        # Create QERs
+            ies.add_ie(IE_CREATE_FAR, _build_far_sub_ies(far))
         for qer in qer_list:
-            qer_sub_ies: List[Dict[str, Any]] = [
-                {"Type": IE_QER_ID, "Data": {"Val": qer["qer_id"]}},
-                {"Type": IE_GATE_STATUS, "Data": {"ULGate": qer.get("ul_gate", 0), "DLGate": qer.get("dl_gate", 0)}},
-            ]
-            if qer.get("mbr"):
-                ul_mbr, dl_mbr = qer["mbr"]
-                qer_sub_ies.append({"Type": IE_MBR, "Data": {"UL": ul_mbr, "DL": dl_mbr}})
-            if qer.get("qfi") is not None:
-                qer_sub_ies.append({"Type": IE_QFI, "Data": {"QFI": qer["qfi"]}})
-            ies.add_ie(IE_CREATE_QER, qer_sub_ies)
+            ies.add_ie(IE_CREATE_QER, _build_qer_sub_ies(qer))
 
         return req.to_bytes()
+
+
+def _encode_apply_action(action: Any) -> Any:
+    """Normalize PFCP Apply Action bitmask or dict to Octet1 dict."""
+    if isinstance(action, int):
+        return {
+            "DROP": 1 if (action & 0x01) else 0,
+            "FORW": 1 if (action & 0x02) else 0,
+            "BUFF": 1 if (action & 0x04) else 0,
+            "NOCP": 1 if (action & 0x08) else 0,
+            "DUPL": 1 if (action & 0x10) else 0,
+        }
+    return action
+
+
+def _encode_ohc_dict(ohc_val: Any) -> Dict[str, Any]:
+    """Encode Outer Header Creation dictionary from teid/ipv4 or raw pycrate dict."""
+    if isinstance(ohc_val, dict) and "teid" in ohc_val:
+        return {
+            "GTPU_UDP_IPv4": 1,
+            "TEID": ohc_val["teid"],
+            "IPv4Addr": socket.inet_aton(ohc_val.get("ipv4", "127.0.0.2")),
+        }
+    return ohc_val
+
+
+def _build_pdr_sub_ies(pdr: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build PFCP Create PDR sub-IE list."""
+    pdr_sub_ies: List[Dict[str, Any]] = [
+        {"Type": IE_PDR_ID, "Data": {"Val": pdr["pdr_id"]}},
+        {"Type": IE_PRECEDENCE, "Data": {"Val": pdr["precedence"]}},
+    ]
+    pdi = pdr["pdi"]
+    pdi_sub_ies: List[Dict[str, Any]] = [
+        {"Type": IE_SOURCE_INTERFACE, "Data": {"If": pdi["source_interface"]}}
+    ]
+    if pdi.get("choose_fteid"):
+        pdi_sub_ies.append({"Type": IE_FTEID, "Data": {"CH": 1}})
+    elif pdi.get("fteid"):
+        teid_val, fteid_ip = pdi["fteid"]
+        pdi_sub_ies.append(
+            {"Type": IE_FTEID, "Data": {"V4": 1, "TEID": teid_val, "IPv4Addr": socket.inet_aton(fteid_ip)}}
+        )
+    if pdi.get("network_instance"):
+        ni_raw = pdi["network_instance"]
+        if isinstance(ni_raw, str):
+            ni_bytes = b"".join(bytes([len(part)]) + part.encode("ascii") for part in ni_raw.split("."))
+        else:
+            ni_bytes = bytes(ni_raw)
+        pdi_sub_ies.append({"Type": IE_NETWORK_INSTANCE, "Data": ni_bytes})
+    if pdi.get("ue_ip"):
+        ue_ip_str = pdi["ue_ip"]
+        sd_val = pdi.get("sd", 0)
+        pdi_sub_ies.append(
+            {"Type": IE_UE_IP_ADDRESS, "Data": {"V4": 1, "SD": sd_val, "IPv4Addr": socket.inet_aton(ue_ip_str)}}
+        )
+    pdr_sub_ies.append({"Type": IE_PDI, "Data": pdi_sub_ies})
+
+    if pdr.get("outer_header_removal") is not None:
+        pdr_sub_ies.append({"Type": IE_OUTER_HEADER_REMOVAL, "Data": {"Desc": pdr["outer_header_removal"]}})
+    if pdr.get("far_id") is not None:
+        pdr_sub_ies.append({"Type": IE_FAR_ID, "Data": {"Val": pdr["far_id"]}})
+    if pdr.get("qer_id") is not None:
+        pdr_sub_ies.append({"Type": IE_QER_ID, "Data": {"Val": pdr["qer_id"]}})
+    return pdr_sub_ies
+
+
+def _build_far_sub_ies(far: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build PFCP Create FAR sub-IE list."""
+    far_sub_ies: List[Dict[str, Any]] = [
+        {"Type": IE_FAR_ID, "Data": {"Val": far["far_id"]}},
+        {"Type": IE_APPLY_ACTION, "Data": {"Octet1": _encode_apply_action(far["apply_action"])}},
+    ]
+    if far.get("forwarding_parameters"):
+        fp = far["forwarding_parameters"]
+        fp_sub_ies: List[Dict[str, Any]] = [
+            {"Type": IE_DESTINATION_INTERFACE, "Data": {"Val": fp["destination_interface"]}}
+        ]
+        if fp.get("outer_header_creation"):
+            fp_sub_ies.append(
+                {"Type": IE_OUTER_HEADER_CREATION, "Data": _encode_ohc_dict(fp["outer_header_creation"])}
+            )
+        far_sub_ies.append({"Type": IE_FORWARDING_PARAMETERS, "Data": fp_sub_ies})
+    return far_sub_ies
+
+
+def _build_qer_sub_ies(qer: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build PFCP Create QER sub-IE list."""
+    gate = qer.get("gate_status")
+    if gate is not None:
+        ul_gate, dl_gate = gate
+    else:
+        ul_gate, dl_gate = qer.get("ul_gate", 0), qer.get("dl_gate", 0)
+    qer_sub_ies: List[Dict[str, Any]] = [
+        {"Type": IE_QER_ID, "Data": {"Val": qer["qer_id"]}},
+        {"Type": IE_GATE_STATUS, "Data": {"ULGate": ul_gate, "DLGate": dl_gate}},
+    ]
+    if qer.get("mbr"):
+        ul_mbr, dl_mbr = qer["mbr"]
+        qer_sub_ies.append({"Type": IE_MBR, "Data": {"UL": ul_mbr, "DL": dl_mbr}})
+    if qer.get("gbr"):
+        ul_gbr, dl_gbr = qer["gbr"]
+        qer_sub_ies.append({"Type": IE_GBR, "Data": {"UL": ul_gbr, "DL": dl_gbr}})
+    if qer.get("qfi") is not None:
+        qer_sub_ies.append({"Type": IE_QFI, "Data": {"QFI": qer["qfi"]}})
+    return qer_sub_ies
 
 
 def encode_session_establishment_response(
@@ -445,8 +494,14 @@ def encode_session_modification_request(
     node_id: str,
     update_far_list: Optional[List[Dict[str, Any]]] = None,
     update_qer_list: Optional[List[Dict[str, Any]]] = None,
+    create_pdr_list: Optional[List[Dict[str, Any]]] = None,
+    create_far_list: Optional[List[Dict[str, Any]]] = None,
+    create_qer_list: Optional[List[Dict[str, Any]]] = None,
+    remove_pdr_list: Optional[List[Union[int, Dict[str, int]]]] = None,
+    remove_far_list: Optional[List[Union[int, Dict[str, int]]]] = None,
+    remove_qer_list: Optional[List[Union[int, Dict[str, int]]]] = None,
 ) -> bytes:
-    """Build and encode a PFCP Session Modification Request (TS 29.244 §7.5.4.1)."""
+    """Build and encode a PFCP Session Modification Request (TS 29.244 ?7.5.4.1)."""
     with GLOBAL_ASN1_LOCK:
         req = pfcp.PFCPSessionModificationReq()
         req["Hdr"]["S"].set_val(1)
@@ -459,6 +514,25 @@ def encode_session_modification_request(
         # Node ID (type 60)
         ies.add_ie(IE_NODE_ID, {"Type": 0, "Val": socket.inet_aton(node_id)})
 
+        # Create PDRs / FARs / QERs
+        for pdr in create_pdr_list or ():
+            ies.add_ie(IE_CREATE_PDR, _build_pdr_sub_ies(pdr))
+        for far in create_far_list or ():
+            ies.add_ie(IE_CREATE_FAR, _build_far_sub_ies(far))
+        for qer in create_qer_list or ():
+            ies.add_ie(IE_CREATE_QER, _build_qer_sub_ies(qer))
+
+        # Remove PDRs / FARs / QERs
+        for item in remove_pdr_list or ():
+            pid = item["pdr_id"] if isinstance(item, dict) else int(item)
+            ies.add_ie(IE_REMOVE_PDR, [{"Type": IE_PDR_ID, "Data": {"Val": pid}}])
+        for item in remove_far_list or ():
+            fid = item["far_id"] if isinstance(item, dict) else int(item)
+            ies.add_ie(IE_REMOVE_FAR, [{"Type": IE_FAR_ID, "Data": {"Val": fid}}])
+        for item in remove_qer_list or ():
+            qid = item["qer_id"] if isinstance(item, dict) else int(item)
+            ies.add_ie(IE_REMOVE_QER, [{"Type": IE_QER_ID, "Data": {"Val": qid}}])
+
         # Update FARs
         if update_far_list:
             for ufar in update_far_list:
@@ -466,23 +540,16 @@ def encode_session_modification_request(
                     {"Type": IE_FAR_ID, "Data": {"Val": ufar["far_id"]}},
                 ]
                 if "apply_action" in ufar:
-                    ufar_sub_ies.append({"Type": IE_APPLY_ACTION, "Data": {"Octet1": ufar["apply_action"]}})
+                    ufar_sub_ies.append({"Type": IE_APPLY_ACTION, "Data": {"Octet1": _encode_apply_action(ufar["apply_action"])}})
                 if "update_forwarding_parameters" in ufar:
                     ufp = ufar["update_forwarding_parameters"]
                     ufp_sub_ies: List[Dict[str, Any]] = []
                     if "destination_interface" in ufp:
                         ufp_sub_ies.append({"Type": IE_DESTINATION_INTERFACE, "Data": {"Val": ufp["destination_interface"]}})
                     if "outer_header_creation" in ufp:
-                        ohc_val = ufp["outer_header_creation"]
-                        if isinstance(ohc_val, dict) and "teid" in ohc_val:
-                            ohc_dict = {
-                                "GTPU_UDP_IPv4": 1,
-                                "TEID": ohc_val["teid"],
-                                "IPv4Addr": socket.inet_aton(ohc_val.get("ipv4", "127.0.0.2")),
-                            }
-                        else:
-                            ohc_dict = ohc_val
-                        ufp_sub_ies.append({"Type": IE_OUTER_HEADER_CREATION, "Data": ohc_dict})
+                        ufp_sub_ies.append(
+                            {"Type": IE_OUTER_HEADER_CREATION, "Data": _encode_ohc_dict(ufp["outer_header_creation"])}
+                        )
                     ufar_sub_ies.append({"Type": IE_UPDATE_FORWARDING_PARAMETERS, "Data": ufp_sub_ies})
                 ies.add_ie(IE_UPDATE_FAR, ufar_sub_ies)
 
@@ -496,6 +563,8 @@ def encode_session_modification_request(
                     uqer_sub_ies.append({"Type": IE_GATE_STATUS, "Data": {"ULGate": uqer["gate_status"][0], "DLGate": uqer["gate_status"][1]}})
                 if "mbr" in uqer:
                     uqer_sub_ies.append({"Type": IE_MBR, "Data": {"UL": uqer["mbr"][0], "DL": uqer["mbr"][1]}})
+                if "gbr" in uqer:
+                    uqer_sub_ies.append({"Type": IE_GBR, "Data": {"UL": uqer["gbr"][0], "DL": uqer["gbr"][1]}})
                 if "qfi" in uqer:
                     uqer_sub_ies.append({"Type": IE_QFI, "Data": {"QFI": uqer["qfi"]}})
                 ies.add_ie(IE_UPDATE_QER, uqer_sub_ies)

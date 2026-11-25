@@ -31,6 +31,7 @@ from emu5g.nas.fgsm import (
     decode_pdu_session_establishment_request,
 )
 from emu5g.ngap.codec import (
+    decode_pdu_session_resource_modify_response_transfer,
     decode_pdu_session_resource_setup_response_transfer,
     encode_pdu_session_resource_modify_request_transfer,
     encode_pdu_session_resource_release_command_transfer,
@@ -120,8 +121,11 @@ class SmfServer:
         ul_mbps: int = 100,
         qfi: int = 1,
         five_qi: int = 9,
+        rule_id: Optional[int] = None,
+        delete_rule: bool = False,
+        gbr_kbps: Optional[int] = None,
     ) -> bool:
-        """SMF-initiated PDU Session Modification (TS 23.502 §4.3.3.2)."""
+        """SMF-initiated PDU Session Modification (TS 23.502 ?4.3.3.2)."""
         session = self.find_session(supi, pdu_session_id)
         if not session:
             logger.warning("SMF: Cannot modify non-existent session SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
@@ -134,26 +138,65 @@ class SmfServer:
         session.five_qi = five_qi
         if self.n4_client and session.cp_seid and session.up_seid:
             try:
-                await self.n4_client.modify_session_qer(
-                    cp_seid=session.cp_seid,
-                    up_seid=session.up_seid,
-                    dl_mbps=dl_mbps,
-                    ul_mbps=ul_mbps,
-                )
+                if delete_rule:
+                    await self.n4_client.remove_qos_flow_rules(
+                        cp_seid=session.cp_seid,
+                        up_seid=session.up_seid,
+                        qer_ids=[qfi],
+                    )
+                elif five_qi == 1 or qfi >= 2:
+                    gbr_val = (gbr_kbps or 64) * 1000
+                    await self.n4_client.add_qos_flow_rules(
+                        cp_seid=session.cp_seid,
+                        up_seid=session.up_seid,
+                        qfi=qfi,
+                        qer_id=qfi,
+                        gbr_bps=(gbr_val, gbr_val),
+                        gnb_teid_dl=session.gnb_teid_dl,
+                        gnb_ip=session.gnb_ip,
+                        ue_ip=session.ue_ip,
+                        upf_teid_ul=session.upf_teid_ul,
+                        upf_ip=session.upf_ip,
+                    )
+                else:
+                    await self.n4_client.modify_session_qer(
+                        cp_seid=session.cp_seid,
+                        up_seid=session.up_seid,
+                        dl_mbps=dl_mbps,
+                        ul_mbps=ul_mbps,
+                    )
             except Exception as e:
-                logger.warning("SMF failed PFCP modify_session_qer on initiate_modification: %s", e)
+                logger.warning("SMF failed PFCP modification on initiate_modification: %s", e)
+
         mod_cmd = build_pdu_session_modification_command(
             pdu_session_id=pdu_session_id,
             pti=1,
             dl_mbps=dl_mbps,
             ul_mbps=ul_mbps,
             qfi=qfi,
+            five_qi=five_qi,
+            rule_id=rule_id,
+            delete_rule=delete_rule,
+            gbr_kbps=gbr_kbps,
         )
 
-        n2_transfer = encode_pdu_session_resource_modify_request_transfer(
-            dl_mbps=dl_mbps,
-            ul_mbps=ul_mbps,
-        )
+        if delete_rule:
+            n2_transfer = encode_pdu_session_resource_modify_request_transfer(
+                dl_mbps=dl_mbps,
+                ul_mbps=ul_mbps,
+                release_flows=[{"qfi": qfi, "cause": ("nas", "normal-release")}],
+            )
+        else:
+            flow_spec: Dict[str, Any] = {"qfi": qfi, "five_qi": five_qi}
+            if five_qi == 1 or gbr_kbps is not None:
+                gbr_val = (gbr_kbps or 64) * 1000
+                flow_spec["gbr_dl_bps"] = gbr_val
+                flow_spec["gbr_ul_bps"] = gbr_val
+            n2_transfer = encode_pdu_session_resource_modify_request_transfer(
+                dl_mbps=dl_mbps,
+                ul_mbps=ul_mbps,
+                add_or_modify_flows=[flow_spec],
+            )
 
         def _on_t3591_timeout():
             logger.warning("SMF: T3591 expired for SUPI=%s, PDU_ID=%d", supi, pdu_session_id)
@@ -680,6 +723,22 @@ class SmfServer:
             # Check if raw body is binary transfer
             if len(raw_body) > 0 and not raw_body.startswith(b"{"):
                 n2_transfer_bytes = raw_body
+
+        if n2_transfer_bytes and json_data.get("n2SmInfoType") == "PDU_RES_MOD_RSP":
+            try:
+                dec_mod = decode_pdu_session_resource_modify_response_transfer(n2_transfer_bytes)
+                session.added_qfis = dec_mod.get("added_qfis", [])
+                session.failed_flows = dec_mod.get("failed_flows", [])
+                session.qos_flow_modified = True
+                logger.info(
+                    "SMF: Updated SM context %s from PDUSessionResourceModifyResponseTransfer (added_qfis=%s, failed=%s)",
+                    sm_context_ref,
+                    session.added_qfis,
+                    session.failed_flows,
+                )
+            except Exception as e:
+                logger.warning("SMF failed to decode PDUSessionResourceModifyResponseTransfer: %s", e)
+            return web.Response(status=204)
 
         if n2_transfer_bytes:
             try:
