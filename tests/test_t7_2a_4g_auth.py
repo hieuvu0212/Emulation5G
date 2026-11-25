@@ -29,6 +29,7 @@ from emu5g.crypto.kdf import (
     derive_k_asme_prime,
     derive_k_nas_enc_eps,
     derive_k_nas_int_eps,
+    derive_s_kgnb,
     kdf,
 )
 from emu5g.crypto.milenage import milenage_generate_vector
@@ -618,3 +619,14 @@ def test_6_derive_k_asme_prime_ts33501_a14() -> None:
     assert derive_k_asme_prime(k_amf, dl_nas_count=4) != kasme_prime
     with pytest.raises(ValueError):
         derive_k_asme_prime(b"\x01" * 16, 0)
+
+
+def test_7_derive_s_kgnb_ts33401_g2() -> None:
+    """Verify TS 33.401 Annex G.2 S-KgNB derivation from KeNB and SCG Counter."""
+    k_enb = bytes(range(32))
+    s_kgnb_1 = derive_s_kgnb(k_enb, scg_counter=1)
+    assert len(s_kgnb_1) == 32
+    assert s_kgnb_1 == kdf(k_enb, 0x1C, (1).to_bytes(2, "big"))
+    assert derive_s_kgnb(k_enb, scg_counter=2) != s_kgnb_1
+    with pytest.raises(ValueError):
+        derive_s_kgnb(b"\x01" * 16, 1)
