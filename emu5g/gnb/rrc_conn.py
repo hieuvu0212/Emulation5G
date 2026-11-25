@@ -1072,6 +1072,8 @@ class GnbRrcConnController:
         if not ctx:
             logger.warning(f"gNB {self.cell_id}: send_logged_measurement_configuration unknown C-RNTI {c_rnti}")
             return None
+        if not ctx.get("as_security_active"):
+            raise RuntimeError("Cannot send LoggedMeasurementConfiguration before AS security activation")
         active_pdcp = ctx.get("srb1_pdcp")
         rrc_pdu = encode_logged_measurement_configuration(
             logging_interval=logging_interval,
@@ -1112,6 +1114,8 @@ class GnbRrcConnController:
         if not ctx:
             logger.warning(f"gNB {self.cell_id}: send_ue_information_request unknown C-RNTI {c_rnti}")
             return None
+        if not ctx.get("as_security_active"):
+            raise RuntimeError("Cannot send UEInformationRequest before AS security activation")
         active_pdcp = ctx.get("srb1_pdcp")
         rrc_pdu = encode_ue_information_request(
             tx_id=tx_id,
@@ -1374,9 +1378,12 @@ class GnbRrcConnController:
             )
 
             if decoded.get("log_meas_available"):
-                logger.info(f"gNB {self.cell_id}: logMeasAvailable indicated by C-RNTI=0x{c_rnti:04x}; sending UEInformationRequest")
+                logger.info(
+                    f"gNB {self.cell_id}: logMeasAvailable indicated by C-RNTI=0x{c_rnti:04x}; "
+                    "deferring UEInformationRequest until AS SecurityModeComplete (TS 38.331 5.3.10)"
+                )
                 ctx["log_meas_available"] = True
-                self.send_ue_information_request(c_rnti, log_meas_report_req=True)
+                ctx["pending_log_meas_retrieval"] = True
 
             # If connected to AMF via N2, dispatch InitialUEMessage (TS 38.413 §8.6.1)
             if self.n2_client and dedicated_nas:
@@ -1452,6 +1459,8 @@ class GnbRrcConnController:
                 ctx["as_security_active"] = True
                 # TS 38.331 §5.3.4.3: Activate UL deciphering on SRB1 PDCP after verifying Complete
                 srb1_pdcp.rx_ciphering_enabled = True
+                if ctx.pop("pending_log_meas_retrieval", False):
+                    self.send_ue_information_request(c_rnti, log_meas_report_req=True)
                 if self.auto_capability_enquiry:
                     self.send_ue_capability_enquiry(c_rnti)
                 elif ctx.get("pending_pdu_session_setup_msg") and getattr(self, "pdu_controller", None):
@@ -1701,7 +1710,9 @@ class GnbRrcConnController:
                     ue=format_node_name(ctx_ue_id or f"UE#{c_rnti}"),
                 )
                 self._emit_trace_event(meas_ev)
-                if getattr(self, "auto_handover", True) and not ctx.get("handover_in_progress"):
+                meas_id = decoded_meas.get("meas_id", 1)
+                mdt_meas_ids = ctx.get("mdt_meas_ids", {2})
+                if getattr(self, "auto_handover", True) and meas_id not in mdt_meas_ids and not ctx.get("handover_in_progress"):
                     neigh_cells = decoded_meas.get("neigh_cells", [])
                     if neigh_cells:
                         best_neigh = max(neigh_cells, key=lambda c: c.get("rsrp_dbm") or -999)

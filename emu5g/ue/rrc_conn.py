@@ -652,9 +652,9 @@ class UeRrcConnController:
                     decoded_info_req = None
 
                 if decoded_info_req is not None:
-                    logger.info(f"UE {self.ue_id}: Received UEInformationRequest (pre-security): {decoded_info_req}")
-                    if decoded_info_req.get("log_meas_report_req"):
-                        self.send_ue_information_response(tx_id=decoded_info_req.get("tx_id", 1))
+                    logger.warning(
+                        f"UE {self.ue_id}: Received UEInformationRequest before AS security active; discarding"
+                    )
                     return
 
                 try:
@@ -903,8 +903,14 @@ class UeRrcConnController:
         """Transmit RRCSetupComplete over SRB1 carrying NAS Registration Request (TS 38.331 §5.3.3.4)."""
         now_ms = self.clock.now_ms()
 
-        # 1. Transition 5GMM state to REGISTERED-INITIATED
-        self.fgmm_state = "5GMM-REGISTERED-INITIATED"
+        # 1. Check whether UE is already 5GMM-REGISTERED with active NAS security (Service Request vs Initial Registration)
+        is_registered_reconnect = bool(
+            self.nas
+            and getattr(self.nas, "state", None) == "5GMM-REGISTERED"
+            and getattr(self.nas, "nas_security_active", False)
+        )
+        if not is_registered_reconnect and self.establishment_cause != "mt-Access":
+            self.fgmm_state = "5GMM-REGISTERED-INITIATED"
 
         # 2. Start T3510 / T3517 timer (15 s virtual time, TS 24.501 §10.2)
         if self.establishment_cause == "mt-Access":
@@ -932,12 +938,14 @@ class UeRrcConnController:
                 )
                 self.trace_callback(ev_t3510)
 
-        # 3. Build NAS PDU (Registration Request or Service Request for mt-Access)
-        if self.establishment_cause == "mt-Access":
+        # 3. Build NAS PDU (Service Request when registered / mt-Access, else Registration Request)
+        is_service_req = self.establishment_cause == "mt-Access" or is_registered_reconnect
+        if is_service_req:
             from emu5g.nas.fgmm import encode_service_request
             ue_s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else 0x004112345678
             ng_ksi = getattr(self.nas, "ngksi", 1) if self.nas else 1
-            plain_sr = encode_service_request(ng_ksi=ng_ksi, service_type=2, s_tmsi=ue_s_tmsi)
+            service_type = 2 if self.establishment_cause == "mt-Access" else 0
+            plain_sr = encode_service_request(ng_ksi=ng_ksi, service_type=service_type, s_tmsi=ue_s_tmsi)
             if self.nas and getattr(self.nas, "nas_sec_ctx", None) and self.nas.nas_security_active:
                 nas_pdu = self.nas.nas_sec_ctx.protect_nas_pdu(
                     plain_pdu=plain_sr,
@@ -959,7 +967,7 @@ class UeRrcConnController:
                 hn_pub_bytes=self.hn_pub_bytes,
             )
         self.nas_pdu_bytes = nas_pdu
-        if self.nas is not None and hasattr(self.nas, "record_registration_request"):
+        if not is_service_req and self.nas is not None and hasattr(self.nas, "record_registration_request"):
             self.nas.record_registration_request(nas_pdu)
 
         # 4. Build RRCSetupComplete
