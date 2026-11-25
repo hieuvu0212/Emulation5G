@@ -51,6 +51,8 @@
 
             this.showHeatmap = false;
             this.heatmapData = null;
+            this.showMdtLayer = true;
+            this.mdtLogs = [];
             this.waypointMode = false;
 
             this.isDragging = false;
@@ -118,6 +120,11 @@
             // 2. Draw Heatmap (if active)
             if (this.showHeatmap && this.heatmapData && this.heatmapData.grid) {
                 this.renderHeatmap(ctx);
+            }
+
+            // 2b. Draw MDT RSRP Layer (if active)
+            if (this.showMdtLayer && this.mdtLogs && this.mdtLogs.length > 0) {
+                this.renderMdtLayer(ctx);
             }
 
             // 3. Draw Flat Meter Grid
@@ -281,6 +288,47 @@
                 ctx.fillText(ueLabel, ux, uy + 22);
                 ctx.restore();
             });
+        }
+
+        _rsrpToColor(rsrp) {
+            if (rsrp >= -80) return "#22c55e";
+            if (rsrp >= -95) return "#eab308";
+            if (rsrp >= -110) return "#f97316";
+            return "#ef4444";
+        }
+
+        renderMdtLayer(ctx) {
+            ctx.save();
+            this.mdtLogs.forEach(entry => {
+                const [mx, my] = this.worldToScreen(entry.x, entry.y);
+                const color = this._rsrpToColor(entry.rsrp);
+                const isLogged = entry.mdt_type === "logged";
+                ctx.fillStyle = color;
+                ctx.strokeStyle = "#0f172a";
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                if (isLogged) {
+                    const r = 6;
+                    ctx.moveTo(mx, my - r);
+                    ctx.lineTo(mx + r, my);
+                    ctx.lineTo(mx, my + r);
+                    ctx.lineTo(mx - r, my);
+                    ctx.closePath();
+                } else {
+                    ctx.arc(mx, my, 6, 0, Math.PI * 2);
+                }
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.font = "10px Consolas, monospace";
+                ctx.textAlign = "left";
+                ctx.textBaseline = "middle";
+                ctx.fillStyle = "#0f172a";
+                const tag = isLogged ? "L" : "I";
+                const rsrpTxt = typeof entry.rsrp === "number" ? entry.rsrp.toFixed(0) : "-";
+                ctx.fillText(`MDT[${tag}] ${rsrpTxt}dBm`, mx + 9, my);
+            });
+            ctx.restore();
         }
 
         renderGrid(ctx, w, h) {
@@ -580,6 +628,22 @@
                 });
             }
 
+            const btnMdt = document.getElementById("btn-mdt-toggle");
+            if (btnMdt) {
+                btnMdt.addEventListener("click", () => {
+                    this.showMdtLayer = !this.showMdtLayer;
+                    if (this.showMdtLayer) {
+                        btnMdt.textContent = "Lớp MDT RSRP: Bật";
+                        btnMdt.classList.add("active");
+                        this.fetchMdtLogs();
+                    } else {
+                        btnMdt.textContent = "Lớp MDT RSRP: Tắt";
+                        btnMdt.classList.remove("active");
+                        this.requestRender();
+                    }
+                });
+            }
+
             const btnWaypoint = document.getElementById("btn-waypoint-mode");
             if (btnWaypoint) {
                 btnWaypoint.addEventListener("click", () => {
@@ -774,6 +838,18 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ velocity: velocity, waypoints: waypoints })
             }).catch(err => console.error(err));
+        }
+
+        fetchMdtLogs() {
+            fetch("/api/world/mdt_logs")
+                .then(r => r.json())
+                .then(data => {
+                    if (Array.isArray(data.mdt_logs)) {
+                        this.mdtLogs = data.mdt_logs;
+                        this.requestRender();
+                    }
+                })
+                .catch(err => console.error("Failed to fetch MDT logs:", err));
         }
 
         fetchHeatmapGrid() {
@@ -1082,6 +1158,16 @@
                             w.ues.forEach(u => window.simMap.ues[u.id] = u);
                             window.simMap.updateUeSelectDropdown();
                         }
+                        if (Array.isArray(data.mdt_logs)) {
+                            window.simMap.mdtLogs = data.mdt_logs;
+                        } else if (Array.isArray(w.mdt_logs)) {
+                            window.simMap.mdtLogs = w.mdt_logs;
+                        }
+                        window.simMap.requestRender();
+                    }
+                } else if (data.type === "mdt_record") {
+                    if (data.mdt_record && window.simMap) {
+                        window.simMap.mdtLogs.push(data.mdt_record);
                         window.simMap.requestRender();
                     }
                 } else if (data.type === "ue_moved" || data.type === "ue_motion_updated") {

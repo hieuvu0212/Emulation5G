@@ -109,6 +109,7 @@ class UeRrcConnController:
         capability_config_path: str = "data/ue_capability.yaml",
         n310_max: int = 20,
         t310_ms: int = 2000,
+        position: Optional[Tuple[float, float]] = None,
         **kwargs: Any,
     ):
         if "send_callback" in kwargs:
@@ -250,7 +251,13 @@ class UeRrcConnController:
             self.nas.on_deregistered_callback = self._on_deregistered
         self.logged_meas_config: Optional[Dict[str, Any]] = None
         self.logged_measurements: List[Dict[str, Any]] = []
-        self.pos: Tuple[float, float] = (100.0, 200.0)
+        self._logged_mdt_timer_handle: Optional[Any] = None
+        self._logged_mdt_start_ms: Optional[int] = None
+        if position is not None:
+            self.pos: Tuple[float, float] = (float(position[0]), float(position[1]))
+        else:
+            air_pos = getattr(air_client, "position", None)
+            self.pos = (float(air_pos[0]), float(air_pos[1])) if air_pos else (0.0, 0.0)
 
     def _on_rach_state_change(self, new_state: str) -> None:
         if self.state == STATE_RRC_CONNECTED and new_state in ("WAIT_RAR", "WAIT_MSG4"):
@@ -330,6 +337,7 @@ class UeRrcConnController:
             "_t3517_timer_handle",
             "_t310_timer_handle",
             "_t301_timer_handle",
+            "_logged_mdt_timer_handle",
         ]
         for h_attr in handles:
             h = getattr(self, h_attr, None)
@@ -344,6 +352,12 @@ class UeRrcConnController:
                 self.nas.cancel_all_timers()
             except Exception:
                 pass
+
+    def update_position(self, x: float, y: float) -> None:
+        """Update UE position locally and synchronize over AirProcess."""
+        self.pos = (float(x), float(y))
+        if self.air_client and hasattr(self.air_client, "update_position"):
+            self.air_client.update_position(float(x), float(y))
 
     def stop(self) -> None:
         """Stop UE controller and cancel all active timers."""
@@ -365,6 +379,7 @@ class UeRrcConnController:
         self.contention_failed = False
         self.as_security_active = False
         self._cancel_t300()
+        self._cancel_logged_mdt_timer()
 
         # Generate Msg3 bytes
         s_tmsi = self.fiveg_guti.get("5g_s_tmsi") if self.fiveg_guti is not None else None
@@ -399,6 +414,9 @@ class UeRrcConnController:
 
         # PCCH Paging (Task T4.2 / TS 38.331 §5.3.2, TS 38.304 §7.1)
         if msg_type in ("BROADCAST", "PCCH_PAGING") or msg.get("channel") == "nr-rrc.pcch":
+            ue_pos = msg.get("ue_position")
+            if isinstance(ue_pos, (list, tuple)) and len(ue_pos) >= 2:
+                self.pos = (float(ue_pos[0]), float(ue_pos[1]))
             msg_pci = msg.get("pci")
             rsrp_val = msg.get("rsrp_dbm")
             if msg_pci is not None and rsrp_val is not None:
@@ -1255,6 +1273,7 @@ class UeRrcConnController:
         logger.info(f"UE {self.ue_id}: Handling RRCReconfiguration (tx_id={tx_id}, srbs={srb_ids})")
         if decoded.get("meas_config"):
             self.meas_config = decoded["meas_config"]
+            self.a3_entering_timestamp = None
             logger.info(f"UE {self.ue_id}: Stored meas_config from RRCReconfiguration")
 
         # 0. Check for Handover (reconfigurationWithSync) per TS 38.331 §5.3.5.3
@@ -1609,6 +1628,8 @@ class UeRrcConnController:
             self.drb1_pdcp = None
             self.as_security_active = False
             logger.info(f"UE {self.ue_id}: Entered RRC_IDLE per RRCRelease without suspendConfig")
+            if getattr(self, "logged_meas_config", None) is not None:
+                self._start_logged_mdt_timer()
             if red is not None and callable(self.on_eps_fallback_callback):
                 self.on_eps_fallback_callback("redirection", red)
             if self.trace_callback:
@@ -2221,6 +2242,68 @@ class UeRrcConnController:
             ))
 
 
+    def _parse_logging_interval_ms(self, val: str) -> int:
+        if isinstance(val, str) and val.startswith("ms"):
+            try:
+                return max(50, int(val[2:]))
+            except ValueError:
+                pass
+        return 1280
+
+    def _parse_logging_duration_ms(self, val: str) -> int:
+        if isinstance(val, str) and val.startswith("min"):
+            try:
+                return int(val[3:]) * 60 * 1000
+            except ValueError:
+                pass
+        return 600000
+
+    def _cancel_logged_mdt_timer(self) -> None:
+        if self._logged_mdt_timer_handle is not None and self.clock is not None:
+            try:
+                self.clock.cancel(self._logged_mdt_timer_handle)
+            except Exception:
+                pass
+            self._logged_mdt_timer_handle = None
+
+    def _start_logged_mdt_timer(self) -> None:
+        self._cancel_logged_mdt_timer()
+        if not self.clock or not hasattr(self.clock, "call_later"):
+            return
+        if self.state != STATE_RRC_IDLE or self.logged_meas_config is None:
+            return
+        self._logged_mdt_start_ms = self.clock.now_ms()
+        interval_ms = self._parse_logging_interval_ms(
+            self.logged_meas_config.get("logging_interval", "ms1280")
+        )
+        self._logged_mdt_timer_handle = self.clock.call_later(interval_ms, self._on_logged_mdt_tick)
+
+    def _on_logged_mdt_tick(self) -> None:
+        self._logged_mdt_timer_handle = None
+        if self.state != STATE_RRC_IDLE or self.logged_meas_config is None or not self.clock:
+            return
+        interval_ms = self._parse_logging_interval_ms(
+            self.logged_meas_config.get("logging_interval", "ms1280")
+        )
+        duration_ms = self._parse_logging_duration_ms(
+            self.logged_meas_config.get("logging_duration", "min10")
+        )
+        now_ms = self.clock.now_ms()
+        start_ms = self._logged_mdt_start_ms if self._logged_mdt_start_ms is not None else now_ms
+        rel_ts = max(0, int(now_ms - start_ms))
+        if rel_ts > duration_ms:
+            return
+        rsrp_val = getattr(self, "latest_cell_rsrp", {}).get(self.pci, -85.0)
+        self.record_logged_measurement(
+            x=self.pos[0],
+            y=self.pos[1],
+            rsrp=float(rsrp_val),
+            rsrq=-10.0,
+            rel_ts=rel_ts,
+        )
+        if rel_ts + interval_ms <= duration_ms:
+            self._logged_mdt_timer_handle = self.clock.call_later(interval_ms, self._on_logged_mdt_tick)
+
     def record_logged_measurement(
         self,
         x: float,
@@ -2243,6 +2326,7 @@ class UeRrcConnController:
 
     def send_ue_information_response(self, tx_id: int = 1) -> bytes:
         """Transmit UEInformationResponse carrying logged MDT reports over SRB1 (TS 38.331 5.3.10.3)."""
+        self._cancel_logged_mdt_timer()
         now_ms = self.clock.now_ms() if self.clock else 0
         rrc_pdu = encode_ue_information_response(
             tx_id=tx_id,

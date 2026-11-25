@@ -574,6 +574,7 @@ class AirProcess:
                     deliver_msg["rsrp_dbm"] = round(rsrp_dbm, 2)
                     deliver_msg["d2d_m"] = round(d2d_m, 2)
                     deliver_msg["target_ue"] = ue_id
+                    deliver_msg["ue_position"] = [float(ue_pos[0]), float(ue_pos[1])]
                     to_send.append((ue_info["sock"], deliver_msg))
                 else:
                     logger.debug(

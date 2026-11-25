@@ -164,6 +164,7 @@ class SimulationWorld:
         subscribers_file: Optional[Union[str, Path]] = None,
         on_cell_added: Optional[Callable[[BaseStation], Any]] = None,
         on_ue_added: Optional[Callable[[UserEquipment], Any]] = None,
+        on_mdt_recorded: Optional[Callable[[Dict[str, Any]], None]] = None,
         init_default_cells: bool = True,
     ):
         self.air_client = air_client
@@ -171,6 +172,7 @@ class SimulationWorld:
         self.valid_supis = set(load_valid_supis(subscribers_file))
         self.on_cell_added = on_cell_added
         self.on_ue_added = on_ue_added
+        self.on_mdt_recorded = on_mdt_recorded
         self.ue_air_clients: Dict[str, Any] = {}
 
         self.cells: Dict[str, BaseStation] = {}
@@ -225,6 +227,11 @@ class SimulationWorld:
         }
         with self._lock:
             self.mdt_logs.append(entry)
+        if self.on_mdt_recorded:
+            try:
+                self.on_mdt_recorded(entry)
+            except Exception as exc:
+                logger.warning(f"Error in on_mdt_recorded hook: {exc}")
         return entry
 
     def get_mdt_logs(self, ue_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -510,6 +517,11 @@ class SimulationWorld:
                 self.ue_air_clients[ue_id].update_position(pos[0], pos[1])
             except Exception:
                 pass
+        with self._lock:
+            ue_obj = self.ues.get(ue_id)
+            real_node = getattr(ue_obj, "real_node", None) if ue_obj else None
+        if real_node is not None and hasattr(real_node, "pos"):
+            real_node.pos = (float(pos[0]), float(pos[1]))
 
         # 2. Invoke local callback if registered
         if self.on_ue_position_changed:

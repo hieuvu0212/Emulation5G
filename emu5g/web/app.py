@@ -505,6 +505,10 @@ class EmuWebApp:
             )
         if use_default_cell_hook:
             self.world.on_cell_added = self._default_on_cell_added
+        if self.world.on_ue_position_changed is None:
+            self.world.on_ue_position_changed = self._on_ue_position_changed
+        if getattr(self.world, "on_mdt_recorded", None) is None:
+            self.world.on_mdt_recorded = self._on_mdt_recorded
         self.classifier = ProcedureClassifier()
 
         self.app = web.Application()
@@ -666,7 +670,8 @@ class EmuWebApp:
                         await loop.run_in_executor(None, self.step_controller.run)
                     elif action == "get_world":
                         world_snapshot = self.world.get_state()
-                        await ws.send_str(json.dumps({"type": "world", "world": world_snapshot}))
+                        mdt_logs = self.world.get_mdt_logs() if hasattr(self.world, "get_mdt_logs") else []
+                        await ws.send_str(json.dumps({"type": "world", "world": world_snapshot, "mdt_logs": mdt_logs}))
                     elif action == "update_ue_position":
                         ue_id = data.get("ue_id")
                         pos = data.get("pos")
@@ -713,6 +718,10 @@ class EmuWebApp:
         if origin not in allowed_origins:
             logger.warning(f"Rejecting request from unauthorized Origin: {origin}")
             raise web.HTTPForbidden(text="Forbidden: Origin not permitted")
+
+    def _on_mdt_recorded(self, entry: Dict[str, Any]) -> None:
+        """Broadcast new MDT measurement record over active WebSockets."""
+        self._broadcast_ws({"type": "mdt_record", "mdt_record": entry})
 
     def _on_ue_position_changed(self, ue_id: str, pos: Tuple[float, float]) -> None:
         """Callback from SimulationWorld when UE position is updated."""

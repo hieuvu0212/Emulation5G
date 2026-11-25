@@ -128,6 +128,9 @@ class GnbRrcConnController:
         redirect_earfcn: int = 1850,
         target_enb_pci: int = 2,
         world: Optional[Any] = None,
+        auto_mdt: bool = False,
+        mdt_logging_interval: str = "ms1280",
+        mdt_logging_duration: str = "min10",
     ):
         if isinstance(integ_algos, str):
             raise TypeError(f"integ_algos must be a sequence of algorithm names, got str '{integ_algos}'")
@@ -192,6 +195,9 @@ class GnbRrcConnController:
         self.redirect_earfcn = redirect_earfcn
         self.target_enb_pci = target_enb_pci
         self.world = world
+        self.auto_mdt = auto_mdt
+        self.mdt_logging_interval = mdt_logging_interval
+        self.mdt_logging_duration = mdt_logging_duration
         self.mdt_reports: List[Dict[str, Any]] = []
         self.configured_integ_algos: List[str] = list(integ_algos)
         self.configured_ciph_algos: List[str] = list(ciph_algos)
@@ -1615,6 +1621,26 @@ class GnbRrcConnController:
                 logger.info(f"gNB {self.cell_id}: Received RRCReconfigurationComplete from C-RNTI=0x{c_rnti:04x}")
                 ctx["reconfiguration_pending"] = False
                 ctx["reconfiguration_completed"] = True
+                if (
+                    getattr(self, "auto_mdt", False)
+                    and not ctx.get("mdt_configured")
+                    and not ctx.get("log_meas_available")
+                    and ctx.get("as_security_active")
+                ):
+                    ctx["mdt_configured"] = True
+                    from emu5g.rrc.nr_rrc_dcch import build_meas_config
+                    mdt_cfg = build_meas_config(
+                        meas_id=2,
+                        event_type="eventA1",
+                        thresh1_dbm=-120.0,
+                        time_to_trigger="ms0",
+                    )
+                    self.send_rrc_reconfiguration(
+                        c_rnti=c_rnti,
+                        tx_id=2,
+                        srb_id=2,
+                        meas_config=mdt_cfg,
+                    )
 
                 if is_ho_prep:
                     ctx["handover_state"] = "COMPLETED"
@@ -1712,6 +1738,18 @@ class GnbRrcConnController:
                 self._emit_trace_event(meas_ev)
                 meas_id = decoded_meas.get("meas_id", 1)
                 mdt_meas_ids = ctx.get("mdt_meas_ids", {2})
+                if (
+                    meas_id in mdt_meas_ids
+                    and getattr(self, "auto_mdt", False)
+                    and not ctx.get("logged_mdt_configured")
+                    and ctx.get("as_security_active")
+                ):
+                    ctx["logged_mdt_configured"] = True
+                    self.send_logged_measurement_configuration(
+                        c_rnti=c_rnti,
+                        logging_interval=self.mdt_logging_interval,
+                        logging_duration=self.mdt_logging_duration,
+                    )
                 if getattr(self, "auto_handover", True) and meas_id not in mdt_meas_ids and not ctx.get("handover_in_progress"):
                     neigh_cells = decoded_meas.get("neigh_cells", [])
                     if neigh_cells:
