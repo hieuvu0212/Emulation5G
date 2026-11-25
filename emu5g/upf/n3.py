@@ -336,38 +336,7 @@ class UpfN3Server:
 
             gnb_dl_teid = params.outer_header_creation.get("teid", 0)
             gnb_ip = params.outer_header_creation.get("ipv4", "127.0.0.2")
-
-            # Encapsulate into GTP-U Downlink (PDU Type 0 per TS 38.415 §5.5.2.1)
-            dl_gtp = encode_gtpu(
-                teid=gnb_dl_teid,
-                payload=data,
-                qfi=1,
-                is_dl=True,
-            )
-
-            if self.transport:
-                gnb_addr_rec = getattr(matched_sess, "gnb_n3_addr", None)
-                dl_port = gnb_addr_rec[1] if gnb_addr_rec else self.gnb_port
-                self.transport.sendto(dl_gtp, (gnb_ip, dl_port))
-                self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, dl_port), "data": dl_gtp})
-                logger.info(
-                    f"UPF N6: Sent DL GTP-U packet (TEID 0x{gnb_dl_teid:08X}) to gNB {gnb_ip}:{dl_port}"
-                )
-
-                if self.trace_callback:
-                    now_ms = int(self.clock.now_ms()) if (self.clock and hasattr(self.clock, "now_ms")) else (int(self.clock.now() * 1000) if self.clock else 1050)
-                    self.trace_callback({
-                        "kind": "msg",
-                        "proto": "gtp",
-                        "src": "UPF",
-                        "dst": "gNB",
-                        "name": "GTP-U G-PDU (DL)",
-                        "udp_sport": self.port,
-                        "udp_dport": dl_port,
-                        "l4": {"src": f"{self.ip}:{self.port}", "dst": f"{gnb_ip}:{dl_port}"},
-                        "raw_hex": dl_gtp.hex(),
-                        "ts_sim_ms": now_ms,
-                    })
+            self._transmit_dl_gtpu(matched_sess, gnb_ip, gnb_dl_teid, data, qfi=1)
 
         elif far.apply_action & APPLY_ACTION_BUFF:
             # Buffering for Downlink Data Notification (Task T4.2)
@@ -385,6 +354,44 @@ class UpfN3Server:
                 if self.upf_n4:
                     self.upf_n4.send_session_report_request(matched_sess.cp_seid, pdr_id=matched_dl_pdr.pdr_id)
 
+    def _transmit_dl_gtpu(
+        self,
+        sess: Any,
+        gnb_ip: str,
+        gnb_dl_teid: int,
+        ip_payload: bytes,
+        qfi: int = 1,
+    ) -> bool:
+        """Encapsulate IPv4 packet in DL GTP-U and transmit to learned gNodeB N3 socket."""
+        dl_gtp = encode_gtpu(
+            teid=gnb_dl_teid,
+            payload=ip_payload,
+            qfi=qfi,
+            is_dl=True,
+        )
+        if not self.transport:
+            return False
+        gnb_addr_rec = getattr(sess, "gnb_n3_addr", None)
+        dl_port = gnb_addr_rec[1] if gnb_addr_rec else self.gnb_port
+        self.transport.sendto(dl_gtp, (gnb_ip, dl_port))
+        self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, dl_port), "data": dl_gtp})
+        logger.info(f"UPF N6: Sent DL GTP-U packet (TEID 0x{gnb_dl_teid:08X}) to gNB {gnb_ip}:{dl_port}")
+        if self.trace_callback:
+            now_ms = int(self.clock.now_ms()) if (self.clock and hasattr(self.clock, "now_ms")) else 1050
+            self.trace_callback({
+                "kind": "msg",
+                "proto": "gtp",
+                "src": "UPF",
+                "dst": "gNB",
+                "name": "GTP-U G-PDU (DL)",
+                "udp_sport": self.port,
+                "udp_dport": dl_port,
+                "l4": {"src": f"{self.ip}:{self.port}", "dst": f"{gnb_ip}:{dl_port}"},
+                "raw_hex": dl_gtp.hex(),
+                "ts_sim_ms": now_ms,
+            })
+        return True
+
     def send_dl_packet(self, sess: Any, ip_payload: bytes, qfi: int = 1) -> bool:
         """Send an encapsulated GTP-U Downlink packet to gNodeB."""
         for pdr in sess.pdrs.values():
@@ -397,30 +404,8 @@ class UpfN3Server:
                     return False
                 gnb_dl_teid = params.outer_header_creation.get("teid", 0)
                 gnb_ip = params.outer_header_creation.get("ipv4", "127.0.0.2")
-
-                dl_gtp = encode_gtpu(
-                    teid=gnb_dl_teid,
-                    payload=ip_payload,
-                    qfi=qfi,
-                    is_dl=True,
-                )
-                if self.transport:
-                    self.transport.sendto(dl_gtp, (gnb_ip, GTPU_PORT))
-                    self.sent_packets.append({"teid": gnb_dl_teid, "dest": (gnb_ip, GTPU_PORT), "data": dl_gtp})
-                    logger.info(f"UPF N3: Sent DL packet ({len(ip_payload)} bytes, TEID 0x{gnb_dl_teid:08X}) to {gnb_ip}:{GTPU_PORT}")
-                    if self.trace_callback:
-                        now_ms = int(self.clock.now() * 1000) if self.clock else 1050
-                        self.trace_callback({
-                            "kind": "msg",
-                            "proto": "gtp",
-                            "udp_sport": self.port,
-                            "udp_dport": GTPU_PORT,
-                            "raw_hex": dl_gtp.hex(),
-                            "ts_sim_ms": now_ms,
-                        })
-                return True
+                return self._transmit_dl_gtpu(sess, gnb_ip, gnb_dl_teid, ip_payload, qfi=qfi)
         return False
-
     def flush_buffered_packets(self, sess: Any) -> int:
         """Flush all queued DL packets for the session in FIFO order."""
         if not hasattr(sess, "buffered_packets") or not sess.buffered_packets:

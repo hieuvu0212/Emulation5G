@@ -883,6 +883,15 @@ class SmfServer:
             logger.warning(f"SMF: Session Report for unknown SEID 0x{seid:x}")
             return
 
+        if getattr(sess, "up_cnx_state", None) != "DEACTIVATED":
+            logger.debug(
+                "SMF: Ignoring DLDR because up_cnx_state=%s != DEACTIVATED (SUPI=%s, PDU=%d)",
+                getattr(sess, "up_cnx_state", None),
+                sess.supi,
+                sess.pdu_session_id,
+            )
+            return
+
         from emu5g.ngap.codec import encode_pdu_session_resource_setup_request_transfer
         n2_transfer = encode_pdu_session_resource_setup_request_transfer(
             ul_teid=getattr(sess, 'upf_teid_ul', 0),

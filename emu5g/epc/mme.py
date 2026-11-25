@@ -4216,7 +4216,18 @@ class MmeNode:
                                 fi = decode_f_teid_ie(ie["val"])
                                 sgw_s11_teid = fi.get("teid", sgw_s11_teid)
                             elif ie["type"] == IE_PAA and len(ie["val"]) >= 5:
-                                ue_ip = socket.inet_ntoa(ie["val"][1:5])
+                                ue_ip = decode_paa_ie(ie["val"])
+                            elif ie["type"] == IE_BEARER_CONTEXT:
+                                b_val = ie["val"]
+                                idx = 0
+                                while idx + 4 <= len(b_val):
+                                    t = b_val[idx]
+                                    l = struct.unpack(">H", b_val[idx + 1 : idx + 3])[0]
+                                    v = b_val[idx + 4 : idx + 4 + l]
+                                    if t == IE_F_TEID:
+                                        fi = decode_f_teid_ie(v)
+                                        sgw_s1u_teid = fi.get("teid", sgw_s1u_teid)
+                                    idx += 4 + l
                     except Exception as exc:
                         logger.debug(f"MME N26 SGW CreateSession note: {exc}")
 

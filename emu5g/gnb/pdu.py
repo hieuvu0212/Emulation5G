@@ -154,7 +154,56 @@ class GnbPduController:
     ) -> None:
         """Process NGAP PDUSessionResourceModifyRequest from AMF."""
         if self.rrc_conn and getattr(self.rrc_conn, "eps_fallback_mode", None) in ("redirection", "handover"):
-            self.rrc_conn.trigger_eps_fallback(c_rnti)
+            named_ies = ngap_msg.get("named_ies", {})
+            amf_ue_id = named_ies.get("amf_ue_ngap_id")
+            ran_ue_id = named_ies.get("ran_ue_ngap_id")
+            sessions = named_ies.get("sessions", [])
+            pdu_id = sessions[0].get("pdu_session_id", 1) if sessions else 1
+            failed_qfis = [2]
+            if sessions and sessions[0].get("transfer"):
+                try:
+                    t_raw = sessions[0]["transfer"]
+                    t_dec = decode_pdu_session_resource_modify_request_transfer(
+                        bytes(t_raw) if isinstance(t_raw, (bytes, bytearray)) else t_raw
+                    )
+                    q_list = [f.get("qfi") for f in t_dec.get("add_or_modify_flows", []) if f.get("qfi") is not None]
+                    if q_list:
+                        failed_qfis = q_list
+                except Exception:
+                    pass
+            if self.n2_client:
+                r_id = self.n2_client.c_rnti_to_ran_id.get(c_rnti, ran_ue_id or 1)
+                a_id = self.n2_client.ran_id_to_amf_id.get(r_id, amf_ue_id or 1)
+                fail_tr = encode_pdu_session_resource_modify_response_transfer(
+                    failed_flows=[
+                        {"qfi": q, "cause": ("radioNetwork", "ims-voice-eps-fallback-or-rat-fallback-triggered")}
+                        for q in failed_qfis
+                    ]
+                )
+                rsp_pdu = encode_pdu_session_resource_modify_response(
+                    amf_ue_ngap_id=a_id,
+                    ran_ue_ngap_id=r_id,
+                    pdu_session_id=pdu_id,
+                    transfer_bytes=fail_tr,
+                )
+                async def _send_rsp_then_fallback() -> None:
+                    await self.n2_client._send_pdu(rsp_pdu, "PDUSessionResourceModifyResponse")
+                    self.rrc_conn.trigger_eps_fallback(c_rnti)
+
+                loop = getattr(self.n2_client, "_loop", None)
+                if loop and loop.is_running():
+                    try:
+                        cur = asyncio.get_running_loop()
+                    except RuntimeError:
+                        cur = None
+                    if cur is loop:
+                        asyncio.create_task(_send_rsp_then_fallback())
+                    else:
+                        asyncio.run_coroutine_threadsafe(_send_rsp_then_fallback(), loop)
+                else:
+                    self.rrc_conn.trigger_eps_fallback(c_rnti)
+            else:
+                self.rrc_conn.trigger_eps_fallback(c_rnti)
             return
         named_ies = ngap_msg.get("named_ies", {})
         amf_ue_id = named_ies.get("amf_ue_ngap_id")

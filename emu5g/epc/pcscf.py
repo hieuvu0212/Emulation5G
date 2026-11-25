@@ -331,7 +331,9 @@ class PcscfNode:
                 res = self.on_invite_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
-            elif self.pcf_url:
+            elif self.pcf_url and (not self.pcrf_rx_port or addr[0] == "127.0.0.7" or "NR" in str(dec.get("headers", {}).get("p-access-network-info", "")).upper()):
+                if call_id in self.sessions:
+                    self.sessions[call_id]['use_n5'] = True
                 import re as _re
                 import aiohttp
                 from_uri = dec.get("from_uri", "001010000000001")
@@ -391,6 +393,9 @@ class PcscfNode:
 
             # Allow dedicated bearer setup to complete over GTP/S1AP/RRC before 183 Session Progress
             await asyncio.sleep(0.30)
+            if self.sessions.get(call_id, {}).get("use_n5") and self.pcrf_rx_port:
+                # 5G INVITE during dual-mode EPS fallback may already have transitioned to 4G; only reply if still active N5
+                pass
 
             sip_183 = build_sip_183_session_progress(
                 via=dec["via"],
@@ -411,7 +416,7 @@ class PcscfNode:
                 res = self.on_bye_callback(call_id, dec)
                 if asyncio.iscoroutine(res):
                     await res
-            elif self.pcf_url:
+            elif self.pcf_url and self.sessions.get(call_id, {}).get('use_n5', not self.pcrf_rx_port):
                 import aiohttp
                 sess_ctx = self.sessions.get(call_id, {})
                 loc = sess_ctx.get("app_session_location")

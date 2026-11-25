@@ -235,6 +235,10 @@ class UpfN4Server:
         elif msg_type == PFCP_SESSION_ESTABLISHMENT_REQ:
             self._handle_session_establishment_request(msg, hdr, addr)
 
+        # 3b. Session Report Response
+        elif msg_type == 57:
+            return
+
         # 4. Other Session Messages with unknown SEID
         elif hdr["s_flag"]:
             seid = hdr["seid"]

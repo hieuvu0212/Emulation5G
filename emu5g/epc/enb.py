@@ -770,6 +770,27 @@ class EnbNode:
                 "sdu_hex": raw.hex(),
             })
 
+    def _send_s1u_datagram(self, gtp_pkt: bytes, addr: Tuple[str, int]) -> None:
+        """Thread-safe dispatch of GTP-U datagrams onto the S1-U asyncio transport."""
+        tr = self._s1u_transport
+        if tr is None or tr.is_closing():
+            return
+        loop = getattr(tr, "_loop", None) or self._loop
+        if loop and loop.is_running():
+            try:
+                cur_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                cur_loop = None
+            if cur_loop is loop:
+                tr.sendto(gtp_pkt, addr)
+            else:
+                def _do_send() -> None:
+                    if self._s1u_transport is tr and not tr.is_closing():
+                        tr.sendto(gtp_pkt, addr)
+                loop.call_soon_threadsafe(_do_send)
+        else:
+            tr.sendto(gtp_pkt, addr)
+
     def _handle_air_message(self, msg: Dict[str, Any]) -> None:
         msg_type = msg.get("msg_type")
         ue_id = msg.get("ue_id")
@@ -832,7 +853,7 @@ class EnbNode:
                     "udp_dport": self.sgw_s1u_port,
                     "l4": {"src": f"{self.ip}:{self.s1u_port}", "dst": f"{sgw_ip}:{self.sgw_s1u_port}"},
                 })
-            self._s1u_transport.sendto(gtp_pkt, (sgw_ip, self.sgw_s1u_port))
+            self._send_s1u_datagram(gtp_pkt, (sgw_ip, self.sgw_s1u_port))
             return
 
         elif msg_type == "UL_DCCH_MESSAGE":
@@ -1125,7 +1146,10 @@ class EnbNode:
                         "enb_ue_s1ap_id": target_enb_ue_id,
                         "mme_ue_s1ap_id": mme_ue_id,
                         "erab_id": pdu_info.get("erab_id", 5),
+                        "sgw_ip": pdu_info.get("sgw_ip", "127.0.0.22"),
+                        "sgw_teid": pdu_info.get("sgw_teid", 1001),
                         "target_enb_teid": target_teid,
+                        "enb_s1u_teid": target_teid,
                         "target_enb_ip": self.ip,
                         "state": "HANDOVER_PREPARED",
                         "is_s1_target": True,
