@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from emu5g.common.runner import run_until_signal
 from emu5g.pcf.sbi import PcfServer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -11,16 +12,15 @@ logger = logging.getLogger("emu5g.pcf")
 
 async def main() -> None:
     server = PcfServer()
-    await server.start()
-    logger.info("PCF running...")
-    try:
-        while True:
-            await asyncio.sleep(3600)
-    except asyncio.CancelledError:
-        pass
-    finally:
-        await server.stop()
+    await run_until_signal(
+        server,
+        logger=logger,
+        startup_msg="PCF running...",
+    )
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

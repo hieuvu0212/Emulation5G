@@ -64,6 +64,7 @@ class SmfServer:
         run_id: Optional[str] = None,
         trace_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         amf_callback: Optional[Callable[[str, bytes, Optional[bytes], int], Any]] = None,
+        assoc_wait_timeout_s: float = 5.0,
     ) -> None:
         self.host = host
         self.port = port
@@ -92,6 +93,12 @@ class SmfServer:
         self.runner: Optional[web.AppRunner] = None
         self.site: Optional[web.TCPSite] = None
         self._http_client: Optional[aiohttp.ClientSession] = None
+        self.assoc_wait_timeout_s = assoc_wait_timeout_s
+        self._running = False
+        self._assoc_task: Optional[asyncio.Task[Any]] = None
+        self._associated_event = asyncio.Event()
+        if self.n4_client is not None and getattr(self.n4_client, "associated", False):
+            self._associated_event.set()
 
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts", self._handle_create_sm_context)
         self.app.router.add_post("/nsmf-pdusession/v1/sm-contexts/{sm_context_ref}/modify", self._handle_modify_sm_context)
@@ -479,9 +486,19 @@ class SmfServer:
         allocated_teid = 0
         upf_ip = "127.0.0.7"
         if self.n4_client:
+            if not getattr(self.n4_client, "associated", False):
+                try:
+                    await asyncio.wait_for(self._associated_event.wait(), timeout=self.assoc_wait_timeout_s)
+                except asyncio.TimeoutError:
+                    logger.error("SMF: PFCP Association not established before timeout (503)")
+                    self.ip_pool.release(ue_ip)
+                    prob = make_problem_details(
+                        503,
+                        "UPF_NOT_ASSOCIATED",
+                        "PFCP Association with UPF not established",
+                    )
+                    return web.json_response(prob, status=503)
             try:
-                if not getattr(self.n4_client, "associated", False):
-                    await self.n4_client.setup_association()
                 pfcp_res = await self.n4_client.establish_session(ue_ip=ue_ip, dnn=dnn, qfi=1)
                 up_seid = pfcp_res["up_seid"]
                 cp_seid = pfcp_res["cp_seid"]
@@ -707,22 +724,50 @@ class SmfServer:
         session.state = "RELEASED"
         return web.Response(status=204)
 
+    async def _association_loop(self) -> None:
+        """Maintain PFCP Association Setup in background using real T1/N1."""
+        while self._running and self.n4_client is not None:
+            if getattr(self.n4_client, "associated", False):
+                self._associated_event.set()
+                return
+            try:
+                ok = await self.n4_client.setup_association()
+                if ok or getattr(self.n4_client, "associated", False):
+                    self._associated_event.set()
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.debug("SMF background PFCP association attempt failed: %s", e)
+            await asyncio.sleep(1.0)
+
     async def start(self) -> None:
         """Start the SMF HTTP SBI server."""
+        self._running = True
         self.runner = web.AppRunner(self.app)
         await self.runner.setup()
         self.site = web.TCPSite(self.runner, self.host, self.port)
         await self.site.start()
         logger.info("SMF SBI server listening on http://%s:%d", self.host, self.port)
-        if self.n4_client and not getattr(self.n4_client, "associated", False):
-            try:
-                timeout = 5.0 if getattr(self.n4_client, "clock", None) else 0.5
-                await asyncio.wait_for(self.n4_client.setup_association(), timeout=timeout)
-            except Exception as e:
-                logger.debug("SMF auto-setup association deferred/failed: %s", e)
+        if self.n4_client:
+            if getattr(self.n4_client, "associated", False):
+                self._associated_event.set()
+            elif self._assoc_task is None or self._assoc_task.done():
+                self._assoc_task = asyncio.create_task(self._association_loop())
 
     async def stop(self) -> None:
         """Stop the SMF HTTP SBI server."""
+        self._running = False
+        if self._assoc_task is not None:
+            if not self._assoc_task.done():
+                self._assoc_task.cancel()
+            try:
+                await self._assoc_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            self._assoc_task = None
         if self._http_client and not self._http_client.closed:
             await self._http_client.close()
             self._http_client = None
