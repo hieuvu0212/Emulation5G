@@ -3181,3 +3181,882 @@ Tất cả các gói tin dưới đây được trích xuất trực tiếp từ
 *(ĐÃ RÚT LẠI — Toàn bộ số liệu benchmark 3 Full + 3 Fast và output `tshark` nguyên văn sau khi hoàn thiện S1–S12 được báo cáo chính thức tại **Mục # 9**).*
 
 ---
+# 9. Hồ sơ Nghiệm thu Khắc phục Triệt để Review 46 (S0–S13, sau commit code cuối `b5ce249`)
+
+## 9.1 Danh sách Commit Đợt S0–S12 (`95845d0..HEAD`, sinh tự động từ `git log --name-only`)
+
+| Commit SHA | Loại | Tiêu đề commit | Tệp thay đổi (sinh tự động từ `git log --name-only`) |
+| :--- | :---: | :--- | :--- |
+| `d8aa09f` | `docs` | `docs: rut lai ho so muc 8 khong khop git va pcap` | `REVIEW_REQUEST.md` |
+| `3387b1f` | `fix` | `fix(smf,cli): association chay nen dung T1 N1 va dang ky signal truoc start` | `emu5g/amf/__main__.py`<br>`emu5g/ausf/__main__.py`<br>`emu5g/common/runner.py`<br>`emu5g/pcf/__main__.py`<br>`emu5g/smf/__main__.py`<br>`emu5g/smf/sbi.py`<br>`emu5g/udm/__main__.py`<br>`emu5g/upf/__main__.py` |
+| `5eaed10` | `test` | `test(lifecycle): kiem thu 6 nf thoat sach chi voi mot lan gui signal` | `tests/test_process_lifecycle.py`<br>`tests/test_t4_e2e_real_stack.py`<br>`tests/test_t5_e2e_real_stack.py` |
+| `7b69f41` | `fix` | `fix(trace): chi ben gui ghi trace lay ip peer that va dong bo gio ao amf pdu` | `emu5g/amf/pdu.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/engnb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/pcscf.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/sgw.py` |
+| `f46a5fe` | `test` | `test(trace): kiem thu khong trung lap frame va timestamp gio ao hop le` | `tests/test_trace_hygiene.py` |
+| `1a21842` | `fix` | `fix(epc): giai phong drb2 tren ue qua rrc va chon phien pgw theo gx rule` | `emu5g/epc/diameter.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/pcrf.py`<br>`emu5g/epc/pcscf.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/rrc.py`<br>`emu5g/epc/ue.py` |
+| `00d42fd` | `test` | `test(t7.4,t7.5): kich hoat handover tu song air va kiem day du chuoi giai phong volte` | `tests/test_t7_4_real_stack.py`<br>`tests/test_t7_5_real_stack.py` |
+| `f2e05bc` | `feat` | `feat(qos): add real QoS flow IEs across PFCP, NGAP, 5GSM, gNB, AMF and UE` | `emu5g/amf/n2.py`<br>`emu5g/amf/pdu.py`<br>`emu5g/gnb/pdu.py`<br>`emu5g/nas/fgsm.py`<br>`emu5g/ngap/codec.py`<br>`emu5g/pfcp/codec.py`<br>`emu5g/smf/n4.py`<br>`emu5g/smf/sbi.py`<br>`emu5g/smf/session.py`<br>`emu5g/ue/pdu.py`<br>`emu5g/ue/rrc_conn.py`<br>`emu5g/upf/n4.py`<br>`emu5g/upf/rules.py` |
+| `3e08965` | `test` | `test(qos): verify NGAP 5QI=1, NAS 0x79, and PFCP QFI=2 with tshark` | `tests/test_s4_qos_flow_codecs.py` |
+| `916887e` | `feat` | `feat(vonr): wire P-CSCF -> PCF N5 -> SMF -> Namf_Comm HTTP SBI without shortcuts` | `emu5g/amf/pdu.py`<br>`emu5g/collector/pcapng.py`<br>`emu5g/epc/pcscf.py`<br>`emu5g/pcf/sbi.py`<br>`emu5g/smf/n4.py`<br>`emu5g/smf/sbi.py`<br>`emu5g/upf/n4.py` |
+| `7cbc8c0` | `test` | `test(t8.1): verify full HTTP SBI VoNR QoS add and SIP BYE DRB2 release with dynamic N4 ports` | `tests/test_t3_2a_pdu_session_setup.py`<br>`tests/test_t3_2b_pdu_session_release.py`<br>`tests/test_t3_e2e_real_stack.py`<br>`tests/test_t4_e2e_real_stack.py`<br>`tests/test_t5_e2e_real_stack.py`<br>`tests/test_t8_1_real_stack.py`<br>`tests/test_t8_2_real_stack.py` |
+| `e26f2e5` | `fix` | `fix(ngap,gnb): support pycrate tuple transfers in modify transfer decoders` | `emu5g/gnb/pdu.py`<br>`emu5g/ngap/codec.py` |
+| `9e4cd46` | `feat` | `feat(ims): route 5G and 4G SIP signaling through GTP-U/N6/SGi user plane` | `emu5g/collector/pcapng.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/sgw.py`<br>`emu5g/epc/sip.py`<br>`emu5g/epc/ue.py`<br>`emu5g/gnb/n3.py`<br>`emu5g/ue/ip.py`<br>`emu5g/ue/pdu.py`<br>`emu5g/upf/n3.py` |
+| `0e7e543` | `test` | `test(t7.5,t8.1): verify gtp && sip user-plane encapsulation and zero trace duplicates` | `tests/test_t7_5_real_stack.py`<br>`tests/test_t8_1_real_stack.py` |
+| `4bcf383` | `feat` | `feat(eps-fallback): add DualModeUe and trigger fallback from real 5G SIP INVITE` | `emu5g/epc/enb.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/pcscf.py`<br>`emu5g/gnb/pdu.py`<br>`emu5g/smf/sbi.py`<br>`emu5g/ue/dual_mode.py`<br>`emu5g/upf/n3.py`<br>`emu5g/upf/n4.py` |
+| `d3af90e` | `test` | `test(t8.2): drive EPS fallback scenarios via DualModeUe SIP INVITE without SMF shortcuts` | `tests/test_t8_2_real_stack.py` |
+| `f29b160` | `feat` | `feat(n26): real UDP GTPv2-C N26, K_ASME' derivation, and MobilityFromNRCommand over PDCP` | `emu5g/amf/n2.py`<br>`emu5g/collector/pcapng.py`<br>`emu5g/crypto/kdf.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/gtpv2.py`<br>`emu5g/epc/mme.py`<br>`emu5g/epc/ue.py`<br>`emu5g/gnb/rrc_conn.py`<br>`emu5g/ngap/codec.py`<br>`emu5g/rrc/nr_rrc_dcch.py`<br>`emu5g/ue/dual_mode.py`<br>`emu5g/ue/rrc_conn.py` |
+| `bbf9d04` | `test` | `test(n26): verify UDP GTPv2-C 133-136, MobilityFromNRCommand, and K_ASME' end-to-end` | `tests/test_t7_2a_4g_auth.py`<br>`tests/test_t8_2_real_stack.py` |
+| `6769e7f` | `feat` | `feat(endc): autonomous B1 NR measurement, S-KgNB KDF, CG-Config, and real SGi->SgNB DL user plane` | `emu5g/crypto/kdf.py`<br>`emu5g/epc/enb.py`<br>`emu5g/epc/engnb.py`<br>`emu5g/epc/pgw.py`<br>`emu5g/epc/rrc.py`<br>`emu5g/epc/sgw.py`<br>`emu5g/epc/ue.py`<br>`emu5g/epc/x2ap.py`<br>`emu5g/radio/air.py`<br>`emu5g/rrc/nr_rrc_dcch.py` |
+| `ef66004` | `test` | `test(t10.1): autonomous EN-DC Option 3x via Event B1, SGi->SgNB DL data, and S-KgNB KDF tests` | `tests/test_t10_1_endc_real_stack.py`<br>`tests/test_t7_2a_4g_auth.py` |
+| `9faaedc` | `fix` | `fix(mdt,rrc): enforce AS SecurityModeComplete before UEInformationRequest and isolate MDT measId` | `emu5g/gnb/rrc_conn.py`<br>`emu5g/ue/rrc_conn.py` |
+| `152273d` | `test` | `test(t10.2): verify AS security ordering for Logged MDT, measId isolation, and pre-SMC rejection` | `tests/test_t10_2_mdt_real_stack.py` |
+| `e294e15` | `feat` | `feat(mdt,web): autonomous loggingInterval MDT on LocalClock, Air position sync, and Canvas MDT RSRP layer` | `emu5g/gnb/rrc_conn.py`<br>`emu5g/radio/air.py`<br>`emu5g/ue/rrc_conn.py`<br>`emu5g/web/app.py`<br>`emu5g/web/static/dashboard.js`<br>`emu5g/web/static/index.html`<br>`emu5g/web/world.py` |
+| `d1b36da` | `test` | `test(t10.2): autonomous Immediate/Logged MDT stack and Playwright WebSocket Canvas UI tests` | `tests/test_t10_2_mdt_real_stack.py`<br>`tests/test_t10_2_mdt_security_unit.py` |
+| `fad0b38` | `fix` | `fix(ngap): place NASSecurityParametersFromNGRAN on HandoverCommand instead of HandoverRequestAcknowledge` | `emu5g/ngap/codec.py` |
+| `b5ce249` | `perf` | `perf(test): extract wait_until virtual-clock polling helper across real-stack integration tests` | `tests/helpers.py`<br>`tests/test_t10_1_endc_real_stack.py`<br>`tests/test_t10_2_mdt_real_stack.py`<br>`tests/test_t7_4_real_stack.py`<br>`tests/test_t7_5_real_stack.py`<br>`tests/test_t8_1_real_stack.py`<br>`tests/test_t8_2_real_stack.py` |
+
+## 9.2 Tổng hợp Hạng mục Đã Khắc phục & Bảng Tồn đọng / Sai khác Thiết kế
+
+| Hạng mục | Trạng thái | Ghi chú kỹ thuật thực tế |
+| :--- | :---: | :--- |
+| **S0 — Đính chính Mục 8** | Hoàn tất | Sửa bảng `git log --name-only` và rút lại §8.3–§8.4 cũ tại `d8aa09f`. |
+| **S1 — Vòng đời tiến trình & PFCP nền SMF** | Hoàn tất | Xóa rẽ nhánh theo `clock` trong `SmfServer.start()`; PFCP association nền T1=3s/N1=3 + `_associated_event`; đăng ký signal trước `start()` trên 6 NF; kiểm thử 1 lần gửi signal cho đủ 6 NF. |
+| **S2 — Vệ sinh Trace & Đồng hồ ảo** | Hoàn tất | Chỉ bên gửi ghi trace trên EPC/SIP/X2AP/GTP-U; bổ sung trace `GTPv2 Delete Bearer Request` (type 99); lấy IP L4 peer thật thay cho `127.0.0.2`; truyền `clock` thật vào `AmfPduController`. |
+| **S3 — Hoàn thiện 4G T7.4 & T7.5** | Hoàn tất | Giải phóng DRB2 xuống UE qua LTE `RRCConnectionReconfiguration` (`drb-ToReleaseList`); PGW chọn session & EBI theo IP/Gx rule; T7.4 kích hoạt handover tự động từ đo sóng `AirProcess`. |
+| **S4 — T8.1 Mã hóa QoS 5QI=1/QFI=2** | Hoàn tất | `PDUSessionResourceModifyRequest` QFI=2 + `5QI=1` GBR/GFBR/MFBR, NAS 5GSM `Modify` (`0x79`), PFCP Update FAR/PDR/QER QFI=2, kiểm chứng `_ws.malformed == 0`. |
+| **S5 — T8.1 HTTP SBI N5→SMF→Namf** | Hoàn tất | `PcfServer` (`npcf-policyauthorization`), `SmfServer` nhận HTTP POST thực, `Namf` N1N2 HTTP SBI, thu hồi QFI 2 / DRB2 khi `SIP BYE`, cổng N4 động. |
+| **S6 — SIP qua User Plane GTP-U** | Hoàn tất | SIP 5G & 4G đi qua UDP/IPv4 → Air DRB1 → GTP-U `N3/N6` (`UpfN3Server`) và `S1-U/SGi` (`EnbNode`/`SgwNode`/`PgwNode`), `tshark` xác nhận `gtp && sip`. |
+| **S7 — T8.2 DualModeUe & Trigger EPS Fallback** | Hoàn tất | `DualModeUe` tự khởi chạy `SIP INVITE` 5G → PCF N5 → SMF → gNB `PDUSessionResourceModifyResponse` reject (`ims-voice-eps-fallback-or-rat-fallback-triggered`) kích hoạt fallback không cần gọi tắt `initiate_modification`. |
+| **S8 — N26 GTPv2-C UDP thật & KDF TS 33.501 A.14** | Hoàn tất | N26 UDP GTPv2-C Forward Relocation (`133–136`), `derive_k_asme_prime`, `MobilityFromNRCommand` qua PDCP SRB1 bọc LTE `RRCConnectionReconfiguration`, sửa đặt `NASSecurityParametersFromNGRAN` đúng trên `HandoverCommand`. |
+| **S9 — T10.1 EN-DC Option 3x thật** | Hoàn tất | Event B1 NR `MeasurementConfig` / `MeasurementReport` (`lte-rrc.pci_r15 == 10`), `derive_s_kgnb` (TS 33.401 G.2), `CG-ConfigInfo` / `CG-Config`, Rel-15 `nr-Config-r15`, và lưu lượng DL thật PGW SGi → S5-U → SGW → S1-U EnGnbNode → UE. |
+| **S10 — T10.2 Bảo mật MDT & Cô lập `measId`** | Hoàn tất | Ép `SecurityModeComplete` trước `UEInformationRequest-r16` (có unit test từ chối pre-SMC); cô lập `measId=2` khỏi HO `measId=1` (0 gói `ngap.procedureCode == 12`). |
+| **S11 — T10.2 MDT tự động & Canvas UI** | Hoàn tất | Immediate MDT qua `GnbBroadcaster` + `AirProcess`; inactivity release gNB; UE Logged MDT tự đo qua `loggingInterval` trên `LocalClock`; đẩy WebSocket `mdt_record` + lớp Canvas `#btn-mdt-toggle` (kiểm chứng Playwright). |
+| **S12 — Tối ưu thời gian chạy Suite ≤ 300s** | Hoàn tất | Helper `tests/helpers.py::wait_until` giảm độ trễ poll trên cả 6 suite tích hợp. |
+| **Sai khác thiết kế (được giữ nguyên)** | Ghi nhận | Endpoint REST của Web MDT giữ tên hiện hữu `GET /api/world/mdt_logs` (không dùng `/api/mdt/records`); giao diện bản đồ sử dụng HTML5 Canvas thuần (`emu5g/web/static/dashboard.js`) thay cho thư viện ngoài Leaflet để chạy offline không phụ thuộc CDN. |
+
+## 9.3 Kết quả Benchmark Khách quan (3 Lần Full + 3 Lần Fast sau commit `b5ce249`)
+
+Môi trường thực thi: Windows PowerShell, `review\.venv\Scripts\python.exe`, `-p no:cacheprovider -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning`, thư mục tạm ngoài workspace (`--basetemp`). Tổng toàn bộ bộ 520 test đều ổn định ở mức **~253–257 giây (≤ 300s)** với mã thoát `0` trên tất cả 6 lượt chạy.
+
+### 9.3.1 Ba (3) Lượt Full Pytest (`pytest tests -p no:cacheprovider ...`)
+
+```text
+FULL #1 | start=2026-11-25 21:35:11 +07:00 | end=2026-11-25 21:39:28 +07:00 | elapsed=256.76s | rc=0 | 520 passed in 255.52s (0:04:15)
+FULL #2 | start=2026-11-25 21:39:28 +07:00 | end=2026-11-25 21:43:41 +07:00 | elapsed=253.31s | rc=0 | 520 passed in 252.06s (0:04:12)
+FULL #3 | start=2026-11-25 21:43:41 +07:00 | end=2026-11-25 21:47:55 +07:00 | elapsed=253.72s | rc=0 | 520 passed in 252.47s (0:04:12)
+```
+
+### 9.3.2 Ba (3) Lượt Fast Pytest (`pytest tests -m "not slow" -p no:cacheprovider ...`)
+
+```text
+FAST #1 | start=2026-11-25 21:47:55 +07:00 | end=2026-11-25 21:51:51 +07:00 | elapsed=235.61s | rc=0 | 517 passed, 3 deselected in 234.35s (0:03:54)
+FAST #2 | start=2026-11-25 21:51:51 +07:00 | end=2026-11-25 21:55:45 +07:00 | elapsed=234.33s | rc=0 | 517 passed, 3 deselected in 233.07s (0:03:53)
+FAST #3 | start=2026-11-25 21:55:45 +07:00 | end=2026-11-25 21:59:44 +07:00 | elapsed=238.70s | rc=0 | 517 passed, 3 deselected in 237.44s (0:03:57)
+```
+
+## 9.4 Kiểm tra Bất biến I1–I7 & Kết quả Tshark Nguyên văn
+
+- **I1 (Tệp bảo vệ)**: `git diff 95845d0..HEAD -- REVIEW_LOG.md review/ SPEC.md PLAN.md TASKS.md COVERAGE.md` trả về rỗng (0 thay đổi).
+- **I2 & I3 (Zero-Mock / Không rẽ nhánh `LocalClock`)**: `git grep "__name__ ==" emu5g/` khớp đúng 7 tệp `__main__.py` chuẩn; `git grep "IocpProactor" emu5g/ tests/` trả về rỗng.
+- **I6 (Test không làm thay mạng)**: Kiểm tra `git grep` trên 6 file `test_t7_4`, `test_t7_5`, `test_t8_1`, `test_t8_2`, `test_t10_1`, `test_t10_2` không còn lệnh gọi nội bộ bị cấm.
+- **I4, I5, I7 (PCAP & Tshark)**: Chạy `D:\Tools\Wireshark\tshark.exe` với `-o nas-eps.null_decipher:FALSE -o sctp.checksum:crc32c --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp` trên 8 tệp PCAP mới thu thập sau `b5ce249`:
+
+| File PCAP | Số frame | `_ws.malformed` | `sctp.checksum.status == 0` |
+| :--- | :---: | :---: | :---: |
+| `test_1_endc_option3x_real_sock0\endc_option3x_real.pcapng` | 70 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_1_x2_handover_real_socket0\x2_handover_real.pcapng` | 90 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_2_s1_handover_real_socket0\s1_handover_real.pcapng` | 99 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_t10_2_mdt_real_stack0\t10_2_mdt_real_stack.pcapng` | 240 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_t8_1_5g_vonr_and_qos_flow0\t8_1_vonr_real.pcapng` | 109 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_t8_2_eps_fallback_handove0\t8_2_fallback_handover_real.pcapng` | 143 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_t8_2_eps_fallback_redirec0\t8_2_fallback_redirection_real.pcapng` | 167 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+| `test_volte_ims_service_and_ded0\volte_real_stack.pcapng` | 100 | `malformed_lines=0` | `sctp_bad_crc_lines=0` |
+
+### 9.4.1 T7.4 X2 Handover (`x2_handover_real.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.030              →               44 SystemInformationBlockType1
+    6      0.030              →               44 SystemInformationBlockType1
+    7      0.030   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request | 
+    8      0.030   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer | 
+    9      0.050              →               44 SystemInformationBlockType1
+   10      0.050              →               44 SystemInformationBlockType1
+   11      0.050   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+   12      0.070              →               44 SystemInformationBlockType1
+   13      0.070              →               44 SystemInformationBlockType1
+   14      0.080   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+   15      0.090              →               44 SystemInformationBlockType1
+   16      0.090              →               44 SystemInformationBlockType1
+   17      0.090   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   18      0.110              →               44 SystemInformationBlockType1
+   19      0.110              →               44 SystemInformationBlockType1
+   20      0.110   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   21      0.120              →              NAS-EPS 25 Ciphered message
+   22      0.120              →              NAS-EPS 27 ESM information request
+   23      0.120   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   24      0.130              →               44 SystemInformationBlockType1
+   25      0.130              →               44 SystemInformationBlockType1
+   26      0.140   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   27      0.150              →               44 SystemInformationBlockType1
+   28      0.150              →               44 SystemInformationBlockType1
+   29      0.150              →              NAS-EPS 36 Ciphered message
+   30      0.150              →              NAS-EPS 38 ESM information response
+   31      0.170              →               44 SystemInformationBlockType1
+   32      0.170              →               44 SystemInformationBlockType1
+   33      0.170   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request | 
+   34      0.170   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer | 
+   35      0.190              →               44 SystemInformationBlockType1
+   36      0.190              →               44 SystemInformationBlockType1
+   37      0.190   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   38      0.200   127.0.0.22 → 127.0.0.23   GTPv2 152 Create Session Request
+   39      0.210              →               44 SystemInformationBlockType1
+   40      0.210              →               44 SystemInformationBlockType1
+   41      0.210   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   42      0.220   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   43      0.230              →               44 SystemInformationBlockType1
+   44      0.230              →               44 SystemInformationBlockType1
+   45      0.230              →              NAS-EPS 69 Ciphered message
+   46      0.230              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   47      0.230   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   48      0.240              →               27 SecurityModeCommand
+   49      0.250              →               44 SystemInformationBlockType1
+   50      0.250              →               44 SystemInformationBlockType1
+   51      0.250              →               26 SecurityModeComplete
+   52      0.250              →               27 UECapabilityEnquiry
+   53      0.250              →               36 UECapabilityInformation
+   54      0.250              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   55      0.250              →               26 RRCConnectionReconfigurationComplete
+   56      0.250              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   57      0.250   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   58      0.250              →               43 RRCConnectionReconfiguration
+   59      0.250              →               26 RRCConnectionReconfigurationComplete
+   60      0.250   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   61      0.250   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   62      0.260   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   63      0.270              →               44 SystemInformationBlockType1
+   64      0.270              →               44 SystemInformationBlockType1
+   65      0.270   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   66      0.270              →               32 MeasurementReport
+   67      0.270              →              NAS-EPS 29 Ciphered message
+   68      0.270              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   69      0.270   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   70      0.280   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   71      0.290              →               44 SystemInformationBlockType1
+   72      0.290   127.0.0.20 → 127.0.0.30   X2AP 202 HandoverRequest
+   73      0.290              →               44 SystemInformationBlockType1
+   74      0.300   127.0.0.30 → 127.0.0.20   X2AP 114 HandoverRequestAcknowledge
+   75      0.310              →               44 SystemInformationBlockType1
+   76      0.310              →               44 SystemInformationBlockType1
+   77      0.310              →               38 RRCConnectionReconfiguration
+   78      0.310   127.0.0.20 → 127.0.0.30   X2AP 102 SNStatusTransfer
+   79      0.330              →               44 SystemInformationBlockType1
+   80      0.330              →               44 SystemInformationBlockType1
+   81      0.330              →               26 RRCConnectionReconfigurationComplete
+   82      0.330   127.0.0.30 → 127.0.0.21   S1AP 134 PathSwitchRequest
+   83      0.340   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   84      0.350              →               44 SystemInformationBlockType1
+   85      0.350              →               44 SystemInformationBlockType1
+   86      0.350   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   87      0.350   127.0.0.21 → 127.0.0.30   S1AP 118 PathSwitchRequestAcknowledge
+   88      0.360   127.0.0.30 → 127.0.0.20   X2AP 82 UEContextRelease
+   89      0.370              →               44 SystemInformationBlockType1
+   90      0.370              →               44 SystemInformationBlockType1
+```
+### 9.4.2 T7.5 VoLTE (`volte_real_stack.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.030   127.0.0.21 → 127.0.0.24   DIAMETER 362 3GPP-Authentication-Information Request | 
+    6      0.030   127.0.0.24 → 127.0.0.21   DIAMETER 362 3GPP-Authentication-Information Answer | 
+    7      0.050   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+    8      0.080   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+    9      0.090   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   10      0.110   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   11      0.120              →              NAS-EPS 25 Ciphered message
+   12      0.120              →              NAS-EPS 27 ESM information request
+   13      0.120   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   14      0.140   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   15      0.150              →              NAS-EPS 36 Ciphered message
+   16      0.150              →              NAS-EPS 38 ESM information response
+   17      0.170   127.0.0.21 → 127.0.0.24   DIAMETER 350 3GPP-Update-Location Request | 
+   18      0.170   127.0.0.24 → 127.0.0.21   DIAMETER 246 3GPP-Update-Location Answer | 
+   19      0.190   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   20      0.200   127.0.0.22 → 127.0.0.23   GTPv2 152 Create Session Request
+   21      0.210   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   22      0.220   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   23      0.230              →              NAS-EPS 69 Ciphered message
+   24      0.230              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   25      0.230   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   26      0.240              →               27 SecurityModeCommand
+   27      0.250              →               26 SecurityModeComplete
+   28      0.250              →               27 UECapabilityEnquiry
+   29      0.250              →               36 UECapabilityInformation
+   30      0.250              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   31      0.250              →               26 RRCConnectionReconfigurationComplete
+   32      0.250              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   33      0.250   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   34      0.260   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   35      0.260   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   36      0.260    10.45.0.2 → 127.0.0.26   GTP/SIP 469 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   37      0.270   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   38      0.270    10.45.0.2 → 127.0.0.26   GTP/SIP 469 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   39      0.270              →              NAS-EPS 29 Ciphered message
+   40      0.270              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   41      0.290   127.0.0.26 → 127.0.0.11   SIP 478 Status: 401 Unauthorized | 
+   42      0.300   127.0.0.26 → 10.45.0.2    GTP/SIP 514 Status: 401 Unauthorized | 
+   43      0.300   127.0.0.26 → 10.45.0.2    GTP/SIP 514 Status: 401 Unauthorized | 
+   44      0.310    10.45.0.2 → 127.0.0.26   GTP/SIP 536 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   45      0.320    10.45.0.2 → 127.0.0.26   GTP/SIP 536 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   46      0.330   127.0.0.26 → 127.0.0.11   SIP 372 Status: 200 OK (REGISTER)  (1 binding) | 
+   47      0.330   127.0.0.26 → 10.45.0.2    GTP/SIP 408 Status: 200 OK (REGISTER)  (1 binding) | 
+   48      0.340   127.0.0.26 → 10.45.0.2    GTP/SIP 408 Status: 200 OK (REGISTER)  (1 binding) | 
+   49      0.360    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 673 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   50      0.370    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 673 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   51      0.390   127.0.0.26 → 127.0.0.25   DIAMETER 326 AA Request | 
+   52      0.400   127.0.0.25 → 127.0.0.26   DIAMETER 222 AA Answer | 
+   53      0.420   127.0.0.25 → 127.0.0.23   DIAMETER 334 Re-Auth Request | 
+   54      0.430   127.0.0.23 → 127.0.0.25   DIAMETER 226 Re-Auth Answer | 
+   55      0.430   127.0.0.23 → 127.0.0.22   GTPv2 115 Create Bearer Request
+   56      0.440   127.0.0.22 → 127.0.0.21   GTPv2 115 Create Bearer Request
+   57      0.440   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 E-RABSetupRequest, Downlink NAS transport(DTAP) (Reserved) 
+   58      0.450              →               33 RRCConnectionReconfiguration
+   59      0.480              →               26 RRCConnectionReconfigurationComplete
+   60      0.480              →              NAS-EPS 36 ULInformationTransfer, Ciphered message
+   61      0.480   127.0.0.20 → 127.0.0.21   S1AP 102 E-RABSetupResponse
+   62      0.480   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Ciphered message
+   63      0.490   127.0.0.21 → 127.0.0.22   GTPv2 88 Create Bearer Response
+   64      0.690   127.0.0.26 → 127.0.0.11   SIP/SDP 589 Status: 183 Session Progress | 
+   65      0.690   127.0.0.26 → 10.45.0.2    GTP/SIP/SDP 625 Status: 183 Session Progress | 
+   66      0.700   127.0.0.26 → 10.45.0.2    GTP/SIP/SDP 625 Status: 183 Session Progress | 
+   67      0.710    10.45.0.2 → 127.0.0.26   GTP/SIP 441 Request: PRACK sip:001010000000002@127.0.0.26:58215 | 
+   68      0.720    10.45.0.2 → 127.0.0.26   GTP/SIP 441 Request: PRACK sip:001010000000002@127.0.0.26:58215 | 
+   69      0.730   127.0.0.26 → 127.0.0.11   SIP 331 Status: 200 OK (PRACK) | 
+   70      0.730   127.0.0.26 → 10.45.0.2    GTP/SIP 367 Status: 200 OK (PRACK) | 
+   71      0.740   127.0.0.26 → 10.45.0.2    GTP/SIP 367 Status: 200 OK (PRACK) | 
+   72      0.750    10.45.0.2 → 127.0.0.26   GTP/SIP 423 Request: UPDATE sip:001010000000002@127.0.0.26:58215 | 
+   73      0.760    10.45.0.2 → 127.0.0.26   GTP/SIP 423 Request: UPDATE sip:001010000000002@127.0.0.26:58215 | 
+   74      0.770   127.0.0.26 → 127.0.0.11   SIP 332 Status: 200 OK (UPDATE) | 
+   75      0.770   127.0.0.26 → 127.0.0.11   SIP 337 Status: 180 Ringing | 
+   76      0.770   127.0.0.26 → 127.0.0.11   SIP 332 Status: 200 OK (INVITE) | 
+   77      0.770   127.0.0.26 → 10.45.0.2    GTP/SIP 368 Status: 200 OK (UPDATE) | 
+   78      0.770   127.0.0.26 → 10.45.0.2    GTP/SIP 373 Status: 180 Ringing | 
+   79      0.780   127.0.0.26 → 10.45.0.2    GTP/SIP 368 Status: 200 OK (UPDATE) | 
+   80      0.780   127.0.0.26 → 10.45.0.2    GTP/SIP 368 Status: 200 OK (INVITE) | 
+   81      0.780   127.0.0.26 → 10.45.0.2    GTP/SIP 373 Status: 180 Ringing | 
+   82      0.780   127.0.0.26 → 10.45.0.2    GTP/SIP 368 Status: 200 OK (INVITE) | 
+   83      0.800    10.45.0.2 → 127.0.0.26   GTP/SIP 417 Request: ACK sip:001010000000002@127.0.0.26:58215 | 
+   84      0.810    10.45.0.2 → 127.0.0.26   GTP/SIP 417 Request: ACK sip:001010000000002@127.0.0.26:58215 | 
+   85      0.810    10.45.0.2 → 127.0.0.26   GTP/SIP 417 Request: BYE sip:001010000000002@127.0.0.26:58215 | 
+   86      0.820    10.45.0.2 → 127.0.0.26   GTP/SIP 417 Request: BYE sip:001010000000002@127.0.0.26:58215 | 
+   87      0.830   127.0.0.26 → 127.0.0.11   SIP 329 Status: 200 OK (BYE) | 
+   88      0.840   127.0.0.26 → 10.45.0.2    GTP/SIP 365 Status: 200 OK (BYE) | 
+   89      0.840   127.0.0.26 → 10.45.0.2    GTP/SIP 365 Status: 200 OK (BYE) | 
+   90      0.850   127.0.0.26 → 127.0.0.25   DIAMETER 278 Session-Termination Request | 
+   91      0.860   127.0.0.25 → 127.0.0.26   DIAMETER 222 Session-Termination Answer | 
+   92      0.870   127.0.0.25 → 127.0.0.23   DIAMETER 318 Re-Auth Request | 
+   93      0.880   127.0.0.23 → 127.0.0.25   DIAMETER 226 Re-Auth Answer | 
+   94      0.880   127.0.0.23 → 127.0.0.22   GTPv2 59 Delete Bearer Request
+   95      0.890   127.0.0.22 → 127.0.0.21   GTPv2 59 Delete Bearer Request
+   96      0.900   127.0.0.21 → 127.0.0.20   S1AP 94 E-RABReleaseCommand [NAS-cause=normal-release]
+   97      0.910              →               29 RRCConnectionReconfiguration
+   98      0.930              →               26 RRCConnectionReconfigurationComplete
+   99      0.930   127.0.0.20 → 127.0.0.21   S1AP 94 E-RABReleaseResponse
+  100      0.940   127.0.0.21 → 127.0.0.22   GTPv2 65 Delete Bearer Response
+```
+### 9.4.3 T8.1 VoNR (`t8_1_vonr_real.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000    127.0.0.4 → 127.0.0.7    PFCP 67 PFCP Association Setup Request
+    2      0.000    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Association Setup Response
+    3      0.000    127.0.0.2 → 127.0.0.5    NGAP 106 NGSetupRequest
+    4      0.000    127.0.0.5 → 127.0.0.2    NGAP 110 NGSetupResponse
+    5      0.000              →              NR RRC 30 RRC Setup Request
+    6      0.000    127.0.0.2 → 127.0.0.11   NR RRC 82 RRC Setup
+    7      0.000              →              NR RRC/NAS-5GS 53 RRC Setup Complete, Registration request
+    8      0.010    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 130 InitialUEMessage, Registration request [RRCEstablishmentCause=mo-Signalling]
+    9      0.050    127.0.0.5 → 127.0.0.8    HTTP/JSON 341 POST /nausf-auth/v1/ue-authentications HTTP/1.1 , JSON (application/json)
+   10      0.120    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 130 DownlinkNASTransport, Authentication request
+   11      0.130              →              NR RRC/NAS-5GS 69 DL Information Transfer, Authentication request
+   12      0.140              →              NAS-5GS 37 Authentication response
+   13      0.140              →              NR RRC/NAS-5GS 48 UL Information Transfer, Authentication response
+   14      0.140    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 126 UplinkNASTransport, Authentication response
+   15      0.170    127.0.0.5 → 127.0.0.8    HTTP/JSON 334 PUT /nausf-auth/v1/ue-authentications/ae98e3ca-b208-414f-bcca-701a204e5360/5g-aka-confirmation HTTP/1.1 , JSON (application/json)
+   16      0.200    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 110 DownlinkNASTransport, Security mode command
+   17      0.210              →              NR RRC/NAS-5GS 48 DL Information Transfer, Security mode command
+   18      0.230              →              NAS-5GS 37 Security mode command
+   19      0.230              →              NAS-5GS 66 
+   20      0.230              →              NAS-5GS/NAS-5GS 59 Security mode complete, Registration request
+   21      0.230              →              NR RRC/NAS-5GS 77 UL Information Transfer
+   22      0.230    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 158 UplinkNASTransport
+   23      0.250              →              NAS-5GS 58 
+   24      0.250              →              NAS-5GS 51 Registration accept
+   25      0.250    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 198 InitialContextSetupRequest
+   26      0.260              →              NR RRC 27 Security Mode Command
+   27      0.270              →              NR RRC 26 Security Mode Complete
+   28      0.270              →              NR RRC 28 UE Capability Enquiry
+   29      0.270              →              NR RRC 68 UE Capability Information
+   30      0.270              →              NR RRC/NAS-5GS 72 RRC Reconfiguration
+   31      0.270    127.0.0.2 → 127.0.0.5    NGAP 134 UERadioCapabilityInfoIndication
+   32      0.290              →              NR RRC 26 RRC Reconfiguration Complete
+   33      0.290              →              NAS-5GS 26 
+   34      0.290              →              NAS-5GS 19 Registration complete
+   35      0.290              →              NR RRC/NAS-5GS 37 UL Information Transfer
+   36      0.290    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   37      0.290    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 118 UplinkNASTransport
+   38      0.300              →              NR RRC/NAS-5GS 60 UL Information Transfer
+   39      0.300              →              NAS-5GS 49 
+   40      0.300              →              NAS-5GS 42 UL NAS transport, PDU session establishment request
+   41      0.310    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 138 UplinkNASTransport
+   42      0.390    127.0.0.4 → 127.0.0.7    PFCP 287 PFCP Session Establishment Request
+   43      0.400    127.0.0.7 → 127.0.0.4    PFCP 112 PFCP Session Establishment Response
+   44      0.430    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 194 PDUSessionResourceSetupRequest
+   45      0.440              →              NR RRC/NAS-5GS 92 RRC Reconfiguration
+   46      0.440              →              NR RRC 26 RRC Reconfiguration Complete
+   47      0.450              →              NAS-5GS 63 DL NAS transport, PDU session establishment accept
+   48      0.460    10.45.0.2 → 127.0.0.26   GTP/SIP 477 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   49      0.460    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   50      0.460    127.0.0.2 → 127.0.0.5    NGAP 102 PDUSessionResourceSetupResponse
+   51      0.470    10.45.0.2 → 127.0.0.26   GTP/SIP 477 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   52      0.490   127.0.0.26 → 127.0.0.11   SIP 478 Status: 401 Unauthorized | 
+   53      0.490    127.0.0.7 → 127.0.0.4    PFCP 73 PFCP Session Report Request
+   54      0.500    127.0.0.4 → 127.0.0.7    PFCP 63 PFCP Session Report Response
+   55      0.500    127.0.0.4 → 127.0.0.7    PFCP 108 PFCP Session Modification Request
+   56      0.510   127.0.0.26 → 10.45.0.2    GTP/SIP 522 Status: 401 Unauthorized | 
+   57      0.510    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Session Modification Response
+   58      0.520    10.45.0.2 → 127.0.0.26   GTP/SIP 544 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   59      0.530    10.45.0.2 → 127.0.0.26   GTP/SIP 544 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   60      0.530   127.0.0.26 → 127.0.0.11   SIP 372 Status: 200 OK (REGISTER)  (1 binding) | 
+   61      0.540   127.0.0.26 → 10.45.0.2    GTP/SIP 416 Status: 200 OK (REGISTER)  (1 binding) | 
+   62      0.580    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 681 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   63      0.590    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 681 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   64      0.640    127.0.0.4 → 127.0.0.7    PFCP 307 PFCP Session Modification Request
+   65      0.650    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Session Modification Response
+   66      0.690    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 202 PDUSessionResourceModifyRequest
+   67      0.690              →              NAS-5GS 84 
+   68      0.690              →              NAS-5GS 77 DL NAS transport, PDU session modification command
+   69      0.700              →              NR RRC/NAS-5GS 106 RRC Reconfiguration
+   70      0.700              →              NR RRC 26 RRC Reconfiguration Complete
+   71      0.700              →              NR RRC/NAS-5GS 56 UL Information Transfer
+   72      0.720    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   73      0.720    127.0.0.2 → 127.0.0.5    NGAP 94 PDUSessionResourceModifyResponse
+   74      0.720    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 134 UplinkNASTransport
+   75      0.730              →              NAS-5GS 45 
+   76      0.730              →              NAS-5GS 38 UL NAS transport, PDU session modification complete
+   77      1.090   127.0.0.26 → 127.0.0.11   SIP/SDP 589 Status: 183 Session Progress | 
+   78      1.090   127.0.0.26 → 10.45.0.2    GTP/SIP/SDP 633 Status: 183 Session Progress | 
+   79      1.100    10.45.0.2 → 127.0.0.26   GTP/SIP 449 Request: PRACK sip:001010000000002@127.0.0.26:58222 | 
+   80      1.110    10.45.0.2 → 127.0.0.26   GTP/SIP 449 Request: PRACK sip:001010000000002@127.0.0.26:58222 | 
+   81      1.110   127.0.0.26 → 127.0.0.11   SIP 331 Status: 200 OK (PRACK) | 
+   82      1.120   127.0.0.26 → 10.45.0.2    GTP/SIP 375 Status: 200 OK (PRACK) | 
+   83      1.130    10.45.0.2 → 127.0.0.26   GTP/SIP 431 Request: UPDATE sip:001010000000002@127.0.0.26:58222 | 
+   84      1.140    10.45.0.2 → 127.0.0.26   GTP/SIP 431 Request: UPDATE sip:001010000000002@127.0.0.26:58222 | 
+   85      1.140   127.0.0.26 → 127.0.0.11   SIP 332 Status: 200 OK (UPDATE) | 
+   86      1.140   127.0.0.26 → 127.0.0.11   SIP 337 Status: 180 Ringing | 
+   87      1.140   127.0.0.26 → 127.0.0.11   SIP 332 Status: 200 OK (INVITE) | 
+   88      1.150   127.0.0.26 → 10.45.0.2    GTP/SIP 376 Status: 200 OK (UPDATE) | 
+   89      1.150   127.0.0.26 → 10.45.0.2    GTP/SIP 381 Status: 180 Ringing | 
+   90      1.150   127.0.0.26 → 10.45.0.2    GTP/SIP 376 Status: 200 OK (INVITE) | 
+   91      1.170    10.45.0.2 → 127.0.0.26   GTP/SIP 425 Request: ACK sip:001010000000002@127.0.0.26:58222 | 
+   92      1.180    10.45.0.2 → 127.0.0.26   GTP/SIP 425 Request: ACK sip:001010000000002@127.0.0.26:58222 | 
+   93      1.180    10.45.0.2 → 127.0.0.26   GTP/SIP 425 Request: BYE sip:001010000000002@127.0.0.26:58222 | 
+   94      1.190    10.45.0.2 → 127.0.0.26   GTP/SIP 425 Request: BYE sip:001010000000002@127.0.0.26:58222 | 
+   95      1.190   127.0.0.26 → 127.0.0.11   SIP 329 Status: 200 OK (BYE) | 
+   96      1.200   127.0.0.26 → 10.45.0.2    GTP/SIP 373 Status: 200 OK (BYE) | 
+   97      1.240    127.0.0.4 → 127.0.0.7    PFCP 123 PFCP Session Modification Request
+   98      1.250    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Session Modification Response
+   99      1.290    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 154 PDUSessionResourceModifyRequest [Cause: Nas=normal-release]
+  100      1.290              →              NAS-5GS 56 
+  101      1.290              →              NAS-5GS 49 DL NAS transport, PDU session modification command
+  102      1.300              →              NR RRC/NAS-5GS 72 RRC Reconfiguration
+  103      1.300              →              NR RRC 26 RRC Reconfiguration Complete
+  104      1.300              →              NR RRC/NAS-5GS 56 UL Information Transfer
+  105      1.310    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+  106      1.310    127.0.0.2 → 127.0.0.5    NGAP 90 PDUSessionResourceModifyResponse
+  107      1.310    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 134 UplinkNASTransport
+  108      1.310              →              NAS-5GS 45 
+  109      1.310              →              NAS-5GS 38 UL NAS transport, PDU session modification complete
+```
+### 9.4.4 T8.2 EPS Fallback N26 Handover (`t8_2_fallback_handover_real.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000    127.0.0.4 → 127.0.0.7    PFCP 67 PFCP Association Setup Request
+    2      0.000    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Association Setup Response
+    3      0.000    127.0.0.2 → 127.0.0.5    NGAP 106 NGSetupRequest
+    4      0.000    127.0.0.5 → 127.0.0.2    NGAP 110 NGSetupResponse
+    5      0.000              →              NR RRC 30 RRC Setup Request
+    6      0.000    127.0.0.2 → 127.0.0.11   NR RRC 82 RRC Setup
+    7      0.000              →              NR RRC/NAS-5GS 53 RRC Setup Complete, Registration request
+    8      0.000    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 130 InitialUEMessage, Registration request [RRCEstablishmentCause=mo-Signalling]
+    9      0.020    127.0.0.5 → 127.0.0.8    HTTP/JSON 341 POST /nausf-auth/v1/ue-authentications HTTP/1.1 , JSON (application/json)
+   10      0.020    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 130 DownlinkNASTransport, Authentication request
+   11      0.020              →              NR RRC/NAS-5GS 69 DL Information Transfer, Authentication request
+   12      0.020              →              NAS-5GS 37 Authentication response
+   13      0.020              →              NR RRC/NAS-5GS 48 UL Information Transfer, Authentication response
+   14      0.020    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 126 UplinkNASTransport, Authentication response
+   15      0.020    127.0.0.5 → 127.0.0.8    HTTP/JSON 334 PUT /nausf-auth/v1/ue-authentications/b324fc6c-6bae-4d1e-bc18-0c86fa803e19/5g-aka-confirmation HTTP/1.1 , JSON (application/json)
+   16      0.020    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 110 DownlinkNASTransport, Security mode command
+   17      0.020              →              NR RRC/NAS-5GS 48 DL Information Transfer, Security mode command
+   18      0.020              →              NAS-5GS 37 Security mode command
+   19      0.020              →              NAS-5GS 66 
+   20      0.020              →              NAS-5GS/NAS-5GS 59 Security mode complete, Registration request
+   21      0.020              →              NR RRC/NAS-5GS 77 UL Information Transfer
+   22      0.020    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 158 UplinkNASTransport
+   23      0.030              →              NAS-5GS 58 
+   24      0.030              →              NAS-5GS 51 Registration accept
+   25      0.030    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 198 InitialContextSetupRequest
+   26      0.030              →              NR RRC 27 Security Mode Command
+   27      0.030              →              NR RRC 26 Security Mode Complete
+   28      0.030              →              NR RRC 28 UE Capability Enquiry
+   29      0.030              →              NR RRC 68 UE Capability Information
+   30      0.030              →              NR RRC/NAS-5GS 72 RRC Reconfiguration
+   31      0.030    127.0.0.2 → 127.0.0.5    NGAP 134 UERadioCapabilityInfoIndication
+   32      0.030              →              NR RRC 26 RRC Reconfiguration Complete
+   33      0.030              →              NAS-5GS 26 
+   34      0.030              →              NAS-5GS 19 Registration complete
+   35      0.030              →              NR RRC/NAS-5GS 37 UL Information Transfer
+   36      0.030    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   37      0.030    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 118 UplinkNASTransport
+   38      0.040              →              NR RRC/NAS-5GS 60 UL Information Transfer
+   39      0.040              →              NAS-5GS 49 
+   40      0.040              →              NAS-5GS 42 UL NAS transport, PDU session establishment request
+   41      0.040    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 138 UplinkNASTransport
+   42      0.040    127.0.0.4 → 127.0.0.7    PFCP 287 PFCP Session Establishment Request
+   43      0.040    127.0.0.7 → 127.0.0.4    PFCP 112 PFCP Session Establishment Response
+   44      0.050    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 194 PDUSessionResourceSetupRequest
+   45      0.050              →              NR RRC/NAS-5GS 92 RRC Reconfiguration
+   46      0.050              →              NR RRC 26 RRC Reconfiguration Complete
+   47      0.050              →              NAS-5GS 63 DL NAS transport, PDU session establishment accept
+   48      0.050    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   49      0.050    127.0.0.2 → 127.0.0.5    NGAP 102 PDUSessionResourceSetupResponse
+   50      0.050    127.0.0.4 → 127.0.0.7    PFCP 108 PFCP Session Modification Request
+   51      0.050    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Session Modification Response
+   52      0.060    10.45.0.2 → 127.0.0.26   GTP/SIP 477 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   53      0.060    10.45.0.2 → 127.0.0.26   GTP/SIP 477 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   54      0.060   127.0.0.26 → 127.0.0.11   SIP 478 Status: 401 Unauthorized | 
+   55      0.060   127.0.0.26 → 10.45.0.2    GTP/SIP 522 Status: 401 Unauthorized | 
+   56      0.060    10.45.0.2 → 127.0.0.26   GTP/SIP 544 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   57      0.060    10.45.0.2 → 127.0.0.26   GTP/SIP 544 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   58      0.060   127.0.0.26 → 127.0.0.11   SIP 372 Status: 200 OK (REGISTER)  (1 binding) | 
+   59      0.060   127.0.0.26 → 10.45.0.2    GTP/SIP 416 Status: 200 OK (REGISTER)  (1 binding) | 
+   60      0.070    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 696 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   61      0.080    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 696 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   62      0.130    127.0.0.4 → 127.0.0.7    PFCP 307 PFCP Session Modification Request
+   63      0.140    127.0.0.7 → 127.0.0.4    PFCP 72 PFCP Session Modification Response
+   64      0.180    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 202 PDUSessionResourceModifyRequest
+   65      0.180              →              NAS-5GS 84 
+   66      0.180              →              NAS-5GS 77 DL NAS transport, PDU session modification command
+   67      0.190    127.0.0.2 → 127.0.0.5    NGAP 94 PDUSessionResourceModifyResponse [Cause: RadioNetwork=ims-voice-eps-fallback-or-rat-fallback-triggered]
+   68      0.200    127.0.0.2 → 127.0.0.5    NGAP 150 HandoverRequired [Cause: RadioNetwork=handover-desirable-for-radio-reason]
+   69      0.230    127.0.0.5 → 127.0.0.21   GTPv2 138 Forward Relocation Request
+   70      0.240   127.0.0.21 → 127.0.0.22   GTPv2 88 Create Session Request
+   71      0.250   127.0.0.22 → 127.0.0.23   GTPv2 152 Create Session Request
+   72      0.260   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   73      0.260   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   74      0.270   127.0.0.21 → 127.0.0.20   S1AP 198 HandoverRequest [RadioNetwork-cause=handover-desirable-for-radio-reason]
+   75      0.280   127.0.0.20 → 127.0.0.21   S1AP 122 HandoverRequestAcknowledge
+   76      0.300   127.0.0.21 → 127.0.0.5    GTPv2 92 Forward Relocation Response
+   77      0.310    127.0.0.5 → 127.0.0.2    NGAP 114 HandoverCommand
+   78      0.320    127.0.0.5 → 127.0.0.2    NGAP 114 HandoverCommand
+   79      0.320              →              NR RRC 46 Mobility From NR Command, RRCConnectionReconfiguration
+   80      0.370              →               26 RRCConnectionReconfigurationComplete
+   81      0.370   127.0.0.20 → 127.0.0.21   S1AP 106 HandoverNotify
+   82      0.370    10.45.0.2 → 127.0.0.26   GTP/SIP 469 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   83      0.380   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   84      0.380    10.45.0.2 → 127.0.0.26   GTP/SIP 469 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   85      0.390   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   86      0.390   127.0.0.21 → 127.0.0.5    GTPv2 54 Forward Relocation Complete Notification
+   87      0.400   127.0.0.26 → 127.0.0.11   SIP 478 Status: 401 Unauthorized | 
+   88      0.400    127.0.0.5 → 127.0.0.21   GTPv2 60 Forward Relocation Complete Acknowledge
+   89      0.410   127.0.0.26 → 10.45.0.2    GTP/SIP 514 Status: 401 Unauthorized | 
+   90      0.410   127.0.0.26 → 10.45.0.2    GTP/SIP 514 Status: 401 Unauthorized | 
+   91      0.420    10.45.0.2 → 127.0.0.26   GTP/SIP 536 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   92      0.430    10.45.0.2 → 127.0.0.26   GTP/SIP 536 Request: REGISTER sip:ims.mnc001.mcc001.3gppnetwork.org  (1 binding) | 
+   93      0.440   127.0.0.26 → 127.0.0.11   SIP 372 Status: 200 OK (REGISTER)  (1 binding) | 
+   94      0.440   127.0.0.26 → 10.45.0.2    GTP/SIP 408 Status: 200 OK (REGISTER)  (1 binding) | 
+   95      0.450   127.0.0.26 → 10.45.0.2    GTP/SIP 408 Status: 200 OK (REGISTER)  (1 binding) | 
+   96      0.470    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 694 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   97      0.480    10.45.0.2 → 127.0.0.26   GTP/SIP/SDP 694 Request: INVITE sip:001010000000002@ims.mnc001.mcc001.3gppnetwork.org | 
+   98      0.500   127.0.0.26 → 127.0.0.25   DIAMETER 350 AA Request | 
+   99      0.510   127.0.0.25 → 127.0.0.26   DIAMETER 246 AA Answer | 
+  100      0.530   127.0.0.25 → 127.0.0.23   DIAMETER 358 Re-Auth Request | 
+  101      0.540   127.0.0.23 → 127.0.0.25   DIAMETER 250 Re-Auth Answer | 
+  102      0.540   127.0.0.23 → 127.0.0.22   GTPv2 115 Create Bearer Request
+  103      0.550   127.0.0.22 → 127.0.0.21   GTPv2 115 Create Bearer Request
+  104      0.550   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 E-RABSetupRequest, Downlink NAS transport(DTAP) (Reserved) 
+  105      0.560              →               33 RRCConnectionReconfiguration
+  106      0.590              →               26 RRCConnectionReconfigurationComplete
+  107      0.590              →              NAS-EPS 36 ULInformationTransfer, Ciphered message
+  108      0.590   127.0.0.20 → 127.0.0.21   S1AP 102 E-RABSetupResponse
+  109      0.590   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Ciphered message
+  110      0.600   127.0.0.21 → 127.0.0.22   GTPv2 88 Create Bearer Response
+  111      0.800   127.0.0.26 → 127.0.0.11   SIP/SDP 610 Status: 183 Session Progress | 
+  112      0.800   127.0.0.26 → 10.45.0.2    GTP/SIP/SDP 646 Status: 183 Session Progress | 
+  113      0.810   127.0.0.26 → 10.45.0.2    GTP/SIP/SDP 646 Status: 183 Session Progress | 
+  114      0.820    10.45.0.2 → 127.0.0.26   GTP/SIP 462 Request: PRACK sip:001010000000002@127.0.0.26:60335 | 
+  115      0.830    10.45.0.2 → 127.0.0.26   GTP/SIP 462 Request: PRACK sip:001010000000002@127.0.0.26:60335 | 
+  116      0.840   127.0.0.26 → 127.0.0.11   SIP 352 Status: 200 OK (PRACK) | 
+  117      0.840   127.0.0.26 → 10.45.0.2    GTP/SIP 388 Status: 200 OK (PRACK) | 
+  118      0.850   127.0.0.26 → 10.45.0.2    GTP/SIP 388 Status: 200 OK (PRACK) | 
+  119      0.860    10.45.0.2 → 127.0.0.26   GTP/SIP 444 Request: UPDATE sip:001010000000002@127.0.0.26:60335 | 
+  120      0.870    10.45.0.2 → 127.0.0.26   GTP/SIP 444 Request: UPDATE sip:001010000000002@127.0.0.26:60335 | 
+  121      0.880   127.0.0.26 → 127.0.0.11   SIP 353 Status: 200 OK (UPDATE) | 
+  122      0.880   127.0.0.26 → 127.0.0.11   SIP 358 Status: 180 Ringing | 
+  123      0.880   127.0.0.26 → 127.0.0.11   SIP 353 Status: 200 OK (INVITE) | 
+  124      0.880   127.0.0.26 → 10.45.0.2    GTP/SIP 389 Status: 200 OK (UPDATE) | 
+  125      0.880   127.0.0.26 → 10.45.0.2    GTP/SIP 394 Status: 180 Ringing | 
+  126      0.890   127.0.0.26 → 10.45.0.2    GTP/SIP 389 Status: 200 OK (UPDATE) | 
+  127      0.890   127.0.0.26 → 10.45.0.2    GTP/SIP 389 Status: 200 OK (INVITE) | 
+  128      0.890   127.0.0.26 → 10.45.0.2    GTP/SIP 394 Status: 180 Ringing | 
+  129      0.890   127.0.0.26 → 10.45.0.2    GTP/SIP 389 Status: 200 OK (INVITE) | 
+  130      0.910    10.45.0.2 → 127.0.0.26   GTP/SIP 438 Request: ACK sip:001010000000002@127.0.0.26:60335 | 
+  131      0.920    10.45.0.2 → 127.0.0.26   GTP/SIP 438 Request: ACK sip:001010000000002@127.0.0.26:60335 | 
+  132      0.920    10.45.0.2 → 127.0.0.26   GTP/SIP 438 Request: BYE sip:001010000000002@127.0.0.26:60335 | 
+  133      0.930    10.45.0.2 → 127.0.0.26   GTP/SIP 438 Request: BYE sip:001010000000002@127.0.0.26:60335 | 
+  134      0.940   127.0.0.26 → 127.0.0.11   SIP 350 Status: 200 OK (BYE) | 
+  135      0.950   127.0.0.26 → 10.45.0.2    GTP/SIP 386 Status: 200 OK (BYE) | 
+  136      0.950   127.0.0.26 → 10.45.0.2    GTP/SIP 386 Status: 200 OK (BYE) | 
+  137      0.960   127.0.0.26 → 127.0.0.25   DIAMETER 302 Session-Termination Request | 
+  138      0.970   127.0.0.25 → 127.0.0.26   DIAMETER 246 Session-Termination Answer | 
+  139      0.980   127.0.0.25 → 127.0.0.23   DIAMETER 342 Re-Auth Request | 
+  140      0.980   127.0.0.23 → 127.0.0.25   DIAMETER 250 Re-Auth Answer | 
+  141      0.980   127.0.0.23 → 127.0.0.22   GTPv2 59 Delete Bearer Request
+  142      0.980   127.0.0.22 → 127.0.0.21   GTPv2 59 Delete Bearer Request
+  143      0.980   127.0.0.21 → 127.0.0.20   S1AP 94 E-RABReleaseCommand [NAS-cause=normal-release]
+```
+### 9.4.5 T10.1 EN-DC Option 3x (`endc_option3x_real.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000              →               30 RRCConnectionRequest
+    2      0.000              →               33 RRCConnectionSetup
+    3      0.000              →              NAS-EPS 50 RRCConnectionSetupComplete, Attach request, PDN connectivity request
+    4      0.000   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 InitialUEMessage, Attach request, PDN connectivity request
+    5      0.020              →               44 SystemInformationBlockType1
+    6      0.040              →               44 SystemInformationBlockType1
+    7      0.050   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 122 DownlinkNASTransport, Authentication request
+    8      0.060              →               44 SystemInformationBlockType1
+    9      0.080              →               44 SystemInformationBlockType1
+   10      0.080   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Authentication response
+   11      0.090   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 102 DownlinkNASTransport, Security mode command
+   12      0.100              →               44 SystemInformationBlockType1
+   13      0.110   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 118 UplinkNASTransport, Security mode complete
+   14      0.120              →               44 SystemInformationBlockType1
+   15      0.120              →              NAS-EPS 25 Ciphered message
+   16      0.120              →              NAS-EPS 27 ESM information request
+   17      0.120   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 98 DownlinkNASTransport, Ciphered message
+   18      0.140              →               44 SystemInformationBlockType1
+   19      0.140   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 130 UplinkNASTransport, Ciphered message
+   20      0.150              →              NAS-EPS 36 Ciphered message
+   21      0.150              →              NAS-EPS 38 ESM information response
+   22      0.160              →               44 SystemInformationBlockType1
+   23      0.180              →               44 SystemInformationBlockType1
+   24      0.190   127.0.0.21 → 127.0.0.22   GTPv2 139 Create Session Request
+   25      0.200              →               44 SystemInformationBlockType1
+   26      0.200   127.0.0.22 → 127.0.0.23   GTPv2 152 Create Session Request
+   27      0.210   127.0.0.23 → 127.0.0.22   GTPv2 110 Create Session Response
+   28      0.220              →               44 SystemInformationBlockType1
+   29      0.220   127.0.0.22 → 127.0.0.21   GTPv2 110 Create Session Response
+   30      0.230              →              NAS-EPS 69 Ciphered message
+   31      0.230              →              NAS-EPS 71 Attach accept, Activate default EPS bearer context request
+   32      0.230   127.0.0.21 → 127.0.0.20   S1AP/NAS-EPS 218 InitialContextSetupRequest, Ciphered message
+   33      0.240              →               44 SystemInformationBlockType1
+   34      0.240              →               27 SecurityModeCommand
+   35      0.250              →               26 SecurityModeComplete
+   36      0.250              →               27 UECapabilityEnquiry
+   37      0.250              →               36 UECapabilityInformation
+   38      0.250              →              NAS-EPS 92 RRCConnectionReconfiguration, Ciphered message
+   39      0.250              →               26 RRCConnectionReconfigurationComplete
+   40      0.250              →              NAS-EPS 40 ULInformationTransfer, Ciphered message
+   41      0.250   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   42      0.250              →               48 RRCConnectionReconfiguration
+   43      0.250   127.0.0.20 → 127.0.0.21   S1AP/NAS-EPS 122 UplinkNASTransport, Ciphered message
+   44      0.260              →               44 SystemInformationBlockType1
+   45      0.260              →               26 RRCConnectionReconfigurationComplete
+   46      0.260   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   47      0.270   127.0.0.20 → 127.0.0.21   S1AP 102 InitialContextSetupResponse
+   48      0.270   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   49      0.270              →              NAS-EPS 29 Ciphered message
+   50      0.270              →              NAS-EPS 31 Attach complete, Activate default EPS bearer context accept
+   51      0.280              →               44 SystemInformationBlockType1
+   52      0.280   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   53      0.290   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   54      0.290              →               35 MeasurementReport
+   55      0.300   127.0.0.20 → 127.0.0.2    X2AP 174 SgNBAdditionRequest
+   56      0.300              →               44 SystemInformationBlockType1
+   57      0.310    127.0.0.2 → 127.0.0.20   X2AP 130 SgNBAdditionRequestAcknowledge, RRC Reconfiguration
+   58      0.320              →               44 SystemInformationBlockType1
+   59      0.320              →               53 RRCConnectionReconfiguration, RRC Reconfiguration
+   60      0.330              →               26 RRCConnectionReconfigurationComplete
+   61      0.330   127.0.0.20 → 127.0.0.2    X2AP 86 SgNBReconfigurationComplete
+   62      0.330   127.0.0.20 → 127.0.0.21   S1AP 102 E-RABModificationIndication
+   63      0.340              →               44 SystemInformationBlockType1
+   64      0.340   127.0.0.21 → 127.0.0.22   GTPv2 76 Modify Bearer Request
+   65      0.350   127.0.0.22 → 127.0.0.21   GTPv2 75 Modify Bearer Response
+   66      0.360              →               44 SystemInformationBlockType1
+   67      0.360   127.0.0.21 → 127.0.0.20   S1AP 94 E-RABModificationConfirm
+   68      0.360      8.8.8.8 → 10.45.0.2    GTP/UDP 110 8080 → 9000 Len=32
+   69      0.370      8.8.8.8 → 10.45.0.2    GTP/UDP 110 8080 → 9000 Len=32
+   70      0.380              →               44 SystemInformationBlockType1
+```
+### 9.4.6 T10.2 MDT Immediate & Logged (`t10_2_mdt_real_stack.pcapng`)
+
+- Kiểm tra tự động: `malformed_lines=0`, `sctp_bad_crc_lines=0`
+
+```text
+    1      0.000    127.0.0.2 → 127.0.0.5    NGAP 106 NGSetupRequest
+    2      0.000    127.0.0.5 → 127.0.0.2    NGAP 110 NGSetupResponse
+    3      0.000              →              NR RRC 30 RRC Setup Request
+    4      0.000    127.0.0.2 → 127.0.0.11   NR RRC 82 RRC Setup
+    5      0.000              →              NR RRC/NAS-5GS 53 RRC Setup Complete, Registration request
+    6      0.000    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 130 InitialUEMessage, Registration request [RRCEstablishmentCause=mo-Signalling]
+    7      0.000              →              NR RRC 27 MIB
+    8      0.000              →              NR RRC 102 SIB1 
+    9      0.000              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   10      0.000              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   11      0.080              →              NR RRC 27 MIB
+   12      0.160              →              NR RRC 102 SIB1 
+   13      0.160              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   14      0.160              →              NR RRC 27 MIB
+   15      0.200    127.0.0.5 → 127.0.0.8    HTTP/JSON 341 POST /nausf-auth/v1/ue-authentications HTTP/1.1 , JSON (application/json)
+   16      0.240              →              NR RRC 27 MIB
+   17      0.320              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   18      0.320              →              NR RRC 102 SIB1 
+   19      0.320              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   20      0.320              →              NR RRC 27 MIB
+   21      0.400              →              NR RRC 27 MIB
+   22      0.480              →              NR RRC 102 SIB1 
+   23      0.480              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   24      0.480              →              NR RRC 27 MIB
+   25      0.550    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 130 DownlinkNASTransport, Authentication request
+   26      0.560              →              NR RRC 27 MIB
+   27      0.600              →              NR RRC/NAS-5GS 69 DL Information Transfer, Authentication request
+   28      0.600              →              NAS-5GS 37 Authentication response
+   29      0.640              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   30      0.640              →              NR RRC/NAS-5GS 48 UL Information Transfer, Authentication response
+   31      0.640              →              NR RRC 102 SIB1 
+   32      0.640              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   33      0.640              →              NR RRC 27 MIB
+   34      0.650    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 126 UplinkNASTransport, Authentication response
+   35      0.720              →              NR RRC 27 MIB
+   36      0.800              →              NR RRC 102 SIB1 
+   37      0.800              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   38      0.800              →              NR RRC 27 MIB
+   39      0.800    127.0.0.5 → 127.0.0.8    HTTP/JSON 334 PUT /nausf-auth/v1/ue-authentications/bdc1730f-6984-46a3-968a-362645f1ffc7/5g-aka-confirmation HTTP/1.1 , JSON (application/json)
+   40      0.880              →              NR RRC 27 MIB
+   41      0.950    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 110 DownlinkNASTransport, Security mode command
+   42      0.960              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   43      0.960              →              NR RRC 102 SIB1 
+   44      0.960              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   45      0.960              →              NR RRC 27 MIB
+   46      1.000              →              NR RRC/NAS-5GS 48 DL Information Transfer, Security mode command
+   47      1.040              →              NR RRC 27 MIB
+   48      1.100              →              NAS-5GS 37 Security mode command
+   49      1.100              →              NAS-5GS 66 
+   50      1.100              →              NAS-5GS/NAS-5GS 59 Security mode complete, Registration request
+   51      1.100              →              NR RRC/NAS-5GS 77 UL Information Transfer
+   52      1.100    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 158 UplinkNASTransport
+   53      1.120              →              NR RRC 102 SIB1 
+   54      1.120              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   55      1.120              →              NR RRC 27 MIB
+   56      1.200              →              NR RRC 27 MIB
+   57      1.200              →              NAS-5GS 58 
+   58      1.200              →              NAS-5GS 51 Registration accept
+   59      1.200    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 198 InitialContextSetupRequest
+   60      1.250              →              NR RRC 27 Security Mode Command
+   61      1.280              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   62      1.280              →              NR RRC 102 SIB1 
+   63      1.280              →              NR RRC 26 Security Mode Complete
+   64      1.280              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   65      1.280              →              NR RRC 27 MIB
+   66      1.300              →              NR RRC 28 UE Capability Enquiry
+   67      1.300              →              NR RRC 68 UE Capability Information
+   68      1.300              →              NR RRC/NAS-5GS 72 RRC Reconfiguration
+   69      1.300    127.0.0.2 → 127.0.0.5    NGAP 134 UERadioCapabilityInfoIndication
+   70      1.360              →              NR RRC 27 MIB
+   71      1.400              →              NR RRC 26 RRC Reconfiguration Complete
+   72      1.400              →              NAS-5GS 26 
+   73      1.400              →              NAS-5GS 19 Registration complete
+   74      1.400              →              NR RRC/NAS-5GS 37 UL Information Transfer
+   75      1.400              →              NR RRC 48 RRC Reconfiguration
+   76      1.400    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   77      1.440              →              NR RRC 102 SIB1 
+   78      1.440              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   79      1.440              →              NR RRC 27 MIB
+   80      1.450    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 118 UplinkNASTransport
+   81      1.520              →              NR RRC 26 RRC Reconfiguration Complete
+   82      1.520              →              NR RRC 27 MIB
+   83      1.550              →              NR RRC 45 Measurement Report
+   84      1.550              →              NR RRC 45 Measurement Report
+   85      1.550              →              NR RRC 42 Logged Measurement Configuration
+   86      1.550    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+   87      1.600              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   88      1.600              →              NR RRC 102 SIB1 
+   89      1.600              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   90      1.600              →              NR RRC 27 MIB
+   91      1.680              →              NR RRC 27 MIB
+   92      1.760              →              NR RRC 102 SIB1 
+   93      1.760              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   94      1.760              →              NR RRC 27 MIB
+   95      1.840              →              NR RRC 27 MIB
+   96      1.920              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+   97      1.920              →              NR RRC 102 SIB1 
+   98      1.920              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+   99      1.920              →              NR RRC 27 MIB
+  100      2.000              →              NR RRC 27 MIB
+  101      2.050    127.0.0.2 → 127.0.0.5    NGAP 90 UEContextReleaseRequest [Cause: RadioNetwork=user-inactivity]
+  102      2.080              →              NR RRC 102 SIB1 
+  103      2.080              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  104      2.080              →              NR RRC 27 MIB
+  105      2.100    127.0.0.5 → 127.0.0.2    NGAP 86 UEContextReleaseCommand [Cause: RadioNetwork=user-inactivity]
+  106      2.150              →              NR RRC 26 RRC Release
+  107      2.150    127.0.0.2 → 127.0.0.5    NGAP 82 UEContextReleaseComplete
+  108      2.160              →              NR RRC 27 MIB
+  109      2.240              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  110      2.240              →              NR RRC 102 SIB1 
+  111      2.240              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  112      2.240              →              NR RRC 27 MIB
+  113      2.320              →              NR RRC 27 MIB
+  114      2.400              →              NR RRC 102 SIB1 
+  115      2.400              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  116      2.400              →              NR RRC 27 MIB
+  117      2.480              →              NR RRC 27 MIB
+  118      2.560              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  119      2.560              →              NR RRC 102 SIB1 
+  120      2.560              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  121      2.560              →              NR RRC 27 MIB
+  122      2.640              →              NR RRC 27 MIB
+  123      2.720              →              NR RRC 102 SIB1 
+  124      2.720              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  125      2.720              →              NR RRC 27 MIB
+  126      2.800              →              NR RRC 27 MIB
+  127      2.880              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  128      2.880              →              NR RRC 102 SIB1 
+  129      2.880              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  130      2.880              →              NR RRC 27 MIB
+  131      2.960              →              NR RRC 27 MIB
+  132      3.040              →              NR RRC 102 SIB1 
+  133      3.040              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  134      3.040              →              NR RRC 27 MIB
+  135      3.120              →              NR RRC 27 MIB
+  136      3.200              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  137      3.200              →              NR RRC 102 SIB1 
+  138      3.200              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  139      3.200              →              NR RRC 27 MIB
+  140      3.280              →              NR RRC 27 MIB
+  141      3.360              →              NR RRC 102 SIB1 
+  142      3.360              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  143      3.360              →              NR RRC 27 MIB
+  144      3.440              →              NR RRC 27 MIB
+  145      3.520              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  146      3.520              →              NR RRC 102 SIB1 
+  147      3.520              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  148      3.520              →              NR RRC 27 MIB
+  149      3.600              →              NR RRC 27 MIB
+  150      3.680              →              NR RRC 102 SIB1 
+  151      3.680              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  152      3.680              →              NR RRC 27 MIB
+  153      3.760              →              NR RRC 27 MIB
+  154      3.840              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  155      3.840              →              NR RRC 102 SIB1 
+  156      3.840              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  157      3.840              →              NR RRC 27 MIB
+  158      3.920              →              NR RRC 27 MIB
+  159      4.000              →              NR RRC 102 SIB1 
+  160      4.000              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  161      4.000              →              NR RRC 27 MIB
+  162      4.080              →              NR RRC 27 MIB
+  163      4.160              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  164      4.160              →              NR RRC 102 SIB1 
+  165      4.160              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  166      4.160              →              NR RRC 27 MIB
+  167      4.240              →              NR RRC 27 MIB
+  168      4.320              →              NR RRC 102 SIB1 
+  169      4.320              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  170      4.320              →              NR RRC 27 MIB
+  171      4.400              →              NR RRC 27 MIB
+  172      4.480              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  173      4.480              →              NR RRC 102 SIB1 
+  174      4.480              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  175      4.480              →              NR RRC 27 MIB
+  176      4.560              →              NR RRC 27 MIB
+  177      4.640              →              NR RRC 102 SIB1 
+  178      4.640              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  179      4.640              →              NR RRC 27 MIB
+  180      4.720              →              NR RRC 27 MIB
+  181      4.800              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  182      4.800              →              NR RRC 102 SIB1 
+  183      4.800              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  184      4.800              →              NR RRC 27 MIB
+  185      4.880              →              NR RRC 27 MIB
+  186      4.960              →              NR RRC 102 SIB1 
+  187      4.960              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  188      4.960              →              NR RRC 27 MIB
+  189      5.040              →              NR RRC 27 MIB
+  190      5.120              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  191      5.120              →              NR RRC 102 SIB1 
+  192      5.120              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  193      5.120              →              NR RRC 27 MIB
+  194      5.200              →              NR RRC 27 MIB
+  195      5.280              →              NR RRC 102 SIB1 
+  196      5.280              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  197      5.280              →              NR RRC 27 MIB
+  198      5.360              →              NR RRC 27 MIB
+  199      5.440              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  200      5.440              →              NR RRC 102 SIB1 
+  201      5.440              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  202      5.440              →              NR RRC 27 MIB
+  203      5.520              →              NR RRC 27 MIB
+  204      5.600              →              NR RRC 102 SIB1 
+  205      5.600              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  206      5.600              →              NR RRC 27 MIB
+  207      5.680              →              NR RRC 27 MIB
+  208      5.760              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  209      5.760              →              NR RRC 102 SIB1 
+  210      5.760              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  211      5.760              →              NR RRC 27 MIB
+  212      5.840              →              NR RRC 27 MIB
+  213      5.920              →              NR RRC 102 SIB1 
+  214      5.920              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  215      5.920              →              NR RRC 27 MIB
+  216      6.000              →              NR RRC 27 MIB
+  217      6.080              →              NR RRC 40 System Information [ SIB4 SIB5 ]
+  218      6.080              →              NR RRC 102 SIB1 
+  219      6.080              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  220      6.080              →              NR RRC 27 MIB
+  221      6.160              →              NR RRC 27 MIB
+  222      6.210              →              NR RRC 30 RRC Setup Request
+  223      6.210    127.0.0.2 → 127.0.0.11   NR RRC 82 RRC Setup
+  224      6.230              →              NR RRC/NAS-5GS 50 RRC Setup Complete, Service request
+  225      6.230    127.0.0.2 → 127.0.0.5    NGAP/NAS-5GS 138 InitialUEMessage, Service request [RRCEstablishmentCause=mo-Signalling]
+  226      6.240              →              NR RRC 102 SIB1 
+  227      6.240              →              NR RRC 40 System Information [ SIB2 SIB3 ]
+  228      6.240              →              NR RRC 27 MIB
+  229      6.270    127.0.0.5 → 127.0.0.2    NGAP/NAS-5GS 162 InitialContextSetupRequest
+  230      6.290              →              NR RRC 27 Security Mode Command
+  231      6.310              →              NR RRC 26 Security Mode Complete
+  232      6.310              →              NR RRC 26 UE Information Request
+  233      6.310              →              NR RRC 28 UE Capability Enquiry
+  234      6.310              →              NR RRC 86 UE Information Response
+  235      6.310              →              NR RRC 68 UE Capability Information
+  236      6.310              →              NR RRC/NAS-5GS 40 RRC Reconfiguration
+  237      6.310    127.0.0.2 → 127.0.0.5    NGAP 134 UERadioCapabilityInfoIndication
+  238      6.320              →              NR RRC 27 MIB
+  239      6.320              →              NR RRC 26 RRC Reconfiguration Complete
+  240      6.330    127.0.0.2 → 127.0.0.5    NGAP 82 InitialContextSetupResponse
+```
+
