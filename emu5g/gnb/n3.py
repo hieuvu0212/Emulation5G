@@ -196,15 +196,21 @@ class GnbN3Client:
         if self.dl_callback:
             self.dl_callback(matched_c_rnti, matched_pdu_id, qfi, inner_payload)
         elif self.gnb_pdu and getattr(self.gnb_pdu, "rrc_conn", None) and getattr(self.gnb_pdu.rrc_conn, "air_client", None):
+            air_cli = self.gnb_pdu.rrc_conn.air_client
+            if getattr(air_cli, "sock", None) is None:
+                return
             dl_drb_pdu = self.gnb_pdu.build_dl_drb_packet(matched_c_rnti, matched_pdu_id, inner_payload, qfi=qfi)
             ctx = getattr(self.gnb_pdu.rrc_conn, "ue_contexts", {}).get(matched_c_rnti, {})
             ue_id = ctx.get("ue_id") or getattr(self.gnb_pdu.rrc_conn, "c_rnti_to_ue_id", {}).get(matched_c_rnti, "ue1")
-            self.gnb_pdu.rrc_conn.air_client.send({
-                "msg_type": "DL_DRB_MESSAGE",
-                "ue_id": ue_id,
-                "c_rnti": matched_c_rnti,
-                "pci": self.gnb_pdu.rrc_conn.pci,
-                "pdu_session_id": matched_pdu_id,
-                "drb_id": 1,
-                "pdu": dl_drb_pdu.hex(),
-            })
+            try:
+                air_cli.send({
+                    "msg_type": "DL_DRB_MESSAGE",
+                    "ue_id": ue_id,
+                    "c_rnti": matched_c_rnti,
+                    "pci": self.gnb_pdu.rrc_conn.pci,
+                    "pdu_session_id": matched_pdu_id,
+                    "drb_id": 1,
+                    "pdu": dl_drb_pdu.hex(),
+                })
+            except (ConnectionError, OSError) as exc:
+                logger.debug(f"gNB N3: Ignored AirClient send during teardown: {exc}")

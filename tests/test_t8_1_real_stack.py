@@ -209,7 +209,12 @@ def test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets(tmp_path) -> None:
 
             # 2. Start AirProcess & gNodeB
             air_port = _free_port("127.0.0.1")
-            air_proc = AirProcess(host="127.0.0.1", port=air_port, clock=clock)
+            air_proc = AirProcess(
+                host="127.0.0.1",
+                port=air_port,
+                clock=clock,
+                config={"rach": {"ra_response_window_ms": 100}},
+            )
             air_proc.start()
 
             gnb_n2 = GnbN2Client(

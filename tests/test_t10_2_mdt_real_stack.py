@@ -128,7 +128,8 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
                 config={
                     "cells": {
                         "gnb1": {"pci": 1, "position": [0.0, 0.0], "p_tx_dbm": 46.0},
-                    }
+                    },
+                    "rach": {"ra_response_window_ms": 100},
                 },
             )
             air_proc.start()
@@ -226,6 +227,8 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
             await asyncio.sleep(0.02)
             ue_rrc.start_connection(preamble_index=16)
 
+            await wait_until(lambda: ue_rrc.state == STATE_RRC_CONNECTED, clock, step_ms=10, timeout_ms=1000, sleep_s=0.008)
+
             # 5. Advance virtual clock through Registration -> auto_mdt (Immediate + Logged config)
             # -> GnbBroadcaster triggers autonomous MeasurementReport -> gNB inactivity timer releases UE
             await wait_until(
@@ -254,6 +257,7 @@ def test_t10_2_mdt_real_stack(tmp_path) -> None:
             # 7. Reconnect RRC -> ServiceRequest -> SecurityModeComplete -> UEInformationRequest -> Response
             ue_rrc.start_connection(preamble_index=17)
 
+            await wait_until(lambda: ue_rrc.state == STATE_RRC_CONNECTED, clock, step_ms=10, timeout_ms=1000, sleep_s=0.008)
             await wait_until(lambda: len(gnb_rrc.mdt_reports) >= 3, clock, step_ms=20, timeout_ms=2400, sleep_s=0.008)
 
             assert len(gnb_rrc.mdt_reports) >= 3, f"gNB did not receive 3 logged MDT reports: {len(gnb_rrc.mdt_reports)}"

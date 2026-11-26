@@ -123,7 +123,8 @@ def test_story5_e2e_xn_handover_continuous_ping_and_tau(tmp_path):
             "cells": {
                 "gnb1": {"pci": 1, "position": [0.0, 0.0], "p_tx_dbm": 43.0},
                 "gnb2": {"pci": 2, "position": [200.0, 0.0], "p_tx_dbm": 43.0},
-            }
+            },
+            "rach": {"ra_response_window_ms": 100},
         }
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
@@ -468,7 +469,8 @@ def test_story5_e2e_n2_handover_real_stack(tmp_path):
             "cells": {
                 "gnb1": {"pci": 1, "position": [0.0, 0.0], "p_tx_dbm": 43.0},
                 "gnb2": {"pci": 2, "position": [200.0, 0.0], "p_tx_dbm": 43.0},
-            }
+            },
+            "rach": {"ra_response_window_ms": 100},
         }
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
