@@ -610,19 +610,24 @@ def test_5_pcapng_export_and_tshark_validation(tmp_path) -> None:
 
 
 def test_6_derive_k_asme_prime_ts33501_a14() -> None:
-    """Verify TS 33.501 Annex A.14.1 mapped K_ASME' derivation from K_AMF."""
+    """Verify TS 33.501 Annex A.14.2 (FC=0x74 handover) and A.14.1 (FC=0x73 idle) K_ASME' derivation."""
     k_amf = bytes(range(32))
     dl_nas_count = 0x00000003
-    kasme_prime = derive_k_asme_prime(k_amf, dl_nas_count=dl_nas_count)
-    assert len(kasme_prime) == 32
-    assert kasme_prime == kdf(k_amf, 0x73, dl_nas_count.to_bytes(4, "big"))
-    assert derive_k_asme_prime(k_amf, dl_nas_count=4) != kasme_prime
+    kasme_ho = derive_k_asme_prime(k_amf, dl_nas_count=dl_nas_count)
+    assert len(kasme_ho) == 32
+    assert kasme_ho == kdf(k_amf, 0x74, dl_nas_count.to_bytes(4, "big"))
+    assert derive_k_asme_prime(k_amf, dl_nas_count=4) != kasme_ho
+
+    kasme_idle = derive_k_asme_prime(k_amf, dl_nas_count=dl_nas_count, is_handover=False)
+    assert kasme_idle == kdf(k_amf, 0x73, dl_nas_count.to_bytes(4, "big"))
+    assert kasme_idle != kasme_ho
+
     with pytest.raises(ValueError):
         derive_k_asme_prime(b"\x01" * 16, 0)
 
 
-def test_7_derive_s_kgnb_ts33401_g2() -> None:
-    """Verify TS 33.401 Annex G.2 S-KgNB derivation from KeNB and SCG Counter."""
+def test_7_derive_s_kgnb_ts33401_a15() -> None:
+    """Verify TS 33.401 Annex A.15 S-KgNB derivation from KeNB and SCG Counter."""
     k_enb = bytes(range(32))
     s_kgnb_1 = derive_s_kgnb(k_enb, scg_counter=1)
     assert len(s_kgnb_1) == 32
@@ -630,3 +635,37 @@ def test_7_derive_s_kgnb_ts33401_g2() -> None:
     assert derive_s_kgnb(k_enb, scg_counter=2) != s_kgnb_1
     with pytest.raises(ValueError):
         derive_s_kgnb(b"\x01" * 16, 1)
+
+
+def test_8_sip_ue_client_direct_udp_no_recursion() -> None:
+    """Verify SipUeClient._send_sip with up_transport=None transmits via UDP without infinite recursion."""
+    import asyncio
+    from emu5g.epc.sip import SipUeClient
+
+    async def _run() -> bytes:
+        loop = asyncio.get_running_loop()
+        received: asyncio.Future[bytes] = loop.create_future()
+
+        class _PeerProto(asyncio.DatagramProtocol):
+            def datagram_received(self, data: bytes, addr) -> None:
+                if not received.done():
+                    received.set_result(data)
+
+        peer_transport, _ = await loop.create_datagram_endpoint(
+            _PeerProto, local_addr=("127.0.0.1", 0)
+        )
+        peer_port = peer_transport.get_extra_info("sockname")[1]
+        client = SipUeClient(local_ip="127.0.0.1", transport=None)
+        try:
+            await client.start("127.0.0.1", peer_port)
+            payload = b"OPTIONS sip:ims.example.org SIP/2.0\r\nContent-Length: 0\r\n\r\n"
+            client._send_sip(payload, ("127.0.0.1", peer_port))
+            got = await asyncio.wait_for(received, timeout=2.0)
+            assert got == payload
+            return got
+        finally:
+            client.stop()
+            peer_transport.close()
+            await asyncio.sleep(0.01)
+
+    asyncio.run(_run())

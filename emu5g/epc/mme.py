@@ -4227,6 +4227,7 @@ class MmeNode:
             amf_n26_teid = 1
             kasme_prime = b"\x00" * 32
             dl_nas_count = 0
+            ul_nas_count = 0
             target_pci = next(iter(self._enb_writers_by_cell.keys()), 2)
             req_ue_ip: Optional[str] = None
             for ie in msg.get("ies", []):
@@ -4240,6 +4241,7 @@ class MmeNode:
                     mm = decode_mm_context_eps_ie(ie["val"])
                     kasme_prime = mm.get("kasme", kasme_prime)
                     dl_nas_count = mm.get("dl_nas_count", 0)
+                    ul_nas_count = mm.get("ul_nas_count", 0)
                 elif itype == IE_F_CONTAINER:
                     fc = decode_f_container_ie(ie["val"])
                     if fc["data"]:
@@ -4307,6 +4309,10 @@ class MmeNode:
                 "k_nas_enc": k_nas_enc,
                 "k_nas_int": k_nas_int,
                 "dl_nas_count": dl_nas_count,
+                "ul_nas_count": ul_nas_count,
+                "selected_cipher_alg": 2,
+                "selected_integ_alg": 2,
+                "security_active": True,
                 "sgw_s11_teid": sgw_s11_teid,
                 "sgw_s1u_ip": sgw_s1u_ip,
                 "sgw_s1u_teid": sgw_s1u_teid,
@@ -4320,6 +4326,8 @@ class MmeNode:
             if not target_writer and self._s1ap_writers:
                 target_writer = self._s1ap_writers[-1]
             ctx["target_writer"] = target_writer
+            if target_writer:
+                self._enb_writers[mme_ue_id] = target_writer
 
             fut = self._loop.create_future() if self._loop else asyncio.get_running_loop().create_future()
             self._n26_pending_ho[mme_ue_id] = fut

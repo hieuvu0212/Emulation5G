@@ -2,7 +2,7 @@
 
 Verifies full end-to-end EPS Fallback from 5G SA to 4G EPC over real AirProcess,
 TCP NGAP, HTTP SBI (N5/N7/N11/Namf_Comm), UDP N4/PFCP, GTP-U (N3/S1-U/S5-U),
-TCP N26, TCP S1AP, Diameter Rx/Gx, GTPv2-C, and User-Plane UDP SIP:
+UDP GTPv2-C N26, TCP S1AP, Diameter Rx/Gx, GTPv2-C, and User-Plane UDP SIP:
 1. Redirection fallback: Real 5G UP SIP INVITE -> P-CSCF N5 -> PCF -> SMF -> NGAP
    PDUSessionResourceModifyRequest (5QI 1) -> gNB responds PDUSessionResourceModifyResponse
    (ims-voice-eps-fallback-or-rat-fallback-triggered) and sends NR RRCRelease
@@ -386,8 +386,20 @@ async def _run_eps_fallback_scenario(
 
         # End VoLTE call cleanly (SIP BYE -> Diameter Rx/Gx -> Delete Bearer)
         ue.end_call(called_user="001010000000002")
-        await wait_until(lambda: ue.call_closed, clock, step_ms=10, timeout_ms=800)
+        mme_ue_id = next(uid for uid, c in mme.ue_contexts.items() if c.get("imsi") == imsi)
+        await wait_until(
+            lambda: (
+                ue.call_closed
+                and not ue.ue4g.dedicated_bearer_active
+                and (6 not in mme.ue_contexts[mme_ue_id].get("bearers", {}))
+            ),
+            clock,
+            step_ms=10,
+            timeout_ms=1200,
+        )
         assert ue.call_closed is True
+        assert ue.ue4g.dedicated_bearer_active is False
+        assert 6 not in mme.ue_contexts[mme_ue_id].get("bearers", {})
 
     finally:
         if ue:
@@ -455,8 +467,8 @@ def test_t8_2_eps_fallback_redirection_real_sockets(tmp_path) -> None:
     f_ngap_mod_req = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.initiatingMessage_element")
     assert len(f_ngap_mod_req) >= 1, "Missing NGAP PDUSessionResourceModifyRequest"
 
-    f_ngap_mod_rsp = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.successfulOutcome_element")
-    assert len(f_ngap_mod_rsp) >= 1, "Missing NGAP PDUSessionResourceModifyResponse before fallback"
+    f_ngap_mod_rsp = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.successfulOutcome_element && ngap.radioNetwork == 36")
+    assert len(f_ngap_mod_rsp) >= 1, "Missing NGAP PDUSessionResourceModifyResponse with cause ims-voice-eps-fallback-or-rat-fallback-triggered (36)"
 
     f_nr_rel = _tshark_query(pcap_path, "nr-rrc.eutraFrequency == 1850")
     assert len(f_nr_rel) >= 1, "Missing NR RRCRelease with eutraFrequency 1850"
@@ -504,8 +516,8 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
     f_ngap_mod_req = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.initiatingMessage_element")
     assert len(f_ngap_mod_req) >= 1, "Missing NGAP PDUSessionResourceModifyRequest"
 
-    f_ngap_mod_rsp = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.successfulOutcome_element")
-    assert len(f_ngap_mod_rsp) >= 1, "Missing NGAP PDUSessionResourceModifyResponse before handover"
+    f_ngap_mod_rsp = _tshark_query(pcap_path, "ngap.procedureCode == 26 && ngap.successfulOutcome_element && ngap.radioNetwork == 36")
+    assert len(f_ngap_mod_rsp) >= 1, "Missing NGAP PDUSessionResourceModifyResponse with cause ims-voice-eps-fallback-or-rat-fallback-triggered (36)"
 
     f_ho_rqd = _tshark_query(pcap_path, "ngap.procedureCode == 12 && ngap.initiatingMessage_element")
     assert len(f_ho_rqd) >= 1, "Missing NGAP HandoverRequired"
@@ -546,6 +558,15 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
     f_sip_200 = _tshark_query(pcap_path, 'sip.Status-Code == 200 && sip.CSeq.method == "INVITE"')
     assert len(f_sip_200) >= 1, "Missing SIP 200 OK for INVITE"
 
+    f_bye = _tshark_query(pcap_path, 'sip.CSeq.method == "BYE"')
+    assert len(f_bye) >= 1, "Missing SIP BYE"
+
+    f_erab_rel = _tshark_query(pcap_path, "s1ap.procedureCode == 7")
+    assert len(f_erab_rel) >= 1, "Missing S1AP E-RABReleaseCommand"
+
+    f_del_br_rsp = _tshark_query(pcap_path, "gtpv2.message_type == 100")
+    assert len(f_del_br_rsp) >= 1, "Missing GTPv2-C Delete Bearer Response (100)"
+
     assert (
         f_gtp_sip[0]
         < f_ngap_mod_req[0]
@@ -563,4 +584,7 @@ def test_t8_2_eps_fallback_handover_real_sockets(tmp_path) -> None:
         < f_fr_ack[0]
         < f_s1_erab[0]
         < f_sip_200[0]
+        < f_bye[0]
+        < f_erab_rel[0]
+        < f_del_br_rsp[0]
     )

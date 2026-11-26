@@ -22,6 +22,7 @@ from emu5g.amf.pdu import AmfPduController
 from tests.test_t7_4_real_stack import test_1_x2_handover_real_sockets as _run_t7_4_x2
 from tests.test_t7_5_real_stack import test_volte_ims_service_and_dedicated_bearer_real_sockets as _run_t7_5_volte
 from tests.test_t8_1_real_stack import test_t8_1_5g_vonr_and_qos_flow_5qi1_real_sockets as _run_t8_1_vonr
+from tests.test_t8_2_real_stack import test_t8_2_eps_fallback_handover_real_sockets as _run_t8_2_ho
 
 TSHARK = r"D:\Tools\Wireshark\tshark.exe"
 
@@ -115,10 +116,55 @@ def test_trace_hygiene_t7_5_volte(tmp_path: Path) -> None:
 
 
 def test_trace_hygiene_t8_1_vonr(tmp_path: Path) -> None:
-    """Verify T8.1 pcap has no duplicates and valid virtual timestamps."""
+    """Verify T8.1 pcap has no UL N3 duplicates, single ICS Response, real P-CSCF DL IP, and valid timestamps."""
     _run_t8_1_vonr(tmp_path)
     pcap_path = str(tmp_path / "t8_1_vonr_real.pcapng")
     _assert_pcap_hygiene(pcap_path)
+
+    ul_rows = _tshark_fields(
+        pcap_path,
+        ["frame.number", "ip.src", "gtp.teid", "sip.Call-ID", "sip.CSeq"],
+        "gtp && sip",
+    )
+    seen_ul: set[Tuple[str, str, str]] = set()
+    ul_count = 0
+    for fnum, ip_src, teid, call_id, cseq in ul_rows:
+        if ip_src.startswith("127.0.0.2,"):
+            ul_count += 1
+            key = (teid, call_id, cseq)
+            assert key not in seen_ul, f"Duplicate UL GTP-U N3 SIP frame {fnum}: {key}"
+            seen_ul.add(key)
+    assert ul_count >= 5
+
+    f_ics_rsp = _tshark_fields(
+        pcap_path,
+        ["frame.number"],
+        "ngap.procedureCode == 14 && ngap.successfulOutcome_element",
+    )
+    assert len(f_ics_rsp) == 1, f"Expected exactly 1 InitialContextSetupResponse, got {f_ics_rsp}"
+
+    dl_sip_rows = _tshark_fields(
+        pcap_path,
+        ["frame.number", "ip.dst"],
+        "ip.src == 127.0.0.26 && sip",
+    )
+    assert len(dl_sip_rows) >= 6
+    for fnum, ip_dst in dl_sip_rows:
+        assert "127.0.0.11" not in ip_dst, f"Fake P-CSCF DL target 127.0.0.11 in frame {fnum}: {ip_dst}"
+
+
+def test_trace_hygiene_t8_2_handover(tmp_path: Path) -> None:
+    """Verify T8.2 handover pcap has single HandoverCommand, no duplicates, and valid virtual timestamps."""
+    _run_t8_2_ho(tmp_path)
+    pcap_path = str(tmp_path / "t8_2_fallback_handover_real.pcapng")
+    _assert_pcap_hygiene(pcap_path)
+
+    f_ho_cmd = _tshark_fields(
+        pcap_path,
+        ["frame.number"],
+        "ngap.procedureCode == 12 && ngap.successfulOutcome_element",
+    )
+    assert len(f_ho_cmd) == 1, f"Expected exactly 1 NGAP HandoverCommand, got {f_ho_cmd}"
 
 
 def test_trace_hygiene_t7_4_x2ap_real_peer_ip(tmp_path: Path) -> None:
