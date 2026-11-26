@@ -533,7 +533,7 @@ class SipUeClient:
         if self.up_transport is not None:
             self.up_transport.send(data, addr)
         elif self._transport is not None:
-            self._send_sip(data, addr)
+            self._transport.sendto(data, addr)
 
     def stop(self) -> None:
         if self.up_transport is not None:

@@ -713,8 +713,6 @@ class Ue4gNode:
                             self.drb2_active = True
                             if dl_info.get("eps_bearer_id") == 6 or 6 in dl_info.get("eps_bearer_ids", []):
                                 self.dedicated_bearer_active = True
-                            else:
-                                self.endc_active = True
                     drb_rel_list = dl_info.get("drb_to_release_list", [])
                     if 2 in drb_rel_list:
                         self.dedicated_bearer_active = False

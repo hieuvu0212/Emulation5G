@@ -384,22 +384,24 @@ def derive_k_enb_star(k_enb_or_nh: bytes, pci: int, earfcn_dl: int) -> bytes:
     return kdf(k_enb_or_nh, 0x13, p0, p1)
 
 
-def derive_k_asme_prime(k_amf: bytes, dl_nas_count: int = 0) -> bytes:
-    """Derive mapped K_ASME' from 5G K_AMF for 5GS->EPS handover per TS 33.501 Annex A.14.1.
+def derive_k_asme_prime(k_amf: bytes, dl_nas_count: int = 0, is_handover: bool = True) -> bytes:
+    """Derive mapped K_ASME' from 5G K_AMF per 3GPP TS 33.501 Annex A.14.
 
-    FC = 0x73
-    P0 = DL NAS COUNT (4 octets, big-endian)
-    L0 = 4
+    - Handover 5GS->EPS over N26 (TS 33.501 Annex A.14.2, default is_handover=True):
+      FC = 0x74, P0 = DL NAS COUNT (4 octets, big-endian), L0 = 4.
+    - Idle mode mobility 5GS->EPS (TS 33.501 Annex A.14.1, is_handover=False):
+      FC = 0x73, P0 = UL NAS COUNT (4 octets, big-endian), L0 = 4.
     Key = K_AMF (32 octets)
     Returns 32-byte (256-bit) K_ASME'.
     """
     if len(k_amf) != 32:
         raise ValueError(f"K_AMF must be 32 bytes, got {len(k_amf)}")
-    return kdf(k_amf, 0x73, dl_nas_count.to_bytes(4, "big"))
+    fc = 0x74 if is_handover else 0x73
+    return kdf(k_amf, fc, dl_nas_count.to_bytes(4, "big"))
 
 
 def derive_s_kgnb(k_enb: bytes, scg_counter: int = 0) -> bytes:
-    """Derive EN-DC Secondary Node key S-KgNB per TS 33.401 Annex G.2.
+    """Derive EN-DC Secondary Node key S-KgNB per 3GPP TS 33.401 Annex A.15.
 
     FC = 0x1C
     P0 = SCG Counter (2 octets, big-endian)

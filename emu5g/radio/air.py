@@ -366,8 +366,6 @@ class AirProcess:
             self._handle_update_pci(sock, msg)
         elif msg_type == "UPDATE_SECONDARY_PCI":
             self._handle_update_secondary_pci(sock, msg)
-        elif msg_type == "UPDATE_SECONDARY_PCI":
-            self._handle_update_secondary_pci(sock, msg)
         elif msg_type in ("BROADCAST", "PCCH_PAGING"):
             if sender_type not in ("gnb", "enb"):
                 logger.warning(f"Rejecting {msg_type} from non-base-station {sender_id}")
