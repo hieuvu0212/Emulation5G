@@ -860,6 +860,7 @@ class GnbRrcConnController:
 
         # Store optional NAS-PDU if present (gNB retains it; forwarded later in T2.5b)
         ctx["initial_context_setup_received"] = True
+        ctx["pending_initial_context_setup"] = True
         ctx["k_gnb"] = k_gnb
         if named_ies.get("amf_ue_ngap_id") is not None:
             ctx["amf_ue_ngap_id"] = named_ies["amf_ue_ngap_id"]
@@ -1653,8 +1654,8 @@ class GnbRrcConnController:
                     else:
                         self.initiate_path_switch(c_rnti)
 
-                # TS 38.413 §8.3.1.2: Transmit InitialContextSetupResponse to AMF
-                if self.n2_client:
+                # TS 38.413 §8.3.1.2: Transmit InitialContextSetupResponse to AMF (once per InitialContextSetupRequest)
+                if self.n2_client and ctx.pop("pending_initial_context_setup", False):
                     loop = getattr(self.n2_client, "_loop", None)
                     coro = self.n2_client.send_initial_context_setup_response(c_rnti)
                     if loop and loop.is_running():
@@ -2793,23 +2794,6 @@ class GnbRrcConnController:
             raise ValueError(f"Unknown source C-RNTI 0x{source_c_rnti:04x}")
 
         now_ms = self.clock.now_ms() if self.clock else 0
-        if getattr(self, "trace_collector", None):
-            self.trace_collector.write_event(
-                make_trace_event(
-                    run_id=self.run_id,
-                    ts_sim_ms=now_ms,
-                    src="AMF",
-                    dst=format_node_name(self.cell_id) or "gNB#1",
-                    kind="msg",
-                    name="HandoverCommand",
-                    proto="ngap",
-                    iface="N2",
-                    raw_hex=cmd_bytes.hex(),
-                    plain_hex=cmd_bytes.hex(),
-                    l4={"src": "127.0.0.5:38412", "dst": f"{self.ip}:38412", "ppid": 60},
-                )
-            )
-
         cmd_dec = decode_handover_command(cmd_bytes)
         t_to_s_raw = cmd_dec.get("target_to_source_container", b"")
         if cmd_dec.get("handover_type") == "fivegs-to-eps" or ctx.get("eps_fallback_ho"):

@@ -172,7 +172,17 @@ class PcscfNode:
 
         logger.info(f"P-CSCF#{self.pcscf_id} stopped")
 
-    def _emit_sip_trace(self, src: str, dst: str, name: str, raw: bytes, addr: Optional[Tuple[str, int]] = None) -> None:
+    def _emit_sip_trace(
+        self,
+        src: str,
+        dst: str,
+        name: str,
+        raw: bytes,
+        src_ip: Optional[str] = None,
+        src_port: Optional[int] = None,
+        dst_ip: Optional[str] = None,
+        dst_port: Optional[int] = None,
+    ) -> None:
         if not self.trace_callback:
             return
         ts = self.local_clock.now_ms() if self.local_clock else int(time.time() * 1000)
@@ -184,8 +194,10 @@ class PcscfNode:
             "ts_sim_ms": ts,
             "name": name,
         }
-        if addr:
-            evt["l4"] = {"src": f"{addr[0]}:{addr[1]}", "dst": f"{self.ip}:{self.sip_udp_port}"}
+        if dst_ip and dst_port:
+            s_ip = src_ip or self.ip
+            s_port = src_port if src_port is not None else self.sip_udp_port
+            evt["l4"] = {"src": f"{s_ip}:{s_port}", "dst": f"{dst_ip}:{dst_port}"}
         self.trace_callback(evt)
 
     def _emit_rx_trace(self, src: str, dst: str, name: str, raw: bytes) -> None:
@@ -222,7 +234,10 @@ class PcscfNode:
                     realm="ims.mnc001.mcc001.3gppnetwork.org",
                     nonce="11223344556677889900aabbccddeeff",
                 )
-                self._emit_sip_trace("P-CSCF", "UE", "401 Unauthorized", resp_401)
+                self._emit_sip_trace(
+                    "P-CSCF", "UE", "401 Unauthorized", resp_401,
+                    src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+                )
                 if self._sip_udp_transport:
                     self._sip_udp_transport.sendto(resp_401, addr)
             else:
@@ -235,7 +250,10 @@ class PcscfNode:
                     to_tag="pcscf01",
                     contact=dec.get("contact", "<sip:001010000000001@10.45.0.2:5060>"),
                 )
-                self._emit_sip_trace("P-CSCF", "UE", "200 OK", resp_200)
+                self._emit_sip_trace(
+                    "P-CSCF", "UE", "200 OK", resp_200,
+                    src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+                )
                 if self._sip_udp_transport:
                     self._sip_udp_transport.sendto(resp_200, addr)
                 self.registered_users[dec.get("from_uri", "001010000000001")] = addr
@@ -263,7 +281,10 @@ class PcscfNode:
                 cseq_str=f"{dec.get('cseq_num', 102)} PRACK",
                 to_tag="calltag02",
             )
-            self._emit_sip_trace("P-CSCF", "UE", "200 OK", prack_200)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "200 OK", prack_200,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(prack_200, addr)
 
@@ -276,7 +297,10 @@ class PcscfNode:
                 cseq_str=f"{dec.get('cseq_num', 103)} UPDATE",
                 to_tag="calltag02",
             )
-            self._emit_sip_trace("P-CSCF", "UE", "200 OK", upd_200)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "200 OK", upd_200,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(upd_200, addr)
 
@@ -286,7 +310,10 @@ class PcscfNode:
                 to_hdr=dec["to"],
                 call_id=call_id,
             )
-            self._emit_sip_trace("P-CSCF", "UE", "180 Ringing", ringing)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "180 Ringing", ringing,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(ringing, addr)
 
@@ -299,7 +326,10 @@ class PcscfNode:
                 cseq_str=f"{ctx.get('invite_cseq', 101)} INVITE",
                 to_tag="calltag02",
             )
-            self._emit_sip_trace("P-CSCF", "UE", "200 OK", inv_200)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "200 OK", inv_200,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(inv_200, addr)
 
@@ -315,7 +345,10 @@ class PcscfNode:
                 cseq_str=f"{dec.get('cseq_num', 104)} BYE",
                 to_tag="calltag02",
             )
-            self._emit_sip_trace("P-CSCF", "UE", "200 OK", bye_200)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "200 OK", bye_200,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(bye_200, addr)
             self.call_active = False
@@ -403,7 +436,10 @@ class PcscfNode:
                 to_hdr=dec["to"],
                 call_id=call_id,
             )
-            self._emit_sip_trace("P-CSCF", "UE", "183 Session Progress", sip_183)
+            self._emit_sip_trace(
+                "P-CSCF", "UE", "183 Session Progress", sip_183,
+                src_ip=self.ip, src_port=self.sip_udp_port, dst_ip=addr[0], dst_port=addr[1],
+            )
             if self._sip_udp_transport:
                 self._sip_udp_transport.sendto(sip_183, addr)
         except Exception as e:

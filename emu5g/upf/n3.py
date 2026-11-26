@@ -179,17 +179,6 @@ class UpfN3Server:
         # Record received packet
         self.received_packets.append({"teid": teid, "qfi": gtp.get("qfi"), "data": data, "addr": addr})
 
-        if self.trace_callback:
-            now_ms = int(self.clock.now() * 1000) if self.clock else 1000
-            self.trace_callback({
-                "kind": "msg",
-                "proto": "gtp",
-                "udp_sport": addr[1],
-                "udp_dport": self.port,
-                "raw_hex": data.hex(),
-                "ts_sim_ms": now_ms,
-            })
-
         # Match active session on UPF N4
         matched_sess: Optional[SessionContext] = None
         matched_pdr = None
