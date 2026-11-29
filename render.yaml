@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: emu5g-studio
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/world
+    envVars:
+      - key: EMU5G_ALLOW_PUBLIC_BIND
+        value: "1"
+      - key: EMU5G_WEB_HOST
+        value: "0.0.0.0"

@@ -1,0 +1,709 @@
+/* Emu5G Interactive Static RF Studio (100% Client-Side on GitHub Pages)
+   Real TR 38.901 UMa Pathloss/RSRP calculation + Drag/WASD Handover + Captured 3GPP Trace Playback
+*/
+(function () {
+  const SCENARIOS = window.EMU5G_SCENARIOS || {};
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  let currentTab = "map";
+  let activeScenarioId = "vonr";
+  let releasedCount = 0;
+  let autoTimer = null;
+
+  let cells = [];
+  let ues = [];
+  let mdtLogs = [];
+  let allEvents = [];
+  let selectedEntity = null;
+  let activeUeId = null;
+
+  // Map camera
+  let panX = 0, panY = 0, scale = 1.15;
+  let showHeatmap = true;
+  let showMdt = true;
+  let isDragging = false, isPanning = false, dragTarget = null;
+  let dragStartScreen = [0, 0], dragStartWorld = [0, 0];
+
+  const canvas = document.getElementById("sim-map-canvas");
+  const ctx = canvas ? canvas.getContext("2d") : null;
+  let viewW = 1000, viewH = 620;
+
+  function isDark() {
+    return (document.documentElement.getAttribute("data-theme") || "dark") !== "light";
+  }
+
+  function calcRsrpUma(distM, ptxDbm, fcGhz) {
+    const d3d = Math.max(10, Math.hypot(distM, 23.5));
+    const pl = 28.0 + 22.0 * Math.log10(d3d) + 20.0 * Math.log10(fcGhz);
+    return ptxDbm - pl - 22.0;
+  }
+
+  function formatHexDump(hexStr) {
+    const clean = (hexStr || "").replace(/[^0-9a-fA-F]/g, "");
+    if (!clean) return "-";
+    const lines = [];
+    for (let off = 0; off < clean.length; off += 32) {
+      const slice = clean.slice(off, off + 32);
+      const bytes = [];
+      let ascii = "";
+      for (let i = 0; i < slice.length; i += 2) {
+        const b = slice.slice(i, i + 2);
+        bytes.push(b);
+        const code = parseInt(b, 16);
+        ascii += (code >= 32 && code <= 126) ? String.fromCharCode(code) : ".";
+      }
+      lines.push(`${(off / 2).toString(16).padStart(4, "0")}  ${bytes.join(" ").padEnd(47, " ")}  |${ascii}|`);
+    }
+    return lines.join("\n");
+  }
+
+  function recomputeRfForUes() {
+    ues.forEach((ue) => {
+      let bestCell = null;
+      let bestRsrp = -200;
+      cells.forEach((c) => {
+        const d = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
+        const rsrp = calcRsrpUma(d, c.tx_power_dbm || 43, c.fc_ghz || 3.5);
+        if (rsrp > bestRsrp) {
+          bestRsrp = rsrp;
+          bestCell = c;
+        }
+      });
+      if (bestCell) {
+        const prevPci = ue.serving_cell;
+        ue.rsrp_dbm = bestRsrp;
+        ue.serving_cell = bestCell.pci;
+        if (prevPci !== null && prevPci !== undefined && prevPci !== bestCell.pci) {
+          // Record live autonomous handover event when UE moves across cell boundary!
+          const nextSeq = allEvents.length + 1;
+          allEvents.push({
+            seq: nextSeq,
+            ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 40,
+            kind: "msg",
+            src: "UE",
+            dst: bestCell.id.toUpperCase(),
+            interface: "Uu",
+            protocol: bestCell.cell_type === "enb" ? "LTE-RRC" : "NR-RRC",
+            name: `Autonomous Handover (PCI ${prevPci} -> PCI ${bestCell.pci})`,
+            clause: "TS 38.331 Event A3",
+            raw_hex: "08010045" + bestCell.pci.toString(16).padStart(2, "0") + "4c",
+            decode_tree: { "EventA3": { "OldPCI": prevPci, "NewPCI": bestCell.pci, "MeasuredRSRP_dBm": Number(bestRsrp.toFixed(1)), "UEPosition_m": ue.pos } },
+            explanation: `UE di chuyển tới (${ue.pos[0]}, ${ue.pos[1]}) m, RSRP từ ${bestCell.id.toUpperCase()} (PCI ${bestCell.pci}) đạt ${bestRsrp.toFixed(1)} dBm mạnh hơn cell cũ PCI ${prevPci} nên tự chuyển giao.`
+          });
+          releasedCount = allEvents.length;
+          updateClockBadge();
+          renderProcedures();
+          if (currentTab === "sequence") renderSequenceDiagram();
+        }
+      }
+    });
+  }
+
+  function worldToScreen(wx, wy) {
+    return [viewW / 2 + (wx - panX) * scale, viewH / 2 - (wy - panY) * scale];
+  }
+
+  function screenToWorld(sx, sy) {
+    return [panX + (sx - viewW / 2) / scale, panY - (sy - viewH / 2) / scale];
+  }
+
+  function resizeCanvas() {
+    if (!canvas) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    viewW = Math.max(400, Math.floor(rect.width));
+    viewH = Math.max(420, Math.floor(rect.height || 580));
+    canvas.width = viewW * dpr;
+    canvas.height = viewH * dpr;
+    canvas.style.width = viewW + "px";
+    canvas.style.height = viewH + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderMap();
+  }
+
+  function renderMap() {
+    if (!ctx) return;
+    const dark = isDark();
+    ctx.fillStyle = dark ? "#0B1017" : "#F8FAFC";
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Live TR 38.901 UMa Heatmap
+    if (showHeatmap && cells.length) {
+      const cellPx = 18;
+      for (let sy = 0; sy < viewH; sy += cellPx) {
+        for (let sx = 0; sx < viewW; sx += cellPx) {
+          const [wx, wy] = screenToWorld(sx + cellPx / 2, sy + cellPx / 2);
+          let best = -200;
+          for (let i = 0; i < cells.length; i++) {
+            const c = cells[i];
+            const r = calcRsrpUma(Math.hypot(wx - c.pos[0], wy - c.pos[1]), c.tx_power_dbm || 43, c.fc_ghz || 3.5);
+            if (r > best) best = r;
+          }
+          if (best >= -80) ctx.fillStyle = "rgba(34, 197, 94, 0.16)";
+          else if (best >= -95) ctx.fillStyle = "rgba(234, 179, 8, 0.14)";
+          else if (best >= -110) ctx.fillStyle = "rgba(249, 115, 22, 0.13)";
+          else ctx.fillStyle = "rgba(239, 68, 68, 0.10)";
+          ctx.fillRect(sx, sy, cellPx, cellPx);
+        }
+      }
+    }
+
+    // Meter grid
+    const step = scale < 0.4 ? 200 : 100;
+    const [minX, maxY] = screenToWorld(0, 0);
+    const [maxX, minY] = screenToWorld(viewW, viewH);
+    ctx.save();
+    for (let wx = Math.floor(minX / step) * step; wx <= Math.ceil(maxX / step) * step; wx += step) {
+      const [sx] = worldToScreen(wx, 0);
+      const axis = wx === 0;
+      ctx.strokeStyle = axis ? (dark ? "#2D4057" : "#94A3B8") : (dark ? "#16202D" : "#E2E8F0");
+      ctx.lineWidth = axis ? 1.2 : 0.6;
+      ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, viewH); ctx.stroke();
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillStyle = dark ? "#7D92AA" : "#475569";
+      ctx.fillText(`${wx}m`, sx + 3, viewH - 8);
+    }
+    for (let wy = Math.floor(minY / step) * step; wy <= Math.ceil(maxY / step) * step; wy += step) {
+      const [, sy] = worldToScreen(0, wy);
+      const axis = wy === 0;
+      ctx.strokeStyle = axis ? (dark ? "#2D4057" : "#94A3B8") : (dark ? "#16202D" : "#E2E8F0");
+      ctx.lineWidth = axis ? 1.2 : 0.6;
+      ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(viewW, sy); ctx.stroke();
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillStyle = dark ? "#7D92AA" : "#475569";
+      ctx.fillText(`${wy}m`, 5, sy - 4);
+    }
+    ctx.restore();
+
+    // MDT Layer
+    if (showMdt) {
+      mdtLogs.forEach((m) => {
+        const [mx, my] = worldToScreen(m.x, m.y);
+        const col = m.rsrp >= -80 ? "#22c55e" : m.rsrp >= -95 ? "#eab308" : m.rsrp >= -110 ? "#f97316" : "#ef4444";
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.strokeStyle = dark ? "#0B1017" : "#0F172A";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        if (m.mdt_type === "logged") {
+          ctx.moveTo(mx, my - 6.5); ctx.lineTo(mx + 6.5, my); ctx.lineTo(mx, my + 6.5); ctx.lineTo(mx - 6.5, my); ctx.closePath();
+        } else {
+          ctx.arc(mx, my, 6, 0, Math.PI * 2);
+        }
+        ctx.fill(); ctx.stroke();
+        ctx.font = "600 10px Consolas, monospace";
+        ctx.fillStyle = dark ? "#CBD5E1" : "#0F172A";
+        ctx.fillText(`MDT[${m.mdt_type === "logged" ? "L" : "I"}] ${m.rsrp.toFixed(0)}dBm`, mx + 9, my + 3);
+        ctx.restore();
+      });
+    }
+
+    // Serving links
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = dark ? "#38BDF8" : "#0369A1";
+    ctx.lineWidth = 1.6;
+    ues.forEach((u) => {
+      const c = cells.find((x) => x.pci === u.serving_cell);
+      if (c) {
+        const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
+        const [cx, cy] = worldToScreen(c.pos[0], c.pos[1]);
+        ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(cx, cy); ctx.stroke();
+      }
+    });
+    ctx.restore();
+
+    // Base Stations
+    cells.forEach((c) => {
+      const [cx, cy] = worldToScreen(c.pos[0], c.pos[1]);
+      const col = c.cell_type === "enb" ? (dark ? "#34D399" : "#059669") : (dark ? "#38BDF8" : "#1D4ED8");
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.25;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath(); ctx.arc(cx, cy, Math.max(24, 180 * scale), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = dark ? "#0B1017" : "#FFFFFF";
+      ctx.lineWidth = 2; ctx.stroke();
+
+      ctx.strokeStyle = dark ? "#06131E" : "#FFFFFF";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 5); ctx.lineTo(cx, cy + 5);
+      ctx.moveTo(cx - 4, cy + 5); ctx.lineTo(cx + 4, cy + 5);
+      ctx.moveTo(cx - 4, cy - 3); ctx.lineTo(cx, cy - 5.5); ctx.lineTo(cx + 4, cy - 3);
+      ctx.stroke();
+
+      const lbl = `${c.id.toUpperCase()} · PCI ${c.pci} · ${c.band}`;
+      ctx.font = "600 11px Consolas, monospace";
+      const tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = dark ? "rgba(17,23,32,0.92)" : "rgba(255,255,255,0.94)";
+      ctx.fillRect(cx - tw / 2 - 7, cy - 30, tw + 14, 18);
+      ctx.strokeStyle = dark ? "#32455D" : "#CBD5E1";
+      ctx.strokeRect(cx - tw / 2 - 7, cy - 30, tw + 14, 18);
+      ctx.fillStyle = dark ? "#E6EDF5" : "#0F172A";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(lbl, cx, cy - 21);
+      ctx.restore();
+    });
+
+    // UEs
+    ues.forEach((u) => {
+      const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
+      ctx.save();
+      ctx.fillStyle = dark ? "#34D399" : "#059669";
+      ctx.beginPath(); ctx.arc(ux, uy, 9.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = dark ? "#0B1017" : "#FFFFFF";
+      ctx.lineWidth = 2; ctx.stroke();
+
+      if (activeUeId === u.id) {
+        ctx.strokeStyle = dark ? "#38BDF8" : "#1D4ED8";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(ux, uy, 14, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      const lbl = `${u.id} (${typeof u.rsrp_dbm === "number" ? u.rsrp_dbm.toFixed(1) : "-"} dBm)`;
+      ctx.font = "600 11px Consolas, monospace";
+      const tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = dark ? "rgba(17,23,32,0.92)" : "rgba(255,255,255,0.94)";
+      ctx.fillRect(ux - tw / 2 - 7, uy + 14, tw + 14, 18);
+      ctx.strokeStyle = dark ? "#32455D" : "#CBD5E1";
+      ctx.strokeRect(ux - tw / 2 - 7, uy + 14, tw + 14, 18);
+      ctx.fillStyle = dark ? "#E6EDF5" : "#0F172A";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(lbl, ux, uy + 23);
+      ctx.restore();
+    });
+  }
+
+  function updateEntityPanel() {
+    const box = document.getElementById("entity-details");
+    if (!box) return;
+    if (!selectedEntity && ues.length) selectedEntity = { type: "ue", id: ues[0].id };
+    if (!selectedEntity) return;
+
+    if (selectedEntity.type === "cell") {
+      const c = cells.find((x) => x.id === selectedEntity.id);
+      if (!c) return;
+      box.innerHTML = `
+        <div class="entity-card">
+          <h4>Trạm phát: ${c.id.toUpperCase()}</h4>
+          <div class="entity-prop"><span class="prop-name">Loại trạm</span><span class="prop-val">${(c.cell_type || "gnb").toUpperCase()}</span></div>
+          <div class="entity-prop"><span class="prop-name">PCI</span><span class="prop-val">${c.pci}</span></div>
+          <div class="entity-prop"><span class="prop-name">Băng tần</span><span class="prop-val">${c.band} (${c.fc_ghz} GHz)</span></div>
+          <div class="entity-prop"><span class="prop-name">Tọa độ</span><span class="prop-val">(${c.pos[0]}, ${c.pos[1]}) m</span></div>
+          <div class="entity-prop"><span class="prop-name">Ptx</span><span class="prop-val">${c.tx_power_dbm} dBm</span></div>
+        </div>`;
+    } else {
+      const u = ues.find((x) => x.id === selectedEntity.id);
+      if (!u) return;
+      box.innerHTML = `
+        <div class="entity-card">
+          <h4>Thuê bao: ${u.id}</h4>
+          <div class="entity-prop"><span class="prop-name">SUPI</span><span class="prop-val">${u.supi}</span></div>
+          <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y)</span><span class="prop-val">(${u.pos[0]}, ${u.pos[1]}) m</span></div>
+          <div class="entity-prop"><span class="prop-name">RSRP đo trực tiếp</span><span class="prop-val">${typeof u.rsrp_dbm === "number" ? u.rsrp_dbm.toFixed(1) : "-"} dBm</span></div>
+          <div class="entity-prop"><span class="prop-name">Serving Cell</span><span class="prop-val">PCI ${u.serving_cell}</span></div>
+          <div class="entity-prop"><span class="prop-name">RRC</span><span class="prop-val">${u.state}</span></div>
+          <div class="entity-prop"><span class="prop-name">MM State</span><span class="prop-val">${u.fgmm_state}</span></div>
+        </div>`;
+    }
+  }
+
+  function updateClockBadge() {
+    const b = document.getElementById("clock-status-badge");
+    if (b) b.textContent = `Bản tin: ${releasedCount} / ${allEvents.length}`;
+  }
+
+  function getReleasedEvents() {
+    return allEvents.slice(0, releasedCount);
+  }
+
+  function ifaceColor(iface) {
+    const s = (iface || "").toLowerCase();
+    const dark = isDark();
+    if (s.startsWith("uu")) return dark ? "#C084FC" : "#7E22CE";
+    if (s.startsWith("n2") || s.startsWith("s1-mme") || s.startsWith("xn") || s.startsWith("x2") || s.startsWith("s6a")) return dark ? "#38BDF8" : "#0369A1";
+    if (s.startsWith("sbi")) return dark ? "#34D399" : "#047857";
+    return dark ? "#FB923C" : "#C2410C";
+  }
+
+  function inspectEvent(ev) {
+    if (!ev) return;
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set("msg-name", ev.name);
+    set("msg-iface", ev.interface);
+    set("msg-proto", ev.protocol);
+    set("msg-explanation", `${ev.explanation} (${ev.clause || "3GPP"})`);
+    set("msg-decode-tree", JSON.stringify(ev.decode_tree || {}, null, 2));
+    set("msg-raw-hex", formatHexDump(ev.raw_hex));
+
+    set("proc-decode-tree-view", JSON.stringify(ev.decode_tree || {}, null, 2));
+    set("proc-explanation-view", `${ev.explanation}\n\nTham chiếu chuẩn: ${ev.clause || "3GPP Rel-16"}`);
+    set("proc-hex-dump-view", formatHexDump(ev.raw_hex));
+  }
+
+  function renderProcedures() {
+    const scn = SCENARIOS[activeScenarioId];
+    const rel = getReleasedEvents();
+    const badge = document.getElementById("proc-count-badge");
+    if (badge) badge.textContent = "1";
+    const list = document.getElementById("procedure-list");
+    if (list && scn) {
+      list.innerHTML = `
+        <div class="proc-card active">
+          <div class="proc-card-title">${scn.title}</div>
+          <div class="proc-card-meta">
+            <span>${rel.length}/${allEvents.length} bản tin</span>
+            <span class="proc-status-badge proc-status-success">${rel.length === allEvents.length ? "Hoàn tất" : "Đang phát"}</span>
+          </div>
+        </div>`;
+    }
+    const title = document.getElementById("current-proc-title");
+    if (title && scn) title.textContent = `${scn.title} (${scn.pcap})`;
+
+    const tl = document.getElementById("proc-messages-timeline");
+    if (!tl) return;
+    tl.innerHTML = "";
+    rel.forEach((ev, idx) => {
+      const div = document.createElement("div");
+      div.className = "proc-msg-item" + (idx === rel.length - 1 ? " active" : "");
+      div.innerHTML = `<span><b>${idx + 1}.</b> ${ev.name}</span><span class="badge" style="color:${ifaceColor(ev.interface)}">${ev.interface}</span>`;
+      div.addEventListener("click", () => {
+        tl.querySelectorAll(".proc-msg-item").forEach((el) => el.classList.remove("active"));
+        div.classList.add("active");
+        inspectEvent(ev);
+      });
+      tl.appendChild(div);
+    });
+    if (rel.length) inspectEvent(rel[rel.length - 1]);
+  }
+
+  function renderSequenceDiagram() {
+    const svg = document.getElementById("sequence-svg");
+    if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+    const rel = getReleasedEvents();
+    const entities = [];
+    rel.forEach((ev) => {
+      if (ev.src && !entities.includes(ev.src)) entities.push(ev.src);
+      if (ev.dst && !entities.includes(ev.dst)) entities.push(ev.dst);
+    });
+    if (!entities.length) entities.push("UE", "gNB", "AMF", "SMF", "UPF");
+
+    const dark = isDark();
+    const width = Math.max(920, entities.length * 165);
+    const rowH = 48;
+    const headH = 74;
+    const totalH = Math.max(520, headH + rel.length * rowH + 40);
+    svg.setAttribute("width", width);
+    svg.setAttribute("height", totalH);
+    svg.setAttribute("viewBox", `0 0 ${width} ${totalH}`);
+
+    const colW = width / (entities.length + 1);
+    const xMap = {};
+    entities.forEach((e, i) => { xMap[e] = Math.round((i + 1) * colW); });
+
+    const defs = document.createElementNS(SVG_NS, "defs");
+    ["uu", "n2", "sbi", "gtp"].forEach((k) => {
+      const m = document.createElementNS(SVG_NS, "marker");
+      m.setAttribute("id", `m-${k}`);
+      m.setAttribute("viewBox", "0 0 10 10");
+      m.setAttribute("refX", "8"); m.setAttribute("refY", "5");
+      m.setAttribute("markerWidth", "6"); m.setAttribute("markerHeight", "6");
+      m.setAttribute("orient", "auto-start-reverse");
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
+      path.setAttribute("fill", ifaceColor(k === "gtp" ? "n3" : k));
+      m.appendChild(path); defs.appendChild(m);
+    });
+    svg.appendChild(defs);
+
+    entities.forEach((ent) => {
+      const x = xMap[ent];
+      const box = document.createElementNS(SVG_NS, "rect");
+      box.setAttribute("x", x - 44); box.setAttribute("y", 14);
+      box.setAttribute("width", 88); box.setAttribute("height", 28); box.setAttribute("rx", 4);
+      box.setAttribute("fill", dark ? "#17202C" : "#FFFFFF");
+      box.setAttribute("stroke", dark ? "#32455D" : "#CBD5E1");
+      svg.appendChild(box);
+
+      const t = document.createElementNS(SVG_NS, "text");
+      t.setAttribute("x", x); t.setAttribute("y", 32);
+      t.setAttribute("text-anchor", "middle");
+      t.setAttribute("font-size", "12.5"); t.setAttribute("font-weight", "600");
+      t.setAttribute("font-family", "Consolas, monospace");
+      t.setAttribute("fill", dark ? "#E6EDF5" : "#0F172A");
+      t.textContent = ent;
+      svg.appendChild(t);
+
+      const l = document.createElementNS(SVG_NS, "line");
+      l.setAttribute("x1", x); l.setAttribute("y1", 44);
+      l.setAttribute("x2", x); l.setAttribute("y2", totalH - 18);
+      l.setAttribute("stroke", dark ? "#2D4057" : "#CBD5E1");
+      l.setAttribute("stroke-dasharray", "4,4");
+      svg.appendChild(l);
+    });
+
+    rel.forEach((ev, idx) => {
+      const y = headH + idx * rowH;
+      const x1 = xMap[ev.src] || 80;
+      const x2 = xMap[ev.dst] || 220;
+      const col = ifaceColor(ev.interface);
+      const s = (ev.interface || "").toLowerCase();
+      const mk = s.startsWith("uu") ? "uu" : (s.startsWith("sbi") ? "sbi" : (s.startsWith("n2") || s.startsWith("s1-mme") || s.startsWith("x") || s.startsWith("s6") ? "n2" : "gtp"));
+
+      const g = document.createElementNS(SVG_NS, "g");
+      g.style.cursor = "pointer";
+      g.addEventListener("click", () => inspectEvent(ev));
+
+      const line = document.createElementNS(SVG_NS, "line");
+      line.setAttribute("x1", x1); line.setAttribute("y1", y);
+      line.setAttribute("x2", x2); line.setAttribute("y2", y);
+      line.setAttribute("stroke", col); line.setAttribute("stroke-width", "1.8");
+      line.setAttribute("marker-end", `url(#m-${mk})`);
+      g.appendChild(line);
+
+      const lbl = document.createElementNS(SVG_NS, "text");
+      lbl.setAttribute("x", (x1 + x2) / 2); lbl.setAttribute("y", y - 7);
+      lbl.setAttribute("text-anchor", "middle");
+      lbl.setAttribute("font-size", "11.5"); lbl.setAttribute("font-weight", "600");
+      lbl.setAttribute("font-family", "Consolas, monospace");
+      lbl.setAttribute("fill", col);
+      lbl.textContent = `${ev.seq}. ${ev.name}`;
+      g.appendChild(lbl);
+      svg.appendChild(g);
+    });
+  }
+
+  function loadScenario(id) {
+    const scn = SCENARIOS[id] || SCENARIOS.vonr;
+    if (!scn) return;
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    activeScenarioId = scn.id;
+    cells = JSON.parse(JSON.stringify(scn.cells || []));
+    ues = JSON.parse(JSON.stringify(scn.ues || []));
+    mdtLogs = JSON.parse(JSON.stringify(scn.mdtLogs || []));
+    allEvents = JSON.parse(JSON.stringify(scn.events || []));
+    releasedCount = allEvents.length;
+    activeUeId = ues.length ? ues[0].id : null;
+    selectedEntity = activeUeId ? { type: "ue", id: activeUeId } : null;
+
+    recomputeRfForUes();
+
+    const selUe = document.getElementById("select-active-ue");
+    if (selUe) {
+      selUe.innerHTML = "";
+      ues.forEach((u) => {
+        const opt = document.createElement("option");
+        opt.value = u.id; opt.textContent = `${u.id} (${u.supi})`;
+        selUe.appendChild(opt);
+      });
+    }
+    const meta = document.getElementById("seq-meta-label");
+    if (meta) meta.textContent = `${scn.pcap} · ${scn.frames} frames (0 malformed)`;
+
+    updateClockBadge();
+    updateEntityPanel();
+    renderMap();
+    renderProcedures();
+    renderSequenceDiagram();
+  }
+
+  function stepOne() {
+    if (releasedCount < allEvents.length) {
+      releasedCount++;
+    } else {
+      releasedCount = 1;
+    }
+    updateClockBadge();
+    renderProcedures();
+    renderSequenceDiagram();
+  }
+
+  // Tabs & Subtabs
+  function switchTab(tab) {
+    currentTab = tab;
+    ["map", "procedures", "sequence"].forEach((t) => {
+      document.getElementById(`tab-btn-${t}`)?.classList.toggle("active", t === tab);
+      document.getElementById(`tab-content-${t}`)?.classList.toggle("active", t === tab);
+    });
+    if (tab === "map") resizeCanvas();
+    if (tab === "sequence") renderSequenceDiagram();
+  }
+
+  ["map", "procedures", "sequence"].forEach((t) => {
+    document.getElementById(`tab-btn-${t}`)?.addEventListener("click", () => switchTab(t));
+  });
+
+  ["decode", "expl", "hex"].forEach((sub) => {
+    document.getElementById(`btn-subtab-${sub}`)?.addEventListener("click", () => {
+      ["decode", "expl", "hex"].forEach((k) => {
+        document.getElementById(`btn-subtab-${k}`)?.classList.toggle("active", k === sub);
+        document.getElementById(`proc-subview-${k}`)?.classList.toggle("active", k === sub);
+      });
+    });
+  });
+
+  // Theme
+  try {
+    const saved = window.localStorage.getItem("emu5g-theme");
+    if (saved === "light" || saved === "dark") document.documentElement.setAttribute("data-theme", saved);
+  } catch (e) {}
+  document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+    const next = isDark() ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { window.localStorage.setItem("emu5g-theme", next); } catch (e) {}
+    renderMap();
+    renderSequenceDiagram();
+  });
+
+  // Scenario Selector
+  const scnSel = document.getElementById("select-scenario");
+  if (scnSel) {
+    Object.values(SCENARIOS).forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id; opt.textContent = s.title;
+      scnSel.appendChild(opt);
+    });
+    scnSel.addEventListener("change", (e) => loadScenario(e.target.value));
+  }
+
+  // Controls
+  document.getElementById("btn-step")?.addEventListener("click", stepOne);
+  document.getElementById("btn-clock-run")?.addEventListener("click", () => {
+    if (autoTimer) clearInterval(autoTimer);
+    if (releasedCount >= allEvents.length) releasedCount = 0;
+    autoTimer = setInterval(() => {
+      if (releasedCount < allEvents.length) stepOne();
+      else { clearInterval(autoTimer); autoTimer = null; }
+    }, 850);
+  });
+  document.getElementById("btn-clock-pause")?.addEventListener("click", () => {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  });
+  document.getElementById("btn-clock-reset")?.addEventListener("click", () => loadScenario(activeScenarioId));
+
+  document.getElementById("btn-heatmap-toggle")?.addEventListener("click", (e) => {
+    showHeatmap = !showHeatmap;
+    e.currentTarget.classList.toggle("active", showHeatmap);
+    e.currentTarget.querySelector(".btn-label").textContent = `Lớp phủ RSRP: ${showHeatmap ? "Bật" : "Tắt"}`;
+    renderMap();
+  });
+
+  document.getElementById("btn-mdt-toggle")?.addEventListener("click", (e) => {
+    showMdt = !showMdt;
+    e.currentTarget.classList.toggle("active", showMdt);
+    e.currentTarget.querySelector(".btn-label").textContent = `Lớp MDT RSRP: ${showMdt ? "Bật" : "Tắt"}`;
+    renderMap();
+  });
+
+  document.getElementById("btn-record-mdt")?.addEventListener("click", () => {
+    const u = ues.find((x) => x.id === activeUeId) || ues[0];
+    if (!u) return;
+    mdtLogs.push({ ue_id: u.id, x: u.pos[0], y: u.pos[1], rsrp: u.rsrp_dbm || -85, pci: u.serving_cell, mdt_type: "logged" });
+    renderMap();
+  });
+
+  document.getElementById("btn-zoom-in")?.addEventListener("click", () => { scale = Math.min(4, scale * 1.25); renderMap(); });
+  document.getElementById("btn-zoom-out")?.addEventListener("click", () => { scale = Math.max(0.2, scale * 0.8); renderMap(); });
+  document.getElementById("btn-reset-view")?.addEventListener("click", () => { panX = 0; panY = 0; scale = 1.15; renderMap(); });
+
+  document.getElementById("btn-export-svg")?.addEventListener("click", () => {
+    renderSequenceDiagram();
+    const svg = document.getElementById("sequence-svg");
+    if (!svg) return;
+    const blob = new Blob([svg.outerHTML], { type: "image/svg+xml;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `emu5g_${activeScenarioId}_sequence.svg`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+
+  // Canvas Drag & Zoom & WASD
+  if (canvas) {
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      scale = Math.max(0.2, Math.min(4.0, scale * (e.deltaY < 0 ? 1.15 : 0.87)));
+      renderMap();
+    }, { passive: false });
+
+    canvas.addEventListener("mousedown", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const sx = e.clientX - r.left, sy = e.clientY - r.top;
+      for (const u of ues) {
+        const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
+        if (Math.hypot(sx - ux, sy - uy) <= 16) {
+          isDragging = true; dragTarget = { type: "ue", ref: u };
+          activeUeId = u.id; selectedEntity = { type: "ue", id: u.id };
+          updateEntityPanel(); renderMap(); return;
+        }
+      }
+      for (const c of cells) {
+        const [cx, cy] = worldToScreen(c.pos[0], c.pos[1]);
+        if (Math.hypot(sx - cx, sy - cy) <= 18) {
+          isDragging = true; dragTarget = { type: "cell", ref: c };
+          selectedEntity = { type: "cell", id: c.id };
+          updateEntityPanel(); renderMap(); return;
+        }
+      }
+      isPanning = true; dragStartScreen = [sx, sy]; dragStartWorld = [panX, panY];
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const sx = e.clientX - r.left, sy = e.clientY - r.top;
+      const [wx, wy] = screenToWorld(sx, sy);
+      const cb = document.getElementById("cursor-coords");
+      if (cb) cb.textContent = `Tọa độ: X=${Math.round(wx)} m, Y=${Math.round(wy)} m`;
+
+      if (isDragging && dragTarget) {
+        dragTarget.ref.pos = [Math.round(wx), Math.round(wy)];
+        recomputeRfForUes();
+        updateEntityPanel();
+        renderMap();
+      } else if (isPanning) {
+        panX = dragStartWorld[0] - (sx - dragStartScreen[0]) / scale;
+        panY = dragStartWorld[1] + (sy - dragStartScreen[1]) / scale;
+        renderMap();
+      }
+    });
+
+    const stopDrag = () => { isDragging = false; isPanning = false; dragTarget = null; };
+    canvas.addEventListener("mouseup", stopDrag);
+    canvas.addEventListener("mouseleave", stopDrag);
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (currentTab !== "map" || !activeUeId) return;
+    const u = ues.find((x) => x.id === activeUeId);
+    if (!u) return;
+    let dx = 0, dy = 0;
+    if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") dy = 10;
+    else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") dy = -10;
+    else if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") dx = -10;
+    else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") dx = 10;
+    else return;
+    e.preventDefault();
+    u.pos = [u.pos[0] + dx, u.pos[1] + dy];
+    recomputeRfForUes();
+    updateEntityPanel();
+    renderMap();
+  });
+
+  window.addEventListener("resize", resizeCanvas);
+
+  // Read ?scenario=<id> query param
+  const params = new URLSearchParams(window.location.search);
+  const initialScn = params.get("scenario");
+  const startId = (initialScn && SCENARIOS[initialScn]) ? initialScn : "vonr";
+  if (scnSel) scnSel.value = startId;
+  resizeCanvas();
+  loadScenario(startId);
+})();

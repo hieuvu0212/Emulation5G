@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emu5G RF Studio - Interactive Static Demo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B0F14'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2338BDF8'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="./studio.css">
+    <style>
+        .back-link {
+            text-decoration: none;
+            color: var(--text-secondary);
+            font-size: 12px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 0 9px;
+            height: 30px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-color);
+            background: var(--bg-subtle);
+        }
+        .back-link:hover { color: var(--text-primary); border-color: var(--border-strong); }
+        .scenario-select {
+            height: 30px;
+            padding: 0 10px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--accent-border);
+            background: var(--accent-subtle);
+            color: var(--accent);
+            font-family: var(--font-mono);
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <header class="header" role="banner">
+        <div class="header-left">
+            <div class="brand-cluster">
+                <a class="back-link" href="./index.html" title="Quay lại trang Showcase">
+                    <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="19" y1="12" x2="5" y2="12"/>
+                        <polyline points="12 19 5 12 12 5"/>
+                    </svg>
+                    <span>Showcase</span>
+                </a>
+                <div class="brand-identity">
+                    <h1 class="studio-title">Emu5G <span class="studio-sub">Interactive Static RF Studio</span></h1>
+                    <div class="spec-line">
+                        <span class="spec-chip">STATIC DEMO</span>
+                        <span class="spec-sep" aria-hidden="true">/</span>
+                        <span class="spec-text">Real Captured 3GPP Traces · TR 38.901 UMa Live Canvas</span>
+                    </div>
+                </div>
+            </div>
+
+            <nav class="nav-tabs" role="tablist" aria-label="Không gian làm việc Emu5G">
+                <button id="tab-btn-map" class="tab-btn active" role="tab" aria-selected="true">
+                    <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/>
+                        <line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/>
+                    </svg>
+                    <span class="tab-text">Bản đồ Không gian</span>
+                </button>
+                <button id="tab-btn-procedures" class="tab-btn" role="tab" aria-selected="false">
+                    <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/>
+                        <line x1="9" y1="4" x2="9" y2="20"/>
+                        <line x1="13" y1="9" x2="18" y2="9"/><line x1="13" y1="13" x2="18" y2="13"/>
+                    </svg>
+                    <span class="tab-text">Bảng Thủ tục</span>
+                </button>
+                <button id="tab-btn-sequence" class="tab-btn" role="tab" aria-selected="false">
+                    <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="5" y1="3" x2="5" y2="21"/><line x1="19" y1="3" x2="19" y2="21"/>
+                        <polyline points="14 7 18 10 14 13"/><line x1="6" y1="10" x2="18" y2="10"/>
+                        <polyline points="10 14 6 17 10 20"/><line x1="6" y1="17" x2="18" y2="17"/>
+                    </svg>
+                    <span class="tab-text">Sơ đồ Tuần tự</span>
+                </button>
+            </nav>
+        </div>
+
+        <div class="controls">
+            <select id="select-scenario" class="scenario-select" aria-label="Chọn kịch bản 3GPP"></select>
+
+            <button id="btn-step" class="btn btn-primary" title="Phát bản tin kế tiếp trong kịch bản">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>
+                </svg>
+                <span class="btn-label">Tiếp (Step)</span>
+            </button>
+
+            <button id="btn-export-svg" class="btn btn-secondary" title="Tải về sơ đồ tuần tự SVG">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span class="btn-label">Xuất SVG</span>
+            </button>
+
+            <button id="btn-theme-toggle" class="btn btn-tool" title="Đổi giao diện Tối / Sáng" aria-label="Đổi giao diện Sáng Tối">
+                <svg class="ui-icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4"/>
+                    <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
+                    <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
+                    <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
+                    <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
+                </svg>
+                <svg class="ui-icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                </svg>
+            </button>
+
+            <span id="connection-status" class="status-pill status-connected">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span class="status-text">Client RF Ready</span>
+            </span>
+        </div>
+    </header>
+
+    <main class="workspace-main">
+        <!-- TAB 1: MAP -->
+        <section id="tab-content-map" class="tab-view active" role="tabpanel">
+            <div class="map-toolbar">
+                <div class="toolbar-group">
+                    <span class="group-label">Lớp RF</span>
+                    <button id="btn-heatmap-toggle" class="btn btn-toggle active">
+                        <span class="btn-label">Lớp phủ RSRP: Bật</span>
+                    </button>
+                    <button id="btn-mdt-toggle" class="btn btn-toggle active">
+                        <span class="btn-label">Lớp MDT RSRP: Bật</span>
+                    </button>
+                    <div class="btn-group-nav">
+                        <button id="btn-zoom-in" class="btn btn-tool">+</button>
+                        <button id="btn-zoom-out" class="btn btn-tool">−</button>
+                        <button id="btn-reset-view" class="btn btn-tool">Về (0,0)</button>
+                    </div>
+                </div>
+                <div class="toolbar-divider" aria-hidden="true"></div>
+                <div class="toolbar-group">
+                    <span class="group-label">Thuê bao</span>
+                    <select id="select-active-ue" class="ue-select"></select>
+                    <button id="btn-record-mdt" class="btn btn-tool">Ghi mẫu MDT</button>
+                </div>
+                <div class="toolbar-divider" aria-hidden="true"></div>
+                <div class="toolbar-group">
+                    <span class="group-label">Phát lại</span>
+                    <button id="btn-clock-run" class="btn btn-success">Chạy tự động</button>
+                    <button id="btn-clock-pause" class="btn btn-warning">Tạm dừng</button>
+                    <button id="btn-clock-reset" class="btn btn-tool">Đặt lại</button>
+                </div>
+                <div class="toolbar-status">
+                    <span id="cursor-coords" class="coord-badge">Tọa độ: X=0 m, Y=0 m</span>
+                    <span id="clock-status-badge" class="badge">Bản tin: 0 / 0</span>
+                </div>
+            </div>
+
+            <div class="map-container-layout">
+                <div class="map-canvas-wrapper" id="map-canvas-container">
+                    <canvas id="sim-map-canvas" width="1200" height="700"></canvas>
+                    <div class="map-legend">
+                        <div class="legend-header">Chú giải Trường RF</div>
+                        <div class="legend-grid">
+                            <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (n78 3.5 GHz)</div>
+                            <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (B3 1.8 GHz)</div>
+                            <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
+                            <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
+                            <div class="legend-item"><span class="legend-dot mdt-dot"></span> MDT Điểm đo RSRP</div>
+                        </div>
+                    </div>
+                </div>
+
+                <aside class="map-info-panel">
+                    <div class="panel-header">
+                        <h2>Thông tin Thực thể</h2>
+                        <span class="panel-tag">Live RF Calc</span>
+                    </div>
+                    <div id="entity-details"></div>
+                    <div class="keyboard-guide">
+                        <h3>Tương tác trực tiếp</h3>
+                        <ul>
+                            <li><span class="key-group"><kbd>Kéo UE</kbd></span><span>Tự động tính lại RSRP &amp; đổi Cell phục vụ</span></li>
+                            <li><span class="key-group"><kbd>WASD</kbd> <kbd>↑↓←→</kbd></span><span>Di chuyển UE (+10 m / bước)</span></li>
+                            <li><span class="key-group"><kbd>Cuộn</kbd></span><span>Thu phóng lưới tọa độ RF</span></li>
+                        </ul>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <!-- TAB 2: PROCEDURE INSPECTOR -->
+        <section id="tab-content-procedures" class="tab-view" role="tabpanel">
+            <div class="procedure-container-layout">
+                <aside class="proc-sidebar">
+                    <div class="sidebar-header" style="border-top:none; padding-top:0;">
+                        <h2>Kịch bản Đang mở</h2>
+                        <span class="count-badge" id="proc-count-badge">0</span>
+                    </div>
+                    <div id="procedure-list" class="procedure-list"></div>
+                </aside>
+                <div class="proc-main-panel">
+                    <div class="proc-header">
+                        <h2 id="current-proc-title">Chi tiết Thủ tục</h2>
+                    </div>
+                    <div class="proc-body-split">
+                        <div class="proc-messages-column">
+                            <h3>Chuỗi Bản tin Trao đổi</h3>
+                            <div id="proc-messages-timeline" class="proc-timeline"></div>
+                        </div>
+                        <div class="proc-deep-inspector">
+                            <div class="inspector-tabs">
+                                <button id="btn-subtab-decode" class="subtab-btn active">Cây Giải mã</button>
+                                <button id="btn-subtab-expl" class="subtab-btn">Giải thích 3GPP</button>
+                                <button id="btn-subtab-hex" class="subtab-btn">Hex Dump</button>
+                            </div>
+                            <div id="proc-subview-decode" class="subtab-content active">
+                                <pre id="proc-decode-tree-view" class="code-box"></pre>
+                            </div>
+                            <div id="proc-subview-expl" class="subtab-content">
+                                <div id="proc-explanation-view" class="field-val explanation-box"></div>
+                            </div>
+                            <div id="proc-subview-hex" class="subtab-content">
+                                <pre id="proc-hex-dump-view" class="code-box hex-box"></pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: SEQUENCE DIAGRAM -->
+        <section id="tab-content-sequence" class="tab-view" role="tabpanel">
+            <div class="main-container">
+                <div class="diagram-panel">
+                    <div class="diagram-header-bar">
+                        <h2>Sơ đồ Tuần tự (Sequence Diagram)</h2>
+                        <span class="diagram-meta" id="seq-meta-label">Real Captured Trace</span>
+                    </div>
+                    <div id="diagram-container">
+                        <svg id="sequence-svg" width="100%" height="720" xmlns="http://www.w3.org/2000/svg"></svg>
+                    </div>
+                </div>
+                <aside class="inspector-panel">
+                    <div class="panel-header">
+                        <h2>Chi tiết Bản tin</h2>
+                        <span class="panel-tag">3GPP Dissector</span>
+                    </div>
+                    <div class="field-group"><label>Tên bản tin</label><div id="msg-name" class="field-val">-</div></div>
+                    <div class="field-row-split">
+                        <div class="field-group"><label>Giao diện</label><div id="msg-iface" class="field-val mono-val">-</div></div>
+                        <div class="field-group"><label>Giao thức</label><div id="msg-proto" class="field-val mono-val">-</div></div>
+                    </div>
+                    <div class="field-group"><label>Giải thích Tiếng Việt</label><div id="msg-explanation" class="field-val explanation-box">-</div></div>
+                    <div class="field-group"><label>Cây giải mã</label><pre id="msg-decode-tree" class="code-box">-</pre></div>
+                    <div class="field-group"><label>Hex Dump (16-byte)</label><pre id="msg-raw-hex" class="code-box hex-box">-</pre></div>
+                </aside>
+            </div>
+        </section>
+    </main>
+
+    <script src="./scenarios-data.js"></script>
+    <script src="./studio.js"></script>
+</body>
+</html>
