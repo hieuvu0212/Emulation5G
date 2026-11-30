@@ -14,19 +14,20 @@ window.EMU5G_SCENARIOS = {
   power_on: {
     id: "power_on",
     group: "5G SA",
-    title: "1. UE Mở máy -> Quét tần số -> PSS/SSS -> PCI -> MIB/SIB1 -> RACH -> Đăng ký 5G SA & Ping",
-    badge: "Stories 0–3 · Viettel n41 (2.55 GHz)",
-    summary: "Luồng chuẩn 3GPP từ lúc UE bật nguồn trên băng tần Viettel n41 (2500–2600 MHz): Quét tần số tìm cell mạnh nhất -> Giải mã PSS/SSS tính PCI = 3*N_ID(1)+N_ID(2) -> Đọc PBCH MIB -> Đọc PDSCH SIB1 & tính Tiêu chuẩn S -> RACH Msg1–4 -> Đăng ký 5G-AKA -> Bật bảo mật NAS/AS -> Lập PDU Session (IP 10.45.0.2) & Ping.",
+    title: "1. 5G SA: UE Mở máy -> Quét tần số -> Sóng Beam SSB -> PSS/SSS -> PCI -> MIB/SIB1 -> RACH -> Đăng ký",
+    badge: "5G SA · Stories 0–3 · Viettel n41",
+    summary: "Luồng chuẩn 3GPP 5G SA từ lúc UE bật nguồn trên băng tần Viettel n41 (2.55 GHz): Quét tần số GSCN -> Bắt sóng chùm tia SSB Beam Sweeping (SSB #0..#7 -> chọn Best Beam) -> Giải mã PSS/SSS tính PCI = 3*N_ID(1)+N_ID(2) -> Đọc PBCH MIB -> Đọc PDSCH SIB1 & Tiêu chuẩn S -> RACH Msg1 khớp Beam SSB -> Đăng ký 5G-AKA -> PDU Session & Ping.",
     pcap: "t3_pdu_ping_real_stack.pcapng",
     frames: 78,
     testCmd: "python -m pytest tests/test_t3_e2e_real_stack.py -q --basetemp .\\out_pcap",
     tsharkCmd: "tshark -r t3_pdu_ping_real_stack.pcapng -o nas-eps.null_decipher:FALSE -o sctp.checksum:crc32c --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp",
     cells: [
       { id: "gnb1", cell_type: "gnb", pci: 1, band: "n41", fc_ghz: 2.55, pos: [-110, 20], tx_power_dbm: 46.0 },
-      { id: "gnb2", cell_type: "gnb", pci: 2, band: "n41", fc_ghz: 2.55, pos: [210, -20], tx_power_dbm: 46.0 }
+      { id: "gnb2", cell_type: "gnb", pci: 2, band: "n41", fc_ghz: 2.55, pos: [210, -20], tx_power_dbm: 46.0 },
+      { id: "enb1", cell_type: "enb", pci: 101, band: "B3", fc_ghz: 1.835, pos: [-110, -140], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue1", supi: "imsi-452040000000001", pos: [-30, 10], state: "RF_FREQ_SCAN", fgmm_state: "5GMM-DEREGISTERED", serving_cell: 1, velocity: [0, 0], waypoints: [] }
+      { id: "ue1", mode: "sa", supi: "imsi-452040000000001", pos: [-30, 10], state: "RF_FREQ_SCAN", fgmm_state: "5GMM-DEREGISTERED", serving_cell: 1, secondary_cell: null, ssb_beam_idx: 7, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [
       { ue_id: "ue1", x: -30, y: 10, rsrp: -74.5, pci: 1, mdt_type: "immediate" }
@@ -37,43 +38,51 @@ window.EMU5G_SCENARIOS = {
         ue_rrc: "RF_FREQ_SCAN", ue_mm: "5GMM-DEREGISTERED",
         name: "RF Frequency Scan (Band n41: 2500–2600 MHz, GSCN Sync Raster)", clause: "TS 38.104 §5.4.3 / TS 38.304 §5.2.3",
         raw_hex: "0007c83000000001ff4b0002ff5e",
-        decode_tree: { "RF-Scan": { "Band": "n41 (Viettel 2.55 GHz TDD)", "NR-ARFCN": 510000, "DetectedCarriers": [{ "Cell": "gNB1", "RSSI_dBm": -74.5, "Selected": true }, { "Cell": "gNB2", "RSSI_dBm": -92.1, "Selected": false }] } },
-        explanation: "Ngay khi bật nguồn, tầng vật lý (L1) của UE quét lưới đồng bộ GSCN trên băng tần n41 (2.55 GHz), đo công suất sóng mang các trạm xung quanh và khóa vào tần số có tín hiệu mạnh nhất (gNB1: -74.5 dBm)."
+        decode_tree: { "RF-Scan": { "Mode": "5G SA (Ưu tiên NR n41/n28)", "Band": "n41 (Viettel 2.55 GHz TDD)", "NR-ARFCN": 510000, "DetectedCarriers": [{ "Cell": "gNB1", "RSSI_dBm": -74.5, "Selected": true }, { "Cell": "gNB2", "RSSI_dBm": -92.1, "Selected": false }] } },
+        explanation: "Khi bật nguồn ở chế độ 5G SA, tầng vật lý (L1) của UE quét lưới đồng bộ GSCN trên băng tần Viettel n41 (2.55 GHz) / n28 (700 MHz) để tìm sóng mang 5G mạnh nhất (gNB1)."
       },
       {
-        seq: 2, ts_ms: 5, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-PHY (SSB: PSS/SSS)",
+        seq: 2, ts_ms: 3, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-PHY (SSB Beam Sweep)",
+        ue_rrc: "SSB_BEAM_LOCKED (SSB #7)", ue_mm: "5GMM-DEREGISTERED",
+        name: "SSB Beam Sweeping (gNB phát 8 chùm tia SSB #0..#7 -> UE khóa Best Beam SSB #7)", clause: "TS 38.211 §7.4.3.1 / TS 38.213 §4.1",
+        raw_hex: "5353420807ff4b00",
+        decode_tree: { "SSB-BeamSweeping": { "L_max": 8, "BeamPeriodicity_ms": 20, "MeasuredBeams": [{ "SSB_Index": 7, "SS_RSRP_dBm": -71.5, "Best": true }, { "SSB_Index": 0, "SS_RSRP_dBm": -78.2 }, { "SSB_Index": 6, "SS_RSRP_dBm": -80.4 }], "SelectedBeam": "SSB #7 (Azimuth hướng trực tiếp tới UE)" } },
+        explanation: "Khác với 4G phát đẳng hướng, 5G NR bắt buộc quét chùm tia định hướng SSB Beam Sweeping (SSB #0..#7 trong mỗi chu kỳ 20ms). UE đo SS-RSRP từng chùm tia và khóa chặt vào Best Beam SSB #7 hướng về phía mình."
+      },
+      {
+        seq: 3, ts_ms: 6, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-PHY (SSB: PSS/SSS)",
         ue_rrc: "PSS_SSS_SYNC (PCI=1)", ue_mm: "5GMM-DEREGISTERED",
-        name: "PSS (N_ID2=1) & SSS (N_ID1=0) -> Tính PCI = 3*0 + 1 = 1", clause: "TS 38.211 §7.4.2.2 & §7.4.2.3",
+        name: "PSS (N_ID2=1) & SSS (N_ID1=0) trên SSB #7 -> Tính PCI = 3*0 + 1 = 1", clause: "TS 38.211 §7.4.2.2 & §7.4.2.3",
         raw_hex: "0001000000011e00",
-        decode_tree: { "SSB-Sync": { "PSS": { "Sequence": "M-sequence 127", "N_ID^(2)": 1, "Sync": "Symbol & Slot timing locked" }, "SSS": { "Sequence": "Gold 127", "N_ID^(1)": 0, "Sync": "10ms Frame timing locked" }, "DerivedPCI": "PCI = 3 * N_ID^(1) + N_ID^(2) = 1" } },
-        explanation: "UE tương quan chuỗi PSS tìm N_ID^(2)=1 để đồng bộ slot, sau đó giải mã chuỗi SSS tìm N_ID^(1)=0 để đồng bộ khung 10ms và suy ra chính xác Physical Cell ID: PCI = 3 × 0 + 1 = 1."
+        decode_tree: { "SSB-Sync": { "LockedBeam": "SSB #7", "PSS": { "Sequence": "M-sequence 127", "N_ID^(2)": 1, "Sync": "Symbol & Slot timing locked" }, "SSS": { "Sequence": "Gold 127", "N_ID^(1)": 0, "Sync": "10ms Frame timing locked" }, "DerivedPCI": "PCI = 3 * N_ID^(1) + N_ID^(2) = 1" } },
+        explanation: "Trên chùm tia SSB #7 vừa khóa, UE tương quan chuỗi PSS tìm N_ID^(2)=1 để đồng bộ slot, sau đó giải mã chuỗi SSS tìm N_ID^(1)=0 để đồng bộ khung 10ms và suy ra PCI = 3 × 0 + 1 = 1."
       },
       {
-        seq: 3, ts_ms: 10, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC (PBCH / BCCH)",
+        seq: 4, ts_ms: 10, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC (PBCH / BCCH)",
         ue_rrc: "MIB_DECODED", ue_mm: "5GMM-DEREGISTERED",
-        name: "PBCH Decoding -> NR MIB (SFN, SCS=30kHz, CORESET#0)", clause: "TS 38.331 §6.2.2",
-        raw_hex: "0040100080",
-        decode_tree: { "MIB": { "DescramblingKey": "PCI=1 (DMRS v = PCI mod 4)", "systemFrameNumber": 0, "subCarrierSpacingCommon": "scs30or120", "pdcch-ConfigSIB1": "CORESET#0 & SearchSpace#0 located" } },
-        explanation: "Chỉ sau khi có PCI=1, UE mới giải xáo trộn được kênh PBCH để đọc MasterInformationBlock (MIB), lấy chỉ số khung SFN và vị trí CORESET#0 để tìm kênh điều khiển PDCCH của SIB1."
+        name: "PBCH Decoding -> NR MIB (SFN, SCS=30kHz, SSB Index #7, CORESET#0)", clause: "TS 38.331 §6.2.2",
+        raw_hex: "0040100087",
+        decode_tree: { "MIB": { "DescramblingKey": "PCI=1 + SSB_Index=7 (DMRS v = PCI mod 4)", "systemFrameNumber": 0, "subCarrierSpacingCommon": "scs30or120", "pdcch-ConfigSIB1": "CORESET#0 & SearchSpace#0 located" } },
+        explanation: "Sau khi có PCI=1 và chỉ số SSB #7 từ DMRS PBCH, UE giải xáo trộn kênh PBCH để đọc MasterInformationBlock (MIB), lấy chỉ số khung SFN và vị trí CORESET#0 tìm PDCCH của SIB1."
       },
       {
-        seq: 4, ts_ms: 15, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC (PDSCH / BCCH)",
+        seq: 5, ts_ms: 15, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC (PDSCH / BCCH)",
         ue_rrc: "CAMPED_NORMALLY (RRC_IDLE)", ue_mm: "5GMM-DEREGISTERED",
-        name: "SIB1 (PLMN 452-04 Viettel, TAC=1) -> Tiêu chuẩn S (Srxlev > 0)", clause: "TS 38.331 §5.2.2 / TS 38.304 §5.2.3.2",
+        name: "SIB1 (PLMN 452-04 Viettel, PRACH-SSB Map) -> Tiêu chuẩn S (Srxlev > 0)", clause: "TS 38.331 §5.2.2 / TS 38.304 §5.2.3.2",
         raw_hex: "004010000452040000018000",
-        decode_tree: { "SIB1": { "PLMN": "452-04 (Viettel)", "TAC": 1, "q-RxLevMin": "-120 dBm", "rach-ConfigCommon": "PRACH Preamble 0..63" }, "S-Criterion": "Srxlev = -74.5 - (-120) = +45.5 dB > 0 -> CAMPED" },
-        explanation: "Từ cấu hình CORESET#0 trong MIB, UE giải mã PDSCH lấy SIB1 (PLMN 452-04, TAC=1, ngưỡng q-RxLevMin=-120 dBm và cấu hình PRACH). UE kiểm tra Srxlev > 0 thỏa mãn và cắm trại thành công (Camped Normally)."
+        decode_tree: { "SIB1": { "PLMN": "452-04 (Viettel)", "TAC": 1, "q-RxLevMin": "-120 dBm", "ssb-perRACH-Occasion": "1 SSB -> 1 RO (SSB #7 -> RO#7)" }, "S-Criterion": "Srxlev = -71.5 - (-120) = +48.5 dB > 0 -> CAMPED" },
+        explanation: "UE đọc PDSCH SIB1 lấy PLMN 452-04, ngưỡng q-RxLevMin=-120 dBm và bảng ánh xạ khe PRACH Occasion (RO) tương ứng với chùm tia SSB #7. Kiểm tra Srxlev > 0 đạt -> Camped Normally."
       },
       {
-        seq: 5, ts_ms: 25, kind: "msg", src: "UE", dst: "gNB", interface: "Uu", protocol: "NR-MAC (PRACH)",
+        seq: 6, ts_ms: 25, kind: "msg", src: "UE", dst: "gNB", interface: "Uu", protocol: "NR-MAC (PRACH)",
         ue_rrc: "RACH_IN_PROGRESS", ue_mm: "5GMM-DEREGISTERED",
-        name: "RACH Msg1 (PRACH Preamble #16) -> Msg2 (MAC RAR)", clause: "TS 38.321 §5.1",
-        raw_hex: "500010004601",
-        decode_tree: { "PRACH": { "RAPID": 16, "SourceConfig": "From SIB1 rach-ConfigCommon" }, "MAC-RAR": { "TimingAdvance": 2, "Temp-C-RNTI": "0x4601", "UL-Grant": "Allocated" } },
-        explanation: "Dùng tham số PRACH vừa đọc từ SIB1, UE phát Msg1 Preamble #16; gNB tính Timing Advance, cấp tạm C-RNTI 0x4601 và trả MAC RAR (Msg2)."
+        name: "Beam-matched RACH Msg1 (RO khớp SSB #7, Preamble #16) -> Msg2 (MAC RAR)", clause: "TS 38.321 §5.1",
+        raw_hex: "500710004601",
+        decode_tree: { "PRACH": { "RAPID": 16, "MappedBeam": "SSB #7 -> RACH Occasion #7" }, "MAC-RAR": { "TimingAdvance": 2, "Temp-C-RNTI": "0x4601", "UL-Grant": "Allocated on Beam #7" } },
+        explanation: "UE phát Msg1 Preamble #16 đúng khe thời gian RO#7 gắn với SSB #7 (nhờ đó gNB biết ngay UE nằm ở chùm tia nào để lái chùm tia phát lại MAC RAR Msg2)."
       },
       {
-        seq: 6, ts_ms: 35, kind: "msg", src: "UE", dst: "gNB", interface: "Uu", protocol: "NR-RRC",
+        seq: 7, ts_ms: 35, kind: "msg", src: "UE", dst: "gNB", interface: "Uu", protocol: "NR-RRC",
         ue_rrc: "RRC_SETUP", ue_mm: "5GMM-DEREGISTERED",
         name: "RACH Msg3 (RRCSetupRequest) -> Msg4 (RRCSetup SRB1)", clause: "TS 38.331 §5.3.3",
         raw_hex: "000102030405060718a040020180",
@@ -81,7 +90,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "UE gửi RRCSetupRequest (Msg3); gNB giải quyết tranh chấp và phản hồi RRCSetup (Msg4) thiết lập kênh báo hiệu SRB1."
       },
       {
-        seq: 7, ts_ms: 45, kind: "msg", src: "UE", dst: "AMF", interface: "N2", protocol: "NGAP/NAS-5GS",
+        seq: 8, ts_ms: 45, kind: "msg", src: "UE", dst: "AMF", interface: "N2", protocol: "NGAP/NAS-5GS",
         ue_rrc: "RRC_CONNECTED", ue_mm: "5GMM-REGISTERED-INITIATED",
         name: "RRCSetupComplete -> InitialUEMessage [Registration Request, SUCI]", clause: "TS 24.501 §5.5.1.2 / TS 38.413 §8.6.1",
         raw_hex: "000f40480000050055000200010026001f1e7e004179000d015402040000000000000001",
@@ -89,7 +98,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "UE gửi RRCSetupComplete bọc NAS Registration Request (SUCI); gNB đóng gói vào NGAP InitialUEMessage truyền lên AMF qua SCTP."
       },
       {
-        seq: 8, ts_ms: 75, kind: "msg", src: "AMF", dst: "AUSF", interface: "SBI", protocol: "HTTP/JSON",
+        seq: 9, ts_ms: 75, kind: "msg", src: "AMF", dst: "AUSF", interface: "SBI", protocol: "HTTP/JSON",
         ue_rrc: "RRC_CONNECTED", ue_mm: "5GMM-AUTHENTICATING",
         name: "5G-AKA Vector (AMF -> AUSF -> UDM Milenage)", clause: "TS 33.501 §6.1.3 / TS 35.206",
         raw_hex: "504f5354202f6e617573662d617574682f76312f75652d61757468656e7469636174696f6e73",
@@ -97,7 +106,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "AMF gọi SBI HTTP tới AUSF và UDM chạy Milenage thật để sinh vector xác thực 5G-AKA và khóa gốc K_AMF."
       },
       {
-        seq: 9, ts_ms: 115, kind: "msg", src: "AMF", dst: "UE", interface: "N2", protocol: "NGAP/NAS-5GS",
+        seq: 10, ts_ms: 115, kind: "msg", src: "AMF", dst: "UE", interface: "N2", protocol: "NGAP/NAS-5GS",
         ue_rrc: "RRC_CONNECTED", ue_mm: "5GMM-AUTHENTICATING",
         name: "Authentication Request (RAND, AUTN) <-> Authentication Response (RES*)", clause: "TS 24.501 §5.4.1",
         raw_hex: "7e0056000200002110a1b2c3d4e5f60718293a4b5c6d7e8f90",
@@ -105,7 +114,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "UE xác minh mạng thật qua AUTN, tính RES* bằng khóa SIM và gửi trả AUSF xác thực hai chiều thành công."
       },
       {
-        seq: 10, ts_ms: 165, kind: "msg", src: "AMF", dst: "UE", interface: "N2", protocol: "NGAP/NAS-5GS",
+        seq: 11, ts_ms: 165, kind: "msg", src: "AMF", dst: "UE", interface: "N2", protocol: "NGAP/NAS-5GS",
         ue_rrc: "RRC_CONNECTED", ue_mm: "5GMM-SECURITY-ACTIVE",
         name: "NAS SecurityModeCommand <-> Complete (128-NIA2 / 128-NEA2)", clause: "TS 33.501 §6.7.2",
         raw_hex: "7e031a2b3c4d007e005d020002",
@@ -113,7 +122,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "AMF và UE kích hoạt toàn vẹn và mã hóa NAS bằng K_NASint / K_NASenc dẫn xuất từ K_AMF."
       },
       {
-        seq: 11, ts_ms: 215, kind: "msg", src: "AMF", dst: "gNB", interface: "N2", protocol: "NGAP/NR-RRC",
+        seq: 12, ts_ms: 215, kind: "msg", src: "AMF", dst: "gNB", interface: "N2", protocol: "NGAP/NR-RRC",
         ue_rrc: "RRC_CONNECTED (AS Sec)", ue_mm: "5GMM-SECURITY-ACTIVE",
         name: "InitialContextSetupRequest (KgNB) -> AS SecurityMode -> UE Capability", clause: "TS 38.413 §8.3.1 / TS 38.331 §5.3.4",
         raw_hex: "000e007a000007000a00020001005500020001001c000700045204000001005e0020",
@@ -121,7 +130,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "gNB nhận khóa KgNB từ AMF, kích hoạt bảo mật vô tuyến AS Security rồi hỏi năng lực băng tần UE (Band n41/n28)."
       },
       {
-        seq: 12, ts_ms: 260, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC/NAS-5GS",
+        seq: 13, ts_ms: 260, kind: "msg", src: "gNB", dst: "UE", interface: "Uu", protocol: "NR-RRC/NAS-5GS",
         ue_rrc: "RRC_CONNECTED (SRB2)", ue_mm: "5GMM-REGISTERED",
         name: "RRCReconfiguration (SRB2 + Registration Accept) -> Registration Complete", clause: "TS 38.331 §5.3.5 / TS 24.501 §5.5.1",
         raw_hex: "20024801007e02aa11bb22017e0042",
@@ -129,7 +138,7 @@ window.EMU5G_SCENARIOS = {
         explanation: "gNB thiết lập SRB2 kèm Registration Accept cấp 5G-GUTI; UE gửi Registration Complete và chính thức lên sóng 5G SA."
       },
       {
-        seq: 13, ts_ms: 340, kind: "msg", src: "UE", dst: "UPF", interface: "N3", protocol: "PFCP / GTP-U / ICMP",
+        seq: 14, ts_ms: 340, kind: "msg", src: "UE", dst: "UPF", interface: "N3", protocol: "PFCP / GTP-U / ICMP",
         ue_rrc: "RRC_CONNECTED (DRB1)", ue_mm: "5GMM-REGISTERED (Online)",
         name: "PDU Session (v-internet, PFCP N4, IP 10.45.0.2) -> ICMP Ping 8.8.8.8", clause: "TS 23.502 §4.3.2.2 / TS 29.281",
         raw_hex: "34ff00540000138900000085011001004500004c00010000400100000a2d000208080808",
@@ -153,7 +162,7 @@ window.EMU5G_SCENARIOS = {
       { id: "gnb1", cell_type: "gnb", pci: 1, band: "n41", fc_ghz: 2.55, pos: [0, 0], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue1", supi: "imsi-452040000000001", pos: [95, 25], state: "RRC_IDLE", fgmm_state: "5GMM-REGISTERED (CM-IDLE)", serving_cell: 1, velocity: [0, 0], waypoints: [] }
+      { id: "ue1", mode: "sa", supi: "imsi-452040000000001", pos: [95, 25], state: "RRC_IDLE", fgmm_state: "5GMM-REGISTERED (CM-IDLE)", serving_cell: 1, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [],
     events: [
@@ -296,7 +305,7 @@ window.EMU5G_SCENARIOS = {
       { id: "gnb1", cell_type: "gnb", pci: 1, band: "n41", fc_ghz: 2.55, pos: [0, 0], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue1", supi: "imsi-452040000000001", pos: [180, -40], state: "RRC_IDLE (Switched Off)", fgmm_state: "5GMM-DEREGISTERED", serving_cell: 1, velocity: [0, 0], waypoints: [] }
+      { id: "ue1", mode: "sa", supi: "imsi-452040000000001", pos: [180, -40], state: "RRC_IDLE (Switched Off)", fgmm_state: "5GMM-DEREGISTERED", serving_cell: 1, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [],
     events: [
@@ -355,10 +364,11 @@ window.EMU5G_SCENARIOS = {
     tsharkCmd: "tshark -r t7_2b_real_stack.pcapng -o nas-eps.null_decipher:FALSE -o sctp.checksum:crc32c --enable-heuristic mac_lte_udp",
     cells: [
       { id: "enb1", cell_type: "enb", pci: 101, band: "B3", fc_ghz: 1.835, pos: [-90, 10], tx_power_dbm: 46.0 },
-      { id: "enb2", cell_type: "enb", pci: 102, band: "B1", fc_ghz: 2.14,  pos: [180, -20], tx_power_dbm: 46.0 }
+      { id: "enb2", cell_type: "enb", pci: 102, band: "B1", fc_ghz: 2.14,  pos: [180, -20], tx_power_dbm: 46.0 },
+      { id: "gnb1", cell_type: "gnb", pci: 1,   band: "n41", fc_ghz: 2.55, pos: [25, -45], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue4g", supi: "imsi-452040000000001", pos: [10, 10], state: "RF_FREQ_SCAN", fgmm_state: "EMM-DEREGISTERED", serving_cell: 101, velocity: [0, 0], waypoints: [] }
+      { id: "ue4g", mode: "lte_only", supi: "imsi-452040000000001", pos: [10, 10], state: "RF_FREQ_SCAN", fgmm_state: "EMM-DEREGISTERED", serving_cell: 101, secondary_cell: null, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [],
     events: [
@@ -499,7 +509,7 @@ window.EMU5G_SCENARIOS = {
       { id: "gnb2", cell_type: "gnb", pci: 2, band: "n41", fc_ghz: 2.55, pos: [220, -30], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue1", supi: "imsi-452040000000001", pos: [-40, 20], state: "RRC_CONNECTED", fgmm_state: "5GMM-REGISTERED (VoNR)", serving_cell: 1, velocity: [0, 0], waypoints: [] }
+      { id: "ue1", mode: "sa", supi: "imsi-452040000000001", pos: [-40, 20], state: "RRC_CONNECTED", fgmm_state: "5GMM-REGISTERED (VoNR)", serving_cell: 1, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [
       { ue_id: "ue1", x: -80, y: 30, rsrp: -72.2, pci: 1, mdt_type: "immediate" },
@@ -632,10 +642,10 @@ window.EMU5G_SCENARIOS = {
 
   endc: {
     id: "endc",
-    group: "Inter-RAT",
-    title: "9. EN-DC Option 3x (Viettel 4G B3 MeNB + 5G n41 SgNB)",
-    badge: "Story 10.1 · B3 + n41 · FC=0x1C",
-    summary: "UE kết nối Master eNB (Viettel B3 1.835 GHz, PCI=101), đo Event B1 phát hiện 5G en-gNB (Viettel n41 2.55 GHz, PCI=10). MeNB dẫn xuất S-KgNB (TS 33.401 A.15 FC=0x1C), X2AP SgNBAddition -> UE RACH nhánh 5G -> SgNBReconfigurationComplete -> S1-U DL Split Bearer.",
+    group: "5G NSA",
+    title: "9. 5G NSA (EN-DC Option 3x): Bắt 4G B3 Anchor trước -> Khi cần mới thêm 5G n41 (SSB Beam)",
+    badge: "5G NSA · Story 10.1 · B3 MN + n41 SN",
+    summary: "Đúng nguyên tắc 5G NSA (EN-DC): UE bắt buộc quét & kết nối 4G Master eNB (Viettel B3 1.835 GHz, PCI=101) làm neo trước (chưa gắn 5G). Chỉ khi phát sinh nhu cầu tốc độ cao, MeNB mới cấu hình đo Event B1-NR -> UE quét chùm tia SSB Beam trên en-gNB (n41, PCI=10) -> X2AP SgNB Addition (S-KgNB FC=0x1C) -> CF-RACH SCG -> Dual Connectivity 4G+5G.",
     pcap: "endc_option3x_real.pcapng",
     frames: 69,
     testCmd: "python -m pytest tests/test_t10_1_endc_real_stack.py -q --basetemp .\\out_pcap",
@@ -645,51 +655,83 @@ window.EMU5G_SCENARIOS = {
       { id: "engnb1", cell_type: "gnb", pci: 10,  band: "n41", fc_ghz: 2.55,  pos: [140, 0],  tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue_endc", supi: "imsi-452040000000001", pos: [30, 0], state: "RRC_CONNECTED", fgmm_state: "EN-DC ACTIVE (B3 + n41)", serving_cell: 101, velocity: [0, 0], waypoints: [] }
+      { id: "ue_nsa", mode: "nsa", supi: "imsi-452040000000001", pos: [30, 0], state: "RRC_CONNECTED (LTE Anchor)", fgmm_state: "EMM-REGISTERED (NSA Ready)", serving_cell: 101, secondary_cell: null, ssb_beam_idx: null, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [
-      { ue_id: "ue_endc", x: 30, y: 0, rsrp: -74.4, pci: 10, mdt_type: "immediate" }
+      { ue_id: "ue_nsa", x: 30, y: 0, rsrp: -74.4, pci: 10, mdt_type: "immediate" }
     ],
     events: [
       {
-        seq: 1, ts_ms: 250, kind: "msg", src: "MeNB", dst: "UE", interface: "Uu", protocol: "LTE-RRC",
-        ue_rrc: "LTE RRC_CONNECTED (B3)", ue_mm: "EVENT B1 ARMED",
-        name: "RRCConnectionReconfiguration (Event B1-NR Config: Band n41 ARFCN 510000)", clause: "TS 36.331 §5.5.4.7",
+        seq: 1, ts_ms: 0, kind: "msg", src: "Air", dst: "UE", interface: "Uu", protocol: "LTE-PHY (RF Scan)",
+        ue_rrc: "RF_SCAN_LTE_ANCHOR", ue_mm: "EMM-DEREGISTERED",
+        name: "RF Scan băng tần 4G LTE B3 (UE chế độ NSA bắt buộc bám eNB neo trước)", clause: "TS 37.340 §4.1.2",
+        raw_hex: "05dc0065ff4a",
+        decode_tree: { "NSA-Rule": { "Mode": "5G NSA (EN-DC Option 3x)", "Step1": "Scan & camp on 4G LTE Master eNB (B3, EARFCN 1500) FIRST", "Direct5GAllowed": false } },
+        explanation: "Trong kiến trúc 5G NSA (Option 3x), UE không thể đăng ký trực tiếp vào trạm 5G gNB (vì không có 5GC/AMF). UE bắt buộc phải quét băng tần 4G LTE (B3) tìm Master eNB làm trạm neo trước."
+      },
+      {
+        seq: 2, ts_ms: 10, kind: "msg", src: "MeNB", dst: "UE", interface: "Uu", protocol: "LTE-PHY / RRC",
+        ue_rrc: "CAMPED_ON_LTE (PCI=101)", ue_mm: "EMM-DEREGISTERED",
+        name: "LTE PSS/SSS -> PCI=101 -> MIB & SIB1/SIB2 (upperLayerIndication-r15=true)", clause: "TS 36.211 §6.11 / TS 36.331 §6.3.1",
+        raw_hex: "00210002006501",
+        decode_tree: { "LTE-Sync": { "PCI": "3 * 33 + 2 = 101", "MIB": "20 MHz", "SIB2": { "upperLayerIndication-r15": true, "Meaning": "eNB hỗ trợ 5G NSA EN-DC" } } },
+        explanation: "UE đồng bộ LTE PSS/SSS suy ra PCI=101, đọc MIB/SIB1/SIB2 thấy cờ upperLayerIndication-r15=true xác nhận trạm 4G này có hỗ trợ ghép nối 5G NSA."
+      },
+      {
+        seq: 3, ts_ms: 40, kind: "msg", src: "UE", dst: "MeNB", interface: "S1-MME", protocol: "LTE-RRC / NAS-EPS",
+        ue_rrc: "RRC_CONNECTED (LTE Anchor Only)", ue_mm: "EMM-REGISTERED (Chưa gắn 5G)",
+        name: "LTE RACH Msg1–4 -> EPC Attach Complete [DCNR=1] (Chỉ mới chạy 4G MN)", clause: "TS 23.401 §5.3.2 / TS 24.301",
+        raw_hex: "074171080954020400000001",
+        decode_tree: { "LTE-Attach": { "UE_NetworkCap": "DCNR=1 (EN-DC Capable)", "MasterNode": "MeNB1 (B3, PCI=101)", "Secondary5G": "CHƯA KÍCH HOẠT (chờ nhu cầu băng thông)" } },
+        explanation: "UE hoàn tất gắn mạng 4G EPC với cờ hỗ trợ DCNR=1. Lúc này UE chỉ đang nối với trạm 4G Master eNB (chưa tốn tài nguyên gắn trạm phụ 5G)."
+      },
+      {
+        seq: 4, ts_ms: 250, kind: "msg", src: "MeNB", dst: "UE", interface: "Uu", protocol: "LTE-RRC",
+        ue_rrc: "EVENT_B1_CONFIGURED", ue_mm: "DATA DEMAND -> PROBE 5G",
+        name: "Khi cần thêm băng thông -> MeNB gửi RRCReconfiguration (Event B1-NR: n41)", clause: "TS 36.331 §5.5.4.7",
         raw_hex: "2210480401000a084020",
-        decode_tree: { "LTE-RRC": { "eventB1-NR-r15": { "b1-ThresholdNR": "-100 dBm", "targetARFCN": "510000 (Viettel n41)" } } },
-        explanation: "Master eNB (B3) cấu hình ngưỡng đo Event B1-NR để UE quét sóng SSB trạm phụ 5G en-gNB (n41, PCI=10)."
+        decode_tree: { "LTE-RRC": { "Trigger": "High DL throughput / Bearer demand", "eventB1-NR-r15": { "b1-ThresholdNR": "-105 dBm", "targetARFCN": "510000 (Viettel n41)" } } },
+        explanation: "Khi phát sinh lưu lượng dữ liệu lớn cần tăng tốc độ, Master eNB (B3) mới cấu hình đo Event B1-NR yêu cầu UE mở bộ thu NR quét băng tần Viettel n41 (2.55 GHz)."
       },
       {
-        seq: 2, ts_ms: 280, kind: "msg", src: "UE", dst: "MeNB", interface: "Uu", protocol: "LTE-RRC",
-        ue_rrc: "EVENT B1 TRIGGERED", ue_mm: "NR n41 PCI 10 FOUND",
-        name: "MeasurementReport (Event B1, NR PCI=10, SS-RSRP=-74 dBm)", clause: "TS 36.331 §6.2.2",
+        seq: 5, ts_ms: 270, kind: "msg", src: "SgNB", dst: "UE", interface: "Uu", protocol: "NR-PHY (SSB Beam Sweep)",
+        ue_rrc: "NR_SSB_BEAM_LOCKED (SSB #4)", ue_mm: "NR n41 PCI 10 FOUND",
+        name: "5G SSB Beam Sweeping trên en-gNB (SSB #0..#7 -> Chọn Best Beam SSB #4, PCI=10)", clause: "TS 38.211 §7.4.3.1 / TS 38.213",
+        raw_hex: "5353420804000aff4a",
+        decode_tree: { "NR-SSB-Measure": { "Band": "Viettel n41 (2.55 GHz)", "BestSSB_Beam": "SSB #4", "PSS_SSS": "N_ID(1)=3, N_ID(2)=1 -> PCI = 3*3 + 1 = 10", "SS_RSRP_dBm": -74.4 } },
+        explanation: "UE thu các chùm tia SSB #0..#7 từ trạm phụ 5G en-gNB (n41), khóa vào Best Beam SSB #4, giải mã PSS/SSS ra PCI=10 với SS-RSRP = -74.4 dBm vượt ngưỡng Event B1."
+      },
+      {
+        seq: 6, ts_ms: 280, kind: "msg", src: "UE", dst: "MeNB", interface: "Uu", protocol: "LTE-RRC",
+        ue_rrc: "EVENT_B1_REPORTED", ue_mm: "REPORTING NR PCI=10",
+        name: "LTE MeasurementReport (Event B1, NR PCI=10, Best SSB #4, SS-RSRP=-74.4 dBm)", clause: "TS 36.331 §6.2.2",
         raw_hex: "080102000a3c",
-        decode_tree: { "LTE-RRC": { "measResultListNR-r15": [{ "pci-r15": 10, "band": "n41", "ssb-RSRP": -74 }] } },
-        explanation: "UE đồng bộ SSB của en-gNB (n41), đọc ra PCI=10 và gửi báo cáo Event B1 (lte-rrc.pci_r15 == 10) về MeNB."
+        decode_tree: { "LTE-RRC": { "measResultListNR-r15": [{ "pci-r15": 10, "band": "n41", "bestSSB": 4, "ssb-RSRP": -74.4 }] } },
+        explanation: "UE gửi báo cáo đo Event B1 kèm NR PCI=10 và Best Beam SSB #4 về Master eNB qua kênh báo hiệu 4G."
       },
       {
-        seq: 3, ts_ms: 285, kind: "msg", src: "MeNB", dst: "SgNB", interface: "X2", protocol: "X2AP",
-        ue_rrc: "SGNB ADDITION", ue_mm: "S-KgNB FC=0x1C",
-        name: "SgNBAdditionRequest (S-KgNB FC=0x1C) <-> Ack [CG-Config]", clause: "TS 36.423 §8.7.1 / TS 33.401 A.15",
+        seq: 7, ts_ms: 285, kind: "msg", src: "MeNB", dst: "SgNB", interface: "X2", protocol: "X2AP",
+        ue_rrc: "SGNB_ADDITION", ue_mm: "S-KgNB FC=0x1C",
+        name: "X2AP SgNBAdditionRequest (S-KgNB FC=0x1C) <-> Ack [CG-Config]", clause: "TS 36.423 §8.7.1 / TS 33.401 A.15",
         raw_hex: "001b006c000005000a0002000100eb0020a1b2c3d4",
-        decode_tree: { "X2AP": { "procedureCode": 27, "S-KgNB": "KDF(KeNB, FC=0x1C, SCG_Counter=0)", "CG-Config": "NR CellGroupConfig PCI=10 (n41)" } },
-        explanation: "MeNB dẫn xuất khóa trạm phụ S-KgNB chuẩn TS 33.401 Annex A.15 và gửi X2AP SgNBAdditionRequest tới en-gNB."
+        decode_tree: { "X2AP": { "procedureCode": 27, "S-KgNB": "KDF(KeNB, FC=0x1C, SCG_Counter=0)", "CG-Config": "NR CellGroupConfig PCI=10 (n41, CF-RACH on SSB #4)" } },
+        explanation: "MeNB dẫn xuất khóa trạm phụ S-KgNB (TS 33.401 A.15 FC=0x1C) và gửi X2AP SgNBAdditionRequest yêu cầu en-gNB cấp tài nguyên nhánh phụ 5G SCG."
       },
       {
-        seq: 4, ts_ms: 300, kind: "msg", src: "MeNB", dst: "UE", interface: "Uu", protocol: "LTE-RRC/NR-RRC",
-        ue_rrc: "SCG_RACH_SYNC (n41)", ue_mm: "EN-DC ACTIVATING",
-        name: "RRCConnectionReconfiguration [nr-Config-r15] -> Complete -> SgNBReconfigurationComplete", clause: "TS 36.331 §5.3.5 / TS 36.423 §8.7.2",
+        seq: 8, ts_ms: 300, kind: "msg", src: "MeNB", dst: "UE", interface: "Uu", protocol: "LTE-RRC / NR-RRC",
+        ue_rrc: "SCG_RACH_SYNC (SSB #4)", ue_mm: "EN-DC ACTIVATING",
+        name: "RRCConnectionReconfiguration [nr-Config-r15] -> Đồng bộ SSB #4 & CF-RACH -> SgNBReconfigComplete", clause: "TS 36.331 §5.3.5 / TS 36.423 §8.7.2",
         raw_hex: "2218400c00240801020304",
-        decode_tree: { "LTE-RRC": { "nr-Config-r15": "SCG PCI=10 (n41)" }, "X2AP": "SgNBReconfigurationComplete + UE RACH on NR SCG" },
-        explanation: "UE kích hoạt nhánh 5G n41, trả RRCConnectionReconfigurationComplete; MeNB báo SgNBReconfigurationComplete sang en-gNB và UE chạy RACH đồng bộ SCG."
+        decode_tree: { "LTE-RRC": { "nr-Config-r15": "SCG PCI=10 (n41)" }, "NR-MAC": "CF-RACH Preamble on SSB #4 -> Sync OK", "X2AP": "SgNBReconfigurationComplete" },
+        explanation: "MeNB chuyển cấu hình NR SCG xuống UE; UE đồng bộ chùm tia SSB #4, chạy CF-RACH không tranh chấp vào en-gNB và hoàn tất SgNBReconfigurationComplete."
       },
       {
-        seq: 5, ts_ms: 340, kind: "msg", src: "PGW", dst: "SgNB", interface: "S1-U", protocol: "S1AP / GTP-U",
-        ue_rrc: "EN-DC DUAL ACTIVE", ue_mm: "DL SPLIT BEARER (n41)",
+        seq: 9, ts_ms: 340, kind: "msg", src: "PGW", dst: "SgNB", interface: "S1-U", protocol: "S1AP / GTP-U",
+        ue_rrc: "EN-DC DUAL ACTIVE (B3 + n41)", ue_mm: "DL SPLIT BEARER (Option 3x)",
         name: "E-RABModification (50) -> DL Data via PGW -> SGW -> S1-U -> en-gNB (n41) -> UE", clause: "TS 37.340 §4.2.2",
         raw_hex: "30ff003c000008014500003c0001000040110000080808080a2d00021f902328",
-        decode_tree: { "Option3x": { "S1AP": "E-RABModificationIndication/Confirm", "DL_Path": "PGW -> SGW -> en-gNB (n41) -> UE" } },
-        explanation: "MME cập nhật S1-U DL về en-gNB (Option 3x); dữ liệu đường xuống đổ trực tiếp qua nhánh 5G n41 tốc độ cao tới UE."
+        decode_tree: { "Option3x": { "ControlPlane": "MeNB1 (4G B3)", "UserPlaneBoost": "en-gNB1 (5G n41, SSB #4)", "DL_Path": "PGW -> SGW -> en-gNB (n41) -> UE" } },
+        explanation: "MME chuyển đường hầm S1-U DL sang en-gNB (Option 3x): báo hiệu vẫn neo trên 4G B3 trong khi dữ liệu tốc độ cao đổ qua nhánh phụ 5G n41!"
       }
     ]
   },
@@ -708,7 +750,7 @@ window.EMU5G_SCENARIOS = {
       { id: "gnb1", cell_type: "gnb", pci: 1, band: "n41", fc_ghz: 2.55, pos: [0, 0], tx_power_dbm: 46.0 }
     ],
     ues: [
-      { id: "ue_mdt", supi: "imsi-452040000000001", pos: [210, 40], state: "RRC_CONNECTED", fgmm_state: "5GMM-REGISTERED", serving_cell: 1, velocity: [0, 0], waypoints: [] }
+      { id: "ue_mdt", mode: "sa", supi: "imsi-452040000000001", pos: [210, 40], state: "RRC_CONNECTED", fgmm_state: "5GMM-REGISTERED", serving_cell: 1, velocity: [0, 0], waypoints: [] }
     ],
     mdtLogs: [
       { ue_id: "ue_mdt", x: 50, y: 10, rsrp: -75.0, pci: 1, mdt_type: "immediate" },

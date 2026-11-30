@@ -1,6 +1,9 @@
 /* Emu5G Interactive Static RF Studio (100% Client-Side on GitHub Pages)
-   Viettel Vietnam Bands ONLY (5G n41 2.55GHz, n28 700MHz; 4G B3 1.835GHz, B1 2.14GHz, B8 945MHz, B28 773MHz)
-   Real TR 38.901 UMa Pathloss/RSRP + Multi-Cell / Multi-UE Creation + Live RF Scan (PSS/SSS -> PCI -> MIB/SIB1)
+   Viettel Vietnam Bands ONLY: 5G NR (n41 2.55GHz, n28 700MHz) & 4G LTE (B3, B1, B8, B28)
+   Authentic 3GPP Radio Modes:
+     - 5G SA: RF Scan -> 5G SSB Beam Sweeping (SSB #0..#7) -> PSS/SSS -> PCI -> PBCH MIB -> SIB1 -> Beam-matched RACH (fallback 4G if no gNB)
+     - 5G NSA (EN-DC): Mandatory 4G LTE Master eNB Anchor FIRST -> On-demand 5G SCG Addition (Event B1 + SSB Beam + X2AP SgNB Addition)
+     - 4G LTE Only: Strictly scans/camps on 4G eNB only (ignores 5G gNB even if closer/stronger)
 */
 (function () {
   const SCENARIOS = window.EMU5G_SCENARIOS || {};
@@ -12,8 +15,15 @@
     { id: "b8",  rat: "enb", label: "4G eNB · B8 (945 MHz FDD · 10 MHz)",   band: "B8",  fc_ghz: 0.945, arfcn: 3650,   tx_power_dbm: 43.0 },
     { id: "b28", rat: "enb", label: "4G eNB · B28 (773 MHz FDD · 10 MHz)",  band: "B28", fc_ghz: 0.773, arfcn: 9360,   tx_power_dbm: 43.0 }
   ];
+  const MODE_LABELS = {
+    sa: "5G SA (SSB Beam)",
+    nsa: "5G NSA (EN-DC)",
+    lte_only: "4G LTE Only"
+  };
   const SVG_NS = "http://www.w3.org/2000/svg";
   const Q_RXLEVMIN_DBM = -120.0;
+  const B1_THRESHOLD_DBM = -115.0;
+  const NUM_SSB_BEAMS = 8;
 
   let currentTab = "map";
   let activeScenarioId = "power_on";
@@ -27,6 +37,7 @@
   let selectedEntity = null;
   let activeUeId = null;
   let scanReportsByUe = {};
+  let noticeMessage = "";
 
   // Map camera
   let panX = 0, panY = 0, scale = 1.15;
@@ -57,6 +68,35 @@
     return ptxDbm - pl - 22.0;
   }
 
+  function computeSsbBeams(cell, uePos, baseRsrp) {
+    const dx = uePos[0] - cell.pos[0];
+    const dy = uePos[1] - cell.pos[1];
+    const angleDeg = (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6)
+      ? 22.5
+      : ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+    const sector = 360 / NUM_SSB_BEAMS; // 45 deg per SSB beam
+    const beams = [];
+    for (let k = 0; k < NUM_SSB_BEAMS; k++) {
+      const center = k * sector + sector / 2;
+      let diff = Math.abs(angleDeg - center);
+      if (diff > 180) diff = 360 - diff;
+      // Directional beamforming pattern: main lobe (+3 dB) vs off-axis rolloff
+      let gainDb;
+      if (diff <= 22.5) gainDb = 3.0 - (diff / 22.5) * 2.5;
+      else if (diff <= 67.5) gainDb = -4.5 - ((diff - 22.5) / 45.0) * 5.5;
+      else gainDb = -12.0 - Math.min(6.0, (diff - 67.5) / 30.0);
+      beams.push({ idx: k, centerDeg: center, rsrp: baseRsrp + gainDb });
+    }
+    const sorted = beams.slice().sort((a, b) => b.rsrp - a.rsrp);
+    return {
+      angleDeg: angleDeg,
+      bestIdx: sorted[0].idx,
+      bestRsrp: sorted[0].rsrp,
+      topBeams: sorted.slice(0, 3),
+      allBeams: beams
+    };
+  }
+
   function formatHexDump(hexStr) {
     const clean = (hexStr || "").replace(/[^0-9a-fA-F]/g, "");
     if (!clean) return "-";
@@ -77,27 +117,67 @@
   }
 
   function computeRfScanForUe(ue) {
-    const ranked = cells.map((c) => {
+    const mode = ue.mode || "sa";
+    const measured = cells.map((c) => {
       const dist = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
-      const rsrp = calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+      const baseRsrp = calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+      const isGnb = (c.cell_type || "gnb") === "gnb";
+      const ssb = isGnb ? computeSsbBeams(c, ue.pos, baseRsrp) : null;
+      const effRsrp = isGnb ? ssb.bestRsrp : baseRsrp;
       const nid1 = Math.floor(c.pci / 3);
       const nid2 = c.pci % 3;
+      let status = "eligible";
+      if (mode === "lte_only" && isGnb) status = "ignored";
+      else if (mode === "nsa" && isGnb) status = "scg_candidate";
       return {
         cell: c,
+        isGnb: isGnb,
         dist: dist,
-        rsrp: rsrp,
+        rsrp: effRsrp,
+        baseRsrp: baseRsrp,
+        ssb: ssb,
         nid1: nid1,
         nid2: nid2,
         derivedPci: 3 * nid1 + nid2,
-        srxlev: rsrp - Q_RXLEVMIN_DBM
+        srxlev: effRsrp - Q_RXLEVMIN_DBM,
+        status: status
       };
     });
-    ranked.sort((a, b) => b.rsrp - a.rsrp);
+    measured.sort((a, b) => b.rsrp - a.rsrp);
+
+    const gnbs = measured.filter((m) => m.isGnb);
+    const enbs = measured.filter((m) => !m.isGnb);
+
+    let strongest = null;
+    let fallbackReason = null;
+    let scgBest = gnbs.length ? gnbs[0] : null;
+
+    if (mode === "lte_only") {
+      strongest = enbs.length ? enbs[0] : null;
+      if (!strongest) fallbackReason = "UE chỉ hỗ trợ 4G LTE nhưng không có trạm eNB (B3/B1/B8/B28) gần đây (bỏ qua trạm 5G gNB).";
+    } else if (mode === "nsa") {
+      strongest = enbs.length ? enbs[0] : null;
+      if (!strongest) fallbackReason = "5G NSA (EN-DC) bắt buộc UE phải bắt vào trạm 4G eNB Anchor trước; hiện không có 4G eNB trên bản đồ.";
+    } else {
+      // 5G SA: prefer reachable 5G gNB (Srxlev > 0) with SSB Beam Sweeping; fallback to 4G eNB if no gNB nearby
+      if (gnbs.length && gnbs[0].srxlev > 0) {
+        strongest = gnbs[0];
+      } else if (enbs.length) {
+        strongest = enbs[0];
+        fallbackReason = "Không có trạm 5G gNB đạt ngưỡng gần đây -> UE 5G SA tự fallback xuống 4G LTE eNB.";
+      } else if (gnbs.length) {
+        strongest = gnbs[0];
+      }
+    }
+
     return {
       ueId: ue.id,
+      mode: mode,
       pos: [ue.pos[0], ue.pos[1]],
-      ranked: ranked,
-      strongest: ranked.length ? ranked[0] : null
+      ranked: measured,
+      strongest: strongest,
+      scgBest: scgBest,
+      fallbackReason: fallbackReason
     };
   }
 
@@ -105,19 +185,62 @@
     ues.forEach((ue) => {
       const scan = computeRfScanForUe(ue);
       const best = scan.strongest;
+      const prevPci = ue.serving_cell;
+
       if (!best) {
         ue.serving_cell = null;
+        ue.secondary_cell = null;
+        ue.ssb_beam_idx = null;
         ue.rsrp_dbm = -140.0;
+        ue.state = ue.mode === "nsa" ? "NO_LTE_ANCHOR (NSA)" : "NO_SERVICE (LTE Only)";
+        if (scanReportsByUe[ue.id]) scanReportsByUe[ue.id] = scan;
         return;
       }
-      const prevPci = ue.serving_cell;
+
       ue.rsrp_dbm = best.rsrp;
       ue.serving_cell = best.cell.pci;
+
+      if (ue.mode === "sa") {
+        ue.secondary_cell = null;
+        ue.ssb_beam_idx = best.isGnb ? best.ssb.bestIdx : null;
+        if (!best.isGnb) {
+          ue.state = "CAMPED_ON_LTE (SA Fallback)";
+        } else if (ue.state.startsWith("NO_") || ue.state.includes("LTE")) {
+          ue.state = `RRC_CONNECTED (5G SA · SSB #${best.ssb.bestIdx})`;
+        }
+      } else if (ue.mode === "lte_only") {
+        ue.secondary_cell = null;
+        ue.ssb_beam_idx = null;
+        if (ue.state.startsWith("NO_") || ue.state.includes("5G") || ue.state.includes("SSB")) {
+          ue.state = "RRC_CONNECTED (4G LTE Only)";
+        }
+      } else if (ue.mode === "nsa") {
+        // Maintain active 5G SCG ONLY if user already activated it AND gNB is still in Event B1 range
+        if (ue.secondary_cell !== null && ue.secondary_cell !== undefined) {
+          const activeScg = scan.ranked.find((r) => r.isGnb && r.cell.pci === ue.secondary_cell);
+          if (activeScg && activeScg.rsrp >= B1_THRESHOLD_DBM) {
+            ue.ssb_beam_idx = activeScg.ssb.bestIdx;
+            ue.state = `EN-DC DUAL ACTIVE (4G+5G · SSB #${activeScg.ssb.bestIdx})`;
+          } else {
+            ue.secondary_cell = null;
+            ue.ssb_beam_idx = null;
+            ue.state = "RRC_CONNECTED (LTE Anchor · SCG Released)";
+          }
+        } else {
+          ue.ssb_beam_idx = null;
+          if (ue.state.startsWith("NO_") || ue.state.includes("SA") || ue.state.includes("SSB")) {
+            ue.state = "RRC_CONNECTED (LTE Anchor · Chưa gắn 5G)";
+          }
+        }
+      }
+
       if (scanReportsByUe[ue.id]) {
         scanReportsByUe[ue.id] = scan;
       }
+
       if (!silent && prevPci !== null && prevPci !== undefined && prevPci !== best.cell.pci) {
         const nextSeq = allEvents.length + 1;
+        const beamNote = best.isGnb ? ` · Best SSB #${best.ssb.bestIdx}` : "";
         allEvents.push({
           seq: nextSeq,
           ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 40,
@@ -125,23 +248,24 @@
           src: "UE",
           dst: best.cell.id.toUpperCase(),
           interface: "Uu",
-          protocol: best.cell.cell_type === "enb" ? "LTE-RRC" : "NR-RRC",
-          name: `Event A3 Handover (PCI ${prevPci} -> PCI ${best.cell.pci} · ${best.cell.band})`,
-          clause: "TS 38.331 Event A3",
+          protocol: best.isGnb ? "NR-RRC" : "LTE-RRC",
+          name: `Event A3 Handover (${ue.id} [${(ue.mode || "sa").toUpperCase()}]: PCI ${prevPci} -> PCI ${best.cell.pci} · ${best.cell.band}${beamNote})`,
+          clause: best.isGnb ? "TS 38.331 Event A3" : "TS 36.331 Event A3",
           raw_hex: "08010045" + best.cell.pci.toString(16).padStart(2, "0") + "4c",
           decode_tree: {
             "EventA3": {
               "UE": ue.id,
+              "Mode": MODE_LABELS[ue.mode || "sa"],
               "OldPCI": prevPci,
               "NewCell": best.cell.id.toUpperCase(),
               "Band": `${best.cell.band} (${best.cell.fc_ghz} GHz)`,
               "NewPCI": best.cell.pci,
-              "PSS_SSS": `3 * ${best.nid1} + ${best.nid2} = ${best.derivedPci}`,
+              "SSB_Beam": best.isGnb ? `SSB #${best.ssb.bestIdx}` : "N/A (LTE CRS)",
               "MeasuredRSRP_dBm": Number(best.rsrp.toFixed(1)),
               "UEPosition_m": ue.pos
             }
           },
-          explanation: `${ue.id} di chuyển tới (${ue.pos[0]}, ${ue.pos[1]}) m, RSRP từ ${best.cell.id.toUpperCase()} (${best.cell.band}, PCI ${best.cell.pci}) đạt ${best.rsrp.toFixed(1)} dBm mạnh hơn cell cũ PCI ${prevPci} nên tự chuyển giao.`
+          explanation: `${ue.id} (${MODE_LABELS[ue.mode || "sa"]}) di chuyển tới (${ue.pos[0]}, ${ue.pos[1]}) m, RSRP từ ${best.cell.id.toUpperCase()} (${best.cell.band}, PCI ${best.cell.pci}${beamNote}) đạt ${best.rsrp.toFixed(1)} dBm mạnh hơn cell cũ PCI ${prevPci}.`
         });
         releasedCount = allEvents.length;
         updateClockBadge();
@@ -149,74 +273,215 @@
         if (currentTab === "sequence") renderSequenceDiagram();
       }
     });
+    updateNsaButtonState();
   }
 
   function runRfScanForActiveUe(appendEvent) {
     const ue = ues.find((x) => x.id === activeUeId) || ues[0];
     if (!ue) return;
+    noticeMessage = "";
     const scan = computeRfScanForUe(ue);
     scanReportsByUe[ue.id] = scan;
     selectedEntity = { type: "ue", id: ue.id };
     activeUeId = ue.id;
     syncUeDropdownSelection();
+    recomputeRfForUes(true);
 
-    if (scan.strongest) {
+    if (scan.strongest && appendEvent) {
       const b = scan.strongest;
-      ue.serving_cell = b.cell.pci;
-      ue.rsrp_dbm = b.rsrp;
-      ue.state = b.srxlev > 0 ? "CAMPED_NORMALLY (RRC_IDLE)" : "NO_SUITABLE_CELL";
+      const nextSeq = allEvents.length + 1;
+      const is5g = b.isGnb;
+      const stepName = is5g
+        ? `RF Scan [${ue.mode.toUpperCase()}] -> ${b.cell.id.toUpperCase()} (${b.cell.band}) -> SSB Beam #${b.ssb.bestIdx} -> PSS/SSS PCI=${b.derivedPci} -> MIB/SIB1`
+        : `RF Scan [${ue.mode.toUpperCase()}] -> 4G ${b.cell.id.toUpperCase()} (${b.cell.band}) -> LTE PSS/SSS PCI=${b.derivedPci} -> MIB/SIB1/SIB2`;
 
-      if (appendEvent) {
-        const nextSeq = allEvents.length + 1;
-        const isLte = (b.cell.cell_type || "gnb") === "enb";
-        allEvents.push({
-          seq: nextSeq,
-          ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 15,
-          kind: "msg",
-          src: "Air",
-          dst: "UE",
-          interface: "Uu",
-          protocol: isLte ? "LTE-PHY / RRC (RF Scan)" : "NR-PHY / RRC (RF Scan)",
-          ue_rrc: ue.state,
-          ue_mm: ue.fgmm_state,
-          name: `RF Scan (${ue.id}) -> Strongest ${b.cell.id.toUpperCase()} (${b.cell.band}) -> PSS/SSS PCI=${b.derivedPci} -> MIB/SIB1`,
-          clause: isLte ? "TS 36.211 §6.11 / TS 36.304" : "TS 38.211 §7.4.2 / TS 38.304",
-          raw_hex: "0007c830" + b.nid1.toString(16).padStart(4, "0") + b.nid2.toString(16).padStart(2, "0") + b.derivedPci.toString(16).padStart(4, "0"),
-          decode_tree: {
-            "Step1_RF_Frequency_Scan": scan.ranked.map((r, idx) => ({
-              Rank: idx + 1,
-              Cell: r.cell.id.toUpperCase(),
-              Band: `${r.cell.band} (${r.cell.fc_ghz} GHz)`,
-              Distance_m: Number(r.dist.toFixed(1)),
-              RSRP_dBm: Number(r.rsrp.toFixed(1))
-            })),
-            "Step2_PSS_SSS_Sync": {
-              "PSS_N_ID_2": b.nid2,
-              "SSS_N_ID_1": b.nid1,
-              "Formula": `PCI = 3 * ${b.nid1} + ${b.nid2} = ${b.derivedPci}`
-            },
-            "Step3_PBCH_MIB": {
-              "DescramblingKey": `PCI=${b.derivedPci}`,
-              "Status": "Decoded (SFN, SCS / CORESET#0)"
-            },
-            "Step4_PDSCH_SIB1": {
-              "PLMN": "452-04 (Viettel)",
-              "q_RxLevMin_dBm": Q_RXLEVMIN_DBM,
-              "Srxlev_dB": Number(b.srxlev.toFixed(1)),
-              "Camped": b.srxlev > 0
-            }
-          },
-          explanation: `${ue.id} quét ${scan.ranked.length} trạm Viettel tại (${ue.pos[0]}, ${ue.pos[1]}) m -> chọn trạm mạnh nhất ${b.cell.id.toUpperCase()} (${b.cell.band}, RSRP=${b.rsrp.toFixed(1)} dBm) -> giải mã PSS (N_ID2=${b.nid2}) & SSS (N_ID1=${b.nid1}) suy ra PCI=${b.derivedPci} -> giải xáo trộn PBCH đọc MIB rồi đọc SIB1 (Srxlev=${b.srxlev.toFixed(1)} dB > 0).`
-        });
-        releasedCount = allEvents.length;
-        updateClockBadge();
-        renderProcedures();
-        if (currentTab === "sequence") renderSequenceDiagram();
+      const tree = {
+        "UE_Mode": MODE_LABELS[ue.mode || "sa"],
+        "Step1_RF_Frequency_Scan": scan.ranked.map((r, idx) => ({
+          Rank: idx + 1,
+          Cell: r.cell.id.toUpperCase(),
+          Band: `${r.cell.band} (${r.cell.fc_ghz} GHz)`,
+          Distance_m: Number(r.dist.toFixed(1)),
+          RSRP_dBm: Number(r.rsrp.toFixed(1)),
+          Status: r.status
+        }))
+      };
+      if (is5g) {
+        tree["Step2_5G_SSB_Beam_Sweeping"] = {
+          "Azimuth_deg": Number(b.ssb.angleDeg.toFixed(1)),
+          "BestBeam": `SSB #${b.ssb.bestIdx}`,
+          "Top3_Beams": b.ssb.topBeams.map((bm) => `SSB#${bm.idx}: ${bm.rsrp.toFixed(1)} dBm`)
+        };
       }
+      tree["Step3_PSS_SSS_PCI"] = {
+        "N_ID_1": b.nid1,
+        "N_ID_2": b.nid2,
+        "Formula": `PCI = 3 * ${b.nid1} + ${b.nid2} = ${b.derivedPci}`
+      };
+      tree["Step4_MIB_SIB1"] = {
+        "PBCH_MIB": is5g ? `Decoded using PCI=${b.derivedPci} & SSB#${b.ssb.bestIdx}` : `Decoded using PCI=${b.derivedPci} (LTE CRS)`,
+        "PLMN": "452-04 (Viettel)",
+        "Srxlev_dB": Number(b.srxlev.toFixed(1)),
+        "NextStep": ue.mode === "nsa"
+          ? "Bám 4G Anchor xong -> Bấm '+ Gắn 5G SCG (NSA)' khi cần thêm 5G"
+          : (is5g ? `Phát PRACH Msg1 khớp khe RO của SSB #${b.ssb.bestIdx}` : "Phát 4G LTE RACH Msg1-4")
+      };
+
+      allEvents.push({
+        seq: nextSeq,
+        ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 15,
+        kind: "msg",
+        src: "Air",
+        dst: "UE",
+        interface: "Uu",
+        protocol: is5g ? "NR-PHY (SSB Beam + RF Scan)" : "LTE-PHY (RF Scan)",
+        ue_rrc: ue.state,
+        ue_mm: ue.fgmm_state,
+        name: stepName,
+        clause: is5g ? "TS 38.211 §7.4.3 / TS 38.304" : "TS 36.211 §6.11 / TS 36.304",
+        raw_hex: "53534208" + (is5g ? b.ssb.bestIdx.toString(16).padStart(2, "0") : "00") + b.derivedPci.toString(16).padStart(4, "0"),
+        decode_tree: tree,
+        explanation: is5g
+          ? `${ue.id} (chế độ ${MODE_LABELS[ue.mode]}) quét băng tần chọn 5G ${b.cell.id.toUpperCase()} (${b.cell.band}), bắt chùm tia SSB Beam #${b.ssb.bestIdx} (${b.rsrp.toFixed(1)} dBm), giải mã PSS/SSS suy ra PCI=${b.derivedPci}, đọc MIB rồi SIB1 (Srxlev=${b.srxlev.toFixed(1)} dB > 0).`
+          : `${ue.id} (chế độ ${MODE_LABELS[ue.mode]}) quét băng tần chọn 4G ${b.cell.id.toUpperCase()} (${b.cell.band}, ${b.rsrp.toFixed(1)} dBm), giải mã LTE PSS/SSS suy ra PCI=${b.derivedPci}, đọc MIB & SIB1/SIB2.${ue.mode === "nsa" ? " Đang neo trên 4G Master eNB, sẵn sàng gắn thêm 5G SCG khi cần!" : ""}`
+      });
+      releasedCount = allEvents.length;
+      updateClockBadge();
+      renderProcedures();
+      if (currentTab === "sequence") renderSequenceDiagram();
     }
 
     updateEntityPanel();
+    updateNsaButtonState();
     renderMap();
+  }
+
+  function toggleNsaScg() {
+    const ue = ues.find((x) => x.id === activeUeId) || ues[0];
+    if (!ue) return;
+    noticeMessage = "";
+
+    if ((ue.mode || "sa") !== "nsa") {
+      noticeMessage = `Nút Gắn 5G SCG chỉ áp dụng cho UE chế độ 5G NSA (EN-DC). Hiện tại ${ue.id} đang ở chế độ ${MODE_LABELS[ue.mode || "sa"]}. Hãy chuyển chế độ sang "5G NSA" trước.`;
+      selectedEntity = { type: "ue", id: ue.id };
+      updateEntityPanel();
+      return;
+    }
+
+    // Release active 5G SCG if already attached
+    if (ue.secondary_cell !== null && ue.secondary_cell !== undefined) {
+      const oldScg = ue.secondary_cell;
+      ue.secondary_cell = null;
+      ue.ssb_beam_idx = null;
+      ue.state = "RRC_CONNECTED (LTE Anchor Only)";
+      ue.fgmm_state = "EMM-REGISTERED (NSA Ready)";
+      const nextSeq = allEvents.length + 1;
+      allEvents.push({
+        seq: nextSeq,
+        ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 30,
+        kind: "msg",
+        src: "MeNB",
+        dst: "SgNB",
+        interface: "X2",
+        protocol: "X2AP",
+        name: `X2AP SgNBReleaseRequest (${ue.id} thả nhánh phụ 5G PCI=${oldScg} -> về lại 4G Anchor)`,
+        clause: "TS 36.423 §8.7.4",
+        raw_hex: "001d002000000100",
+        decode_tree: { "X2AP": { "Procedure": "SgNB Release", "ReleasedSCG_PCI": oldScg, "RemainingAnchor": `LTE PCI ${ue.serving_cell}` } },
+        explanation: `Khi hết nhu cầu dữ liệu tốc độ cao, Master eNB giải phóng trạm phụ 5G (PCI ${oldScg}); ${ue.id} tiếp tục duy trì kết nối ổn định trên 4G LTE Anchor.`
+      });
+      releasedCount = allEvents.length;
+      updateClockBadge();
+      renderProcedures();
+      if (currentTab === "sequence") renderSequenceDiagram();
+      updateEntityPanel();
+      updateNsaButtonState();
+      renderMap();
+      return;
+    }
+
+    // Attach 5G SCG: MUST have 4G eNB Anchor FIRST!
+    const anchor = cells.find((c) => c.pci === ue.serving_cell && c.cell_type === "enb");
+    if (!anchor) {
+      noticeMessage = `5G NSA bắt buộc UE phải bắt vào trạm 4G eNB (B3/B1/B8/B28) làm Master Anchor trước! Hãy bấm "+ Thêm trạm" với băng tần 4G eNB trước khi gắn thêm 5G SCG.`;
+      selectedEntity = { type: "ue", id: ue.id };
+      updateEntityPanel();
+      return;
+    }
+
+    const scan = computeRfScanForUe(ue);
+    scanReportsByUe[ue.id] = scan;
+    const bestGnb = scan.scgBest;
+    if (!bestGnb || bestGnb.rsrp < B1_THRESHOLD_DBM) {
+      noticeMessage = `Không tìm thấy trạm 5G gNB (n41 / n28) đạt ngưỡng Event B1 (>= ${B1_THRESHOLD_DBM} dBm) gần ${ue.id}. Hãy thêm trạm 5G n41/n28 hoặc kéo UE lại gần trạm 5G.`;
+      selectedEntity = { type: "ue", id: ue.id };
+      updateEntityPanel();
+      return;
+    }
+
+    // Perform authentic NSA 5G SCG Addition: Event B1 -> SSB Beam Sweeping -> X2AP SgNB Addition -> CF-RACH!
+    ue.secondary_cell = bestGnb.cell.pci;
+    ue.ssb_beam_idx = bestGnb.ssb.bestIdx;
+    ue.state = `EN-DC DUAL ACTIVE (4G+5G · SSB #${bestGnb.ssb.bestIdx})`;
+    ue.fgmm_state = "EMM-REGISTERED (NSA 4G+5G)";
+
+    const nextSeq = allEvents.length + 1;
+    allEvents.push({
+      seq: nextSeq,
+      ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 35,
+      kind: "msg",
+      src: anchor.id.toUpperCase(),
+      dst: bestGnb.cell.id.toUpperCase(),
+      interface: "X2",
+      protocol: "X2AP / NR-PHY (NSA EN-DC)",
+      ue_rrc: ue.state,
+      ue_mm: ue.fgmm_state,
+      name: `NSA Thêm 5G SCG (${ue.id}): Event B1 -> SSB #${bestGnb.ssb.bestIdx} (PCI=${bestGnb.derivedPci}, ${bestGnb.cell.band}) -> X2AP SgNB Addition -> CF-RACH`,
+      clause: "TS 36.423 §8.7.1 / TS 37.340 / TS 38.211",
+      raw_hex: "001b006c" + bestGnb.ssb.bestIdx.toString(16).padStart(2, "0") + bestGnb.derivedPci.toString(16).padStart(4, "0"),
+      decode_tree: {
+        "MasterNode_4G": `${anchor.id.toUpperCase()} (${anchor.band}, PCI=${anchor.pci})`,
+        "SecondaryNode_5G": `${bestGnb.cell.id.toUpperCase()} (${bestGnb.cell.band}, PCI=${bestGnb.derivedPci})`,
+        "SSB_Beam_Sweeping": {
+          "BestBeam": `SSB #${bestGnb.ssb.bestIdx}`,
+          "SS_RSRP_dBm": Number(bestGnb.rsrp.toFixed(1)),
+          "PSS_SSS": `3 * ${bestGnb.nid1} + ${bestGnb.nid2} = ${bestGnb.derivedPci}`
+        },
+        "X2AP_Procedure": "Event B1 Report -> SgNBAdditionRequest (S-KgNB FC=0x1C) -> RRCReconfig [nr-Config-r15] -> CF-RACH on SSB -> Split Bearer Active"
+      },
+      explanation: `Từ trạm neo 4G ${anchor.id.toUpperCase()} (${anchor.band}), khi cần tăng tốc độ, ${ue.id} quét chùm tia SSB #${bestGnb.ssb.bestIdx} của 5G ${bestGnb.cell.id.toUpperCase()} (${bestGnb.cell.band}, RSRP=${bestGnb.rsrp.toFixed(1)} dBm), gửi Event B1 để MeNB chạy X2AP SgNB Addition ghép thêm nhánh phụ 5G Dual Connectivity!`
+    });
+    releasedCount = allEvents.length;
+    updateClockBadge();
+    renderProcedures();
+    if (currentTab === "sequence") renderSequenceDiagram();
+
+    selectedEntity = { type: "ue", id: ue.id };
+    updateEntityPanel();
+    updateNsaButtonState();
+    renderMap();
+  }
+
+  function updateNsaButtonState() {
+    const btn = document.getElementById("btn-nsa-scg");
+    const modeSel = document.getElementById("select-ue-mode");
+    const ue = ues.find((x) => x.id === activeUeId) || ues[0];
+    if (ue && modeSel) {
+      modeSel.value = ue.mode || "sa";
+    }
+    if (!btn) return;
+    if (!ue || (ue.mode || "sa") !== "nsa") {
+      btn.textContent = "+ Gắn 5G SCG (NSA)";
+      btn.classList.remove("active");
+      return;
+    }
+    if (ue.secondary_cell !== null && ue.secondary_cell !== undefined) {
+      btn.textContent = `Thả 5G SCG (PCI ${ue.secondary_cell})`;
+      btn.classList.add("active");
+    } else {
+      btn.textContent = "+ Gắn 5G SCG (NSA)";
+      btn.classList.remove("active");
+    }
   }
 
   function refreshUeDropdown() {
@@ -228,12 +493,14 @@
       opt.value = "";
       opt.textContent = "-- Chưa có UE --";
       selUe.appendChild(opt);
+      updateNsaButtonState();
       return;
     }
     ues.forEach((u) => {
       const opt = document.createElement("option");
       opt.value = u.id;
-      opt.textContent = `${u.id} (${u.supi})`;
+      const mTag = (u.mode || "sa").toUpperCase().replace("_ONLY", "");
+      opt.textContent = `${u.id} [${mTag}] (${u.supi})`;
       selUe.appendChild(opt);
     });
     if (activeUeId && ues.some((u) => u.id === activeUeId)) {
@@ -242,6 +509,7 @@
       activeUeId = ues[0].id;
       selUe.value = activeUeId;
     }
+    updateNsaButtonState();
   }
 
   function syncUeDropdownSelection() {
@@ -249,6 +517,7 @@
     if (selUe && activeUeId) {
       selUe.value = activeUeId;
     }
+    updateNsaButtonState();
   }
 
   function addViettelCell() {
@@ -264,7 +533,6 @@
     let pci = preset.rat === "enb" ? 101 : 1;
     while (cells.some((c) => c.pci === pci)) pci++;
 
-    // Spread newly added cells cleanly on a readable ring around current viewport center
     const slot = cells.length;
     const angle = (slot * 1.15) + 0.4;
     const radius = 140 + Math.floor(slot / 5) * 110;
@@ -283,6 +551,7 @@
     };
     cells.push(newCell);
     selectedEntity = { type: "cell", id: newCell.id };
+    noticeMessage = "";
     recomputeRfForUes(true);
     updateEntityPanel();
     renderMap();
@@ -293,6 +562,8 @@
     while (ues.some((u) => u.id === `ue${idx}`)) idx++;
     const newId = `ue${idx}`;
     const supi = `imsi-45204${String(idx).padStart(10, "0")}`;
+    const modeSel = document.getElementById("select-ue-mode");
+    const mode = modeSel ? modeSel.value : "sa";
 
     const slot = ues.length;
     const angle = slot * 1.35 + 0.8;
@@ -302,11 +573,14 @@
 
     const newUe = {
       id: newId,
+      mode: mode,
       supi: supi,
       pos: [nx, ny],
       state: "RF_FREQ_SCAN",
-      fgmm_state: "5GMM-DEREGISTERED",
+      fgmm_state: mode === "sa" ? "5GMM-DEREGISTERED" : "EMM-DEREGISTERED",
       serving_cell: null,
+      secondary_cell: null,
+      ssb_beam_idx: null,
       velocity: [0, 0],
       waypoints: []
     };
@@ -319,6 +593,7 @@
 
   function deleteSelectedEntity() {
     if (!selectedEntity) return;
+    noticeMessage = "";
     if (selectedEntity.type === "cell") {
       cells = cells.filter((c) => c.id !== selectedEntity.id);
       selectedEntity = cells.length
@@ -361,6 +636,39 @@
     canvas.style.height = viewH + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     renderMap();
+  }
+
+  function drawSsbBeamWedge(cell, beamIdx, dark) {
+    if (beamIdx === null || beamIdx === undefined) return;
+    const [cx, cy] = worldToScreen(cell.pos[0], cell.pos[1]);
+    const radius = Math.max(42, 165 * scale);
+    // Note: canvas Y goes downward while world Y goes upward -> negate angles!
+    const sectorDeg = 360 / NUM_SSB_BEAMS;
+    const startWorldRad = (beamIdx * sectorDeg) * Math.PI / 180;
+    const endWorldRad = ((beamIdx + 1) * sectorDeg) * Math.PI / 180;
+    const startCanvas = -endWorldRad;
+    const endCanvas = -startWorldRad;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, radius, startCanvas, endCanvas);
+    ctx.closePath();
+    ctx.fillStyle = dark ? "rgba(56, 189, 248, 0.16)" : "rgba(29, 78, 216, 0.13)";
+    ctx.fill();
+    ctx.strokeStyle = dark ? "rgba(56, 189, 248, 0.55)" : "rgba(29, 78, 216, 0.45)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const midRad = (startCanvas + endCanvas) / 2;
+    const lx = cx + Math.cos(midRad) * (radius * 0.68);
+    const ly = cy + Math.sin(midRad) * (radius * 0.68);
+    ctx.font = "600 10.5px Consolas, monospace";
+    ctx.fillStyle = dark ? "#93C5FD" : "#1D4ED8";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`SSB #${beamIdx}`, lx, ly);
+    ctx.restore();
   }
 
   function renderMap() {
@@ -417,6 +725,18 @@
     }
     ctx.restore();
 
+    // Active 5G SSB Beam Wedges (drawn underneath nodes & links for clean visual hierarchy)
+    ues.forEach((u) => {
+      if (u.ssb_beam_idx === null || u.ssb_beam_idx === undefined) return;
+      const targetPci = (u.mode === "nsa" && u.secondary_cell !== null && u.secondary_cell !== undefined)
+        ? u.secondary_cell
+        : u.serving_cell;
+      const gnb = cells.find((c) => c.pci === targetPci && (c.cell_type || "gnb") === "gnb");
+      if (gnb) {
+        drawSsbBeamWedge(gnb, u.ssb_beam_idx, dark);
+      }
+    });
+
     // MDT Layer
     if (showMdt) {
       mdtLogs.forEach((m) => {
@@ -440,20 +760,34 @@
       });
     }
 
-    // Serving links
-    ctx.save();
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = dark ? "#38BDF8" : "#0369A1";
-    ctx.lineWidth = 1.6;
+    // Serving / Master Anchor Links + Secondary 5G SCG Links (NSA)
     ues.forEach((u) => {
-      const c = cells.find((x) => x.pci === u.serving_cell);
-      if (c) {
-        const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
-        const [cx, cy] = worldToScreen(c.pos[0], c.pos[1]);
+      const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
+      const primary = cells.find((x) => x.pci === u.serving_cell);
+      if (primary) {
+        const [cx, cy] = worldToScreen(primary.pos[0], primary.pos[1]);
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = primary.cell_type === "enb"
+          ? (dark ? "#34D399" : "#047857")
+          : (dark ? "#38BDF8" : "#1D4ED8");
+        ctx.lineWidth = 1.7;
         ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(cx, cy); ctx.stroke();
+        ctx.restore();
+      }
+      if (u.mode === "nsa" && u.secondary_cell !== null && u.secondary_cell !== undefined) {
+        const scg = cells.find((x) => x.pci === u.secondary_cell);
+        if (scg) {
+          const [sx, sy] = worldToScreen(scg.pos[0], scg.pos[1]);
+          ctx.save();
+          ctx.setLineDash([7, 3]);
+          ctx.strokeStyle = dark ? "#FB923C" : "#C2410C";
+          ctx.lineWidth = 2.0;
+          ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(sx, sy); ctx.stroke();
+          ctx.restore();
+        }
       }
     });
-    ctx.restore();
 
     // Base Stations
     cells.forEach((c) => {
@@ -503,7 +837,8 @@
     ues.forEach((u) => {
       const [ux, uy] = worldToScreen(u.pos[0], u.pos[1]);
       ctx.save();
-      ctx.fillStyle = dark ? "#34D399" : "#059669";
+      const hasSignal = u.serving_cell !== null && u.serving_cell !== undefined;
+      ctx.fillStyle = hasSignal ? (dark ? "#34D399" : "#059669") : (dark ? "#94A3B8" : "#6B7280");
       ctx.beginPath(); ctx.arc(ux, uy, 9.5, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = dark ? "#0B1017" : "#FFFFFF";
       ctx.lineWidth = 2; ctx.stroke();
@@ -514,7 +849,11 @@
         ctx.beginPath(); ctx.arc(ux, uy, 14, 0, Math.PI * 2); ctx.stroke();
       }
 
-      const lbl = `${u.id} (${typeof u.rsrp_dbm === "number" ? u.rsrp_dbm.toFixed(1) : "-"} dBm)`;
+      const modeTag = u.mode === "nsa"
+        ? (u.secondary_cell !== null && u.secondary_cell !== undefined ? "NSA 4G+5G" : "NSA 4G")
+        : (u.mode === "lte_only" ? "LTE" : "SA");
+      const rsrpTxt = hasSignal && typeof u.rsrp_dbm === "number" ? `${u.rsrp_dbm.toFixed(1)} dBm` : "NO SVC";
+      const lbl = `${u.id} [${modeTag}] (${rsrpTxt})`;
       ctx.font = "600 11px Consolas, monospace";
       const tw = ctx.measureText(lbl).width;
       ctx.fillStyle = dark ? "rgba(17,23,32,0.92)" : "rgba(255,255,255,0.94)";
@@ -528,33 +867,65 @@
     });
   }
 
-  function renderScanReportHtml(scan) {
+  function renderScanReportHtml(scan, ue) {
     if (!scan || !scan.ranked || !scan.ranked.length) {
-      return `<div class="scan-report"><div class="scan-report-title">Quét tần số (RF Scan)</div><div>Chưa có trạm phát nào trên bản đồ.</div></div>`;
+      return `<div class="scan-report" id="rf-scan-report"><div class="scan-report-title">Quét tần số (RF Scan)</div><div>Chưa có trạm phát nào trên bản đồ.</div></div>`;
     }
     const b = scan.strongest;
-    const rows = scan.ranked.map((r, i) => `
-      <tr class="${i === 0 ? "scan-row-best" : ""}">
-        <td>${i === 0 ? "★ " : ""}${escapeHtml(r.cell.id.toUpperCase())}</td>
-        <td>${escapeHtml(r.cell.band)}</td>
-        <td>${r.dist.toFixed(0)}m</td>
-        <td>${r.rsrp.toFixed(1)}</td>
-      </tr>
-    `).join("");
+    const rows = scan.ranked.map((r) => {
+      const isSelected = b && r.cell.id === b.cell.id;
+      const isScgActive = ue && ue.mode === "nsa" && ue.secondary_cell === r.cell.pci;
+      const cls = isSelected ? "scan-row-best" : (r.status === "ignored" ? "scan-row-ignored" : "");
+      const mark = isSelected ? "★ " : (isScgActive ? "+5G " : (r.status === "ignored" ? "× " : ""));
+      return `
+        <tr class="${cls}">
+          <td>${mark}${escapeHtml(r.cell.id.toUpperCase())}</td>
+          <td>${escapeHtml(r.cell.band)}</td>
+          <td>${r.dist.toFixed(0)}m</td>
+          <td>${r.rsrp.toFixed(1)}</td>
+        </tr>`;
+    }).join("");
+
+    const alertHtml = scan.fallbackReason
+      ? `<div class="scan-alert">${escapeHtml(scan.fallbackReason)}</div>`
+      : "";
+
+    let stepsHtml = "";
+    if (b) {
+      if (b.isGnb) {
+        const topBeamsTxt = b.ssb.topBeams.map((bm) => `SSB#${bm.idx}(${bm.rsrp.toFixed(1)})`).join(", ");
+        stepsHtml = `
+          <ol class="scan-steps">
+            <li><strong>RF Scan (5G SA):</strong> Chọn <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml(b.cell.band)}, ${b.cell.fc_ghz} GHz)</li>
+            <li><strong>Bắt sóng Beam SSB:</strong> Quét <code>SSB #0..#7</code> (góc ${b.ssb.angleDeg.toFixed(0)}&deg;) &rarr; khóa <code>Best SSB #${b.ssb.bestIdx}</code> [${escapeHtml(topBeamsTxt)}]</li>
+            <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+            <li><strong>PBCH MIB &amp; SIB1:</strong> Giải mã bằng <code>PCI=${b.derivedPci}</code> + <code>SSB #${b.ssb.bestIdx}</code>, <code>Srxlev=${b.srxlev.toFixed(1)} dB &gt; 0</code> &rarr; RACH khớp RO của SSB #${b.ssb.bestIdx}</li>
+          </ol>`;
+      } else {
+        const nsaHint = ue && ue.mode === "nsa"
+          ? (ue.secondary_cell !== null && ue.secondary_cell !== undefined
+              ? `<li><strong>5G SCG Đang bật (EN-DC):</strong> Đã ghép thêm <code>PCI ${ue.secondary_cell}</code> qua <code>SSB #${ue.ssb_beam_idx}</code> (Dual Connectivity 4G+5G).</li>`
+              : `<li><strong>5G NSA Ready:</strong> Đã bám 4G Master Anchor. Khi cần thêm tốc độ, bấm <strong>+ Gắn 5G SCG (NSA)</strong> để đo Event B1 &amp; quét Beam SSB trạm 5G.</li>`)
+          : `<li><strong>4G LTE RACH:</strong> Chỉ bám eNB (bỏ qua toàn bộ trạm 5G gNB trên bản đồ).</li>`;
+        stepsHtml = `
+          <ol class="scan-steps">
+            <li><strong>RF Scan (4G LTE):</strong> Chọn <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml(b.cell.band)}, ${b.cell.fc_ghz} GHz, ${b.rsrp.toFixed(1)} dBm)</li>
+            <li><strong>LTE PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+            <li><strong>PBCH MIB &amp; SIB1/SIB2:</strong> PLMN <code>452-04</code>, <code>Srxlev=${b.srxlev.toFixed(1)} dB &gt; 0</code>${ue && ue.mode === "nsa" ? " (<code>upperLayerIndication-r15=true</code>)" : ""}</li>
+            ${nsaHint}
+          </ol>`;
+      }
+    }
 
     return `
       <div class="scan-report" id="rf-scan-report">
-        <div class="scan-report-title">Kết quả Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)})</div>
+        <div class="scan-report-title">Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)} · ${escapeHtml(MODE_LABELS[scan.mode || "sa"])})</div>
+        ${alertHtml}
         <table class="scan-table">
           <thead><tr><th>Trạm</th><th>Band</th><th>Khoảng cách</th><th>RSRP (dBm)</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
-        <ol class="scan-steps">
-          <li><strong>Strongest Cell:</strong> <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml(b.cell.band)}, ${b.cell.fc_ghz} GHz, ${b.rsrp.toFixed(1)} dBm)</li>
-          <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
-          <li><strong>PBCH MIB:</strong> Giải xáo trộn bằng <code>PCI=${b.derivedPci}</code> &rarr; đọc SFN &amp; CORESET#0</li>
-          <li><strong>SIB1 &amp; S-Criterion:</strong> PLMN <code>452-04</code>, <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> ${b.srxlev > 0 ? "&gt; 0 (CAMPED)" : "&le; 0 (FAIL)"}</li>
-        </ol>
+        ${stepsHtml}
       </div>`;
   }
 
@@ -568,15 +939,19 @@
       return;
     }
 
+    const noticeHtml = noticeMessage ? `<div class="scan-alert">${escapeHtml(noticeMessage)}</div>` : "";
+
     if (selectedEntity.type === "cell") {
       const c = cells.find((x) => x.id === selectedEntity.id);
       if (!c) return;
       const nid1 = Math.floor(c.pci / 3);
       const nid2 = c.pci % 3;
+      const isGnb = (c.cell_type || "gnb") === "gnb";
       box.innerHTML = `
+        ${noticeHtml}
         <div class="entity-card">
           <h4>Trạm phát: ${escapeHtml(c.id.toUpperCase())}</h4>
-          <div class="entity-prop"><span class="prop-name">Loại trạm</span><span class="prop-val">${escapeHtml((c.cell_type || "gnb").toUpperCase())}</span></div>
+          <div class="entity-prop"><span class="prop-name">Loại trạm</span><span class="prop-val">${isGnb ? "5G gNB (8 SSB Beams)" : "4G eNB (LTE CRS)"}</span></div>
           <div class="entity-prop"><span class="prop-name">PCI (PSS/SSS)</span><span class="prop-val">${c.pci} (3×${nid1} + ${nid2})</span></div>
           <div class="entity-prop"><span class="prop-name">Băng tần Viettel</span><span class="prop-val">${escapeHtml(c.band)} (${c.fc_ghz} GHz)</span></div>
           <div class="entity-prop"><span class="prop-name">Tọa độ</span><span class="prop-val">(${c.pos[0]}, ${c.pos[1]}) m</span></div>
@@ -587,14 +962,28 @@
       const u = ues.find((x) => x.id === selectedEntity.id);
       if (!u) return;
       const servingCellObj = cells.find((c) => c.pci === u.serving_cell);
-      const scanHtml = scanReportsByUe[u.id] ? renderScanReportHtml(scanReportsByUe[u.id]) : "";
+      const scgCellObj = (u.secondary_cell !== null && u.secondary_cell !== undefined)
+        ? cells.find((c) => c.pci === u.secondary_cell)
+        : null;
+      const scanHtml = scanReportsByUe[u.id] ? renderScanReportHtml(scanReportsByUe[u.id], u) : "";
+      const scgRow = (u.mode === "nsa")
+        ? `<div class="entity-prop"><span class="prop-name">5G SCG (NSA)</span><span class="prop-val">${scgCellObj ? `${escapeHtml(scgCellObj.id.toUpperCase())} · PCI ${scgCellObj.pci} (${escapeHtml(scgCellObj.band)})` : "Chưa gắn (chỉ chạy 4G MN)"}</span></div>`
+        : "";
+      const ssbRow = (u.ssb_beam_idx !== null && u.ssb_beam_idx !== undefined)
+        ? `<div class="entity-prop"><span class="prop-name">5G SSB Beam</span><span class="prop-val">SSB #${u.ssb_beam_idx} (trong 8 chùm tia)</span></div>`
+        : "";
+
       box.innerHTML = `
+        ${noticeHtml}
         <div class="entity-card">
           <h4>Thuê bao: ${escapeHtml(u.id)}</h4>
+          <div class="entity-prop"><span class="prop-name">Chế độ mạng</span><span class="prop-val">${escapeHtml(MODE_LABELS[u.mode || "sa"])}</span></div>
           <div class="entity-prop"><span class="prop-name">SUPI</span><span class="prop-val">${escapeHtml(u.supi)}</span></div>
           <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y)</span><span class="prop-val">(${u.pos[0]}, ${u.pos[1]}) m</span></div>
-          <div class="entity-prop"><span class="prop-name">RSRP đo trực tiếp</span><span class="prop-val">${typeof u.rsrp_dbm === "number" ? u.rsrp_dbm.toFixed(1) : "-"} dBm</span></div>
-          <div class="entity-prop"><span class="prop-name">Serving Cell</span><span class="prop-val">${servingCellObj ? `${escapeHtml(servingCellObj.id.toUpperCase())} · PCI ${servingCellObj.pci} (${escapeHtml(servingCellObj.band)})` : (u.serving_cell !== null ? `PCI ${u.serving_cell}` : "-")}</span></div>
+          <div class="entity-prop"><span class="prop-name">RSRP đo trực tiếp</span><span class="prop-val">${u.serving_cell !== null && typeof u.rsrp_dbm === "number" ? `${u.rsrp_dbm.toFixed(1)} dBm` : "Không có sóng"}</span></div>
+          <div class="entity-prop"><span class="prop-name">${u.mode === "nsa" ? "Master 4G Anchor" : "Serving Cell"}</span><span class="prop-val">${servingCellObj ? `${escapeHtml(servingCellObj.id.toUpperCase())} · PCI ${servingCellObj.pci} (${escapeHtml(servingCellObj.band)})` : "-"}</span></div>
+          ${scgRow}
+          ${ssbRow}
           <div class="entity-prop"><span class="prop-name">RRC</span><span class="prop-val">${escapeHtml(u.state)}</span></div>
           <div class="entity-prop"><span class="prop-name">MM State</span><span class="prop-val">${escapeHtml(u.fgmm_state)}</span></div>
           <div class="entity-prop"><span class="prop-name">Tổng trạm / UE</span><span class="prop-val">${cells.length} trạm · ${ues.length} UE</span></div>
@@ -776,10 +1165,16 @@
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
     activeScenarioId = scn.id;
     cells = JSON.parse(JSON.stringify(scn.cells || []));
-    ues = JSON.parse(JSON.stringify(scn.ues || []));
+    ues = JSON.parse(JSON.stringify(scn.ues || [])).map((u) => ({
+      mode: u.mode || "sa",
+      secondary_cell: u.secondary_cell !== undefined ? u.secondary_cell : null,
+      ssb_beam_idx: u.ssb_beam_idx !== undefined ? u.ssb_beam_idx : null,
+      ...u
+    }));
     mdtLogs = JSON.parse(JSON.stringify(scn.mdtLogs || []));
     allEvents = JSON.parse(JSON.stringify(scn.events || []));
     scanReportsByUe = {};
+    noticeMessage = "";
     releasedCount = allEvents.length;
     activeUeId = ues.length ? ues[0].id : null;
     selectedEntity = activeUeId ? { type: "ue", id: activeUeId } : null;
@@ -882,17 +1277,33 @@
     scnSel.addEventListener("change", (e) => loadScenario(e.target.value));
   }
 
-  // Topology & RF Scan Controls
+  // Topology, UE Mode & RF Scan Controls
   document.getElementById("btn-add-cell")?.addEventListener("click", addViettelCell);
   document.getElementById("btn-add-ue")?.addEventListener("click", addViettelUe);
   document.getElementById("btn-delete-entity")?.addEventListener("click", deleteSelectedEntity);
   document.getElementById("btn-rf-scan")?.addEventListener("click", () => runRfScanForActiveUe(true));
+  document.getElementById("btn-nsa-scg")?.addEventListener("click", toggleNsaScg);
+
+  document.getElementById("select-ue-mode")?.addEventListener("change", (e) => {
+    const nextMode = e.target.value;
+    const ue = ues.find((x) => x.id === activeUeId);
+    if (!ue) return;
+    ue.mode = nextMode;
+    ue.secondary_cell = null;
+    ue.ssb_beam_idx = null;
+    ue.serving_cell = null;
+    noticeMessage = "";
+    refreshUeDropdown();
+    runRfScanForActiveUe(false);
+  });
 
   document.getElementById("select-active-ue")?.addEventListener("change", (e) => {
     const id = e.target.value;
     if (!id) return;
     activeUeId = id;
     selectedEntity = { type: "ue", id: id };
+    noticeMessage = "";
+    updateNsaButtonState();
     updateEntityPanel();
     renderMap();
   });
@@ -972,6 +1383,7 @@
         if (Math.hypot(sx - ux, sy - uy) <= 16) {
           isDragging = true; dragTarget = { type: "ue", ref: u };
           activeUeId = u.id; selectedEntity = { type: "ue", id: u.id };
+          noticeMessage = "";
           syncUeDropdownSelection();
           updateEntityPanel(); renderMap(); return;
         }
@@ -981,6 +1393,7 @@
         if (Math.hypot(sx - cx, sy - cy) <= 18) {
           isDragging = true; dragTarget = { type: "cell", ref: c };
           selectedEntity = { type: "cell", id: c.id };
+          noticeMessage = "";
           updateEntityPanel(); renderMap(); return;
         }
       }

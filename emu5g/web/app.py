@@ -535,6 +535,7 @@ class EmuWebApp:
         self.app.router.add_post("/api/world/ues", self.handle_api_ue_add)
         self.app.router.add_put("/api/world/ues/{id}/position", self.handle_api_ue_position)
         self.app.router.add_put("/api/world/ues/{id}/motion", self.handle_api_ue_motion)
+        self.app.router.add_put("/api/world/ues/{id}/mode", self.handle_api_ue_mode)
         self.app.router.add_delete("/api/world/ues/{id}", self.handle_api_ue_delete)
         self.app.router.add_post("/api/world/clock/run", self.handle_api_clock_run)
         self.app.router.add_post("/api/world/clock/pause", self.handle_api_clock_pause)
@@ -845,6 +846,24 @@ class EmuWebApp:
             wps = data.get("waypoints")
             ue = self.world.update_ue_motion(ue_id, velocity=vel, waypoints=wps)
             self._broadcast_ws({"type": "ue_motion_updated", "ue": ue.to_dict()})
+            return web.json_response(ue.to_dict(), status=200)
+        except KeyError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+
+    async def handle_api_ue_mode(self, request: web.Request) -> web.Response:
+        self._check_origin(request)
+        ue_id = request.match_info["id"]
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        try:
+            mode = data.get("mode")
+            add_scg = data.get("add_scg")
+            ue = self.world.update_ue_mode(ue_id, mode=mode, add_scg=add_scg)
+            self._broadcast_ws({"type": "ue_moved", "ue": ue.to_dict()})
             return web.json_response(ue.to_dict(), status=200)
         except KeyError as e:
             return web.json_response({"error": str(e)}, status=404)

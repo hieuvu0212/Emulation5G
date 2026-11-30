@@ -167,7 +167,13 @@
                     <select id="select-active-ue" class="ue-select" aria-label="Chọn UE để điều khiển">
                         <option value="">-- Chọn UE để điều khiển --</option>
                     </select>
-                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét tần số tất cả trạm trên bản đồ, xếp hạng RSRP và tính PSS/SSS -> PCI cho UE đang chọn">Quét tần số (Scan)</button>
+                    <select id="select-ue-mode" class="ue-select mode-select" aria-label="Chọn chế độ mạng UE (5G SA, 5G NSA, 4G LTE Only)" title="Chế độ mạng của UE đang chọn (cũng dùng cho UE mới tạo)">
+                        <option value="sa">Chế độ: 5G SA (SSB Beam)</option>
+                        <option value="nsa">Chế độ: 5G NSA (Neo 4G -> 5G)</option>
+                        <option value="lte_only">Chế độ: 4G LTE Only</option>
+                    </select>
+                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét tần số theo chế độ UE, đo SSB Beam (nếu 5G), tính PSS/SSS -> PCI và đọc MIB/SIB1">Quét tần số (Scan)</button>
+                    <button id="btn-nsa-scg" class="btn btn-secondary" title="Chỉ dùng cho 5G NSA: sau khi bám 4G eNB Anchor, bấm để gắn thêm hoặc thả nhánh 5G gNB SCG (Event B1 + SSB Beam)">+ Gắn 5G SCG (NSA)</button>
                     <button id="btn-waypoint-mode" class="btn btn-toggle" title="Click chuột trên bản đồ để đặt các điểm hành trình cho UE">
                         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <circle cx="6" cy="19" r="2.5"/>
@@ -222,7 +228,9 @@
                             <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
                             <div class="legend-item"><span class="legend-dot ue-inact-dot"></span> UE INACTIVE</div>
                             <div class="legend-item"><span class="legend-dot ue-idle-dot"></span> UE IDLE</div>
-                            <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
+                            <div class="legend-item"><span class="legend-line"></span> Serving / Anchor Link</div>
+                            <div class="legend-item"><span class="legend-line-scg"></span> 5G SCG Link (NSA)</div>
+                            <div class="legend-item"><span class="legend-beam"></span> 5G SSB Beam (#0–#7)</div>
                             <div class="legend-item"><span class="legend-dot mdt-dot"></span> MDT Điểm đo RSRP</div>
                         </div>
                     </div>

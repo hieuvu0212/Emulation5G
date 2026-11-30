@@ -20,6 +20,11 @@
         "imsi-001010000000002",
         "imsi-274012001002086"
     ];
+    const LIVE_MODE_LABELS = {
+        sa: "5G SA (SSB Beam)",
+        nsa: "5G NSA (EN-DC)",
+        lte_only: "4G LTE Only"
+    };
 
 
 
@@ -273,6 +278,7 @@
 
             this.waypointMode = false;
             this.scanReportsByUe = {};
+            this.noticeMessage = "";
 
 
 
@@ -427,6 +433,59 @@
             }
 
 
+
+            // 3c. Draw Active 5G SSB Beam Wedges (8 directional beams #0..#7)
+            Object.values(this.ues).forEach(ue => {
+                if (ue.ssb_beam_idx === null || ue.ssb_beam_idx === undefined) return;
+                const targetPci = (ue.mode === "nsa" && ue.secondary_cell !== null && ue.secondary_cell !== undefined)
+                    ? ue.secondary_cell
+                    : ue.serving_cell;
+                const gnb = Object.values(this.cells).find(c => c.pci === targetPci && (c.cell_type || "gnb").toLowerCase() === "gnb");
+                if (gnb) {
+                    const [cx, cy] = this.worldToScreen(gnb.pos[0], gnb.pos[1]);
+                    const radius = Math.max(42, 165 * this.scale);
+                    const sectorDeg = 45.0;
+                    const startCanvas = -((ue.ssb_beam_idx + 1) * sectorDeg) * Math.PI / 180;
+                    const endCanvas = -(ue.ssb_beam_idx * sectorDeg) * Math.PI / 180;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.moveTo(cx, cy);
+                    ctx.arc(cx, cy, radius, startCanvas, endCanvas);
+                    ctx.closePath();
+                    ctx.fillStyle = isDarkTheme() ? "rgba(56, 189, 248, 0.16)" : "rgba(29, 78, 216, 0.13)";
+                    ctx.fill();
+                    ctx.strokeStyle = isDarkTheme() ? "rgba(56, 189, 248, 0.55)" : "rgba(29, 78, 216, 0.45)";
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+                    const midRad = (startCanvas + endCanvas) / 2;
+                    ctx.font = "600 10.5px Consolas, monospace";
+                    ctx.fillStyle = isDarkTheme() ? "#93C5FD" : "#1D4ED8";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(`SSB #${ue.ssb_beam_idx}`, cx + Math.cos(midRad) * radius * 0.68, cy + Math.sin(midRad) * radius * 0.68);
+                    ctx.restore();
+                }
+            });
+
+            // 3d. Draw Secondary 5G SCG Links for NSA Dual Connectivity
+            Object.values(this.ues).forEach(ue => {
+                if (ue.mode === "nsa" && ue.secondary_cell !== null && ue.secondary_cell !== undefined) {
+                    const scg = Object.values(this.cells).find(c => c.pci === ue.secondary_cell);
+                    if (scg) {
+                        const [ueX, ueY] = this.worldToScreen(ue.pos[0], ue.pos[1]);
+                        const [sx, sy] = this.worldToScreen(scg.pos[0], scg.pos[1]);
+                        ctx.save();
+                        ctx.setLineDash([7, 3]);
+                        ctx.strokeStyle = isDarkTheme() ? "#FB923C" : "#C2410C";
+                        ctx.lineWidth = 2.0;
+                        ctx.beginPath();
+                        ctx.moveTo(ueX, ueY);
+                        ctx.lineTo(sx, sy);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+            });
 
             // 4. Draw Serving Cell Connections (Dashed line)
 
@@ -1633,6 +1692,16 @@
                 btnRfScan.addEventListener("click", () => this.runRfScanForActiveUe());
             }
 
+            const btnNsaScg = document.getElementById("btn-nsa-scg");
+            if (btnNsaScg) {
+                btnNsaScg.addEventListener("click", () => this.toggleNsaScgOnServer());
+            }
+
+            const selectUeMode = document.getElementById("select-ue-mode");
+            if (selectUeMode) {
+                selectUeMode.addEventListener("change", (e) => this.changeActiveUeModeOnServer(e.target.value));
+            }
+
         }
 
 
@@ -1664,6 +1733,8 @@
                 selectUe.value = ueId || "";
 
             }
+
+            this.updateNsaControls();
 
             this.updateEntityInspector();
 
@@ -1767,17 +1838,21 @@
 
                 container.innerHTML = `
 
+                    ${this.noticeMessage ? `<div class="scan-alert">${escapeHtml(this.noticeMessage)}</div>` : ""}
                     <div class="entity-card">
 
                         <h4>Thiết bị thuê bao: ${escapeHtml(ue.id)}</h4>
 
+                        <div class="entity-prop"><span class="prop-name">Chế độ mạng:</span><span class="prop-val">${escapeHtml(LIVE_MODE_LABELS[ue.mode || 'sa'] || '5G SA')}</span></div>
                         <div class="entity-prop"><span class="prop-name">SUPI:</span><span class="prop-val">${escapeHtml(ue.supi || '-')}</span></div>
 
                         <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y):</span><span class="prop-val">(${ue.pos[0]}, ${ue.pos[1]}) m</span></div>
 
                         <div class="entity-prop"><span class="prop-name">RSRP đo được:</span><span class="prop-val">${ue.rsrp_dbm ? ue.rsrp_dbm.toFixed(1) : '-'} dBm</span></div>
 
-                        <div class="entity-prop"><span class="prop-name">Trạm phục vụ (Serving):</span><span class="prop-val">PCI ${ue.serving_cell !== null ? ue.serving_cell : '-'}</span></div>
+                        <div class="entity-prop"><span class="prop-name">${ue.mode === 'nsa' ? 'Master 4G Anchor:' : 'Trạm phục vụ (Serving):'}</span><span class="prop-val">PCI ${ue.serving_cell !== null && ue.serving_cell !== undefined ? ue.serving_cell : '-'}</span></div>
+                        ${ue.mode === 'nsa' ? `<div class="entity-prop"><span class="prop-name">5G SCG (NSA):</span><span class="prop-val">${ue.secondary_cell !== null && ue.secondary_cell !== undefined ? 'PCI ' + ue.secondary_cell : 'Chưa gắn (chỉ 4G MN)'}</span></div>` : ''}
+                        ${ue.ssb_beam_idx !== null && ue.ssb_beam_idx !== undefined ? `<div class="entity-prop"><span class="prop-name">5G SSB Beam:</span><span class="prop-val">SSB #${ue.ssb_beam_idx} (8 chùm tia)</span></div>` : ''}
 
                         <div class="entity-prop"><span class="prop-name">Trạng thái RRC:</span><span class="prop-val">${escapeHtml(ue.state || 'RRC_IDLE')}</span></div>
 
@@ -1908,62 +1983,180 @@
             return ptxDbm - pl - 22.0;
         }
 
+        computeSsbBeams(cell, uePos, baseRsrp) {
+            const dx = uePos[0] - cell.pos[0];
+            const dy = uePos[1] - cell.pos[1];
+            const angleDeg = (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6)
+                ? 22.5
+                : ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+            const beams = [];
+            for (let k = 0; k < 8; k++) {
+                const center = k * 45.0 + 22.5;
+                let diff = Math.abs(angleDeg - center);
+                if (diff > 180) diff = 360 - diff;
+                let gain = diff <= 22.5 ? (3.0 - (diff / 22.5) * 2.5) : (diff <= 67.5 ? (-4.5 - ((diff - 22.5) / 45.0) * 5.5) : -14.0);
+                beams.push({ idx: k, rsrp: baseRsrp + gain });
+            }
+            const sorted = beams.slice().sort((a, b) => b.rsrp - a.rsrp);
+            return { angleDeg, bestIdx: sorted[0].idx, bestRsrp: sorted[0].rsrp, topBeams: sorted.slice(0, 3) };
+        }
+
         renderScanReportHtml(scan) {
             if (!scan || !scan.ranked || !scan.ranked.length) return "";
             const b = scan.strongest;
-            const rows = scan.ranked.map((r, i) => `
-                <tr class="${i === 0 ? "scan-row-best" : ""}">
-                    <td>${i === 0 ? "★ " : ""}${escapeHtml(r.cell.id.toUpperCase())}</td>
-                    <td>${escapeHtml((r.cell.band || "").toUpperCase())}</td>
-                    <td>${r.dist.toFixed(0)}m</td>
-                    <td>${r.rsrp.toFixed(1)}</td>
-                </tr>
-            `).join("");
+            const rows = scan.ranked.map((r) => {
+                const isBest = b && r.cell.id === b.cell.id;
+                const cls = isBest ? "scan-row-best" : (r.status === "ignored" ? "scan-row-ignored" : "");
+                const mark = isBest ? "★ " : (r.status === "ignored" ? "× " : "");
+                return `
+                    <tr class="${cls}">
+                        <td>${mark}${escapeHtml(r.cell.id.toUpperCase())}</td>
+                        <td>${escapeHtml((r.cell.band || "").toUpperCase())}</td>
+                        <td>${r.dist.toFixed(0)}m</td>
+                        <td>${r.rsrp.toFixed(1)}</td>
+                    </tr>`;
+            }).join("");
+            const alertHtml = scan.fallbackReason ? `<div class="scan-alert">${escapeHtml(scan.fallbackReason)}</div>` : "";
+            let steps = "";
+            if (b) {
+                if (b.isGnb) {
+                    const topTxt = b.ssb.topBeams.map(bm => `SSB#${bm.idx}(${bm.rsrp.toFixed(1)})`).join(", ");
+                    steps = `
+                        <ol class="scan-steps">
+                            <li><strong>RF Scan (5G SA):</strong> Chọn <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml((b.cell.band || "").toUpperCase())}, ${b.cell.fc_ghz} GHz)</li>
+                            <li><strong>Bắt sóng Beam SSB:</strong> Quét <code>SSB #0..#7</code> &rarr; khóa <code>Best SSB #${b.ssb.bestIdx}</code> [${escapeHtml(topTxt)}]</li>
+                            <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+                            <li><strong>PBCH MIB &amp; SIB1:</strong> <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> &gt; 0 &rarr; RACH khớp RO của SSB #${b.ssb.bestIdx}</li>
+                        </ol>`;
+                } else {
+                    steps = `
+                        <ol class="scan-steps">
+                            <li><strong>RF Scan (4G LTE):</strong> Chọn <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml((b.cell.band || "").toUpperCase())}, ${b.rsrp.toFixed(1)} dBm)</li>
+                            <li><strong>LTE PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+                            <li><strong>PBCH MIB &amp; SIB1/SIB2:</strong> <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> &gt; 0</li>
+                            <li><strong>${scan.mode === "nsa" ? "5G NSA Anchor:" : "4G LTE Only:"}</strong> ${scan.mode === "nsa" ? "Đã bám 4G eNB. Bấm '+ Gắn 5G SCG (NSA)' khi cần thêm 5G." : "Bỏ qua toàn bộ trạm 5G gNB gần đó."}</li>
+                        </ol>`;
+                }
+            }
             return `
                 <div class="scan-report" id="rf-scan-report">
-                    <div class="scan-report-title">Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)})</div>
+                    <div class="scan-report-title">Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)} · ${escapeHtml(LIVE_MODE_LABELS[scan.mode || "sa"])})</div>
+                    ${alertHtml}
                     <table class="scan-table">
                         <thead><tr><th>Trạm</th><th>Band</th><th>Khoảng cách</th><th>RSRP (dBm)</th></tr></thead>
                         <tbody>${rows}</tbody>
                     </table>
-                    <ol class="scan-steps">
-                        <li><strong>Strongest Cell:</strong> <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml((b.cell.band || "").toUpperCase())}, ${b.cell.fc_ghz} GHz, ${b.rsrp.toFixed(1)} dBm)</li>
-                        <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
-                        <li><strong>PBCH MIB:</strong> Giải xáo trộn bằng <code>PCI=${b.derivedPci}</code> &rarr; SFN &amp; CORESET#0</li>
-                        <li><strong>SIB1 &amp; S-Criterion:</strong> <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> ${b.srxlev > 0 ? "&gt; 0 (CAMPED)" : "&le; 0 (FAIL)"}</li>
-                    </ol>
-                </div>
-            `;
+                    ${steps}
+                </div>`;
+        }
+
+        updateNsaControls() {
+            const btn = document.getElementById("btn-nsa-scg");
+            const modeSel = document.getElementById("select-ue-mode");
+            const ue = this.activeUeId ? this.ues[this.activeUeId] : null;
+            if (ue && modeSel && ue.mode) {
+                modeSel.value = ue.mode;
+            }
+            if (!btn) return;
+            if (!ue || ue.mode !== "nsa") {
+                btn.textContent = "+ Gắn 5G SCG (NSA)";
+                btn.classList.remove("active");
+                return;
+            }
+            if (ue.secondary_cell !== null && ue.secondary_cell !== undefined) {
+                btn.textContent = `Thả 5G SCG (PCI ${ue.secondary_cell})`;
+                btn.classList.add("active");
+            } else {
+                btn.textContent = "+ Gắn 5G SCG (NSA)";
+                btn.classList.remove("active");
+            }
         }
 
         runRfScanForActiveUe() {
             const ueId = this.activeUeId || Object.keys(this.ues)[0];
             if (!ueId || !this.ues[ueId]) return;
             const ue = this.ues[ueId];
+            const mode = ue.mode || "sa";
             const cellList = Object.values(this.cells);
             const ranked = cellList.map(c => {
                 const dist = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
-                const rsrp = this.calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+                const baseRsrp = this.calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+                const isGnb = (c.cell_type || "gnb").toLowerCase() === "gnb";
+                const ssb = isGnb ? this.computeSsbBeams(c, ue.pos, baseRsrp) : null;
+                const rsrp = isGnb ? ssb.bestRsrp : baseRsrp;
                 const nid1 = Math.floor(c.pci / 3);
                 const nid2 = c.pci % 3;
-                return {
-                    cell: c,
-                    dist: dist,
-                    rsrp: rsrp,
-                    nid1: nid1,
-                    nid2: nid2,
-                    derivedPci: 3 * nid1 + nid2,
-                    srxlev: rsrp - (-120.0)
-                };
+                const status = (mode === "lte_only" && isGnb) ? "ignored" : ((mode === "nsa" && isGnb) ? "scg_candidate" : "eligible");
+                return { cell: c, isGnb, dist, rsrp, ssb, nid1, nid2, derivedPci: 3 * nid1 + nid2, srxlev: rsrp + 120.0, status };
             }).sort((a, b) => b.rsrp - a.rsrp);
-            this.scanReportsByUe[ue.id] = {
-                ueId: ue.id,
-                ranked: ranked,
-                strongest: ranked.length ? ranked[0] : null
-            };
+
+            const gnbs = ranked.filter(r => r.isGnb);
+            const enbs = ranked.filter(r => !r.isGnb);
+            let strongest = null;
+            let fallbackReason = null;
+            if (mode === "lte_only") {
+                strongest = enbs[0] || null;
+                if (!strongest) fallbackReason = "UE 4G LTE Only không thấy trạm 4G eNB nào (bỏ qua trạm 5G gNB).";
+            } else if (mode === "nsa") {
+                strongest = enbs[0] || null;
+                if (!strongest) fallbackReason = "5G NSA yêu cầu UE phải bắt vào 4G eNB Anchor trước; hãy thêm trạm 4G eNB.";
+            } else {
+                if (gnbs.length && gnbs[0].srxlev > 0) strongest = gnbs[0];
+                else if (enbs.length) { strongest = enbs[0]; fallbackReason = "Không có 5G gNB đạt ngưỡng -> Fallback xuống 4G LTE eNB."; }
+                else strongest = gnbs[0] || null;
+            }
+            this.scanReportsByUe[ue.id] = { ueId: ue.id, mode, ranked, strongest, fallbackReason };
             this.selectedEntity = { type: "ue", id: ue.id };
+            this.updateNsaControls();
             this.updateEntityInspector();
             this.requestRender();
+        }
+
+        changeActiveUeModeOnServer(nextMode) {
+            const ueId = this.activeUeId;
+            if (!ueId || !this.ues[ueId]) return;
+            this.noticeMessage = "";
+            fetch(`/api/world/ues/${encodeURIComponent(ueId)}/mode`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ mode: nextMode })
+            })
+                .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+                .then(res => {
+                    if (res.ok && res.data && res.data.id) {
+                        this.ues[res.data.id] = res.data;
+                        this.runRfScanForActiveUe();
+                    } else if (res.data && res.data.error) {
+                        this.noticeMessage = res.data.error;
+                        this.updateEntityInspector();
+                    }
+                })
+                .catch(err => console.error("Failed to change UE mode:", err));
+        }
+
+        toggleNsaScgOnServer() {
+            const ueId = this.activeUeId;
+            if (!ueId || !this.ues[ueId]) return;
+            const ue = this.ues[ueId];
+            this.noticeMessage = "";
+            const wantAdd = !(ue.secondary_cell !== null && ue.secondary_cell !== undefined);
+            fetch(`/api/world/ues/${encodeURIComponent(ueId)}/mode`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ add_scg: wantAdd })
+            })
+                .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+                .then(res => {
+                    if (res.ok && res.data && res.data.id) {
+                        this.ues[res.data.id] = res.data;
+                        this.runRfScanForActiveUe();
+                    } else if (res.data && res.data.error) {
+                        this.noticeMessage = res.data.error;
+                        this.selectedEntity = { type: "ue", id: ueId };
+                        this.updateEntityInspector();
+                    }
+                })
+                .catch(err => console.error("Failed to toggle NSA SCG:", err));
         }
 
         addViettelCellToServer() {
@@ -1984,25 +2177,24 @@
             const nx = Math.round(this.panX + Math.cos(angle) * radius);
             const ny = Math.round(this.panY + Math.sin(angle) * radius);
 
-            const payload = {
-                id: cellId,
-                pci: pci,
-                band: preset.band,
-                pos: [nx, ny],
-                tx_power_dbm: preset.tx_power_dbm,
-                cell_type: preset.cell_type
-            };
-
             fetch("/api/world/cells", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
+                body: JSON.stringify({
+                    id: cellId,
+                    pci: pci,
+                    band: preset.band,
+                    pos: [nx, ny],
+                    tx_power_dbm: preset.tx_power_dbm,
+                    cell_type: preset.cell_type
+                })
             })
                 .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
                 .then(res => {
                     if (res.ok && res.data && res.data.id) {
                         this.cells[res.data.id] = res.data;
                         this.selectedEntity = { type: "cell", id: res.data.id };
+                        this.noticeMessage = "";
                         this.updateEntityInspector();
                         this.requestRender();
                     }
@@ -2016,9 +2208,9 @@
             const ueId = `ue${idx}`;
             const usedSupis = new Set(Object.values(this.ues).map(u => u.supi));
             let supi = VALID_LIVE_SUPIS.find(s => !usedSupis.has(s));
-            if (!supi) {
-                supi = VALID_LIVE_SUPIS[(idx - 1) % VALID_LIVE_SUPIS.length];
-            }
+            if (!supi) supi = VALID_LIVE_SUPIS[(idx - 1) % VALID_LIVE_SUPIS.length];
+            const modeSel = document.getElementById("select-ue-mode");
+            const mode = modeSel ? modeSel.value : "sa";
 
             const slot = Object.keys(this.ues).length;
             const angle = slot * 1.35 + 0.8;
@@ -2029,12 +2221,13 @@
             fetch("/api/world/ues", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id: ueId, supi: supi, pos: [nx, ny] })
+                body: JSON.stringify({ id: ueId, supi: supi, pos: [nx, ny], mode: mode })
             })
                 .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
                 .then(res => {
                     if (res.ok && res.data && res.data.id) {
                         this.ues[res.data.id] = res.data;
+                        this.noticeMessage = "";
                         this.setActiveUe(res.data.id);
                         this.updateUeSelectDropdown();
                         this.runRfScanForActiveUe();

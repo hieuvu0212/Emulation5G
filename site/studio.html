@@ -153,7 +153,13 @@
                 <div class="toolbar-group">
                     <span class="group-label">Thuê bao</span>
                     <select id="select-active-ue" class="ue-select" aria-label="Chọn UE đang điều khiển"></select>
-                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét toàn bộ băng tần Viettel, xếp hạng RSRP, giải mã PSS/SSS tìm PCI và đọc MIB/SIB1">Quét tần số (Scan)</button>
+                    <select id="select-ue-mode" class="ue-select mode-select" aria-label="Chọn chế độ mạng UE (5G SA, 5G NSA, 4G LTE Only)" title="Chế độ mạng của UE đang chọn (cũng dùng cho UE mới tạo)">
+                        <option value="sa">Chế độ: 5G SA (SSB Beam)</option>
+                        <option value="nsa">Chế độ: 5G NSA (Neo 4G -> 5G)</option>
+                        <option value="lte_only">Chế độ: 4G LTE Only</option>
+                    </select>
+                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét tần số theo chế độ UE, đo SSB Beam (nếu 5G), tính PSS/SSS -> PCI và đọc MIB/SIB1">Quét tần số (Scan)</button>
+                    <button id="btn-nsa-scg" class="btn btn-secondary" title="Chỉ dùng cho 5G NSA: sau khi bám 4G eNB Anchor, bấm để gắn thêm hoặc thả nhánh 5G gNB SCG (Event B1 + SSB Beam)">+ Gắn 5G SCG (NSA)</button>
                     <button id="btn-record-mdt" class="btn btn-tool">Ghi mẫu MDT</button>
                 </div>
                 <div class="toolbar-divider" aria-hidden="true"></div>
@@ -178,7 +184,9 @@
                             <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (n41 2.55 GHz / n28 700 MHz)</div>
                             <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (B3 1.8 / B1 2.1 / B8 0.9 / B28 0.7 GHz)</div>
                             <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
-                            <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
+                            <div class="legend-item"><span class="legend-line"></span> Serving / Anchor Link</div>
+                            <div class="legend-item"><span class="legend-line-scg"></span> 5G SCG Link (NSA)</div>
+                            <div class="legend-item"><span class="legend-beam"></span> 5G SSB Beam (#0–#7)</div>
                             <div class="legend-item"><span class="legend-dot mdt-dot"></span> MDT Điểm đo RSRP</div>
                         </div>
                     </div>
