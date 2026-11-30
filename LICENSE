@@ -1,0 +1,61 @@
+PROPRIETARY SOURCE-AVAILABLE LICENSE — ALL RIGHTS RESERVED
+(WRITTEN PERMISSION & AUTHOR ATTRIBUTION REQUIRED)
+
+Copyright (c) 2025-2026 Vu Trung Hieu (GitHub: @hieuvu0212, Email: hieuvu021205@gmail.com)
+Project: Emu5G — 5G SA & 4G LTE EPC Protocol Emulation Studio
+Repository: https://github.com/hieuvu0212/Emulation5G
+
+All rights reserved.
+
+1. VIEWING ONLY (NO IMPLIED LICENSE)
+   This source code is made publicly visible solely for reading, academic
+   inspection, and technical evaluation. No license or right is granted,
+   expressly or by implication, except as explicitly stated below.
+
+2. WRITTEN PERMISSION REQUIRED FOR ANY USE, COPY, OR MODIFICATION
+   Without prior explicit WRITTEN PERMISSION from the Author (Vu Trung Hieu),
+   you may NOT:
+   - Copy, reproduce, or download this software or any substantial portion of it
+     for reuse in another project, product, repository, report, or service;
+   - Modify, adapt, fork for redistribution, translate, or create derivative
+     works based on this software;
+   - Distribute, publish, host, sublicense, sell, or use this software (or any
+     part of it) for commercial or non-commercial purposes.
+
+3. MANDATORY AUTHOR ATTRIBUTION
+   Whenever prior explicit written permission is granted by the Author:
+   - You MUST visibly credit the original Author ("Vu Trung Hieu", GitHub
+     "@hieuvu0212") and include a link to the original repository
+     (https://github.com/hieuvu0212/Emulation5G);
+   - You MUST retain this copyright notice and license file verbatim in all
+     copies, derivatives, documentation, and user-facing acknowledgments;
+   - You MUST NOT remove, obscure, or alter any author attribution or copyright
+     notices in source files, UI, or documentation.
+
+4. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+   SOFTWARE OR THE USE OF THE SOFTWARE.
+
+5. CONTACT FOR PERMISSION / LICENSING
+   To request written permission to use, modify, or redistribute any part of
+   Emu5G, please contact:
+   - Author: Vu Trung Hieu
+   - Email:  hieuvu021205@gmail.com
+   - GitHub: https://github.com/hieuvu0212/Emulation5G
+
+--------------------------------------------------------------------------------
+BẢN TÓM TẮT TIẾNG VIỆT (CHỈ MANG TÍNH THAM KHẢO; BẢN TIẾNG ANH CÓ GIÁ TRỊ PHÁP LÝ)
+
+Bản quyền (c) 2025-2026 thuộc về Vũ Trung Hiếu (GitHub: @hieuvu0212).
+Bảo lưu mọi quyền (All Rights Reserved).
+
+- Mã nguồn được công khai trên GitHub CHỈ để xem và đánh giá kỹ thuật.
+- Mọi hành vi sao chép, lấy lại mã nguồn, chỉnh sửa, cải biến, tạo sản phẩm phái
+  sinh, phân phối lại hoặc sử dụng cho mục đích thương mại hay phi thương mại
+  ĐỀU PHẢI CÓ SỰ ĐỒNG Ý BẰNG VĂN BẢN TRƯỚC CỦA TÁC GIẢ (Vũ Trung Hiếu).
+- Khi đã được tác giả đồng ý bằng văn bản, bên sử dụng BẮT BUỘC phải ghi rõ tên
+  tác giả gốc (Vu Trung Hieu / @hieuvu0212), đường dẫn kho mã nguồn gốc và giữ
+  nguyên tệp bản quyền LICENSE này.
