@@ -7,6 +7,19 @@
     let events = [];
 
     const SVG_NS = "http://www.w3.org/2000/svg";
+    const VIETTEL_BAND_PRESETS = {
+        n41: { cell_type: "gnb", band: "n41", fc_ghz: 2.55, tx_power_dbm: 46.0 },
+        n28: { cell_type: "gnb", band: "n28", fc_ghz: 0.773, tx_power_dbm: 43.0 },
+        b3:  { cell_type: "enb", band: "b3",  fc_ghz: 1.835, tx_power_dbm: 46.0 },
+        b1:  { cell_type: "enb", band: "b1",  fc_ghz: 2.14,  tx_power_dbm: 46.0 },
+        b8:  { cell_type: "enb", band: "b8",  fc_ghz: 0.945, tx_power_dbm: 43.0 },
+        b28: { cell_type: "enb", band: "b28", fc_ghz: 0.773, tx_power_dbm: 43.0 }
+    };
+    const VALID_LIVE_SUPIS = [
+        "imsi-001010000000001",
+        "imsi-001010000000002",
+        "imsi-274012001002086"
+    ];
 
 
 
@@ -259,6 +272,7 @@
             this.mdtLogs = [];
 
             this.waypointMode = false;
+            this.scanReportsByUe = {};
 
 
 
@@ -1295,6 +1309,7 @@
             window.addEventListener("keydown", (e) => {
 
                 if (currentTab !== "map" || !this.activeUeId) return;
+                if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
 
                 const ue = this.ues[this.activeUeId];
 
@@ -1595,7 +1610,27 @@
                     this.updateClockStatus("Tiến +10ms");
 
                 });
+            }
 
+            // Topology & RF Scan Buttons (Viettel Bands)
+            const btnAddCell = document.getElementById("btn-add-cell");
+            if (btnAddCell) {
+                btnAddCell.addEventListener("click", () => this.addViettelCellToServer());
+            }
+
+            const btnAddUe = document.getElementById("btn-add-ue");
+            if (btnAddUe) {
+                btnAddUe.addEventListener("click", () => this.addUeToServer());
+            }
+
+            const btnDeleteEntity = document.getElementById("btn-delete-entity");
+            if (btnDeleteEntity) {
+                btnDeleteEntity.addEventListener("click", () => this.deleteSelectedEntityFromServer());
+            }
+
+            const btnRfScan = document.getElementById("btn-rf-scan");
+            if (btnRfScan) {
+                btnRfScan.addEventListener("click", () => this.runRfScanForActiveUe());
             }
 
         }
@@ -1753,6 +1788,7 @@
                         <div class="entity-prop"><span class="prop-name">Waypoints:</span><span class="prop-val">${wpCount} điểm</span></div>
 
                     </div>
+                    ${this.renderScanReportHtml(this.scanReportsByUe[ue.id])}
 
                 `;
 
@@ -1865,6 +1901,174 @@
         }
 
 
+
+        calcRsrpUma(distM, ptxDbm, fcGhz) {
+            const d3d = Math.max(10.0, Math.hypot(distM, 23.5));
+            const pl = 28.0 + 22.0 * Math.log10(d3d) + 20.0 * Math.log10(fcGhz);
+            return ptxDbm - pl - 22.0;
+        }
+
+        renderScanReportHtml(scan) {
+            if (!scan || !scan.ranked || !scan.ranked.length) return "";
+            const b = scan.strongest;
+            const rows = scan.ranked.map((r, i) => `
+                <tr class="${i === 0 ? "scan-row-best" : ""}">
+                    <td>${i === 0 ? "★ " : ""}${escapeHtml(r.cell.id.toUpperCase())}</td>
+                    <td>${escapeHtml((r.cell.band || "").toUpperCase())}</td>
+                    <td>${r.dist.toFixed(0)}m</td>
+                    <td>${r.rsrp.toFixed(1)}</td>
+                </tr>
+            `).join("");
+            return `
+                <div class="scan-report" id="rf-scan-report">
+                    <div class="scan-report-title">Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)})</div>
+                    <table class="scan-table">
+                        <thead><tr><th>Trạm</th><th>Band</th><th>Khoảng cách</th><th>RSRP (dBm)</th></tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                    <ol class="scan-steps">
+                        <li><strong>Strongest Cell:</strong> <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml((b.cell.band || "").toUpperCase())}, ${b.cell.fc_ghz} GHz, ${b.rsrp.toFixed(1)} dBm)</li>
+                        <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+                        <li><strong>PBCH MIB:</strong> Giải xáo trộn bằng <code>PCI=${b.derivedPci}</code> &rarr; SFN &amp; CORESET#0</li>
+                        <li><strong>SIB1 &amp; S-Criterion:</strong> <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> ${b.srxlev > 0 ? "&gt; 0 (CAMPED)" : "&le; 0 (FAIL)"}</li>
+                    </ol>
+                </div>
+            `;
+        }
+
+        runRfScanForActiveUe() {
+            const ueId = this.activeUeId || Object.keys(this.ues)[0];
+            if (!ueId || !this.ues[ueId]) return;
+            const ue = this.ues[ueId];
+            const cellList = Object.values(this.cells);
+            const ranked = cellList.map(c => {
+                const dist = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
+                const rsrp = this.calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+                const nid1 = Math.floor(c.pci / 3);
+                const nid2 = c.pci % 3;
+                return {
+                    cell: c,
+                    dist: dist,
+                    rsrp: rsrp,
+                    nid1: nid1,
+                    nid2: nid2,
+                    derivedPci: 3 * nid1 + nid2,
+                    srxlev: rsrp - (-120.0)
+                };
+            }).sort((a, b) => b.rsrp - a.rsrp);
+            this.scanReportsByUe[ue.id] = {
+                ueId: ue.id,
+                ranked: ranked,
+                strongest: ranked.length ? ranked[0] : null
+            };
+            this.selectedEntity = { type: "ue", id: ue.id };
+            this.updateEntityInspector();
+            this.requestRender();
+        }
+
+        addViettelCellToServer() {
+            const bandSel = document.getElementById("select-cell-band");
+            const bandKey = bandSel ? bandSel.value : "n41";
+            const preset = VIETTEL_BAND_PRESETS[bandKey] || VIETTEL_BAND_PRESETS.n41;
+            const prefix = preset.cell_type === "enb" ? "enb" : "gnb";
+            let idx = 1;
+            while (this.cells[`${prefix}${idx}`]) idx++;
+            const cellId = `${prefix}${idx}`;
+            const usedPcis = new Set(Object.values(this.cells).map(c => c.pci));
+            let pci = preset.cell_type === "enb" ? 101 : 1;
+            while (usedPcis.has(pci)) pci++;
+
+            const slot = Object.keys(this.cells).length;
+            const angle = slot * 1.15 + 0.4;
+            const radius = 160 + Math.floor(slot / 5) * 120;
+            const nx = Math.round(this.panX + Math.cos(angle) * radius);
+            const ny = Math.round(this.panY + Math.sin(angle) * radius);
+
+            const payload = {
+                id: cellId,
+                pci: pci,
+                band: preset.band,
+                pos: [nx, ny],
+                tx_power_dbm: preset.tx_power_dbm,
+                cell_type: preset.cell_type
+            };
+
+            fetch("/api/world/cells", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+                .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+                .then(res => {
+                    if (res.ok && res.data && res.data.id) {
+                        this.cells[res.data.id] = res.data;
+                        this.selectedEntity = { type: "cell", id: res.data.id };
+                        this.updateEntityInspector();
+                        this.requestRender();
+                    }
+                })
+                .catch(err => console.error("Failed to add cell:", err));
+        }
+
+        addUeToServer() {
+            let idx = 1;
+            while (this.ues[`ue${idx}`]) idx++;
+            const ueId = `ue${idx}`;
+            const usedSupis = new Set(Object.values(this.ues).map(u => u.supi));
+            let supi = VALID_LIVE_SUPIS.find(s => !usedSupis.has(s));
+            if (!supi) {
+                supi = VALID_LIVE_SUPIS[(idx - 1) % VALID_LIVE_SUPIS.length];
+            }
+
+            const slot = Object.keys(this.ues).length;
+            const angle = slot * 1.35 + 0.8;
+            const radius = 75 + Math.floor(slot / 4) * 60;
+            const nx = Math.round(this.panX + Math.cos(angle) * radius);
+            const ny = Math.round(this.panY + Math.sin(angle) * radius);
+
+            fetch("/api/world/ues", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: ueId, supi: supi, pos: [nx, ny] })
+            })
+                .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+                .then(res => {
+                    if (res.ok && res.data && res.data.id) {
+                        this.ues[res.data.id] = res.data;
+                        this.setActiveUe(res.data.id);
+                        this.updateUeSelectDropdown();
+                        this.runRfScanForActiveUe();
+                    }
+                })
+                .catch(err => console.error("Failed to add UE:", err));
+        }
+
+        deleteSelectedEntityFromServer() {
+            if (!this.selectedEntity) return;
+            const { type, id } = this.selectedEntity;
+            const url = type === "cell" ? `/api/world/cells/${encodeURIComponent(id)}` : `/api/world/ues/${encodeURIComponent(id)}`;
+            fetch(url, { method: "DELETE" })
+                .then(r => {
+                    if (!r.ok) return;
+                    if (type === "cell") {
+                        delete this.cells[id];
+                    } else {
+                        delete this.ues[id];
+                        delete this.scanReportsByUe[id];
+                        if (this.activeUeId === id) {
+                            const rem = Object.keys(this.ues);
+                            this.activeUeId = rem.length ? rem[0] : null;
+                        }
+                        this.updateUeSelectDropdown();
+                    }
+                    this.selectedEntity = this.activeUeId
+                        ? { type: "ue", id: this.activeUeId }
+                        : (Object.keys(this.cells).length ? { type: "cell", id: Object.keys(this.cells)[0] } : null);
+                    this.updateEntityInspector();
+                    this.requestRender();
+                })
+                .catch(err => console.error("Failed to delete entity:", err));
+        }
 
         fetchHeatmapGrid() {
 

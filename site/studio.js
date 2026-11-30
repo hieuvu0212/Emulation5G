@@ -1,9 +1,19 @@
 /* Emu5G Interactive Static RF Studio (100% Client-Side on GitHub Pages)
-   Real TR 38.901 UMa Pathloss/RSRP calculation + Drag/WASD Handover + Captured 3GPP Trace Playback
+   Viettel Vietnam Bands ONLY (5G n41 2.55GHz, n28 700MHz; 4G B3 1.835GHz, B1 2.14GHz, B8 945MHz, B28 773MHz)
+   Real TR 38.901 UMa Pathloss/RSRP + Multi-Cell / Multi-UE Creation + Live RF Scan (PSS/SSS -> PCI -> MIB/SIB1)
 */
 (function () {
   const SCENARIOS = window.EMU5G_SCENARIOS || {};
+  const VIETTEL_BANDS = window.EMU5G_VIETTEL_BANDS || [
+    { id: "n41", rat: "gnb", label: "5G gNB · n41 (2.55 GHz TDD · 100 MHz)", band: "n41", fc_ghz: 2.55, arfcn: 510000, tx_power_dbm: 46.0 },
+    { id: "n28", rat: "gnb", label: "5G gNB · n28 (700 MHz FDD · 10 MHz)", band: "n28", fc_ghz: 0.773, arfcn: 154600, tx_power_dbm: 43.0 },
+    { id: "b3",  rat: "enb", label: "4G eNB · B3 (1.835 GHz FDD · 20 MHz)", band: "B3",  fc_ghz: 1.835, arfcn: 1500,   tx_power_dbm: 46.0 },
+    { id: "b1",  rat: "enb", label: "4G eNB · B1 (2.14 GHz FDD · 20 MHz)",  band: "B1",  fc_ghz: 2.14,  arfcn: 300,    tx_power_dbm: 46.0 },
+    { id: "b8",  rat: "enb", label: "4G eNB · B8 (945 MHz FDD · 10 MHz)",   band: "B8",  fc_ghz: 0.945, arfcn: 3650,   tx_power_dbm: 43.0 },
+    { id: "b28", rat: "enb", label: "4G eNB · B28 (773 MHz FDD · 10 MHz)",  band: "B28", fc_ghz: 0.773, arfcn: 9360,   tx_power_dbm: 43.0 }
+  ];
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const Q_RXLEVMIN_DBM = -120.0;
 
   let currentTab = "map";
   let activeScenarioId = "power_on";
@@ -16,6 +26,7 @@
   let allEvents = [];
   let selectedEntity = null;
   let activeUeId = null;
+  let scanReportsByUe = {};
 
   // Map camera
   let panX = 0, panY = 0, scale = 1.15;
@@ -30,6 +41,14 @@
 
   function isDark() {
     return (document.documentElement.getAttribute("data-theme") || "light") === "dark";
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   function calcRsrpUma(distM, ptxDbm, fcGhz) {
@@ -57,46 +76,269 @@
     return lines.join("\n");
   }
 
-  function recomputeRfForUes() {
+  function computeRfScanForUe(ue) {
+    const ranked = cells.map((c) => {
+      const dist = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
+      const rsrp = calcRsrpUma(dist, c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
+      const nid1 = Math.floor(c.pci / 3);
+      const nid2 = c.pci % 3;
+      return {
+        cell: c,
+        dist: dist,
+        rsrp: rsrp,
+        nid1: nid1,
+        nid2: nid2,
+        derivedPci: 3 * nid1 + nid2,
+        srxlev: rsrp - Q_RXLEVMIN_DBM
+      };
+    });
+    ranked.sort((a, b) => b.rsrp - a.rsrp);
+    return {
+      ueId: ue.id,
+      pos: [ue.pos[0], ue.pos[1]],
+      ranked: ranked,
+      strongest: ranked.length ? ranked[0] : null
+    };
+  }
+
+  function recomputeRfForUes(silent) {
     ues.forEach((ue) => {
-      let bestCell = null;
-      let bestRsrp = -200;
-      cells.forEach((c) => {
-        const d = Math.hypot(ue.pos[0] - c.pos[0], ue.pos[1] - c.pos[1]);
-        const rsrp = calcRsrpUma(d, c.tx_power_dbm || 43, c.fc_ghz || 3.5);
-        if (rsrp > bestRsrp) {
-          bestRsrp = rsrp;
-          bestCell = c;
-        }
-      });
-      if (bestCell) {
-        const prevPci = ue.serving_cell;
-        ue.rsrp_dbm = bestRsrp;
-        ue.serving_cell = bestCell.pci;
-        if (prevPci !== null && prevPci !== undefined && prevPci !== bestCell.pci) {
-          // Record live autonomous handover event when UE moves across cell boundary!
-          const nextSeq = allEvents.length + 1;
-          allEvents.push({
-            seq: nextSeq,
-            ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 40,
-            kind: "msg",
-            src: "UE",
-            dst: bestCell.id.toUpperCase(),
-            interface: "Uu",
-            protocol: bestCell.cell_type === "enb" ? "LTE-RRC" : "NR-RRC",
-            name: `Autonomous Handover (PCI ${prevPci} -> PCI ${bestCell.pci})`,
-            clause: "TS 38.331 Event A3",
-            raw_hex: "08010045" + bestCell.pci.toString(16).padStart(2, "0") + "4c",
-            decode_tree: { "EventA3": { "OldPCI": prevPci, "NewPCI": bestCell.pci, "MeasuredRSRP_dBm": Number(bestRsrp.toFixed(1)), "UEPosition_m": ue.pos } },
-            explanation: `UE di chuyển tới (${ue.pos[0]}, ${ue.pos[1]}) m, RSRP từ ${bestCell.id.toUpperCase()} (PCI ${bestCell.pci}) đạt ${bestRsrp.toFixed(1)} dBm mạnh hơn cell cũ PCI ${prevPci} nên tự chuyển giao.`
-          });
-          releasedCount = allEvents.length;
-          updateClockBadge();
-          renderProcedures();
-          if (currentTab === "sequence") renderSequenceDiagram();
-        }
+      const scan = computeRfScanForUe(ue);
+      const best = scan.strongest;
+      if (!best) {
+        ue.serving_cell = null;
+        ue.rsrp_dbm = -140.0;
+        return;
+      }
+      const prevPci = ue.serving_cell;
+      ue.rsrp_dbm = best.rsrp;
+      ue.serving_cell = best.cell.pci;
+      if (scanReportsByUe[ue.id]) {
+        scanReportsByUe[ue.id] = scan;
+      }
+      if (!silent && prevPci !== null && prevPci !== undefined && prevPci !== best.cell.pci) {
+        const nextSeq = allEvents.length + 1;
+        allEvents.push({
+          seq: nextSeq,
+          ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 40,
+          kind: "msg",
+          src: "UE",
+          dst: best.cell.id.toUpperCase(),
+          interface: "Uu",
+          protocol: best.cell.cell_type === "enb" ? "LTE-RRC" : "NR-RRC",
+          name: `Event A3 Handover (PCI ${prevPci} -> PCI ${best.cell.pci} · ${best.cell.band})`,
+          clause: "TS 38.331 Event A3",
+          raw_hex: "08010045" + best.cell.pci.toString(16).padStart(2, "0") + "4c",
+          decode_tree: {
+            "EventA3": {
+              "UE": ue.id,
+              "OldPCI": prevPci,
+              "NewCell": best.cell.id.toUpperCase(),
+              "Band": `${best.cell.band} (${best.cell.fc_ghz} GHz)`,
+              "NewPCI": best.cell.pci,
+              "PSS_SSS": `3 * ${best.nid1} + ${best.nid2} = ${best.derivedPci}`,
+              "MeasuredRSRP_dBm": Number(best.rsrp.toFixed(1)),
+              "UEPosition_m": ue.pos
+            }
+          },
+          explanation: `${ue.id} di chuyển tới (${ue.pos[0]}, ${ue.pos[1]}) m, RSRP từ ${best.cell.id.toUpperCase()} (${best.cell.band}, PCI ${best.cell.pci}) đạt ${best.rsrp.toFixed(1)} dBm mạnh hơn cell cũ PCI ${prevPci} nên tự chuyển giao.`
+        });
+        releasedCount = allEvents.length;
+        updateClockBadge();
+        renderProcedures();
+        if (currentTab === "sequence") renderSequenceDiagram();
       }
     });
+  }
+
+  function runRfScanForActiveUe(appendEvent) {
+    const ue = ues.find((x) => x.id === activeUeId) || ues[0];
+    if (!ue) return;
+    const scan = computeRfScanForUe(ue);
+    scanReportsByUe[ue.id] = scan;
+    selectedEntity = { type: "ue", id: ue.id };
+    activeUeId = ue.id;
+    syncUeDropdownSelection();
+
+    if (scan.strongest) {
+      const b = scan.strongest;
+      ue.serving_cell = b.cell.pci;
+      ue.rsrp_dbm = b.rsrp;
+      ue.state = b.srxlev > 0 ? "CAMPED_NORMALLY (RRC_IDLE)" : "NO_SUITABLE_CELL";
+
+      if (appendEvent) {
+        const nextSeq = allEvents.length + 1;
+        const isLte = (b.cell.cell_type || "gnb") === "enb";
+        allEvents.push({
+          seq: nextSeq,
+          ts_ms: (allEvents[allEvents.length - 1]?.ts_ms || 0) + 15,
+          kind: "msg",
+          src: "Air",
+          dst: "UE",
+          interface: "Uu",
+          protocol: isLte ? "LTE-PHY / RRC (RF Scan)" : "NR-PHY / RRC (RF Scan)",
+          ue_rrc: ue.state,
+          ue_mm: ue.fgmm_state,
+          name: `RF Scan (${ue.id}) -> Strongest ${b.cell.id.toUpperCase()} (${b.cell.band}) -> PSS/SSS PCI=${b.derivedPci} -> MIB/SIB1`,
+          clause: isLte ? "TS 36.211 §6.11 / TS 36.304" : "TS 38.211 §7.4.2 / TS 38.304",
+          raw_hex: "0007c830" + b.nid1.toString(16).padStart(4, "0") + b.nid2.toString(16).padStart(2, "0") + b.derivedPci.toString(16).padStart(4, "0"),
+          decode_tree: {
+            "Step1_RF_Frequency_Scan": scan.ranked.map((r, idx) => ({
+              Rank: idx + 1,
+              Cell: r.cell.id.toUpperCase(),
+              Band: `${r.cell.band} (${r.cell.fc_ghz} GHz)`,
+              Distance_m: Number(r.dist.toFixed(1)),
+              RSRP_dBm: Number(r.rsrp.toFixed(1))
+            })),
+            "Step2_PSS_SSS_Sync": {
+              "PSS_N_ID_2": b.nid2,
+              "SSS_N_ID_1": b.nid1,
+              "Formula": `PCI = 3 * ${b.nid1} + ${b.nid2} = ${b.derivedPci}`
+            },
+            "Step3_PBCH_MIB": {
+              "DescramblingKey": `PCI=${b.derivedPci}`,
+              "Status": "Decoded (SFN, SCS / CORESET#0)"
+            },
+            "Step4_PDSCH_SIB1": {
+              "PLMN": "452-04 (Viettel)",
+              "q_RxLevMin_dBm": Q_RXLEVMIN_DBM,
+              "Srxlev_dB": Number(b.srxlev.toFixed(1)),
+              "Camped": b.srxlev > 0
+            }
+          },
+          explanation: `${ue.id} quét ${scan.ranked.length} trạm Viettel tại (${ue.pos[0]}, ${ue.pos[1]}) m -> chọn trạm mạnh nhất ${b.cell.id.toUpperCase()} (${b.cell.band}, RSRP=${b.rsrp.toFixed(1)} dBm) -> giải mã PSS (N_ID2=${b.nid2}) & SSS (N_ID1=${b.nid1}) suy ra PCI=${b.derivedPci} -> giải xáo trộn PBCH đọc MIB rồi đọc SIB1 (Srxlev=${b.srxlev.toFixed(1)} dB > 0).`
+        });
+        releasedCount = allEvents.length;
+        updateClockBadge();
+        renderProcedures();
+        if (currentTab === "sequence") renderSequenceDiagram();
+      }
+    }
+
+    updateEntityPanel();
+    renderMap();
+  }
+
+  function refreshUeDropdown() {
+    const selUe = document.getElementById("select-active-ue");
+    if (!selUe) return;
+    selUe.innerHTML = "";
+    if (!ues.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "-- Chưa có UE --";
+      selUe.appendChild(opt);
+      return;
+    }
+    ues.forEach((u) => {
+      const opt = document.createElement("option");
+      opt.value = u.id;
+      opt.textContent = `${u.id} (${u.supi})`;
+      selUe.appendChild(opt);
+    });
+    if (activeUeId && ues.some((u) => u.id === activeUeId)) {
+      selUe.value = activeUeId;
+    } else {
+      activeUeId = ues[0].id;
+      selUe.value = activeUeId;
+    }
+  }
+
+  function syncUeDropdownSelection() {
+    const selUe = document.getElementById("select-active-ue");
+    if (selUe && activeUeId) {
+      selUe.value = activeUeId;
+    }
+  }
+
+  function addViettelCell() {
+    const bandSel = document.getElementById("select-cell-band");
+    const bandId = bandSel ? bandSel.value : "n41";
+    const preset = VIETTEL_BANDS.find((b) => b.id === bandId) || VIETTEL_BANDS[0];
+
+    const prefix = preset.rat === "enb" ? "enb" : "gnb";
+    let idx = 1;
+    while (cells.some((c) => c.id === `${prefix}${idx}`)) idx++;
+    const newId = `${prefix}${idx}`;
+
+    let pci = preset.rat === "enb" ? 101 : 1;
+    while (cells.some((c) => c.pci === pci)) pci++;
+
+    // Spread newly added cells cleanly on a readable ring around current viewport center
+    const slot = cells.length;
+    const angle = (slot * 1.15) + 0.4;
+    const radius = 140 + Math.floor(slot / 5) * 110;
+    const nx = Math.round(panX + Math.cos(angle) * radius);
+    const ny = Math.round(panY + Math.sin(angle) * radius);
+
+    const newCell = {
+      id: newId,
+      cell_type: preset.rat,
+      pci: pci,
+      band: preset.band,
+      fc_ghz: preset.fc_ghz,
+      arfcn: preset.arfcn,
+      pos: [nx, ny],
+      tx_power_dbm: preset.tx_power_dbm
+    };
+    cells.push(newCell);
+    selectedEntity = { type: "cell", id: newCell.id };
+    recomputeRfForUes(true);
+    updateEntityPanel();
+    renderMap();
+  }
+
+  function addViettelUe() {
+    let idx = 1;
+    while (ues.some((u) => u.id === `ue${idx}`)) idx++;
+    const newId = `ue${idx}`;
+    const supi = `imsi-45204${String(idx).padStart(10, "0")}`;
+
+    const slot = ues.length;
+    const angle = slot * 1.35 + 0.8;
+    const radius = 65 + Math.floor(slot / 4) * 55;
+    const nx = Math.round(panX + Math.cos(angle) * radius);
+    const ny = Math.round(panY + Math.sin(angle) * radius);
+
+    const newUe = {
+      id: newId,
+      supi: supi,
+      pos: [nx, ny],
+      state: "RF_FREQ_SCAN",
+      fgmm_state: "5GMM-DEREGISTERED",
+      serving_cell: null,
+      velocity: [0, 0],
+      waypoints: []
+    };
+    ues.push(newUe);
+    activeUeId = newUe.id;
+    selectedEntity = { type: "ue", id: newUe.id };
+    refreshUeDropdown();
+    runRfScanForActiveUe(false);
+  }
+
+  function deleteSelectedEntity() {
+    if (!selectedEntity) return;
+    if (selectedEntity.type === "cell") {
+      cells = cells.filter((c) => c.id !== selectedEntity.id);
+      selectedEntity = cells.length
+        ? { type: "cell", id: cells[cells.length - 1].id }
+        : (ues.length ? { type: "ue", id: ues[0].id } : null);
+      recomputeRfForUes(true);
+    } else if (selectedEntity.type === "ue") {
+      const delId = selectedEntity.id;
+      ues = ues.filter((u) => u.id !== delId);
+      delete scanReportsByUe[delId];
+      if (activeUeId === delId) {
+        activeUeId = ues.length ? ues[0].id : null;
+      }
+      selectedEntity = activeUeId
+        ? { type: "ue", id: activeUeId }
+        : (cells.length ? { type: "cell", id: cells[0].id } : null);
+      refreshUeDropdown();
+    }
+    updateEntityPanel();
+    renderMap();
   }
 
   function worldToScreen(wx, wy) {
@@ -136,7 +378,7 @@
           let best = -200;
           for (let i = 0; i < cells.length; i++) {
             const c = cells[i];
-            const r = calcRsrpUma(Math.hypot(wx - c.pos[0], wy - c.pos[1]), c.tx_power_dbm || 43, c.fc_ghz || 3.5);
+            const r = calcRsrpUma(Math.hypot(wx - c.pos[0], wy - c.pos[1]), c.tx_power_dbm || 46.0, c.fc_ghz || 2.55);
             if (r > best) best = r;
           }
           if (best >= -80) ctx.fillStyle = "rgba(34, 197, 94, 0.16)";
@@ -230,6 +472,12 @@
       ctx.strokeStyle = dark ? "#0B1017" : "#FFFFFF";
       ctx.lineWidth = 2; ctx.stroke();
 
+      if (selectedEntity && selectedEntity.type === "cell" && selectedEntity.id === c.id) {
+        ctx.strokeStyle = dark ? "#FB923C" : "#EA580C";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2); ctx.stroke();
+      }
+
       ctx.strokeStyle = dark ? "#06131E" : "#FFFFFF";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -260,7 +508,7 @@
       ctx.strokeStyle = dark ? "#0B1017" : "#FFFFFF";
       ctx.lineWidth = 2; ctx.stroke();
 
-      if (activeUeId === u.id) {
+      if ((selectedEntity && selectedEntity.type === "ue" && selectedEntity.id === u.id) || activeUeId === u.id) {
         ctx.strokeStyle = dark ? "#38BDF8" : "#1D4ED8";
         ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.arc(ux, uy, 14, 0, Math.PI * 2); ctx.stroke();
@@ -280,37 +528,78 @@
     });
   }
 
+  function renderScanReportHtml(scan) {
+    if (!scan || !scan.ranked || !scan.ranked.length) {
+      return `<div class="scan-report"><div class="scan-report-title">Quét tần số (RF Scan)</div><div>Chưa có trạm phát nào trên bản đồ.</div></div>`;
+    }
+    const b = scan.strongest;
+    const rows = scan.ranked.map((r, i) => `
+      <tr class="${i === 0 ? "scan-row-best" : ""}">
+        <td>${i === 0 ? "★ " : ""}${escapeHtml(r.cell.id.toUpperCase())}</td>
+        <td>${escapeHtml(r.cell.band)}</td>
+        <td>${r.dist.toFixed(0)}m</td>
+        <td>${r.rsrp.toFixed(1)}</td>
+      </tr>
+    `).join("");
+
+    return `
+      <div class="scan-report" id="rf-scan-report">
+        <div class="scan-report-title">Kết quả Quét tần số &amp; Đồng bộ L1 (${escapeHtml(scan.ueId)})</div>
+        <table class="scan-table">
+          <thead><tr><th>Trạm</th><th>Band</th><th>Khoảng cách</th><th>RSRP (dBm)</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <ol class="scan-steps">
+          <li><strong>Strongest Cell:</strong> <code>${escapeHtml(b.cell.id.toUpperCase())}</code> (${escapeHtml(b.cell.band)}, ${b.cell.fc_ghz} GHz, ${b.rsrp.toFixed(1)} dBm)</li>
+          <li><strong>PSS/SSS &rarr; PCI:</strong> <code>N_ID(1)=${b.nid1}</code>, <code>N_ID(2)=${b.nid2}</code> &rarr; <code>PCI = 3×${b.nid1} + ${b.nid2} = ${b.derivedPci}</code></li>
+          <li><strong>PBCH MIB:</strong> Giải xáo trộn bằng <code>PCI=${b.derivedPci}</code> &rarr; đọc SFN &amp; CORESET#0</li>
+          <li><strong>SIB1 &amp; S-Criterion:</strong> PLMN <code>452-04</code>, <code>Srxlev = ${b.srxlev.toFixed(1)} dB</code> ${b.srxlev > 0 ? "&gt; 0 (CAMPED)" : "&le; 0 (FAIL)"}</li>
+        </ol>
+      </div>`;
+  }
+
   function updateEntityPanel() {
     const box = document.getElementById("entity-details");
     if (!box) return;
     if (!selectedEntity && ues.length) selectedEntity = { type: "ue", id: ues[0].id };
-    if (!selectedEntity) return;
+    if (!selectedEntity && cells.length) selectedEntity = { type: "cell", id: cells[0].id };
+    if (!selectedEntity) {
+      box.innerHTML = `<p class="placeholder-text">Chưa có nút nào trên bản đồ. Bấm <strong>+ Thêm trạm</strong> hoặc <strong>+ Thêm UE</strong> để tạo mới.</p>`;
+      return;
+    }
 
     if (selectedEntity.type === "cell") {
       const c = cells.find((x) => x.id === selectedEntity.id);
       if (!c) return;
+      const nid1 = Math.floor(c.pci / 3);
+      const nid2 = c.pci % 3;
       box.innerHTML = `
         <div class="entity-card">
-          <h4>Trạm phát: ${c.id.toUpperCase()}</h4>
-          <div class="entity-prop"><span class="prop-name">Loại trạm</span><span class="prop-val">${(c.cell_type || "gnb").toUpperCase()}</span></div>
-          <div class="entity-prop"><span class="prop-name">PCI</span><span class="prop-val">${c.pci}</span></div>
-          <div class="entity-prop"><span class="prop-name">Băng tần</span><span class="prop-val">${c.band} (${c.fc_ghz} GHz)</span></div>
+          <h4>Trạm phát: ${escapeHtml(c.id.toUpperCase())}</h4>
+          <div class="entity-prop"><span class="prop-name">Loại trạm</span><span class="prop-val">${escapeHtml((c.cell_type || "gnb").toUpperCase())}</span></div>
+          <div class="entity-prop"><span class="prop-name">PCI (PSS/SSS)</span><span class="prop-val">${c.pci} (3×${nid1} + ${nid2})</span></div>
+          <div class="entity-prop"><span class="prop-name">Băng tần Viettel</span><span class="prop-val">${escapeHtml(c.band)} (${c.fc_ghz} GHz)</span></div>
           <div class="entity-prop"><span class="prop-name">Tọa độ</span><span class="prop-val">(${c.pos[0]}, ${c.pos[1]}) m</span></div>
-          <div class="entity-prop"><span class="prop-name">Ptx</span><span class="prop-val">${c.tx_power_dbm} dBm</span></div>
+          <div class="entity-prop"><span class="prop-name">Công suất Ptx</span><span class="prop-val">${c.tx_power_dbm} dBm</span></div>
+          <div class="entity-prop"><span class="prop-name">Tổng trạm / UE</span><span class="prop-val">${cells.length} trạm · ${ues.length} UE</span></div>
         </div>`;
     } else {
       const u = ues.find((x) => x.id === selectedEntity.id);
       if (!u) return;
+      const servingCellObj = cells.find((c) => c.pci === u.serving_cell);
+      const scanHtml = scanReportsByUe[u.id] ? renderScanReportHtml(scanReportsByUe[u.id]) : "";
       box.innerHTML = `
         <div class="entity-card">
-          <h4>Thuê bao: ${u.id}</h4>
-          <div class="entity-prop"><span class="prop-name">SUPI</span><span class="prop-val">${u.supi}</span></div>
+          <h4>Thuê bao: ${escapeHtml(u.id)}</h4>
+          <div class="entity-prop"><span class="prop-name">SUPI</span><span class="prop-val">${escapeHtml(u.supi)}</span></div>
           <div class="entity-prop"><span class="prop-name">Tọa độ (X, Y)</span><span class="prop-val">(${u.pos[0]}, ${u.pos[1]}) m</span></div>
           <div class="entity-prop"><span class="prop-name">RSRP đo trực tiếp</span><span class="prop-val">${typeof u.rsrp_dbm === "number" ? u.rsrp_dbm.toFixed(1) : "-"} dBm</span></div>
-          <div class="entity-prop"><span class="prop-name">Serving Cell</span><span class="prop-val">PCI ${u.serving_cell}</span></div>
-          <div class="entity-prop"><span class="prop-name">RRC</span><span class="prop-val">${u.state}</span></div>
-          <div class="entity-prop"><span class="prop-name">MM State</span><span class="prop-val">${u.fgmm_state}</span></div>
-        </div>`;
+          <div class="entity-prop"><span class="prop-name">Serving Cell</span><span class="prop-val">${servingCellObj ? `${escapeHtml(servingCellObj.id.toUpperCase())} · PCI ${servingCellObj.pci} (${escapeHtml(servingCellObj.band)})` : (u.serving_cell !== null ? `PCI ${u.serving_cell}` : "-")}</span></div>
+          <div class="entity-prop"><span class="prop-name">RRC</span><span class="prop-val">${escapeHtml(u.state)}</span></div>
+          <div class="entity-prop"><span class="prop-name">MM State</span><span class="prop-val">${escapeHtml(u.fgmm_state)}</span></div>
+          <div class="entity-prop"><span class="prop-name">Tổng trạm / UE</span><span class="prop-val">${cells.length} trạm · ${ues.length} UE</span></div>
+        </div>
+        ${scanHtml}`;
     }
   }
 
@@ -356,7 +645,7 @@
     if (list && scn) {
       list.innerHTML = `
         <div class="proc-card active">
-          <div class="proc-card-title">${scn.title}</div>
+          <div class="proc-card-title">${escapeHtml(scn.title)}</div>
           <div class="proc-card-meta">
             <span>${rel.length}/${allEvents.length} bản tin</span>
             <span class="proc-status-badge proc-status-success">${rel.length === allEvents.length ? "Hoàn tất" : "Đang phát"}</span>
@@ -372,7 +661,7 @@
     rel.forEach((ev, idx) => {
       const div = document.createElement("div");
       div.className = "proc-msg-item" + (idx === rel.length - 1 ? " active" : "");
-      div.innerHTML = `<span><b>${idx + 1}.</b> ${ev.name}</span><span class="badge" style="color:${ifaceColor(ev.interface)}">${ev.interface}</span>`;
+      div.innerHTML = `<span><b>${idx + 1}.</b> ${escapeHtml(ev.name)}</span><span class="badge" style="color:${ifaceColor(ev.interface)}">${escapeHtml(ev.interface)}</span>`;
       div.addEventListener("click", () => {
         tl.querySelectorAll(".proc-msg-item").forEach((el) => el.classList.remove("active"));
         div.classList.add("active");
@@ -394,7 +683,7 @@
       if (ev.src && !entities.includes(ev.src)) entities.push(ev.src);
       if (ev.dst && !entities.includes(ev.dst)) entities.push(ev.dst);
     });
-    if (!entities.length) entities.push("UE", "gNB", "AMF", "SMF", "UPF");
+    if (!entities.length) entities.push("Air", "UE", "gNB", "AMF", "SMF", "UPF");
 
     const dark = isDark();
     const width = Math.max(920, entities.length * 165);
@@ -482,7 +771,7 @@
   }
 
   function loadScenario(id) {
-    const scn = SCENARIOS[id] || SCENARIOS.vonr;
+    const scn = SCENARIOS[id] || SCENARIOS.power_on;
     if (!scn) return;
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
     activeScenarioId = scn.id;
@@ -490,21 +779,17 @@
     ues = JSON.parse(JSON.stringify(scn.ues || []));
     mdtLogs = JSON.parse(JSON.stringify(scn.mdtLogs || []));
     allEvents = JSON.parse(JSON.stringify(scn.events || []));
+    scanReportsByUe = {};
     releasedCount = allEvents.length;
     activeUeId = ues.length ? ues[0].id : null;
     selectedEntity = activeUeId ? { type: "ue", id: activeUeId } : null;
 
-    recomputeRfForUes();
-
-    const selUe = document.getElementById("select-active-ue");
-    if (selUe) {
-      selUe.innerHTML = "";
-      ues.forEach((u) => {
-        const opt = document.createElement("option");
-        opt.value = u.id; opt.textContent = `${u.id} (${u.supi})`;
-        selUe.appendChild(opt);
-      });
+    recomputeRfForUes(true);
+    if (ues.length) {
+      scanReportsByUe[ues[0].id] = computeRfScanForUe(ues[0]);
     }
+    refreshUeDropdown();
+
     const meta = document.getElementById("seq-meta-label");
     if (meta) meta.textContent = `${scn.pcap} · ${scn.frames} frames (0 malformed)`;
 
@@ -574,7 +859,19 @@
     renderSequenceDiagram();
   });
 
-  // Scenario Selector
+  // Populate Viettel Band Selector
+  const bandSel = document.getElementById("select-cell-band");
+  if (bandSel) {
+    bandSel.innerHTML = "";
+    VIETTEL_BANDS.forEach((b) => {
+      const opt = document.createElement("option");
+      opt.value = b.id;
+      opt.textContent = b.label;
+      bandSel.appendChild(opt);
+    });
+  }
+
+  // Populate Scenario Selector
   const scnSel = document.getElementById("select-scenario");
   if (scnSel) {
     Object.values(SCENARIOS).forEach((s) => {
@@ -585,7 +882,22 @@
     scnSel.addEventListener("change", (e) => loadScenario(e.target.value));
   }
 
-  // Controls
+  // Topology & RF Scan Controls
+  document.getElementById("btn-add-cell")?.addEventListener("click", addViettelCell);
+  document.getElementById("btn-add-ue")?.addEventListener("click", addViettelUe);
+  document.getElementById("btn-delete-entity")?.addEventListener("click", deleteSelectedEntity);
+  document.getElementById("btn-rf-scan")?.addEventListener("click", () => runRfScanForActiveUe(true));
+
+  document.getElementById("select-active-ue")?.addEventListener("change", (e) => {
+    const id = e.target.value;
+    if (!id) return;
+    activeUeId = id;
+    selectedEntity = { type: "ue", id: id };
+    updateEntityPanel();
+    renderMap();
+  });
+
+  // Playback Controls
   document.getElementById("btn-step")?.addEventListener("click", stepOne);
   document.getElementById("btn-clock-run")?.addEventListener("click", () => {
     if (autoTimer) clearInterval(autoTimer);
@@ -660,6 +972,7 @@
         if (Math.hypot(sx - ux, sy - uy) <= 16) {
           isDragging = true; dragTarget = { type: "ue", ref: u };
           activeUeId = u.id; selectedEntity = { type: "ue", id: u.id };
+          syncUeDropdownSelection();
           updateEntityPanel(); renderMap(); return;
         }
       }
@@ -683,7 +996,7 @@
 
       if (isDragging && dragTarget) {
         dragTarget.ref.pos = [Math.round(wx), Math.round(wy)];
-        recomputeRfForUes();
+        recomputeRfForUes(false);
         updateEntityPanel();
         renderMap();
       } else if (isPanning) {
@@ -700,6 +1013,7 @@
 
   window.addEventListener("keydown", (e) => {
     if (currentTab !== "map" || !activeUeId) return;
+    if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
     const u = ues.find((x) => x.id === activeUeId);
     if (!u) return;
     let dx = 0, dy = 0;
@@ -710,7 +1024,7 @@
     else return;
     e.preventDefault();
     u.pos = [u.pos[0] + dx, u.pos[1] + dy];
-    recomputeRfForUes();
+    recomputeRfForUes(false);
     updateEntityPanel();
     renderMap();
   });

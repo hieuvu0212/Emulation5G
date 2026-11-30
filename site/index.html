@@ -105,7 +105,7 @@
           <div class="wb-main">
             <div class="wb-toolbar">
               <div class="wb-title-block">
-                <h3 id="wb-scn-title">1. UE Mở máy -&gt; Dò sóng -&gt; RACH -&gt; Đăng ký 5G SA &amp; Cấp IP</h3>
+                <h3 id="wb-scn-title">1. UE Mở máy -&gt; Quét tần số -&gt; PSS/SSS -&gt; PCI -&gt; MIB/SIB1 -&gt; RACH -&gt; Đăng ký 5G SA &amp; Ping</h3>
                 <p id="wb-scn-summary" class="wb-summary"></p>
               </div>
               <div class="wb-controls">
@@ -119,11 +119,11 @@
             <div class="ue-state-bar" aria-live="polite">
               <div class="state-cell">
                 <span class="state-k">Bước hiện tại</span>
-                <span id="wb-step-counter" class="state-v mono">1 / 10</span>
+                <span id="wb-step-counter" class="state-v mono">1 / 13</span>
               </div>
               <div class="state-cell">
                 <span class="state-k">Trạng thái RRC</span>
-                <span id="wb-ue-rrc" class="state-v mono">CELL_SEARCH</span>
+                <span id="wb-ue-rrc" class="state-v mono">RF_FREQ_SCAN</span>
               </div>
               <div class="state-cell">
                 <span class="state-k">Trạng thái NAS / MM</span>
@@ -140,7 +140,7 @@
               <div class="wb-diagram-col">
                 <div class="col-head">
                   <span>Sơ đồ Tuần tự (Nhấp vào mũi tên để soi gói tin)</span>
-                  <span class="mono-meta" id="wb-iface-meta">Uu · NR-RRC</span>
+                  <span class="mono-meta" id="wb-iface-meta">Uu · NR-PHY (RF Scan)</span>
                 </div>
                 <div class="seq-scroll">
                   <svg id="wb-seq-svg" width="680" height="440" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -149,8 +149,8 @@
 
               <div class="wb-inspector-col">
                 <div class="col-head">
-                  <span id="wb-msg-name">MIB &amp; SIB1 Broadcast</span>
-                  <span class="mono-meta" id="wb-msg-clause">TS 38.331</span>
+                  <span id="wb-msg-name">RF Frequency Scan (Band n41: 2500–2600 MHz)</span>
+                  <span class="mono-meta" id="wb-msg-clause">TS 38.104 / TS 38.304</span>
                 </div>
 
                 <div class="insp-block">

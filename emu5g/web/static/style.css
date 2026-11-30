@@ -488,8 +488,8 @@ h1, h2, h3, h4 {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 330px;
     gap: 10px;
-    height: calc(100vh - 186px);
-    min-height: 480px;
+    height: calc(100vh - 230px);
+    min-height: 460px;
 }
 
 .map-canvas-wrapper {
@@ -1015,6 +1015,79 @@ kbd {
 }
 
 .hex-box { color: var(--text-primary); }
+
+/* RF FREQUENCY SCAN & PSS/SSS -> PCI PANEL */
+.scan-report {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    font-size: 12px;
+}
+
+.scan-report-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0 0 8px 0;
+}
+
+.scan-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.scan-table th,
+.scan-table td {
+    text-align: left;
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--border-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.scan-table th {
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.scan-row-best td {
+    color: var(--accent);
+    font-weight: 700;
+}
+
+.scan-steps {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--text-secondary);
+    line-height: 1.55;
+    font-size: 12px;
+}
+
+.scan-steps code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
+}
+
+.band-select {
+    max-width: 245px;
+}
+
+.btn-danger-soft {
+    background: var(--bg-surface);
+    border-color: var(--border-strong);
+    color: var(--danger);
+    font-weight: 500;
+}
+
+.btn-danger-soft:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--danger);
+}
 
 /* RESPONSIVE */
 @media (max-width: 1180px) {

@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Emu5G RF Studio - Interactive Static Demo</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B0F14'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2338BDF8'/%3E%3C/svg%3E">
+    <title>Emu5G RF Studio - Interactive Static Demo (Viettel Bands)</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111827'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23FFFFFF'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="./studio.css">
     <style>
         .back-link {
@@ -30,9 +30,10 @@
             background: var(--bg-surface);
             color: var(--text-primary);
             font-family: var(--font-mono);
-            font-size: 11.5px;
+            font-size: 12px;
             font-weight: 600;
             cursor: pointer;
+            max-width: 340px;
         }
     </style>
 </head>
@@ -50,9 +51,9 @@
                 <div class="brand-identity">
                     <h1 class="studio-title">Emu5G <span class="studio-sub">Interactive Static RF Studio</span></h1>
                     <div class="spec-line">
-                        <span class="spec-chip">STATIC DEMO</span>
+                        <span class="spec-chip">VIETTEL BANDS</span>
                         <span class="spec-sep" aria-hidden="true">/</span>
-                        <span class="spec-text">Real Captured 3GPP Traces · TR 38.901 UMa Live Canvas</span>
+                        <span class="spec-text">5G n41·n28 &amp; 4G B3·B1·B8·B28 · TR 38.901 UMa Live Canvas</span>
                     </div>
                 </div>
             </div>
@@ -142,8 +143,17 @@
                 </div>
                 <div class="toolbar-divider" aria-hidden="true"></div>
                 <div class="toolbar-group">
+                    <span class="group-label">Thêm nút (Viettel)</span>
+                    <select id="select-cell-band" class="ue-select band-select" aria-label="Chọn băng tần Viettel để thêm trạm"></select>
+                    <button id="btn-add-cell" class="btn btn-secondary" title="Thêm trạm phát gNB/eNB mới theo băng tần Viettel đã chọn">+ Thêm trạm</button>
+                    <button id="btn-add-ue" class="btn btn-secondary" title="Thêm thuê bao UE mới (PLMN 452-04)">+ Thêm UE</button>
+                    <button id="btn-delete-entity" class="btn btn-danger-soft" title="Xóa trạm phát hoặc UE đang chọn">Xóa nút chọn</button>
+                </div>
+                <div class="toolbar-divider" aria-hidden="true"></div>
+                <div class="toolbar-group">
                     <span class="group-label">Thuê bao</span>
-                    <select id="select-active-ue" class="ue-select"></select>
+                    <select id="select-active-ue" class="ue-select" aria-label="Chọn UE đang điều khiển"></select>
+                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét toàn bộ băng tần Viettel, xếp hạng RSRP, giải mã PSS/SSS tìm PCI và đọc MIB/SIB1">Quét tần số (Scan)</button>
                     <button id="btn-record-mdt" class="btn btn-tool">Ghi mẫu MDT</button>
                 </div>
                 <div class="toolbar-divider" aria-hidden="true"></div>
@@ -163,10 +173,10 @@
                 <div class="map-canvas-wrapper" id="map-canvas-container">
                     <canvas id="sim-map-canvas" width="1200" height="700"></canvas>
                     <div class="map-legend">
-                        <div class="legend-header">Chú giải Trường RF</div>
+                        <div class="legend-header">Chú giải Trường RF (Viettel)</div>
                         <div class="legend-grid">
-                            <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (n78 3.5 GHz)</div>
-                            <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (B3 1.8 GHz)</div>
+                            <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (n41 2.55 GHz / n28 700 MHz)</div>
+                            <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (B3 1.8 / B1 2.1 / B8 0.9 / B28 0.7 GHz)</div>
                             <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
                             <div class="legend-item"><span class="legend-line"></span> Serving Cell Link</div>
                             <div class="legend-item"><span class="legend-dot mdt-dot"></span> MDT Điểm đo RSRP</div>
@@ -183,9 +193,10 @@
                     <div class="keyboard-guide">
                         <h3>Tương tác trực tiếp</h3>
                         <ul>
-                            <li><span class="key-group"><kbd>Kéo UE</kbd></span><span>Tự động tính lại RSRP &amp; đổi Cell phục vụ</span></li>
-                            <li><span class="key-group"><kbd>WASD</kbd> <kbd>↑↓←→</kbd></span><span>Di chuyển UE (+10 m / bước)</span></li>
-                            <li><span class="key-group"><kbd>Cuộn</kbd></span><span>Thu phóng lưới tọa độ RF</span></li>
+                            <li><span class="key-group"><kbd>+ Trạm / UE</kbd></span><span>Thêm nhiều trạm Viettel &amp; nhiều UE tùy ý</span></li>
+                            <li><span class="key-group"><kbd>Quét tần số</kbd></span><span>Xếp hạng RSRP, tính PSS/SSS &rarr; PCI &rarr; MIB/SIB1</span></li>
+                            <li><span class="key-group"><kbd>Kéo UE</kbd></span><span>Tự tính lại RSRP &amp; đổi Cell phục vụ</span></li>
+                            <li><span class="key-group"><kbd>WASD</kbd> <kbd>↑↓←→</kbd></span><span>Di chuyển UE đang chọn (+10 m / bước)</span></li>
                         </ul>
                     </div>
                 </aside>

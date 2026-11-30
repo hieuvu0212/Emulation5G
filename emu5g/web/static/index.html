@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Emu5G - 5G SA & 4G EPC Protocol Emulation Studio</title>
+    <title>Emu5G - 5G SA &amp; 4G EPC Protocol Emulation Studio</title>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -24,7 +24,7 @@
                     <div class="spec-line">
                         <span class="spec-chip">3GPP Rel-16</span>
                         <span class="spec-sep" aria-hidden="true">/</span>
-                        <span class="spec-text">Real-Socket Signaling &amp; RF Workbench</span>
+                        <span class="spec-text">Viettel Bands (n41·n28 / B3·B1·B8·B28) · Real-Socket Workbench</span>
                     </div>
                 </div>
             </div>
@@ -89,7 +89,7 @@
                 </button>
             </div>
 
-            <button id="btn-theme-toggle" class="btn btn-tool" title="Chuyển đổi giao diện Tối (RF Lab) / Sáng (Lab Notebook)" aria-label="Chuyển đổi giao diện sáng tối">
+            <button id="btn-theme-toggle" class="btn btn-tool" title="Chuyển đổi giao diện Sáng / Tối" aria-label="Chuyển đổi giao diện sáng tối">
                 <svg class="ui-icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="4"/>
                     <line x1="12" y1="2" x2="12" y2="4"/>
@@ -146,10 +146,28 @@
                 <div class="toolbar-divider" aria-hidden="true"></div>
 
                 <div class="toolbar-group">
+                    <span class="group-label">Thêm nút (Viettel)</span>
+                    <select id="select-cell-band" class="ue-select band-select" aria-label="Chọn băng tần Viettel để thêm trạm">
+                        <option value="n41">5G gNB · n41 (2.55 GHz TDD)</option>
+                        <option value="n28">5G gNB · n28 (700 MHz FDD)</option>
+                        <option value="b3">4G eNB · B3 (1.835 GHz FDD)</option>
+                        <option value="b1">4G eNB · B1 (2.14 GHz FDD)</option>
+                        <option value="b8">4G eNB · B8 (945 MHz FDD)</option>
+                        <option value="b28">4G eNB · B28 (773 MHz FDD)</option>
+                    </select>
+                    <button id="btn-add-cell" class="btn btn-secondary" title="Thêm trạm phát gNB/eNB Viettel mới vào thế giới mô phỏng">+ Thêm trạm</button>
+                    <button id="btn-add-ue" class="btn btn-secondary" title="Thêm thiết bị thuê bao UE mới vào thế giới mô phỏng">+ Thêm UE</button>
+                    <button id="btn-delete-entity" class="btn btn-danger-soft" title="Xóa trạm phát hoặc UE đang chọn">Xóa nút chọn</button>
+                </div>
+
+                <div class="toolbar-divider" aria-hidden="true"></div>
+
+                <div class="toolbar-group">
                     <span class="group-label">Thuê bao</span>
                     <select id="select-active-ue" class="ue-select" aria-label="Chọn UE để điều khiển">
                         <option value="">-- Chọn UE để điều khiển --</option>
                     </select>
+                    <button id="btn-rf-scan" class="btn btn-primary" title="Quét tần số tất cả trạm trên bản đồ, xếp hạng RSRP và tính PSS/SSS -> PCI cho UE đang chọn">Quét tần số (Scan)</button>
                     <button id="btn-waypoint-mode" class="btn btn-toggle" title="Click chuột trên bản đồ để đặt các điểm hành trình cho UE">
                         <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <circle cx="6" cy="19" r="2.5"/>
@@ -197,10 +215,10 @@
                 <div class="map-canvas-wrapper" id="map-canvas-container">
                     <canvas id="sim-map-canvas" width="1200" height="700"></canvas>
                     <div class="map-legend">
-                        <div class="legend-header">Chú giải Trường RF</div>
+                        <div class="legend-header">Chú giải Trường RF (Viettel)</div>
                         <div class="legend-grid">
-                            <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (3.5 / 2.55 GHz)</div>
-                            <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (1.8 GHz LTE)</div>
+                            <div class="legend-item"><span class="legend-dot gnb-dot"></span> <b>gNB</b> (n41 2.55 GHz / n28 700 MHz)</div>
+                            <div class="legend-item"><span class="legend-dot enb-dot"></span> <b>eNB</b> (B3 1.8 / B1 2.1 / B8 0.9 / B28 0.7 GHz)</div>
                             <div class="legend-item"><span class="legend-dot ue-conn-dot"></span> UE CONNECTED</div>
                             <div class="legend-item"><span class="legend-dot ue-inact-dot"></span> UE INACTIVE</div>
                             <div class="legend-item"><span class="legend-dot ue-idle-dot"></span> UE IDLE</div>
@@ -216,15 +234,15 @@
                         <span class="panel-tag">RF Telemetry</span>
                     </div>
                     <div id="entity-details">
-                        <p class="placeholder-text">Nhấp chuột vào trạm phát (gNB/eNB) hoặc thuê bao (UE) trên bản đồ để đọc tham số RF, hoặc kéo thả trực tiếp để thay đổi tọa độ.</p>
+                        <p class="placeholder-text">Nhấp chuột vào trạm phát (gNB/eNB) hoặc thuê bao (UE) trên bản đồ để đọc tham số RF, hoặc bấm <strong>+ Thêm trạm / + Thêm UE</strong> để mở rộng mạng.</p>
                     </div>
                     <div class="keyboard-guide">
                         <h3>Điều khiển Nhanh</h3>
                         <ul>
+                            <li><span class="key-group"><kbd>+ Trạm / UE</kbd></span><span>Thêm nhiều trạm Viettel &amp; UE vào mạng</span></li>
+                            <li><span class="key-group"><kbd>Quét tần số</kbd></span><span>Xếp hạng RSRP, tính PSS/SSS &rarr; PCI &rarr; MIB/SIB1</span></li>
                             <li><span class="key-group"><kbd>↑↓←→</kbd> <kbd>WASD</kbd></span><span>Di chuyển UE đang chọn (+10 m)</span></li>
-                            <li><span class="key-group"><kbd>Cuộn</kbd></span><span>Thu phóng lưới tọa độ RF</span></li>
                             <li><span class="key-group"><kbd>Kéo trái</kbd></span><span>Di chuyển vùng nhìn hoặc kéo nút</span></li>
-                            <li><span class="key-group"><kbd>Click</kbd></span><span>Đặt điểm lộ trình (Waypoint Mode)</span></li>
                         </ul>
                     </div>
                 </aside>

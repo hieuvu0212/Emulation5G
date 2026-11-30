@@ -19,13 +19,16 @@ from emu5g.radio.channel import compute_rsrp, FC_GHZ_N41, P_TX_DBM_DEFAULT
 
 logger = logging.getLogger(__name__)
 
-# Band to carrier frequency mapping in GHz
+# Band to carrier frequency mapping in GHz (Viettel 5G/4G bands + compatibility entries)
 BAND_FREQUENCIES: Dict[str, float] = {
-    "n78": 3.5,
     "n41": 2.55,
-    "lte": 1.8,
-    "b3": 1.8,
-    "b1": 2.1,
+    "n28": 0.773,
+    "b3": 1.835,
+    "b1": 2.14,
+    "b8": 0.945,
+    "b28": 0.773,
+    "lte": 1.835,
+    "n78": 3.5,
 }
 
 # Defensive system boundaries per SPEC / TASKS
