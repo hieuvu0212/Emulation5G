@@ -1,362 +1,257 @@
 <!DOCTYPE html>
-<html lang="vi" data-theme="dark">
+<html lang="vi" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Emu5G | Real-Socket 5G SA &amp; 4G EPC Protocol Emulation Studio</title>
-  <meta name="description" content="Trình giả lập báo hiệu 5G SA (3GPP Rel-16) và 4G LTE EPC chạy trên socket thật, mã hóa Milenage/KDF chuẩn, 0 gói malformed trên Wireshark.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B0F14'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2338BDF8'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./engine/scrollcraft.css">
+  <title>Emu5G — 5G SA &amp; 4G LTE EPC Protocol Emulation Studio</title>
+  <meta name="description" content="Trình giả lập báo hiệu 5G SA (3GPP Rel-16) và 4G LTE EPC chạy trên socket thật, mật mã Milenage/KDF chuẩn, 0 gói malformed trên Wireshark.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111827'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23FFFFFF'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./showcase.css">
 </head>
 <body>
-  <!-- APP CHROME (Live Surface Grammar 2.3: real instrument navigation) -->
-  <header class="inst-bar" role="banner">
-    <div class="inst-bar-left">
-      <a href="#stage-workbench" class="inst-brand">
-        <span class="inst-brand-mark" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/>
-            <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/>
-            <circle cx="12" cy="12" r="2"/>
-            <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/>
-            <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
-          </svg>
-        </span>
-        <span class="inst-brand-name">Emu5G</span>
-        <span class="inst-brand-spec">3GPP Rel-16</span>
+  <header class="top-nav" role="banner">
+    <div class="nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-name">Emu5G</span>
+        <span class="brand-ver">3GPP Rel-16</span>
       </a>
 
-      <nav class="inst-stage-nav" aria-label="Điều hướng tầng giao thức">
-        <a href="#stage-workbench" class="stage-link active" data-stage="workbench">Workbench</a>
-        <a href="#stage-vonr" class="stage-link" data-stage="vonr">5G SA &amp; VoNR</a>
-        <a href="#stage-interrat" class="stage-link" data-stage="interrat">N26 &amp; EN-DC</a>
-        <a href="#stage-proof" class="stage-link" data-stage="proof">RF &amp; Wireshark</a>
-        <a href="#stage-launcher" class="stage-link" data-stage="launcher">Khởi chạy</a>
+      <nav class="nav-links" aria-label="Điều hướng chính">
+        <a href="#workbench">Kịch bản 3GPP</a>
+        <a href="#verification">Kiểm chứng tshark</a>
+        <a href="#quickstart">Cài đặt cục bộ</a>
       </nav>
-    </div>
 
-    <div class="inst-bar-right">
-      <button id="showcase-theme-btn" class="inst-btn inst-btn-ghost" type="button" aria-label="Đổi giao diện Sáng / Tối" title="Chuyển chế độ Tối (RF Lab) / Sáng (Lab Notebook)">
-        <svg class="ui-icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="4"/>
-          <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
-          <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
-          <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
-          <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
-        </svg>
-        <svg class="ui-icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-        </svg>
-      </button>
-      <a class="inst-btn inst-btn-ghost" href="https://github.com/hieuvu0212/Emulation5G" target="_blank" rel="noopener noreferrer">
-        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
-        </svg>
-        <span>GitHub</span>
-      </a>
-      <a class="inst-btn inst-btn-primary" href="./studio.html">Mở RF Studio</a>
+      <div class="nav-actions">
+        <button id="showcase-theme-btn" class="btn btn-ghost" type="button" aria-label="Chuyển chế độ Sáng hoặc Tối" title="Chuyển chế độ Sáng / Tối">
+          <svg class="ui-icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg class="ui-icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
+            <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
+            <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
+            <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
+          </svg>
+        </button>
+        <a class="btn btn-ghost" href="https://github.com/hieuvu0212/Emulation5G" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn btn-primary" href="./studio.html?scenario=power_on">Mở RF Studio</a>
+      </div>
     </div>
   </header>
 
-  <main>
-    <!-- STAGE 1: DIMENSIONAL LIVE RF WORKBENCH HERO -->
-    <section id="stage-workbench" class="hero-bench" data-stage-section="workbench">
-      <!-- Independent visual planes: grid substrate -> live RF field canvas -> interactive node/telemetry foreground -->
-      <canvas id="hero-rf-canvas" class="hero-plane-canvas" aria-label="Bản đồ trường sóng RF 5G SA và 4G LTE trực tiếp"></canvas>
-
-      <div class="hero-foreground">
-        <div class="hero-copy-panel">
-          <h1>Giả lập báo hiệu 5G SA và 4G EPC trên socket thật.</h1>
-          <p class="hero-lead">
-            Mỗi thực thể mạng chạy độc lập trên loopback TCP/UDP/HTTP với mật mã 3GPP thật, mã hóa ASN.1 PER và trace PCAPNG sạch tuyệt đối trên Wireshark.
-          </p>
-          <div class="hero-actions">
-            <a class="inst-btn inst-btn-primary inst-btn-lg" href="./studio.html">Mở RF Studio</a>
-            <a class="inst-btn inst-btn-secondary inst-btn-lg" href="#stage-launcher">Chạy kịch bản mẫu</a>
-          </div>
-          <p class="demo-honesty-note">
-            Phiên bản web tĩnh sử dụng dữ liệu trace chụp từ stack socket thật của Emu5G (522 test kiểm chứng).
-          </p>
-        </div>
-
-        <aside class="hero-telemetry-rack" aria-label="Chỉ số kiểm chứng thực tế">
-          <div class="rack-header">
-            <span class="rack-title">TRẠNG THÁI KIỂM CHỨNG THỰC TẾ</span>
-            <span class="rack-status">VERIFIED · RC=0</span>
-          </div>
-          <div class="rack-metrics">
-            <div class="metric-cell">
-              <span class="metric-val" data-count-target="522">522</span>
-              <span class="metric-lbl">Bài test tự động đạt (0 warning)</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-val">0</span>
-              <span class="metric-lbl">Gói _ws.malformed &amp; SCTP CRC lỗi</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-val" data-count-target="285">285</span>
-              <span class="metric-lbl">Bản tin 3GPP có giải thích tiếng Việt</span>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-val">15+</span>
-              <span class="metric-lbl">Tiến trình NF độc lập (5G + 4G)</span>
-            </div>
-          </div>
-          <div class="rack-live-readout">
-            <span class="readout-key">MÔ HÌNH SÓNG</span>
-            <span id="hero-rf-readout" class="readout-val">TR 38.901 UMa · Di chuột trên lưới để đo RSRP</span>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- STAGE 2: 5G SA CORE & VONR 5QI=1 (PINNED LIVE CALL-FLOW WORKBENCH) -->
-    <section id="stage-vonr" class="sc-act vonr-act" data-sc-act="pin" data-sc-span="2.4" data-stage-section="vonr">
-      <div class="sc-stage">
-        <div class="stage-shell">
-          <div class="stage-top-row">
-            <div>
-              <h2>Luồng thoại 5G SA VoNR &amp; QoS Flow 5QI=1</h2>
-              <p class="stage-sub">Cuộn để đẩy từng gói tin thật đi qua chuỗi 5G Core (UDM, AUSF, AMF, SMF, UPF, PCF, P-CSCF) trên loopback 127.0.0.x.</p>
-            </div>
-            <div class="stage-pill-row">
-              <span class="mono-pill" id="vonr-step-counter">FRAME 1 / 10</span>
-              <span class="mono-pill accent-pill" id="vonr-iface-pill">Uu · NR-RRC</span>
-            </div>
-          </div>
-
-          <div class="vonr-workbench">
-            <!-- Live SVG Topology Bus -->
-            <div class="topology-pane">
-              <svg id="vonr-topo-svg" class="topo-svg" viewBox="0 0 920 210" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sơ đồ đường đi gói tin 5G SA VoNR"></svg>
-              <div class="active-packet-card" id="vonr-active-card">
-                <div class="pkt-head">
-                  <span class="pkt-name" id="vonr-pkt-name">RRCSetupRequest</span>
-                  <span class="pkt-clause" id="vonr-pkt-clause">TS 38.331 §6.2.2</span>
-                </div>
-                <p class="pkt-expl" id="vonr-pkt-expl"></p>
-              </div>
-            </div>
-
-            <!-- Live Dissector Column -->
-            <div class="dissector-pane">
-              <div class="pane-head">
-                <span>CÂY GIẢI MÃ ASN.1 / NAS / PFCP</span>
-                <span class="mono-tag" id="vonr-pkt-proto">NR-RRC</span>
-              </div>
-              <pre class="code-well" id="vonr-decode-pre"></pre>
-              <div class="pane-head pane-head-sub">
-                <span>WIRE HEX SLICE (PCAPNG)</span>
-                <span class="mono-tag">t8_1_vonr_real.pcapng</span>
-              </div>
-              <pre class="code-well hex-well" id="vonr-hex-pre"></pre>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- STAGE 3 (THE PEAK): INTER-RAT BRIDGE — EPS FALLBACK N26 & EN-DC OPTION 3X -->
-    <section id="stage-interrat" class="sc-act peak-act" data-sc-act="pin" data-sc-span="3.1" data-stage-section="interrat">
-      <div class="sc-stage">
-        <div class="stage-shell peak-shell">
-          <div class="stage-top-row">
-            <div>
-              <h2>Cầu nối Liên hệ thống 5G SA và 4G LTE EPC</h2>
-              <p class="stage-sub">Đỉnh cao kiến trúc: chuyển giao EPS Fallback qua UDP GTPv2-C N26 (K_ASME' FC=0x74) và song kết nối EN-DC Option 3x (S-KgNB FC=0x1C).</p>
-            </div>
-            <div class="peak-mode-switch" role="tablist" aria-label="Chọn kịch bản liên hệ thống">
-              <button type="button" class="mode-btn active" data-peak-mode="eps_fallback" role="tab" aria-selected="true">EPS Fallback (N26 HO)</button>
-              <button type="button" class="mode-btn" data-peak-mode="endc" role="tab" aria-selected="false">EN-DC Option 3x</button>
-            </div>
-          </div>
-
-          <div class="peak-progress-bar" aria-hidden="true">
-            <div class="peak-progress-fill" id="peak-progress-fill"></div>
-          </div>
-
-          <div class="peak-grid">
-            <!-- Left: Dual-RAT Architecture Columns (5G NR vs 4G EPC) -->
-            <div class="rat-split-stage">
-              <div class="rat-column rat-5g" id="rat-col-5g">
-                <div class="rat-col-head">
-                  <span class="rat-badge badge-5g">5G SA (NR)</span>
-                  <span class="rat-ips">gNB 127.0.0.2 · AMF 127.0.0.5 · UPF 127.0.0.7</span>
-                </div>
-                <ul class="rat-node-list" id="rat-nodes-5g">
-                  <li data-node="UE"><strong>DualMode UE</strong><span>NR-RRC + 5G-NAS / PDCP SRB1</span></li>
-                  <li data-node="gNB"><strong>gNB / en-gNB</strong><span>NGAP N2 · X2AP SgNB · GTP-U N3</span></li>
-                  <li data-node="AMF"><strong>AMF</strong><span>N26 GTPv2-C · KDF TS 33.501 A.14.2</span></li>
-                </ul>
-              </div>
-
-              <div class="rat-bridge-center" id="rat-bridge-center">
-                <span class="bridge-tag" id="bridge-iface-tag">N26 · GTPv2-C</span>
-                <div class="bridge-arrow-track">
-                  <div class="bridge-pulse" id="bridge-pulse"></div>
-                </div>
-                <span class="bridge-crypto" id="bridge-crypto-tag">FC=0x74 · DL NAS COUNT</span>
-              </div>
-
-              <div class="rat-column rat-4g" id="rat-col-4g">
-                <div class="rat-col-head">
-                  <span class="rat-badge badge-4g">4G LTE (EPC)</span>
-                  <span class="rat-ips">eNB 127.0.0.20 · MME 127.0.0.21 · PGW 127.0.0.23</span>
-                </div>
-                <ul class="rat-node-list" id="rat-nodes-4g">
-                  <li data-node="MME"><strong>MME</strong><span>S1AP · S11 GTPv2-C · Mapped EPS Context</span></li>
-                  <li data-node="eNB"><strong>eNB / MeNB</strong><span>LTE-RRC · X2AP · S1-U GTPv1-U</span></li>
-                  <li data-node="PGW"><strong>SGW / PGW / P-CSCF</strong><span>Diameter Rx/Gx · Dedicated QCI=1</span></li>
-                </ul>
-              </div>
-            </div>
-
-            <!-- Right: Live Synchronized Packet Stream & Field Inspector -->
-            <div class="peak-inspector">
-              <div class="peak-event-list" id="peak-event-list"></div>
-              <div class="peak-detail-box">
-                <div class="pane-head">
-                  <span id="peak-detail-title">Chi tiết gói hiện tại</span>
-                  <span class="mono-tag" id="peak-detail-clause">3GPP</span>
-                </div>
-                <p class="peak-detail-expl" id="peak-detail-expl"></p>
-                <pre class="code-well" id="peak-detail-tree"></pre>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- STAGE 4: AUTONOMOUS RF PROPAGATION, MDT & WIRESHARK PROOF -->
-    <section id="stage-proof" class="proof-section" data-stage-section="proof">
-      <div class="stage-shell">
-        <div class="stage-top-row">
-          <div>
-            <h2>Mô hình vô tuyến TR 38.901 UMa, MDT và bằng chứng Wireshark</h2>
-            <p class="stage-sub">Mọi tệp PCAPNG đều xuất trực tiếp từ socket thật, qua bộ lọc tshark khắt khe: 0 lỗi giải mã và 0 gói sai tổng kiểm SCTP CRC32c.</p>
-          </div>
-          <a class="inst-btn inst-btn-secondary" href="./studio.html?scenario=mdt">Mở bản đồ MDT tương tác</a>
-        </div>
-
-        <div class="proof-layout">
-          <!-- Interactive RF / MDT Probe Canvas -->
-          <div class="rf-probe-panel">
-            <div class="pane-head">
-              <span>MẪU ĐO RSRP &amp; LOGGED MDT (RRC_IDLE)</span>
-              <span class="mono-tag" id="probe-rsrp-readout">RSRP: -78.4 dBm</span>
-            </div>
-            <canvas id="mdt-probe-canvas" width="520" height="320" aria-label="Mô phỏng tương tác trường RSRP và điểm đo MDT"></canvas>
-            <div class="probe-legend">
-              <span><i class="dot-s"></i> &ge; -80 dBm (Mạnh)</span>
-              <span><i class="dot-g"></i> -80..-95 dBm</span>
-              <span><i class="dot-f"></i> -95..-110 dBm</span>
-              <span><i class="dot-w"></i> &lt; -110 dBm (Biên cell)</span>
-            </div>
-          </div>
-
-          <!-- Verbatim 8-PCAP tshark Proof Table -->
-          <div class="pcap-table-panel">
-            <div class="pane-head">
-              <span>KIỂM CHỨNG TSHARK TRÊN 8 TỆP PCAPNG THỰC TẾ</span>
-              <span class="mono-tag">sctp.checksum:crc32c</span>
-            </div>
-            <div class="table-scroll">
-              <table class="proof-table">
-                <thead>
-                  <tr>
-                    <th>Kịch bản</th>
-                    <th>Frames</th>
-                    <th>Malformed</th>
-                    <th>Bad CRC</th>
-                    <th>Trường Wire đã khóa</th>
-                  </tr>
-                </thead>
-                <tbody id="pcap-proof-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- STAGE 5 (CLOSE): ACTUAL INTERACTIVE SCENARIO LAUNCHER & COMMAND CONSOLE -->
-    <section id="stage-launcher" class="launcher-section" data-stage-section="launcher">
-      <div class="stage-shell">
-        <div class="launcher-grid">
-          <div class="launcher-left">
-            <h2>Chọn kịch bản 3GPP và vận hành ngay trên trình duyệt.</h2>
-            <p class="stage-sub">
-              Mở thẳng Studio tương tác để kéo thả UE, quan sát RSRP đổi theo thời gian thực, hoặc sao chép lệnh chạy full stack Python + tshark trên máy của bạn.
+  <main id="top">
+    <!-- CLEAN TECHNICAL OVERVIEW -->
+    <section class="intro-section">
+      <div class="container">
+        <div class="intro-grid">
+          <div class="intro-copy">
+            <h1>Trình giả lập báo hiệu 5G SA và 4G LTE EPC chạy trên socket thật.</h1>
+            <p class="lead">
+              Mỗi nút mạng (UE, gNB, eNB, AMF, AUSF, UDM, SMF, UPF, PCF, MME, SGW, PGW, HSS, PCRF, P-CSCF) chạy độc lập trên loopback TCP/UDP/HTTP với mật mã Milenage/KDF chuẩn 3GPP, mã hóa ASN.1 PER/UPER và xuất trace PCAPNG kiểm chứng trực tiếp trên Wireshark.
             </p>
-            <div class="scenario-picker" id="scenario-picker" role="radiogroup" aria-label="Danh sách 6 kịch bản kiểm thử"></div>
+            <div class="intro-cta">
+              <a class="btn btn-primary btn-lg" href="./studio.html?scenario=power_on">Mở bản đồ RF &amp; Studio</a>
+              <a class="btn btn-secondary btn-lg" href="#workbench">Xem luồng UE mở máy bên dưới</a>
+            </div>
           </div>
 
-          <div class="launcher-console">
-            <div class="pane-head">
-              <span id="launch-scn-title">5G SA VoNR &amp; QoS Flow 5QI=1</span>
-              <span class="mono-tag" id="launch-scn-badge">5QI=1 / QFI=2</span>
+          <dl class="spec-summary" aria-label="Thông số kiểm chứng thực tế">
+            <div class="spec-row">
+              <dt>Bộ test tự động</dt>
+              <dd>522 / 522 passed (0 warning)</dd>
             </div>
-            <p class="launch-desc" id="launch-scn-summary"></p>
+            <div class="spec-row">
+              <dt>Wireshark / tshark</dt>
+              <dd>0 _ws.malformed · 0 bad SCTP CRC32c</dd>
+            </div>
+            <div class="spec-row">
+              <dt>Từ điển bản tin 3GPP</dt>
+              <dd>285 bản tin 5G &amp; 4G giải thích tiếng Việt</dd>
+            </div>
+            <div class="spec-row">
+              <dt>Kịch bản mẫu trên web</dt>
+              <dd>10 kịch bản (từ UE mở máy đến N26 &amp; EN-DC)</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
 
-            <div class="cmd-block">
-              <div class="cmd-head">
-                <span>LỆNH CHẠY STACK SOCKET THẬT &amp; XUẤT PCAPNG</span>
-                <button type="button" class="copy-btn" data-copy-target="cmd-pytest">Sao chép</button>
+    <!-- MAIN INTERACTIVE 3GPP CALL FLOW WORKBENCH (10 SCENARIOS STARTING WITH UE POWER-ON) -->
+    <section id="workbench" class="workbench-section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Mô phỏng từng bước 10 kịch bản báo hiệu 3GPP</h2>
+            <p class="section-sub">
+              Chọn bất kỳ kịch bản nào bên trái (mặc định: UE mở máy từ đầu), bấm <strong>Bước tiếp</strong> hoặc <strong>Tự chạy</strong> để theo dõi trạng thái UE, sơ đồ tuần tự và gói tin giải mã.
+            </p>
+          </div>
+          <a id="wb-open-studio" class="btn btn-secondary" href="./studio.html?scenario=power_on">Mở kịch bản này trong RF Studio</a>
+        </div>
+
+        <div class="wb-shell">
+          <!-- Left: 10-Scenario Selector -->
+          <aside class="wb-sidebar" aria-label="Danh sách 10 kịch bản 3GPP">
+            <div class="wb-sidebar-head">
+              <span>Danh sách kịch bản (10)</span>
+            </div>
+            <div id="wb-scenario-list" class="wb-scenario-list" role="listbox" aria-label="Chọn kịch bản báo hiệu"></div>
+          </aside>
+
+          <!-- Right: Operable Call Flow + Inspector -->
+          <div class="wb-main">
+            <div class="wb-toolbar">
+              <div class="wb-title-block">
+                <h3 id="wb-scn-title">1. UE Mở máy -&gt; Dò sóng -&gt; RACH -&gt; Đăng ký 5G SA &amp; Cấp IP</h3>
+                <p id="wb-scn-summary" class="wb-summary"></p>
               </div>
-              <pre class="cmd-code" id="cmd-pytest"></pre>
-            </div>
-
-            <div class="cmd-block">
-              <div class="cmd-head">
-                <span>LỆNH KIỂM CHỨNG WIRESHARK / TSHARK</span>
-                <button type="button" class="copy-btn" data-copy-target="cmd-tshark">Sao chép</button>
+              <div class="wb-controls">
+                <button id="wb-btn-reset" class="btn btn-secondary" type="button" title="Đưa UE về trạng thái ban đầu (bước 1)">Bật máy lại</button>
+                <button id="wb-btn-step" class="btn btn-primary" type="button">Bước tiếp</button>
+                <button id="wb-btn-play" class="btn btn-secondary" type="button">Tự chạy</button>
               </div>
-              <pre class="cmd-code" id="cmd-tshark"></pre>
             </div>
 
-            <div class="launch-cta-row">
-              <a id="btn-launch-studio" class="inst-btn inst-btn-primary inst-btn-lg" href="./studio.html?scenario=vonr">Mở kịch bản trong RF Studio</a>
-              <a class="inst-btn inst-btn-secondary inst-btn-lg" href="https://github.com/hieuvu0212/Emulation5G" target="_blank" rel="noopener noreferrer">Xem mã nguồn GitHub</a>
+            <!-- Live UE State Readout Bar -->
+            <div class="ue-state-bar" aria-live="polite">
+              <div class="state-cell">
+                <span class="state-k">Bước hiện tại</span>
+                <span id="wb-step-counter" class="state-v mono">1 / 10</span>
+              </div>
+              <div class="state-cell">
+                <span class="state-k">Trạng thái RRC</span>
+                <span id="wb-ue-rrc" class="state-v mono">CELL_SEARCH</span>
+              </div>
+              <div class="state-cell">
+                <span class="state-k">Trạng thái NAS / MM</span>
+                <span id="wb-ue-mm" class="state-v mono">5GMM-DEREGISTERED</span>
+              </div>
+              <div class="state-cell">
+                <span class="state-k">File PCAP đối chiếu</span>
+                <span id="wb-pcap-name" class="state-v mono">t3_pdu_ping_real_stack.pcapng</span>
+              </div>
             </div>
+
+            <!-- Split: Clean Technical Sequence Diagram + Deep Message Dissector -->
+            <div class="wb-split">
+              <div class="wb-diagram-col">
+                <div class="col-head">
+                  <span>Sơ đồ Tuần tự (Nhấp vào mũi tên để soi gói tin)</span>
+                  <span class="mono-meta" id="wb-iface-meta">Uu · NR-RRC</span>
+                </div>
+                <div class="seq-scroll">
+                  <svg id="wb-seq-svg" width="680" height="440" xmlns="http://www.w3.org/2000/svg"></svg>
+                </div>
+              </div>
+
+              <div class="wb-inspector-col">
+                <div class="col-head">
+                  <span id="wb-msg-name">MIB &amp; SIB1 Broadcast</span>
+                  <span class="mono-meta" id="wb-msg-clause">TS 38.331</span>
+                </div>
+
+                <div class="insp-block">
+                  <div class="insp-label">Giải thích tiếng Việt (3GPP)</div>
+                  <p id="wb-msg-expl" class="insp-expl"></p>
+                </div>
+
+                <div class="insp-block">
+                  <div class="insp-label">Cây giải mã (ASN.1 / NAS / PFCP / GTP)</div>
+                  <pre id="wb-msg-tree" class="code-box"></pre>
+                </div>
+
+                <div class="insp-block">
+                  <div class="insp-label">Hex Dump (16-byte Wireshark)</div>
+                  <pre id="wb-msg-hex" class="code-box"></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VERBATIM TSHARK VERIFICATION TABLE -->
+    <section id="verification" class="table-section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Bằng chứng kiểm chứng Wireshark / tshark</h2>
+            <p class="section-sub">
+              Toàn bộ 8 tệp <code>.pcapng</code> sinh từ lượt kiểm thử socket thật đều qua bộ lọc chuẩn <code>-o nas-eps.null_decipher:FALSE -o sctp.checksum:crc32c --enable-heuristic mac_nr_udp --enable-heuristic mac_lte_udp</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Kịch bản thực tế</th>
+                <th>Tệp PCAPNG</th>
+                <th>Frames</th>
+                <th>Malformed</th>
+                <th>Bad SCTP CRC</th>
+                <th>Trường Wire đã xác nhận</th>
+              </tr>
+            </thead>
+            <tbody id="pcap-proof-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOCAL QUICKSTART & COMMANDS -->
+    <section id="quickstart" class="quickstart-section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Chạy ngăn xếp Python socket thật trên máy cục bộ</h2>
+            <p class="section-sub">
+              Trang web tĩnh trên GitHub Pages trình diễn dữ liệu chụp thật từ Emu5G. Để chạy tiến trình mạng lõi và xuất file <code>.pcapng</code> mở bằng Wireshark trên máy của bạn:
+            </p>
+          </div>
+        </div>
+
+        <div class="cmd-grid">
+          <div class="cmd-card">
+            <div class="cmd-head">
+              <span>1. Chạy Web Dashboard cục bộ</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-local-web">Sao chép</button>
+            </div>
+            <pre id="cmd-local-web" class="cmd-code">git clone https://github.com/hieuvu0212/Emulation5G.git
+cd Emulation5G
+pip install -r requirements.txt
+python -m emu5g.web --no-live-nodes</pre>
+          </div>
+
+          <div class="cmd-card">
+            <div class="cmd-head">
+              <span id="cmd-scn-label">2. Chạy kịch bản đang chọn &amp; xuất PCAPNG</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-scn-pytest">Sao chép</button>
+            </div>
+            <pre id="cmd-scn-pytest" class="cmd-code"></pre>
+            <div class="cmd-head cmd-head-mid">
+              <span>3. Soi gói tin bằng tshark</span>
+              <button type="button" class="copy-btn" data-copy-target="cmd-scn-tshark">Sao chép</button>
+            </div>
+            <pre id="cmd-scn-tshark" class="cmd-code"></pre>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- SIGNATURE MOVE: SCROLL-AS-PLAYHEAD PERSISTENT 3GPP TRACE RAIL & HEX SCRUBBER -->
-  <aside class="trace-rail-dock" id="trace-rail-dock" aria-label="Thanh cuộn gói tin 3GPP trực tiếp">
-    <div class="trace-drawer" id="trace-drawer" hidden>
-      <div class="drawer-head">
-        <div>
-          <strong id="drawer-msg-name">RRCSetupRequest</strong>
-          <span class="mono-tag" id="drawer-msg-clause">TS 38.331</span>
-        </div>
-        <button type="button" id="btn-close-drawer" class="inst-btn inst-btn-ghost">Đóng</button>
-      </div>
-      <div class="drawer-body">
-        <p id="drawer-msg-expl"></p>
-        <pre class="code-well hex-well" id="drawer-msg-hex"></pre>
-      </div>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Copyright &copy; 2025–2026 Vu Trung Hieu (<a href="https://github.com/hieuvu0212" target="_blank" rel="noopener noreferrer">@hieuvu0212</a>). All Rights Reserved.</span>
+      <span><a href="https://github.com/hieuvu0212/Emulation5G/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Giấy phép sử dụng (Permission &amp; Attribution Required)</a></span>
     </div>
+  </footer>
 
-    <div class="trace-rail-bar">
-      <button type="button" class="rail-toggle-btn" id="btn-toggle-drawer" aria-expanded="false" title="Mở rộng khung giải mã Hex">
-        <span class="rail-iface-dot" id="rail-iface-dot"></span>
-        <span class="rail-msg-label" id="rail-msg-label">RRCSetupRequest</span>
-      </button>
-
-      <div class="rail-track" id="rail-track" role="group" aria-label="Dấu gói tin theo vị trí cuộn">
-        <div class="rail-playhead" id="rail-playhead"></div>
-      </div>
-
-      <code class="rail-hex-preview" id="rail-hex-preview">00 01 02 03 04 05 06 07</code>
-    </div>
-  </aside>
-
-  <script src="./engine/scrollcraft.js"></script>
   <script src="./scenarios-data.js"></script>
   <script src="./showcase.js"></script>
 </body>

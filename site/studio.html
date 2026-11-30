@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" data-theme="dark">
+<html lang="vi" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,8 +27,8 @@
             padding: 0 10px;
             border-radius: var(--radius-sm);
             border: 1px solid var(--accent-border);
-            background: var(--accent-subtle);
-            color: var(--accent);
+            background: var(--bg-surface);
+            color: var(--text-primary);
             font-family: var(--font-mono);
             font-size: 11.5px;
             font-weight: 600;
@@ -128,8 +128,8 @@
             <div class="map-toolbar">
                 <div class="toolbar-group">
                     <span class="group-label">Lớp RF</span>
-                    <button id="btn-heatmap-toggle" class="btn btn-toggle active">
-                        <span class="btn-label">Lớp phủ RSRP: Bật</span>
+                    <button id="btn-heatmap-toggle" class="btn btn-toggle">
+                        <span class="btn-label">Lớp phủ RSRP: Tắt</span>
                     </button>
                     <button id="btn-mdt-toggle" class="btn btn-toggle active">
                         <span class="btn-label">Lớp MDT RSRP: Bật</span>
@@ -151,7 +151,7 @@
                     <span class="group-label">Phát lại</span>
                     <button id="btn-clock-run" class="btn btn-success">Chạy tự động</button>
                     <button id="btn-clock-pause" class="btn btn-warning">Tạm dừng</button>
-                    <button id="btn-clock-reset" class="btn btn-tool">Đặt lại</button>
+                    <button id="btn-clock-reset" class="btn btn-tool">Bật máy lại</button>
                 </div>
                 <div class="toolbar-status">
                     <span id="cursor-coords" class="coord-badge">Tọa độ: X=0 m, Y=0 m</span>

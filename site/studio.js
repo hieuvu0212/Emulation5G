@@ -6,7 +6,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   let currentTab = "map";
-  let activeScenarioId = "vonr";
+  let activeScenarioId = "power_on";
   let releasedCount = 0;
   let autoTimer = null;
 
@@ -19,7 +19,7 @@
 
   // Map camera
   let panX = 0, panY = 0, scale = 1.15;
-  let showHeatmap = true;
+  let showHeatmap = false;
   let showMdt = true;
   let isDragging = false, isPanning = false, dragTarget = null;
   let dragStartScreen = [0, 0], dragStartWorld = [0, 0];
@@ -29,7 +29,7 @@
   let viewW = 1000, viewH = 620;
 
   function isDark() {
-    return (document.documentElement.getAttribute("data-theme") || "dark") !== "light";
+    return (document.documentElement.getAttribute("data-theme") || "light") === "dark";
   }
 
   function calcRsrpUma(distM, ptxDbm, fcGhz) {
@@ -515,12 +515,23 @@
     renderSequenceDiagram();
   }
 
+  function syncUeStateFromCurrentEvent() {
+    const ev = allEvents[Math.max(0, releasedCount - 1)];
+    if (ev && ues.length) {
+      if (ev.ue_rrc) ues[0].state = ev.ue_rrc;
+      if (ev.ue_mm) ues[0].fgmm_state = ev.ue_mm;
+      updateEntityPanel();
+      renderMap();
+    }
+  }
+
   function stepOne() {
     if (releasedCount < allEvents.length) {
       releasedCount++;
     } else {
       releasedCount = 1;
     }
+    syncUeStateFromCurrentEvent();
     updateClockBadge();
     renderProcedures();
     renderSequenceDiagram();
@@ -587,7 +598,14 @@
   document.getElementById("btn-clock-pause")?.addEventListener("click", () => {
     if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
   });
-  document.getElementById("btn-clock-reset")?.addEventListener("click", () => loadScenario(activeScenarioId));
+  document.getElementById("btn-clock-reset")?.addEventListener("click", () => {
+    loadScenario(activeScenarioId);
+    releasedCount = 1;
+    syncUeStateFromCurrentEvent();
+    updateClockBadge();
+    renderProcedures();
+    renderSequenceDiagram();
+  });
 
   document.getElementById("btn-heatmap-toggle")?.addEventListener("click", (e) => {
     showHeatmap = !showHeatmap;
@@ -702,7 +720,7 @@
   // Read ?scenario=<id> query param
   const params = new URLSearchParams(window.location.search);
   const initialScn = params.get("scenario");
-  const startId = (initialScn && SCENARIOS[initialScn]) ? initialScn : "vonr";
+  const startId = (initialScn && SCENARIOS[initialScn]) ? initialScn : "power_on";
   if (scnSel) scnSel.value = startId;
   resizeCanvas();
   loadScenario(startId);
